@@ -39,7 +39,7 @@ use crate::http_wire::{Refusal, Request, read_request, render};
 #[path = "mock_replies.rs"]
 mod replies;
 
-use replies::{completion, with_cache_usage, with_choice, without_usage};
+use replies::{completion, with_cache_usage, with_choice, without_finish, without_usage};
 
 /// Socket read and write bound for every connection.
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -88,7 +88,8 @@ pub(crate) enum Fault {
     /// that stopped at its token limit (`length`) or a filter (`content_filter`) and
     /// sent what it had (larry#396).
     Finish {
-        /// The `finish_reason` the reply carries.
+        /// The `finish_reason` the reply carries. Empty removes the member from a chat
+        /// reply: a gateway that cut the reply and said nothing (larry#513).
         reason: &'static str,
     },
     /// Answer 200 with the good reply whose content is empty (larry#396).
@@ -491,6 +492,9 @@ fn apply(fault: Option<Fault>, path: &str, good: Vec<u8>) -> Result<Planned, Fai
             Vec::new(),
             error_body(&hostile_message(), "authentication_error")?,
         ),
+        Some(Fault::Finish { reason: "" }) => {
+            Planned::whole(200, Vec::new(), without_finish(&good)?)
+        }
         Some(Fault::Finish { reason }) => Planned::whole(
             200,
             Vec::new(),

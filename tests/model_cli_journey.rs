@@ -478,26 +478,43 @@ fn a_refusal_shows_the_gateway_reason_without_terminal_control() -> TestResult {
     })
 }
 
-/// larry#396: a reply cut at the token limit fails `larry model` naming the reason, sent once;
-/// a finished reply with no content is the model's answer and prints nothing.
+/// larry#396, larry#513: a reply cut at the token limit, stopped by a filter or sent with no
+/// reason fails `larry model` naming why, sends nothing to stdout and is sent once; a finished
+/// reply with no content is the model's answer and prints nothing.
 #[test]
 fn a_cut_reply_fails_naming_its_reason_and_an_empty_one_prints_nothing() -> TestResult {
+    let cuts = [
+        (Fault::Finish { reason: "length" }, "length"),
+        (
+            Fault::Finish {
+                reason: "content_filter",
+            },
+            "content_filter",
+        ),
+        (Fault::Finish { reason: "" }, "absent"),
+    ];
     let config = Config {
-        script: vec![
-            Some(Fault::Finish { reason: "length" }),
-            Some(Fault::EmptyContent),
-        ],
+        script: cuts
+            .iter()
+            .map(|&(fault, _)| Some(fault))
+            .chain([Some(Fault::EmptyContent)])
+            .collect(),
         ..Config::seeded(18)
     };
     mock_model::run(config, |handle| {
-        let cut = larry_model(&operator(handle.addr()), b"long")?;
-        assert!(!cut.status.success(), "a cut reply fails");
-        let shown = stderr_of(&cut);
-        assert!(
-            shown.contains("did not finish its reply (finish_reason length)"),
-            "the operator sees why: {shown:.160}"
-        );
-        assert_eq!(handle.served(), 1, "a cut reply is never retried");
+        for (sent, (_, reason)) in (1_u64..).zip(cuts) {
+            let cut = larry_model(&operator(handle.addr()), b"long")?;
+            assert!(!cut.status.success(), "{reason}: a cut reply fails");
+            assert!(cut.stdout.is_empty(), "{reason}: no cut text is printed");
+            let shown = stderr_of(&cut);
+            assert!(
+                shown.contains(&format!(
+                    "did not finish its reply (finish_reason {reason})"
+                )),
+                "the operator sees why: {shown:.160}"
+            );
+            assert_eq!(handle.served(), sent, "{reason}: never retried");
+        }
         let empty = larry_model(&operator(handle.addr()), b"nothing")?;
         assert!(empty.status.success(), "stderr {}", stderr_of(&empty));
         assert!(
