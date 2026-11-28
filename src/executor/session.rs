@@ -37,7 +37,7 @@ use super::ExecError;
 use super::Ledger;
 use super::Report;
 use super::Settings;
-use super::backoff;
+use super::author::run_client;
 use super::digest_hex;
 use super::gate::{self, Subject};
 use super::identity::fresh_id;
@@ -46,7 +46,7 @@ use super::redact::Redactor;
 use super::run::{Place, StreamCallback};
 use super::session_turn::{SYSTEM, Turn};
 use super::workspace::report_members;
-use crate::model::{ModelClient, Route, Usage};
+use crate::model::{Route, Usage};
 
 /// A terminal session's reply protocol: one JSON object per turn, parsed and
 /// refused with an exact reason the model can retry from (larry#545).
@@ -359,7 +359,7 @@ fn run_session_prepared(
             let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
             // Opened inside the gate: a denied session copies nothing.
             let island = open_island(isolation, settings, &task_id, cwd)?;
-            let client = ModelClient::new(config, clock, backoff).seeded(&task_id);
+            let client = run_client(settings, &route, config, clock, &task_id);
             let system = session_system(&route);
             let redactor = session_redactor(settings, ledger, cwd, island.as_ref())?;
             let mut turn = Turn {

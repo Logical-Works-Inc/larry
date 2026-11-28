@@ -1,54 +1,94 @@
-//! The bounded tenant-route budget one executor process shares (larry#204):
-//! at most 256 keys, each the authenticated tenant and the resolved route.
-//! Split from the completion client so the client stays under the size law;
-//! the client is the limiter's one caller beside these tests.
+//! The tenant-route budget model clients spend from (larry#204, larry#672): the
+//! arithmetic and the refusals live here, and a [`Book`] keeps the numbers.
+//! The executor's book is its ledger, so every door of one state directory
+//! spends from one budget; a client with no store keeps its book in memory.
+//! Split from the completion client so the client stays under the size law.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use super::ModelError;
 
-/// The bounded state shared by model clients in one executor process.
+/// Most distinct keys one budget bound holds: per process in memory, per tenant
+/// in the store.
+pub(crate) const MAX_KEYS: usize = 256;
+
+/// The budget every client of one book spends from.
 ///
 /// Each key holds what its tenant-route settled and what its calls in flight
 /// still hold: `before` reserves the call's request size as pending tokens
-/// (and the priced micros) under the same lock that checks the budgets, and
+/// (and the priced micros) in the same update that checks the budgets, and
 /// `record` settles that reservation to the usage the call reports, releasing
 /// it whole on a failed call. A check without the hold would admit every call
 /// in flight before any of them records, spending N times past the budget.
 pub(crate) struct Limiter {
-    /// Tenant and route usage, bounded before a new key is inserted.
-    entries: Mutex<BTreeMap<(String, String), Budget>>,
+    /// Where the budgets are kept.
+    book: Box<dyn Book>,
 }
 
 /// What one tenant-route key settled and still holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Budget {
+pub(crate) struct Budget {
     /// Reported tokens settled by answered calls.
-    spent_tokens: u64,
+    pub(crate) spent_tokens: u64,
     /// Reported micro-dollars settled by answered calls.
-    spent_micros: u64,
+    pub(crate) spent_micros: u64,
     /// Request sizes held by calls the gateway has not answered yet.
-    pending_tokens: u64,
+    pub(crate) pending_tokens: u64,
     /// Their priced micro-dollar hold.
-    pending_micros: u64,
+    pub(crate) pending_micros: u64,
+}
+
+/// One change to a key's budget. Its refusal leaves the book as it was.
+pub(crate) type Change<'change> = &'change dyn Fn(Budget) -> Result<Budget, ModelError>;
+
+/// Where tenant-route budgets are kept.
+pub(crate) trait Book: Send + Sync {
+    /// Applies `change` to the budget of `tenant` and `route`, empty for a new
+    /// key, and keeps its answer, with no other update between the read and the
+    /// write. A new key past the bound is [`ModelError::LimiterFull`].
+    fn update(&self, tenant: &str, route: &str, change: Change<'_>) -> Result<(), ModelError>;
+}
+
+/// The book of a client with no store: gone with its process.
+#[derive(Default)]
+struct Memory(Mutex<BTreeMap<(String, String), Budget>>);
+
+impl Book for Memory {
+    fn update(&self, tenant: &str, route: &str, change: Change<'_>) -> Result<(), ModelError> {
+        let mut entries = self
+            .0
+            .lock()
+            .map_err(|cause| ModelError::BudgetUnavailable {
+                reason: cause.to_string(),
+            })?;
+        let key = (tenant.to_owned(), route.to_owned());
+        let usage = match entries.get(&key) {
+            Some(usage) => *usage,
+            None if entries.len() < MAX_KEYS => Budget::default(),
+            None => return Err(ModelError::LimiterFull { limit: MAX_KEYS }),
+        };
+        let next = change(usage)?;
+        entries.insert(key, next);
+        Ok(())
+    }
 }
 
 impl Limiter {
-    /// Maximum distinct tenant-route keys held by one process.
-    const MAX_KEYS: usize = 256;
-
-    /// A fresh process-local limiter.
+    /// A limiter whose book lives and dies with this process.
     pub(crate) fn new() -> Arc<Self> {
-        Arc::new(Self {
-            entries: Mutex::new(BTreeMap::new()),
-        })
+        Self::over(Box::new(Memory::default()))
+    }
+
+    /// A limiter over `book`.
+    pub(crate) fn over(book: Box<dyn Book>) -> Arc<Self> {
+        Arc::new(Self { book })
     }
 
     /// Reserve a call already over either configured budget, before any HTTP
     /// work: the call's `reserve_tokens` (its request size) and
     /// `reserve_micros` (priced from the route's table) join the key's pending
-    /// hold under the same lock that checks spent plus pending against both
+    /// hold in the same update that checks spent plus pending against both
     /// budgets, so calls in flight never admit past what the budgets allow.
     pub(crate) fn before(
         &self,
@@ -59,47 +99,31 @@ impl Limiter {
         reserve_tokens: u64,
         reserve_micros: u64,
     ) -> Result<(), ModelError> {
-        let mut entries = self
-            .entries
-            .lock()
-            .map_err(|cause| ModelError::BudgetUnavailable {
-                reason: cause.to_string(),
-            })?;
-        let key = (tenant.to_owned(), route.to_owned());
-        let usage = match entries.get(&key) {
-            Some(usage) => *usage,
-            None if entries.len() < Self::MAX_KEYS => Budget::default(),
-            None => {
-                return Err(ModelError::LimiterFull {
-                    limit: Self::MAX_KEYS,
+        self.book.update(tenant, route, &|mut usage| {
+            if usage.spent_tokens.saturating_add(usage.pending_tokens) >= token_limit {
+                return Err(ModelError::BudgetExceeded {
+                    tokens: usage.spent_tokens,
+                    limit: token_limit,
                 });
             }
-        };
-        if usage.spent_tokens.saturating_add(usage.pending_tokens) >= token_limit {
-            return Err(ModelError::BudgetExceeded {
-                tokens: usage.spent_tokens,
-                limit: token_limit,
-            });
-        }
-        if usage.spent_micros.saturating_add(usage.pending_micros) >= micro_limit {
-            return Err(ModelError::MoneyBudgetExceeded {
-                micros: usage.spent_micros,
-                limit: micro_limit,
-            });
-        }
-        let held = entries.entry(key).or_insert(usage);
-        held.pending_tokens = held.pending_tokens.saturating_add(reserve_tokens);
-        held.pending_micros = held.pending_micros.saturating_add(reserve_micros);
-        Ok(())
+            if usage.spent_micros.saturating_add(usage.pending_micros) >= micro_limit {
+                return Err(ModelError::MoneyBudgetExceeded {
+                    micros: usage.spent_micros,
+                    limit: micro_limit,
+                });
+            }
+            usage.pending_tokens = usage.pending_tokens.saturating_add(reserve_tokens);
+            usage.pending_micros = usage.pending_micros.saturating_add(reserve_micros);
+            Ok(usage)
+        })
     }
 
     /// Settle a call `before` admitted: release its `reserve_tokens` and
     /// `reserve_micros` hold and add the usage its answer reported. A failed
     /// call settles zero usage, so its hold is only released; a reported
     /// usage settles even past the budget, because the gateway already spent
-    /// it. A key the limiter never admitted is a new key, so past the bound
-    /// it is refused rather than grown: the table never holds more than its
-    /// key budget.
+    /// it. A key the book never admitted is a new key, so past the bound it is
+    /// refused rather than grown.
     pub(crate) fn record(
         &self,
         tenant: &str,
@@ -109,24 +133,13 @@ impl Limiter {
         tokens: u64,
         micros: u64,
     ) -> Result<(), ModelError> {
-        let mut entries = self
-            .entries
-            .lock()
-            .map_err(|cause| ModelError::BudgetUnavailable {
-                reason: cause.to_string(),
-            })?;
-        let key = (tenant.to_owned(), route.to_owned());
-        if !entries.contains_key(&key) && entries.len() >= Self::MAX_KEYS {
-            return Err(ModelError::LimiterFull {
-                limit: Self::MAX_KEYS,
-            });
-        }
-        let usage = entries.entry(key).or_insert_with(Budget::default);
-        usage.pending_tokens = usage.pending_tokens.saturating_sub(reserve_tokens);
-        usage.pending_micros = usage.pending_micros.saturating_sub(reserve_micros);
-        usage.spent_tokens = usage.spent_tokens.saturating_add(tokens);
-        usage.spent_micros = usage.spent_micros.saturating_add(micros);
-        Ok(())
+        self.book.update(tenant, route, &|mut usage| {
+            usage.pending_tokens = usage.pending_tokens.saturating_sub(reserve_tokens);
+            usage.pending_micros = usage.pending_micros.saturating_sub(reserve_micros);
+            usage.spent_tokens = usage.spent_tokens.saturating_add(tokens);
+            usage.spent_micros = usage.spent_micros.saturating_add(micros);
+            Ok(usage)
+        })
     }
 }
 
