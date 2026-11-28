@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0158: a command waits for its record"
+title: "ADR 0167: a command waits for its record"
 description: "A command starts held behind a shell gate and is released only after its process group is in the ledger."
-resource: /docs/adr/0158-a-command-waits-for-its-record.md
+resource: /docs/adr/0167-a-command-waits-for-its-record.md
 tags: [larry, adr, executor, ledger, kill]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -13,7 +13,7 @@ sources: [larry#645, larry#590, INVARIANTS.md]
 
 ## Status
 
-Accepted. Number 0158: `main` holds 0157. Replaces the open window ADR 0042 measured.
+Accepted. Replaces the open window ADR 0042 measured.
 
 ## Context
 

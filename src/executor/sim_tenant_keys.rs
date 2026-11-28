@@ -1,9 +1,15 @@
 //! Seeded adversarial simulations of the tenant store (larry#211): ids, keys
 //! and rotation. One seed drives every draw and rename; same seed, same trace.
+//! Below them, the tenant's policy rows and repository roots against hostile
+//! paths, damaged rows and lost tables (larry#207, larry#635).
+
+use std::collections::BTreeSet;
+use std::path::Path;
 
 use super::super::Ledger;
-use crate::executor::sim_tree;
+use crate::executor::{ExecError, sim_tree};
 use crate::sim_error::SimError;
+use larry_contracts::authority::Scope;
 use lgwks_std::seeded::Seeded;
 
 /// Two tenants hold disjoint keys, rotate without crossing, and history answers
@@ -320,5 +326,222 @@ fn sim_a_thousand_concurrent_tenant_provisions_hold_distinct_keys()
         all.len(),
         "no two tenants share a key (CWE-639)"
     );
+    Ok(())
+}
+
+/// Every refusal here ends the test with what happened.
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// A directory outside the tenant's roots is refused on every door, however it
+/// is spelled: relative, through `..`, a sibling sharing the root's name as a
+/// prefix, a link out of the root, or another tenant's root (CWE-22, CWE-59,
+/// larry#207, larry#635).
+#[test]
+fn sim_a_repository_outside_the_tenants_roots_is_refused() -> TestResult {
+    let state = sim_tree::scratch("sim-policy-state")?;
+    let scratch = sim_tree::scratch("sim-policy-base")?;
+    let base = std::fs::canonicalize(&scratch)?;
+    for name in ["a/inner", "ab", "b"] {
+        std::fs::create_dir_all(base.join(name))?;
+    }
+    std::os::unix::fs::symlink(base.join("ab"), base.join("a/escape"))?;
+    let ledger = Ledger::open(&state)?;
+    ledger.set_tenant_repo_root("first", &base.join("a"))?;
+    ledger.set_tenant_repo_root("second", &base.join("b"))?;
+    let refused = [
+        ("first", base.join("ab"), base.join("ab")),
+        ("first", base.join("a/../ab"), base.join("ab")),
+        ("first", base.join("a/escape"), base.join("ab")),
+        ("first", base.join("b"), base.join("b")),
+        ("second", base.join("a/inner"), base.join("a/inner")),
+        ("second", base.clone(), base.clone()),
+    ];
+    for local in [true, false] {
+        for &(tenant, ref asked, ref canonical) in &refused {
+            let got = ledger.authorized_repo(tenant, &state, asked, local);
+            assert!(
+                matches!(got, Err(ExecError::RepoNotAllowed { ref repo }) if repo == canonical),
+                "{tenant} {local} {}: {got:?}",
+                asked.display()
+            );
+        }
+        assert_eq!(
+            ledger.authorized_repo("first", &state, &base.join("a/inner"), local)?,
+            base.join("a/inner")
+        );
+        let relative = ledger.authorized_repo("first", &state, Path::new("a/inner"), local);
+        assert!(
+            matches!(relative, Err(ExecError::RepoNotAllowed { ref repo })
+                if repo == Path::new("a/inner")),
+            "{relative:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A path that names nothing, a root that is relative or missing and a state
+/// directory that is gone each get their own typed refusal, and the state
+/// directory stays refused even when it is itself an allowed root (CWE-22,
+/// larry#207, larry#635).
+#[test]
+fn sim_each_unusable_path_gets_its_own_refusal() -> TestResult {
+    let state = sim_tree::scratch("sim-policy-paths-state")?;
+    let base = sim_tree::scratch("sim-policy-paths-base")?;
+    let missing = base.join("missing");
+    let ledger = Ledger::open(&state)?;
+
+    let relative = ledger.set_tenant_repo_root("tenant", Path::new("some/root"));
+    assert!(
+        matches!(relative, Err(ExecError::RelativeRepoRoot { ref repo }) if repo == "some/root"),
+        "{relative:?}"
+    );
+    let absent = ledger.set_tenant_repo_root("tenant", &missing);
+    assert!(
+        matches!(absent, Err(ExecError::RepoRoot { ref repo, ref cause })
+            if *repo == missing && cause.kind() == std::io::ErrorKind::NotFound),
+        "{absent:?}"
+    );
+    let no_repo = ledger.authorized_repo("tenant", &state, &missing, true);
+    assert!(
+        matches!(no_repo, Err(ExecError::RepoPath { ref repo, ref cause })
+            if *repo == missing && cause.kind() == std::io::ErrorKind::NotFound),
+        "{no_repo:?}"
+    );
+    let no_state = ledger.authorized_repo("tenant", &missing, &base, true);
+    assert!(
+        matches!(no_state, Err(ExecError::StateDir(ref cause))
+            if cause.kind() == std::io::ErrorKind::NotFound),
+        "{no_state:?}"
+    );
+
+    ledger.set_tenant_repo_root("tenant", &state)?;
+    let inside = std::fs::canonicalize(&state)?;
+    for local in [true, false] {
+        let got = ledger.authorized_repo("tenant", &state, &state, local);
+        assert!(
+            matches!(got, Err(ExecError::RepoInsideState { ref repo }) if *repo == inside),
+            "{got:?}"
+        );
+    }
+    Ok(())
+}
+
+/// An evaluator origin is admitted only beneath `<state>/eval`: outside it, a
+/// link leading out of it, a missing origin and a state with no evaluator
+/// directory are each refused typed (CWE-59, larry#207, larry#635).
+#[test]
+fn sim_an_evaluator_origin_stays_beneath_its_directory() -> TestResult {
+    let state = sim_tree::scratch("sim-policy-eval-state")?;
+    let scratch = sim_tree::scratch("sim-policy-eval-outside")?;
+    let outside = std::fs::canonicalize(&scratch)?;
+
+    let no_eval = Ledger::authorized_eval_repo(&state, &outside);
+    assert!(
+        matches!(no_eval, Err(ExecError::StateDir(ref cause))
+            if cause.kind() == std::io::ErrorKind::NotFound),
+        "{no_eval:?}"
+    );
+    let origin = state.join("eval/origin");
+    std::fs::create_dir_all(&origin)?;
+    std::os::unix::fs::symlink(&outside, state.join("eval/escape"))?;
+    assert_eq!(
+        Ledger::authorized_eval_repo(&state, &origin)?,
+        std::fs::canonicalize(&origin)?
+    );
+    for asked in [outside.clone(), state.join("eval/escape")] {
+        let got = Ledger::authorized_eval_repo(&state, &asked);
+        assert!(
+            matches!(got, Err(ExecError::RepoInsideState { ref repo }) if *repo == outside),
+            "{got:?}"
+        );
+    }
+    let absent = state.join("eval/missing");
+    let got = Ledger::authorized_eval_repo(&state, &absent);
+    assert!(
+        matches!(got, Err(ExecError::RepoPath { ref repo, .. }) if *repo == absent),
+        "{got:?}"
+    );
+    Ok(())
+}
+
+/// A stored policy row is read as exactly the scopes it names: an absent or
+/// blank row denies all, one unknown name refuses the whole row, a row past its
+/// bound or of the wrong type is never read as a grant, and one tenant's row is
+/// never another's (CWE-20, CWE-863, larry#207, larry#635).
+#[test]
+fn sim_a_damaged_policy_row_never_grants() -> TestResult {
+    let state = sim_tree::scratch("sim-policy-rows")?;
+    let ledger = Ledger::open(&state)?;
+    let read = BTreeSet::from([Scope::FileRead]);
+    ledger.set_tenant_policy("first", &read)?;
+    assert_eq!(ledger.tenant_policy("first")?, read);
+    assert_eq!(ledger.tenant_policy("second")?, BTreeSet::new());
+    let damage = |row: &str| {
+        ledger.conn.execute(
+            "UPDATE tenant_policies SET scopes = ?1 WHERE tenant = 'first'",
+            [row],
+        )
+    };
+    for (row, want) in [
+        ("", BTreeSet::new()),
+        (" , ,", BTreeSet::new()),
+        (" , file.read ,", read),
+    ] {
+        damage(row)?;
+        assert_eq!(ledger.tenant_policy("first")?, want, "{row:?}");
+    }
+    for (row, unknown) in [
+        ("file.read,root.all", "root.all"),
+        ("FILE.READ", "FILE.READ"),
+        ("file.read;process.spawn", "file.read;process.spawn"),
+    ] {
+        damage(row)?;
+        let got = ledger.tenant_policy("first");
+        assert!(
+            matches!(got, Err(ExecError::BadPolicy { ref value }) if value == unknown),
+            "{row:?}: {got:?}"
+        );
+    }
+    damage(&"x".repeat(512))?;
+    assert!(damage(&"x".repeat(513)).is_err(), "the bound is 512");
+    ledger.conn.execute(
+        "UPDATE tenant_policies SET scopes = x'66696c65' WHERE tenant = 'first'",
+        [],
+    )?;
+    let blob = ledger.tenant_policy("first");
+    assert!(matches!(blob, Err(ExecError::Sql(_))), "{blob:?}");
+    Ok(())
+}
+
+/// A ledger whose policy tables are gone refuses every read and write typed, and
+/// an unreadable root list never reads as a tenant with no roots, which would
+/// open the local door (CWE-636, larry#207, larry#635).
+#[test]
+fn sim_a_lost_policy_table_fails_closed() -> TestResult {
+    let state = sim_tree::scratch("sim-policy-lost-state")?;
+    let work = sim_tree::scratch("sim-policy-lost-work")?;
+    let ledger = Ledger::open(&state)?;
+    ledger
+        .conn
+        .execute_batch("DROP TABLE tenant_policies; DROP TABLE tenant_repo_roots;")?;
+    let scopes = BTreeSet::from([Scope::FileRead]);
+    let faults = [
+        ledger.set_tenant_policy("tenant", &scopes).err(),
+        ledger.tenant_policy("tenant").err(),
+        ledger.set_tenant_repo_root("tenant", &work).err(),
+        ledger.authorized_repo("tenant", &state, &work, true).err(),
+    ];
+    for (index, fault) in faults.iter().enumerate() {
+        assert!(
+            matches!(fault, Some(ExecError::Sql(_))),
+            "call {index}: {fault:?}"
+        );
+    }
+    ledger.conn.execute_batch(
+        "CREATE TABLE tenant_repo_roots(tenant TEXT, root BLOB); \
+         INSERT INTO tenant_repo_roots VALUES ('tenant', x'2f');",
+    )?;
+    let blob = ledger.authorized_repo("tenant", &state, &work, true);
+    assert!(matches!(blob, Err(ExecError::Sql(_))), "{blob:?}");
     Ok(())
 }

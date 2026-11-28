@@ -145,6 +145,16 @@ pub enum RouteError {
         /// The bound.
         limit: usize,
     },
+    /// The store holds more routes for the tenant than it may, so it was edited
+    /// or damaged: no table is read from it, and nothing past the bound is cut.
+    Overfull {
+        /// The rows the store holds for the tenant.
+        stored: u64,
+        /// The bound.
+        limit: usize,
+        /// The first id past the bound, one row to remove.
+        id: String,
+    },
     /// A stored route fails validation: the store was edited or damaged.
     Damaged {
         /// The id of the stored row.
@@ -204,6 +214,7 @@ impl RouteError {
             | Self::NoEligibleRoute
             | Self::NoRanker { .. }
             | Self::TableFull { .. }
+            | Self::Overfull { .. }
             | Self::Damaged { .. } => false,
         }
     }
@@ -281,6 +292,17 @@ impl fmt::Display for RouteError {
             Self::TableFull { limit } => write!(
                 out,
                 "the tenant already holds the most routes it may ({limit})"
+            ),
+            Self::Overfull {
+                stored,
+                limit,
+                ref id,
+            } => write!(
+                out,
+                "this tenant holds {stored} stored routes, past the bound of {limit}; \
+                 remove one with `larry route remove {}`",
+                // A stored id is store data: escaped, so none of its bytes steers a terminal.
+                id.escape_default()
             ),
             Self::Damaged { ref id, .. } => write!(out, "the stored route {id} fails validation"),
             Self::BadResidencyRule => out.write_str(

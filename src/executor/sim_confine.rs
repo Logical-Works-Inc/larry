@@ -714,3 +714,7 @@ mod session;
 /// The read walk and its bound, on a crowded home folder too (larry#322, larry#382).
 #[path = "sim_confine_walk.rs"]
 mod walk;
+
+/// Filesystem faults under the walk, the profile and the probe (larry#635).
+#[path = "sim_confine_faults.rs"]
+mod faults;
