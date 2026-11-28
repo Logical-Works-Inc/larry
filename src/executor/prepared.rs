@@ -36,8 +36,8 @@ impl Prepared {
 }
 
 /// What every run does first: opens the ledger and the tenant's receipt key, reaps the process
-/// groups a killed executor left, sweeps dead workspaces, and settles every journal a
-/// killed executor left before anything new runs (larry#75). A run is live while a
+/// groups a killed executor left, undoes the patches it left half written, sweeps dead
+/// workspaces, and settles every journal it left before anything new runs (larry#75). A run is live while a
 /// process holds its journal's lock, so no sweep and no recovery reaps a concurrent
 /// run's evidence, and neither asks for a process id (larry#182 defect 3).
 ///
@@ -55,6 +55,9 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
     let state = settings.state_dir.as_path();
     ledger.reap(&clock, |task| Ok(recovery::run_held(state, task)))?;
+    // A patch a dead run left half written is given back before anything new
+    // reads or runs in its folder (larry#640).
+    super::patch::undo::recover(&ledger, state)?;
     let policy = &settings.policy;
     let faults = settings.faults();
     for fault in sweep(faults, state, &ledger.live_tasks()?, |task| {

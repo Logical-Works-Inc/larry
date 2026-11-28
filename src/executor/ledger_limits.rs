@@ -9,7 +9,7 @@ use super::Ledger;
 use crate::executor::rlimit::{CommandLimits, LimitError, Which};
 use crate::executor::{ExecError, state_dir};
 
-/// Schema of the per-tenant command limits, version 13 (larry#499): one whole row a tenant.
+/// Schema of the per-tenant command limits, version 15 (larry#499): one whole row a tenant.
 pub(super) const LIMITS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tenant_command_limits(\
     tenant TEXT PRIMARY KEY, address_space_mib INTEGER NOT NULL, cpu_seconds INTEGER NOT NULL, \
     processes INTEGER NOT NULL, open_files INTEGER NOT NULL, file_size_mib INTEGER NOT NULL, \

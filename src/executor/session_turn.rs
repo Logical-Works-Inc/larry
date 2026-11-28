@@ -16,7 +16,7 @@ use super::Ledger;
 use super::Settings;
 use super::compact::{Answer, Conversation};
 use super::edit::{Edit, EditError, FileView, apply_edit, read_file};
-use super::patch::{FileReceipt, Patch, apply_patch};
+use super::patch::{FileReceipt, Patch, Undo, apply_patch};
 use super::redact::Redactor;
 use super::rlimit::CommandLimits;
 use super::run::{
@@ -433,7 +433,11 @@ impl Turn<'_> {
         let command = String::from("patch");
         self.observer.started(step, &command);
         tally.edits = tally.edits.saturating_add(1);
-        let outcome = apply_patch(self.tree(), patch).map(|receipts| {
+        let log = Undo {
+            ledger: self.ledger,
+            task_id: self.task_id,
+        };
+        let outcome = apply_patch(self.tree(), patch, &log).map(|receipts| {
             let files: Vec<Value> = receipts
                 .iter()
                 .map(|receipt| {

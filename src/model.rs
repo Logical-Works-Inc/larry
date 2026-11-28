@@ -32,7 +32,7 @@ pub use config::ModelConfig;
 pub(crate) use config::env_route;
 #[cfg(test)]
 pub(crate) use config::sim_config;
-pub(crate) use limiter::Limiter;
+pub(crate) use limiter::{Book, Budget, Change, Limiter, MAX_KEYS as MAX_BUDGET_KEYS};
 pub use route::RouteError;
 #[cfg(test)]
 pub(crate) use route::tenant_namespace;
@@ -255,10 +255,10 @@ pub enum ModelError {
         /// The random source's typed refusal.
         reason: String,
     },
-    /// The in-memory budget state was poisoned by a failed concurrent owner.
+    /// The budget book could not be read or written, so no call is admitted.
     #[error("model budget state is unavailable: {reason}")]
     BudgetUnavailable {
-        /// The lock's typed poisoning reason, bounded by the standard library.
+        /// The lock's poisoning or the store's refusal, as it reads.
         reason: String,
     },
 }

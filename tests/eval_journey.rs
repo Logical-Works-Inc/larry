@@ -28,6 +28,9 @@ mod usage;
 #[path = "eval_journey/unprinted.rs"]
 mod unprinted;
 
+#[path = "eval_journey/patch_kill.rs"]
+mod patch_kill;
+
 #[path = "support/json_at.rs"]
 mod json_at;
 use json_at::At;
@@ -51,9 +54,14 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
-use temp_dir::TempDir;
+#[path = "support/origin.rs"]
+mod origin;
+use origin::TempDir;
+
+/// The temp directory `origin` loads, under the name the journeys use.
+mod temp_dir {
+    pub(crate) use crate::origin::TempDir;
+}
 
 #[path = "support/route_key.rs"]
 mod route_key;

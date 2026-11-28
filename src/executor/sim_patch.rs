@@ -5,6 +5,7 @@
 //! `apply_patch.lark` (the shape a trained model writes), CWE-20 (improper input
 //! validation) and CWE-367 (a check another writer can pass between).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::mem::discriminant;
@@ -12,13 +13,54 @@ use std::path::Path;
 
 use lgwks_std::seeded::Seeded;
 
+use crate::executor::Ledger;
 use crate::executor::edit::{Edit, EditError, apply_edit, read_file};
-use crate::executor::patch::{FileReceipt, Patch, apply_patch, apply_patch_with};
+use crate::executor::patch::{FileReceipt, Patch, Undo, apply_patch_with as logged_with};
 use crate::executor::sim_tree::{Scratch, files_beneath, scratch, tree_digest};
 use crate::sim_error::SimError;
 
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// The undo of a patch that did not finish (larry#640, larry#695).
+#[path = "sim_patch_undo.rs"]
+mod undo;
+
+thread_local! {
+    /// The test thread's ledger, so a simulation of many seeds pays for one store.
+    static STORE: Cell<Option<(Scratch, Ledger)>> = const { Cell::new(None) };
+}
+
+/// [`logged_with`] under the test thread's ledger.
+fn apply_patch_with(
+    root: &Path,
+    sent: &Patch,
+    seam: &mut dyn FnMut(usize) -> io::Result<()>,
+) -> Result<Vec<FileReceipt>, EditError> {
+    let broken = |cause: io::Error| EditError::Io {
+        path: String::from("executor.db"),
+        cause,
+    };
+    let (state, ledger) = if let Some(open) = STORE.take() {
+        open
+    } else {
+        let state = scratch("sim-patch-log").map_err(|cause| broken(io::Error::other(cause)))?;
+        let ledger = Ledger::open(&state).map_err(|cause| broken(io::Error::other(cause)))?;
+        (state, ledger)
+    };
+    let log = Undo {
+        ledger: &ledger,
+        task_id: "sim-patch",
+    };
+    let outcome = logged_with(root, sent, &log, seam);
+    STORE.set(Some((state, ledger)));
+    outcome
+}
+
+/// [`apply_patch_with`] with no failure injected.
+fn apply_patch(root: &Path, sent: &Patch) -> Result<Vec<FileReceipt>, EditError> {
+    apply_patch_with(root, sent, &mut |_| Ok(()))
+}
 
 /// Seeds each generated simulation runs.
 const SEEDS: u64 = 256;

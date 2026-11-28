@@ -312,6 +312,20 @@ fn sim_each_tenants_limit_row_holds_only_its_own_whole_writes() -> TestResult {
     Ok(())
 }
 
+/// A store that ran the fourteen steps main shipped before the limits step existed gains the
+/// limits table on its next open: the step is appended after them, never in their place.
+#[test]
+fn sim_a_store_at_the_earlier_steps_gains_the_limit_row() -> TestResult {
+    let state = scratch("larry-limits-migrate")?;
+    command_limits(environment(&state, "ada"), &[])?;
+    let database =
+        lgwks_deps::sqlite::open(&state.join("executor.db")).map_err(ExecError::Ledger)?;
+    database.execute_batch("DROP TABLE tenant_command_limits; PRAGMA user_version = 14;")?;
+    let read = command_limits(environment(&state, "ada"), &[])?;
+    assert_eq!(read, CommandLimits::SHIPPED.listed());
+    Ok(())
+}
+
 #[test]
 fn sim_a_damaged_limit_row_is_refused_typed() -> TestResult {
     let state = scratch("larry-limits-damage")?;
