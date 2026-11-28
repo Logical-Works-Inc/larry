@@ -41,7 +41,7 @@ local door and the operator's `env` route are not judged.
 ## What this does not do
 
 The rule here reads the host as written. A public name that resolves to an inward
-address, and DNS rebinding, are refused at the dial by ADR 0169, which reads the
+address, and DNS rebinding, are refused at the dial by ADR 0170, which reads the
 same address rule for every answer (larry#510).
 
 ## Rejected

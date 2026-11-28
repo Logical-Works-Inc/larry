@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0169: a remote door judges every address a stored route dials"
+title: "ADR 0170: a remote door judges every address a stored route dials"
 description: "An MCP or ACP model call on a stored route is refused typed before a socket opens when the route host answers an address that is not public, DNS rebinding included."
-resource: /docs/adr/0169-a-remote-door-judges-every-dialled-address.md
+resource: /docs/adr/0170-a-remote-door-judges-every-dialled-address.md
 tags: [larry, adr, model, route, ssrf]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-28}
