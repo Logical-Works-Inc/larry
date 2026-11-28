@@ -15,6 +15,8 @@
 //! test makes a paid model call. The local verifier run stands in for Harbor's
 //! container: the same files, the same reward contract, no Docker.
 
+#[path = "support/acp_budget.rs"]
+mod budget;
 #[path = "support/coverage.rs"]
 mod coverage;
 #[path = "support/acp_egress.rs"]

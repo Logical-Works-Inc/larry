@@ -67,6 +67,10 @@ a route with none keeps the environment prices. No price is guessed for an
 unset budget, and this change adds no migration: the limiter is process-local
 and the budgets are environment.
 
+Since 2026-11-28 the executor's budget state is kept in `executor.db`, so every
+door of one state directory spends from it, and the tenant, not the process,
+holds the 256-key bound (ADR 0164, larry#672). The arithmetic above is unchanged.
+
 ## Rejected
 
 The old request-count `TASK_COST` gate cannot account for reported usage or
