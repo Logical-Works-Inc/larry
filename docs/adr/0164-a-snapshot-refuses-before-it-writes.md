@@ -29,6 +29,7 @@ depth bound lived in the walk alone, so a git listing copied a path of any depth
   regular file, as `std::fs::copy` required.
 - The depth of each entry is judged where it is copied, for both listings. A tracked file
   that is gone from disk is not counted.
+- The link check of the directories above a path runs first, so no bound reads through a link.
 
 Rejected: `std::fs::copy` after the stat check. A file that grew is still copied whole.
 Rejected: a depth check in the git branch of the listing. It is a second copy of the rule
@@ -48,4 +49,5 @@ and it counts deleted files.
 - Falsifiers: `executor::workspace::snapshot::sim`, in `sim_snapshot_faults.rs`
   (`sim_a_file_past_the_byte_bound_is_never_written`,
   `sim_a_git_tracked_path_past_the_depth_bound_is_refused`,
-  `sim_a_source_that_outgrows_its_stat_is_read_one_byte_past_at_most`).
+  `sim_a_source_that_outgrows_its_stat_is_read_one_byte_past_at_most`,
+  `sim_a_linked_directory_is_refused_before_its_file_is_judged_by_a_bound`).

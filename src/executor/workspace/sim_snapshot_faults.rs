@@ -13,6 +13,7 @@ use super::super::{
     ApplyFault, Copied, Limits, MAX_BYTES, MAX_DEPTH, MAX_FILES, MAX_LISTING_BYTES, copy_bounded,
     copy_entries, copy_file, summary, walk,
 };
+use crate::executor::AuthorFault;
 use crate::executor::ExecError;
 use crate::executor::sim_tree::{Scratch, files_beneath, path_env, scratch};
 use crate::executor::workspace::{Diff, DiffSink, Workspace};
@@ -554,6 +555,36 @@ fn sim_a_deleted_tracked_file_past_the_depth_bound_is_not_counted() -> TestResul
             Workspace::snapshot_within(&state, &root, "gone", &path_env()?, limits)?;
         assert_eq!(copied, Copied { files: 1, bytes: 4 }, "seed {seed:#x}");
         assert_eq!(files_beneath(workspace.path())?, ["top"], "seed {seed:#x}");
+    }
+    Ok(())
+}
+
+/// A directory above a listed path that is a link is refused as a link before its file is
+/// stated against any bound, so no size or depth is ever read through the link (CWE-59,
+/// larry#592, larry#514).
+#[cfg(unix)]
+#[test]
+fn sim_a_linked_directory_is_refused_before_its_file_is_judged_by_a_bound() -> TestResult {
+    for seed in SEEDS {
+        let size = Seeded::from_seed(seed).below(4096)?.saturating_add(1);
+        let (outside, root) = rooms()?;
+        let (into, _state) = rooms()?;
+        std::fs::write(outside.join("big"), vec![b'x'; usize::try_from(size)?])?;
+        std::os::unix::fs::symlink(&*outside, root.join("d"))?;
+        // Every bound is zero, so a bound judged through the link would answer first.
+        let limits = Limits {
+            files: MAX_FILES,
+            bytes: 0,
+            depth: 0,
+        };
+        match copy_entries(&root, &into, &[PathBuf::from("d/big")], limits) {
+            Err(ExecError::Author {
+                fault: AuthorFault::Symlink,
+                ..
+            }) => {}
+            other => return Err(format!("seed {seed:#x}: not the link refusal: {other:?}").into()),
+        }
+        assert!(files_beneath(&into)?.is_empty(), "seed {seed:#x}");
     }
     Ok(())
 }
