@@ -157,8 +157,8 @@ fn the_retry_line_names_the_pull_request_that_shipped_it() -> TestResult {
 fn the_init_line_names_the_pull_request_that_shipped_it() -> TestResult {
     let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
     assert!(
-        checklist.contains("(ADR 0172): PR #697,"),
-        "the ADR 0172 entry names PR #697"
+        checklist.contains("(ADR 0173): PR #697,"),
+        "the ADR 0173 entry names PR #697"
     );
     Ok(())
 }
