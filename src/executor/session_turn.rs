@@ -18,6 +18,7 @@ use super::compact::{Answer, Conversation};
 use super::edit::{Edit, EditError, FileView, apply_edit, read_file};
 use super::patch::{FileReceipt, Patch, apply_patch};
 use super::redact::Redactor;
+use super::rlimit::CommandLimits;
 use super::run::{
     CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip, run_command,
 };
@@ -97,6 +98,8 @@ pub(super) struct Turn<'a> {
     pub(super) settings: &'a Settings,
     /// The ledger every command group is recorded in.
     pub(super) ledger: &'a Ledger,
+    /// What every command of the session may use: the tenant's row (larry#499).
+    pub(super) limits: CommandLimits,
     /// The run's identity.
     pub(super) task_id: &'a str,
     /// Where every step happens: the directory itself, or its confined copy.
@@ -117,6 +120,12 @@ fn status(result: &CommandResult) -> String {
         (false, false, None) => String::from("ended by a signal"),
         (true, false, _) => String::from("timed out; its process group was killed"),
         (_, true, _) => String::from("interrupted by the person; its process group was killed"),
+    };
+    let passed = result.exceeded();
+    let ended = if passed.is_empty() {
+        ended
+    } else {
+        format!("{ended}; it passed its limit: {}", passed.join(", "))
     };
     if result.truncated() {
         let shown = SHOWN_HEAD_BYTES.saturating_add(SHOWN_TAIL_BYTES);
@@ -342,7 +351,7 @@ impl Turn<'_> {
             self.settings.timeout,
             self.ledger,
             self.task_id,
-            RunHooks::new(&|| self.observer.cancelled(), stream.as_ref()),
+            RunHooks::new(&|| self.observer.cancelled(), stream.as_ref(), self.limits),
         );
         self.observer.stream_dropped();
         let result = result?;
@@ -359,8 +368,8 @@ impl Turn<'_> {
             status: status(&shown),
             output: Some(streams(&shown)),
         };
-        let passed = result.exit_code() == Some(0) && !result.timed_out() && !result.interrupted();
-        self.observer.finished(step, &answer.text(), passed);
+        self.observer
+            .finished(step, &answer.text(), result.passed());
         Ok((answer, result))
     }
 

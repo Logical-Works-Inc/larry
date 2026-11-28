@@ -21,8 +21,9 @@ use std::time::Duration;
 
 use larry_demo::executor::routes::{RouteCliError, run as route_run};
 use larry_demo::executor::{
-    ExecError, MAX_REPORT_BYTES, Report, Settings, Task, Verdict, admit_egress, execute,
-    process_env, rotate_receipt_key, state_public_key, trusted_key, verify, verify_state_report,
+    ExecError, MAX_REPORT_BYTES, Report, Settings, Task, Verdict, admit_egress, command_limits,
+    execute, process_env, rotate_receipt_key, state_public_key, trusted_key, verify,
+    verify_state_report,
 };
 use larry_demo::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
 use lgwks_macros::Error;
@@ -107,7 +108,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 14] = [
+static COMMANDS: [Subcommand; 15] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -168,6 +169,12 @@ static COMMANDS: [Subcommand; 14] = [
         summary: "add, price, set residency, list, remove, default or resolve model routes",
         env: "LARRY_STATE_DIR, LARRY_KEY_*, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_TEMPERATURE, LARRY_MODEL_RESIDENCY",
         run: |rest| ran("", route_once(rest)),
+    },
+    Subcommand {
+        name: "limits",
+        summary: "print or set what each command may use: `limits [name=value ...]`",
+        env: "LARRY_STATE_DIR, LARRY_TENANT",
+        run: limits_run,
     },
     Subcommand {
         name: "eval",
@@ -416,6 +423,17 @@ fn key_run(rest: &[OsString]) -> Result<ExitCode, Refusal> {
     } else {
         Err(Refusal::Unknown)
     }
+}
+
+/// `larry limits [name=value ...]`: set each named limit of the selected tenant's row, then
+/// print the row every command runs under as JSON (larry#499). One refused word changes none.
+fn limits_run(rest: &[OsString]) -> Result<ExitCode, Refusal> {
+    let words: Option<Vec<&str>> = rest.iter().map(|word| word.to_str()).collect();
+    let words = words.ok_or(Refusal::Unknown)?;
+    let listed = process_env()
+        .and_then(|read| command_limits(read, &words))
+        .and_then(|row| print_line(&row));
+    ran("", listed)
 }
 
 /// `larry serve`: bind `LARRY_SERVE_ADDR` (loopback by default), print one JSON line naming

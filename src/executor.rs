@@ -3,6 +3,7 @@
 
 mod author;
 mod ceiling;
+mod cgroup;
 mod compact;
 mod confine;
 mod container;
@@ -19,6 +20,7 @@ mod prepared;
 mod receipt;
 mod recovery;
 mod redact;
+mod rlimit;
 mod route_select;
 pub mod routes;
 mod run;
@@ -50,8 +52,10 @@ pub(crate) use author::is_writable_path;
 use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
 pub(crate) use ledger::Ledger;
+pub use ledger::limits::command_limits;
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
+pub use rlimit::LimitError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
 use seal::{SealedRun, seal_run};
 use workspace::{Workspace, sweep};
@@ -639,7 +643,7 @@ fn run_task(
             timeout,
             ledger,
             task_id,
-            RunHooks::new(watch.cancelled, None),
+            RunHooks::new(watch.cancelled, None, prepared.limits),
         )?;
         // A cancelled command's group is already reaped; a run cut short is never sealed.
         if result.interrupted() {

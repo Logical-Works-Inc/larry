@@ -11,6 +11,7 @@
 
 use lgwks_std::json::Value;
 
+use super::super::rlimit::CommandLimits;
 use super::super::run::Place;
 use super::super::session::{Approval, Stop};
 use super::super::sim_gateway::{Cancel, Reply, Scripted, StubGateway, TestResult};
@@ -77,6 +78,7 @@ fn drive_with(
         client: &client,
         settings: &settings,
         ledger: &ledger,
+        limits: CommandLimits::SHIPPED,
         task_id: "sim-turn",
         place: Place::Open(&work),
         redactor: settings.redactor(&ledger)?,

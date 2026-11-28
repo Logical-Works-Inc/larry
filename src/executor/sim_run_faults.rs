@@ -19,11 +19,15 @@ use super::super::{
     join_reader, run_command, track, wait_for_status,
 };
 use crate::executor::ledger::Ledger;
+use crate::executor::rlimit::CommandLimits;
 use crate::executor::sim_tree::{path_env, scratch};
 use crate::sim_error::SimError;
 
 /// What every simulation here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// The limits these runs are held under: a tenant's shipped row (larry#499).
+const ROW: CommandLimits = CommandLimits::SHIPPED;
 
 /// A process group id no live process holds: the largest positive `i32` less one. A group id of
 /// zero, one or below would name a real group, and a kill of it would reach the host.
@@ -46,7 +50,7 @@ fn spawn_refusal<T>(
 /// A command with no words is refused before anything is started (CWE-20, larry#85).
 #[test]
 fn an_empty_command_is_refused_before_it_starts() -> TestResult {
-    let refused = spawn_refusal(command_for(&[], Place::Open(Path::new(".")), "/bin"))?;
+    let refused = spawn_refusal(command_for(&[], Place::Open(Path::new(".")), "/bin", ROW))?;
     assert_eq!(
         refused,
         (String::new(), "acceptance command is empty".to_owned())
@@ -69,7 +73,7 @@ fn sim_a_command_deadline_past_the_timeline_runs_nothing() -> TestResult {
         Duration::MAX,
         &ledger,
         "task",
-        RunHooks::new(&never, None),
+        RunHooks::new(&never, None, ROW),
     ))?;
     assert_eq!(message, "the command deadline overflowed");
     assert!(!dir.join("ran").exists(), "the refused command ran");
@@ -121,7 +125,7 @@ fn sim_a_child_that_vanished_before_identification_is_killed_and_reaped() -> Tes
         &mut child,
         DEAD_PID,
         "sleep",
-        (&ledger, "task"),
+        (&ledger, "task", ROW),
     ))?;
     assert_eq!(
         (program.as_str(), message.as_str()),
@@ -143,7 +147,8 @@ fn sim_a_child_that_cannot_be_released_is_killed_and_reaped() -> TestResult {
     let clock = larry_runtime::live_clock()?;
     let mut child = sleeper()?;
     let pid = i32::try_from(child.id())?;
-    let refused = spawn_refusal(track(&clock, &mut child, pid, "sleep", (&ledger, "task")))?;
+    let owner = (&ledger, "task", ROW);
+    let refused = spawn_refusal(track(&clock, &mut child, pid, "sleep", owner))?;
     assert_eq!(
         refused,
         (
@@ -174,7 +179,7 @@ fn sim_a_group_that_cannot_be_settled_is_reported_and_the_child_still_dies() -> 
     let ledger = Ledger::open(&dir)?;
     let clock = larry_runtime::live_clock()?;
     let mut child = sleeper()?;
-    let refused = track(&clock, &mut child, 0, "sleep", (&ledger, "task"));
+    let refused = track(&clock, &mut child, 0, "sleep", (&ledger, "task", ROW));
     let Err(ExecError::Cleanup { cause, step, fault }) = refused else {
         return Err(format!("not a cleanup refusal: {refused:?}").into());
     };
@@ -263,7 +268,13 @@ fn sim_a_leader_another_waiter_reaped_is_a_typed_cleanup_failure() -> TestResult
     let ledger = Ledger::open(&dir)?;
     let clock = larry_runtime::live_clock()?;
     let mut child = reaped_elsewhere()?;
-    let Err(refused) = track(&clock, &mut child, DEAD_PID, "sleep", (&ledger, "task")) else {
+    let Err(refused) = track(
+        &clock,
+        &mut child,
+        DEAD_PID,
+        "sleep",
+        (&ledger, "task", ROW),
+    ) else {
         return Err("a vanished leader was tracked".into());
     };
     let (step, kept, errno) = cleanup_refusal(refused)?;

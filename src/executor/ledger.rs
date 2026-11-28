@@ -85,11 +85,12 @@ impl Ledger {
         // step claimed 8 first (larry#204) and its route-prompts step 9
         // (larry#205, #534); the tenant key step appends as 10
         // (larry#211 part B) and the residency step as 11 (larry#203). The TUI
-        // session table appends as 12 (larry#256). Reports and live groups keep
-        // their shape here; their tenant columns land in part C.
+        // session table appends as 12 (larry#256) and the command limits as 13
+        // (larry#499). Reports and live groups keep their shape here; their
+        // tenant columns land in part C.
         lgwks_deps::sqlite::migrate(
             &conn,
-            12,
+            13,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -103,6 +104,7 @@ impl Ledger {
                 tenant::STEP_TEN,
                 routes::RESIDENCY_SCHEMA,
                 sessions::SESSIONS_SCHEMA,
+                limits::LIMITS_SCHEMA,
             ],
         )
         .map_err(ExecError::Ledger)?;
@@ -367,6 +369,10 @@ impl Ledger {
         Ok(())
     }
 }
+
+/// The tenant's command limits row (larry#499), a child module so the connection stays private.
+#[path = "ledger_limits.rs"]
+pub(super) mod limits;
 
 /// The TUI session rows, kept apart from the process rows.
 #[path = "ledger_sessions.rs"]

@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use larry_runtime::error::RuntimeError;
 use lgwks_macros::Error;
 
-use super::{AuthorFault, ConfineError, ReceiptError, SessionError, SessionStoreError, TaskError};
+use super::{
+    AuthorFault, ConfineError, LimitError, ReceiptError, SessionError, SessionStoreError, TaskError,
+};
 use crate::model::{ModelError, RouteError};
 
 /// Why `larry exec` failed; each variant keeps its cause.
@@ -66,6 +68,10 @@ pub enum ExecError {
         /// The deadline, in milliseconds.
         deadline_ms: u64,
     },
+    /// A command limit was refused: a `larry limits` word or a stored row outside its
+    /// bounds. Nothing was written and nothing ran (larry#499).
+    #[error("exec {0}")]
+    Limit(#[source] LimitError),
     /// `LARRY_POLICY` names a scope the executor does not know.
     #[error("exec LARRY_POLICY is not a scope name: {value}")]
     BadPolicy {

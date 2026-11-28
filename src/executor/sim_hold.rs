@@ -10,6 +10,7 @@ use std::process::{Command, Output, Stdio};
 use lgwks_std::seeded::Seeded;
 
 use super::release;
+use crate::executor::rlimit::{CommandLimits, Which};
 use crate::executor::run::{Place, command_for};
 use crate::executor::sim_tree::{path_env, scratch};
 
@@ -18,6 +19,9 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// Seeds each sweep runs; each seed starts one process.
 const SEEDS: u64 = 128;
+
+/// The limits a held command is built under: a tenant's shipped row (larry#499).
+const ROW: CommandLimits = CommandLimits::SHIPPED;
 
 /// What an owner may leave on the gate without releasing it: nothing, a torn word, another
 /// word, the release word with its newline lost or with anything around it.
@@ -44,7 +48,7 @@ fn sim_a_held_command_runs_only_once_released() -> TestResult {
         let mut rng = Seeded::from_seed(seed);
         let ran = directory.join(format!("ran-{seed}"));
         let argv = [String::from("touch"), ran.display().to_string()];
-        let (mut command, _) = command_for(&argv, Place::Open(&directory), &path)?;
+        let (mut command, _) = command_for(&argv, Place::Open(&directory), &path, ROW)?;
         command.stdout(Stdio::null()).stderr(Stdio::null());
         let mut child = command.spawn()?;
         if rng.below(3)? == 0 {
@@ -88,7 +92,7 @@ fn sim_a_released_command_keeps_its_words_and_environment() -> TestResult {
             .skip(4)
             .map(|word| format!("<{word}>"))
             .collect();
-        let said = released(command_for(&argv, Place::Open(&directory), &path)?)?;
+        let said = released(command_for(&argv, Place::Open(&directory), &path, ROW)?)?;
         assert_eq!(
             String::from_utf8(said.stdout)?,
             want,
@@ -96,7 +100,12 @@ fn sim_a_released_command_keeps_its_words_and_environment() -> TestResult {
         );
     }
     let run = |program: &str| -> Result<(Command, String), crate::executor::ExecError> {
-        command_for(&[String::from(program)], Place::Open(&directory), &path)
+        command_for(
+            &[String::from(program)],
+            Place::Open(&directory),
+            &path,
+            ROW,
+        )
     };
     let environment = released(run("env")?)?;
     let listed = String::from_utf8(environment.stdout)?;
@@ -115,6 +124,30 @@ fn sim_a_released_command_keeps_its_words_and_environment() -> TestResult {
     Ok(())
 }
 
+/// larry#499: a command never starts with an unbounded file size: the gate sets its limits
+/// before it becomes the command.
+#[test]
+fn sim_a_command_runs_under_its_tenants_limits() -> TestResult {
+    let directory = scratch("larry-hold-limits")?;
+    let path = path_env()?;
+    let argv = ["/bin/dash", "-c", "ulimit -f; ulimit -n"].map(String::from);
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let file_mib = 1 + rng.below(512)?;
+        let open_files = 32 + rng.below(160)?;
+        let limits = ROW
+            .with(Which::FileSize, file_mib)
+            .and_then(|row| row.with(Which::OpenFiles, open_files))?;
+        let said = released(command_for(&argv, Place::Open(&directory), &path, limits)?)?;
+        assert_eq!(
+            String::from_utf8(said.stdout)?,
+            format!("{}\n{open_files}\n", file_mib * 2_048),
+            "seed {seed}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn a_gate_that_is_gone_refuses_the_release() -> TestResult {
     let directory = scratch("larry-hold-gone")?;
@@ -122,6 +155,7 @@ fn a_gate_that_is_gone_refuses_the_release() -> TestResult {
         &[String::from("true")],
         Place::Open(&directory),
         &path_env()?,
+        ROW,
     )?;
     command.stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = command.spawn()?;
