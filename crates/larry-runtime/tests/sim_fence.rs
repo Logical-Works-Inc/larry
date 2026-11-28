@@ -525,6 +525,14 @@ fn sim_fence_closed_by_a_saturated_epoch_answers_closed_to_every_later_change() 
             SecurityEpoch::INITIAL,
             "seed {seed}: a closed fence does not move"
         );
+        assert!(
+            runtime.fence_mut().revoke(operation(2))?,
+            "seed {seed}: a withdrawal is not refused for being late"
+        );
+        assert!(
+            runtime.fence().is_revoked(operation(2)),
+            "seed {seed}: and it is held"
+        );
         Ok(answers)
     })
 }
