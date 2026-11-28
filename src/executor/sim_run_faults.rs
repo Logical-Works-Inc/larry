@@ -132,6 +132,37 @@ fn sim_a_child_that_vanished_before_identification_is_killed_and_reaped() -> Tes
     Ok(())
 }
 
+/// A child that is recorded but cannot be released is killed and reaped: it would otherwise
+/// wait behind its gate for as long as the executor lives (CWE-404, larry#645). This child was
+/// started with no gate. The row it leaves names a dead group, which the next reap drops
+/// (ADR 0167).
+#[test]
+fn sim_a_child_that_cannot_be_released_is_killed_and_reaped() -> TestResult {
+    let dir = scratch("run-ungated")?;
+    let ledger = Ledger::open(&dir)?;
+    let clock = larry_runtime::live_clock()?;
+    let mut child = sleeper()?;
+    let pid = i32::try_from(child.id())?;
+    let refused = spawn_refusal(track(&clock, &mut child, pid, "sleep", (&ledger, "task")))?;
+    assert_eq!(
+        refused,
+        (
+            "sleep".to_owned(),
+            "the command has no start gate left".to_owned()
+        )
+    );
+    let status = child.try_wait()?.ok_or("the child was not reaped")?;
+    assert_eq!(status.signal(), Some(KILLED), "killed, not outlived");
+    assert_eq!(ledger.live_tasks()?, ["task"], "the row names a dead group");
+    assert_eq!(
+        ledger.reap(&clock, |_| Ok(false))?,
+        1,
+        "the next reap drops it"
+    );
+    assert!(ledger.live_tasks()?.is_empty());
+    Ok(())
+}
+
 /// A group id that names no group (CWE-20, larry#590): the identity read refuses it, the child
 /// is killed and reaped, and the answer keeps that refusal while naming that the group could not
 /// be settled. `lgwks_std` refuses id zero before any signal, so nothing else is touched. A wait
