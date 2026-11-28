@@ -75,7 +75,7 @@ fn owner_with_unrun_body(
     let ran = Rc::new(Cell::new(false));
     let slot = Rc::new(RefCell::new(None));
     let owner = TaskOwner {
-        repo: Path::new("."),
+        repo: Path::new("/"),
         tenant,
         epoch,
         task_bytes: b"task",
@@ -128,7 +128,7 @@ fn a_run_body_records_its_own_success_or_failure() -> Result<(), Box<dyn std::er
     let report = sealed_report()?;
     let slot = Rc::new(RefCell::new(None));
     let mut owner = TaskOwner {
-        repo: Path::new("."),
+        repo: Path::new("/"),
         tenant,
         epoch: SecurityEpoch::INITIAL,
         task_bytes: b"task",
@@ -153,7 +153,7 @@ fn a_run_body_records_its_own_success_or_failure() -> Result<(), Box<dyn std::er
     );
     let slot = Rc::new(RefCell::new(None));
     let mut owner = TaskOwner {
-        repo: Path::new("."),
+        repo: Path::new("/"),
         tenant,
         epoch: SecurityEpoch::INITIAL,
         task_bytes: b"task",
