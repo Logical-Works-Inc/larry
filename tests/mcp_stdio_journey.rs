@@ -578,6 +578,8 @@ fn every_model_fault_refuses_the_task(task: &Value) -> TestResult<()> {
             "content_filter",
         ),
         (Fault::EmptyContent, "empty"),
+        // larry#513: a reply cut with no reason is no finished file either.
+        (Fault::Finish { reason: "" }, "absent"),
     ];
     for (fault, needle) in faults {
         let (code, message, served) = refused_with(task, vec![Some(fault)], &once)?;
