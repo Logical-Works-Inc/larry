@@ -437,8 +437,9 @@ fn withdraw(
 // rule "re-checks it with revalidate immediately before the owner". The runtime holds the fence
 // exclusively through one reach, so no public call can land between the mint and the handoff:
 // each seed runs the real mint, withdraws, then runs the real handoff. A withdrawal stops it with
-// the owner not called, no attempt and no offline unit spent, and the refusal reported fenced.
-// The same handoff with no withdrawal reaches the owner once and counts one unit.
+// the owner not called, no attempt and no offline unit spent, the key of the send that did happen
+// kept (the retry rule reads it as the sent key, larry#197), and the refusal reported fenced.
+// The same handoff with no withdrawal reaches the owner once, counts one unit and keeps its key.
 #[test]
 fn sim_a_withdrawal_after_the_mint_refuses_the_handoff_and_counts_nothing() -> Outcome {
     for seed in 0..32_u64 {
@@ -451,7 +452,7 @@ fn sim_a_withdrawal_after_the_mint_refuses_the_handoff_and_counts_nothing() -> O
             };
             let spent = runtime.fence.offline_spent()?;
             let live = runtime.live.get(&intent.operation).ok_or("live")?;
-            let sends = live.dispatches;
+            let (sends, sent_key) = (live.dispatches, live.dispatched);
             let auth = live
                 .proof
                 .checked_auth()
@@ -472,6 +473,15 @@ fn sim_a_withdrawal_after_the_mint_refuses_the_handoff_and_counts_nothing() -> O
                 live.dispatches.saturating_sub(sends),
                 reached,
                 "{case}: a refused handoff spends no attempt"
+            );
+            let kept = if expected.is_none() {
+                Some(key)
+            } else {
+                sent_key
+            };
+            assert_eq!(
+                live.dispatched, kept,
+                "{case}: a refused handoff keeps the key that was sent"
             );
             assert_eq!(
                 runtime.fence.offline_spent()?,
