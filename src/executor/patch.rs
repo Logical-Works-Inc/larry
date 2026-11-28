@@ -6,10 +6,9 @@
 //! with no anchor in the one place its lines sit, and `*** End of File` pins it
 //! to the end. Every file the patch changes is opened, held and checked against
 //! its digest as an edit is ([`held`]), and planned before anything is written.
-//! An undo record of them all is built before the first byte, and a write that
-//! fails gives every written file back from it ([`undo`]). A kill between two
-//! writes leaves the files already written: each file is whole, the set may not
-//! be.
+//! Before the first byte the ledger keeps an undo record of them all (larry#640):
+//! a write that fails gives every written file back from it, and the next start
+//! does the same for a patch a kill cut off ([`undo`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -25,10 +24,11 @@ use lgwks_std::fs::capability::Dir;
 use self::undo::{Before, PatchRecord, PatchedFile, mode_of, restore, sync_folder, temporary};
 use super::edit::{EditError, MAX_FILE_BYTES, digest_of, held, io_fault, open, places};
 use super::identity::fresh_id;
+use super::ledger::Ledger;
 
 /// The undo record of a patch and the one rollback from it (larry#640).
 #[path = "patch_undo.rs"]
-mod undo;
+pub(super) mod undo;
 
 /// Most files one patch names: with the reply bound on the patch text, one
 /// report record stays under 12 KiB.
@@ -566,8 +566,24 @@ fn stage(
     Ok(())
 }
 
-/// What a simulation does before the write of a change; production does nothing.
+/// What a simulation does before the write of a change, and once more after the
+/// last one; production does nothing.
 type Seam<'a> = dyn FnMut(usize) -> io::Result<()> + 'a;
+
+/// Where a patch keeps its undo record, and the run it belongs to.
+pub(super) struct Undo<'a> {
+    /// The state database.
+    pub(super) ledger: &'a Ledger,
+    /// The run writing the patch: while it lives, no start undoes the patch.
+    pub(super) task_id: &'a str,
+}
+
+/// The ledger could not keep or clear an undo record.
+fn undo_log(cause: super::ExecError) -> EditError {
+    EditError::UndoLog {
+        cause: Box::new(cause),
+    }
+}
 
 /// The undo record of `changes` under `root`: what every file holds now and the
 /// folders the writes will make.
@@ -579,10 +595,11 @@ fn record(root: &Path, changes: &[Change]) -> Result<PatchRecord, EditError> {
         files.push(change.patched().map_err(fault)?);
         missing(root, &change.path, &mut folders).map_err(fault)?;
     }
-    let named = |cause| io_fault(&root.display().to_string(), cause);
     Ok(PatchRecord {
-        id: fresh_id().map_err(|cause| named(io::Error::other(cause)))?,
-        root: std::path::absolute(root).map_err(named)?,
+        id: fresh_id().map_err(undo_log)?,
+        // A later start may run elsewhere, so the record names the folder whole.
+        root: std::path::absolute(root)
+            .map_err(|cause| io_fault(&root.display().to_string(), cause))?,
         files,
         folders,
     })
@@ -590,8 +607,17 @@ fn record(root: &Path, changes: &[Change]) -> Result<PatchRecord, EditError> {
 
 /// Gives back what the patch of `record` wrote before write `at` failed with
 /// `cause`; what could not be put back is named.
-fn given_back(record: &PatchRecord, at: usize, cause: EditError) -> EditError {
+fn given_back(log: &Undo<'_>, record: &PatchRecord, at: usize, cause: EditError) -> EditError {
     let rollback = restore(record, at);
+    // A record kept for a failing device is tried again by the next start.
+    let cause = if rollback.retry {
+        cause
+    } else {
+        match log.ledger.patch_clear(&record.id) {
+            Ok(()) => cause,
+            Err(kept) => undo_log(kept),
+        }
+    };
     if rollback.left.is_empty() {
         return cause;
     }
@@ -601,10 +627,35 @@ fn given_back(record: &PatchRecord, at: usize, cause: EditError) -> EditError {
     }
 }
 
-/// Writes every change in order, under an undo record built before the first
-/// byte. A failure gives the written ones back from it.
-fn commit(root: &Path, changes: &[Change], seam: &mut Seam<'_>) -> Result<(), EditError> {
+/// The step after the last write: the record of a whole patch is cleared.
+fn finish(
+    changes: &[Change],
+    record: &PatchRecord,
+    log: &Undo<'_>,
+    seam: &mut Seam<'_>,
+) -> Result<(), EditError> {
+    if let Err(cause) = seam(changes.len()) {
+        let path = match changes.last() {
+            Some(change) => change.path.as_str(),
+            None => "",
+        };
+        return Err(io_fault(path, cause));
+    }
+    log.ledger.patch_clear(&record.id).map_err(undo_log)
+}
+
+/// Writes every change in order, under an undo record kept before the first byte
+/// and cleared after the last. A failure gives the written ones back from it.
+fn commit(
+    root: &Path,
+    changes: &[Change],
+    log: &Undo<'_>,
+    seam: &mut Seam<'_>,
+) -> Result<(), EditError> {
     let record = record(root, changes)?;
+    log.ledger
+        .patch_begin(log.task_id, &record)
+        .map_err(undo_log)?;
     // Holds every new file until the patch ends.
     let mut kept = Vec::new();
     let failed = changes.iter().enumerate().find_map(|(at, change)| {
@@ -613,24 +664,33 @@ fn commit(root: &Path, changes: &[Change], seam: &mut Seam<'_>) -> Result<(), Ed
             .map_err(|cause| io_fault(&change.path, cause));
         written.err().map(|cause| (at, cause))
     });
-    let Some((at, cause)) = failed else {
-        return Ok(());
+    let (at, cause) = match failed {
+        Some(failed) => failed,
+        None => match finish(changes, &record, log, seam) {
+            Ok(()) => return Ok(()),
+            Err(cause) => (changes.len(), cause),
+        },
     };
     // The rollback holds each file it rewrites, so the patch lets go of them first.
     drop(kept);
-    Err(given_back(&record, at, cause))
+    Err(given_back(log, &record, at, cause))
 }
 
 /// Applies `patch` under `root`, all of it or none: a receipt for each file it
 /// wrote or removed, in write order.
-pub(super) fn apply_patch(root: &Path, patch: &Patch) -> Result<Vec<FileReceipt>, EditError> {
-    apply_patch_with(root, patch, &mut |_| Ok(()))
+pub(super) fn apply_patch(
+    root: &Path,
+    patch: &Patch,
+    log: &Undo<'_>,
+) -> Result<Vec<FileReceipt>, EditError> {
+    apply_patch_with(root, patch, log, &mut |_| Ok(()))
 }
 
 /// [`apply_patch`] with its seam, for a simulation.
 fn apply_patch_with(
     root: &Path,
     patch: &Patch,
+    log: &Undo<'_>,
     seam: &mut Seam<'_>,
 ) -> Result<Vec<FileReceipt>, EditError> {
     let mut expect: BTreeMap<&str, &str> = patch
@@ -647,7 +707,7 @@ fn apply_patch_with(
             path: (*path).to_owned(),
         });
     }
-    commit(root, &changes, seam)?;
+    commit(root, &changes, log, seam)?;
     Ok(changes.iter().map(Change::receipt).collect())
 }
 
