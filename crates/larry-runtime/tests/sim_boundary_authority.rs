@@ -12,6 +12,7 @@
 mod atomic;
 
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::time::{Duration, SystemTime};
 
 use atomic::AtomicOwner;
@@ -394,6 +395,66 @@ fn sim_a_restored_effect_is_judged_by_the_current_policy() -> Outcome {
             )?;
         }
     }
+    Ok(())
+}
+
+/// The bytes of the one recorded intent in `journal`.
+fn intent_bytes(journal: &Journal) -> Outcome<usize> {
+    journal
+        .entries()
+        .iter()
+        .find_map(|entry| match *entry {
+            JournalEntry::Event(ref event) if event.kind() == EventKind::EffectIntentRecorded => {
+                Some(event.payload().len())
+            }
+            _ => None,
+        })
+        .ok_or_else(|| "no intent is recorded".into())
+}
+
+// A refusal at the boundary writes nothing, so a restart under a policy that
+// allows the scope again sends the effect once. The recorded grant's cost in
+// journal bytes is printed and bounded.
+#[test]
+fn sim_a_refused_retry_leaves_the_record_for_a_later_restart() -> Outcome {
+    for seed in 0..SEEDS {
+        for tenant in order(seed) {
+            let journal = lost_reply(tenant, seed)?;
+            let recorded = journal.len();
+            let mut narrowed: TestRuntime = restore(
+                settings(seed, &[])?,
+                AtomicOwner::new(seed, 0),
+                clock_at(seed)?,
+                journal,
+            )?;
+            let epoch = narrowed.fence().epoch()?;
+            narrowed.fence_mut().authenticate(epoch)?;
+            narrowed.tick()?;
+            let kept = narrowed.into_journal();
+            assert_eq!(
+                kept.len(),
+                recorded,
+                "seed {seed} tenant {tenant}: the refusal invents no outcome"
+            );
+            let (sent, report) = retry(kept, seed, &[Scope::FileRead])?;
+            assert_eq!(
+                (sent, authority_refusals(&report).len()),
+                (1, 0),
+                "seed {seed} tenant {tenant}: the allowed restart sends it once"
+            );
+        }
+    }
+    let journal = lost_reply(1, 0)?;
+    let with = intent_bytes(&journal)?;
+    let without = intent_bytes(&rewrite(&journal, 1, Edit::NoGrant)?)?;
+    writeln!(
+        std::io::stdout().lock(),
+        "intent record: {without} bytes without the grant, {with} with it"
+    )?;
+    assert!(
+        (1..512).contains(&with.saturating_sub(without)),
+        "the recorded grant costs under 512 bytes: {without} then {with}"
+    );
     Ok(())
 }
 

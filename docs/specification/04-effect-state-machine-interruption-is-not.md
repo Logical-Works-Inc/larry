@@ -61,7 +61,8 @@ and restoration by re-folding the journal.
 
 Not implemented, and not claimed: no canonical owner is integrated, the journal
 is in memory with no durability claim, and the effect-boundary re-validation
-exists but is not yet driven by a live authority source. ADR-R05 in
+judges the grant recorded beside the intent (larry#477, ADR 0170) with no live
+Secure-Authority source (larry#418). ADR-R05 in
 `docs/architecture/runtime.md` records the deliberate open question of whether
 an ECS world may ever hold authority; ADR-R06 records that the `bevy_ecs`
 dependency is pending sign-off and is not an edge.
