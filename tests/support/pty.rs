@@ -333,6 +333,10 @@ pub(crate) enum Launch<'path> {
     /// but not its controlling terminal, so closing it sends no `SIGHUP`.
     #[cfg(target_os = "linux")]
     NewSession,
+    /// Bare `larry` that may write no file past this many `ulimit -f` blocks: the kernel kills
+    /// it with `SIGXFSZ` on the write that crosses the limit, so no destructor runs and the
+    /// writer, not a clock, picks the moment (larry#639). No core file is left in its folder.
+    FileLimit(u64),
 }
 
 /// The shell line that sizes the terminal, prints the binary's PID and execs it as `launch` says.
@@ -345,6 +349,7 @@ fn shell_line(launch: &Launch<'_>) -> String {
         Launch::StdinFrom(file) => format!("{size} {run} < \"{}\"", file.display()),
         #[cfg(target_os = "linux")]
         Launch::NewSession => format!("{size} exec setsid -w sh -c '{run}'"),
+        Launch::FileLimit(blocks) => format!("{size} ulimit -c 0; ulimit -f {blocks}; {run}"),
     }
 }
 
