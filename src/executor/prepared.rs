@@ -4,7 +4,7 @@
 use larry_contracts::ids::TenantId;
 use lgwks_std::sign::SecretKey;
 
-use super::{ExecError, Ledger, Settings, recovery, sweep};
+use super::{ExecError, Ledger, Seal, Settings, recovery, sweep};
 
 /// The opened ledger, the selected tenant and the key the run seals under.
 pub(crate) struct Prepared {
@@ -18,6 +18,18 @@ pub(crate) struct Prepared {
     pub(crate) seal_id: i64,
     /// The secret that seals.
     pub(crate) seal_key: SecretKey,
+}
+
+impl Prepared {
+    /// The seal every report of this run carries: the selected tenant's active
+    /// key under its id, so a remote caller verifies under the tenant that ran it
+    /// (larry#211).
+    pub(crate) fn seal(&self) -> Seal<'_> {
+        Seal {
+            id: self.seal_id,
+            key: &self.seal_key,
+        }
+    }
 }
 
 /// What every run does first: opens the ledger and the tenant's receipt key, reaps the process

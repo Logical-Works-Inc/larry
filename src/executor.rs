@@ -450,11 +450,7 @@ pub(crate) fn execute_watched(
         task.repo(),
         settings.is_local(),
     )?;
-    let seal = Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    };
-    execute_prepared(task, settings, limits, &prepared, &repository, seal, watch)
+    execute_prepared(task, settings, limits, &prepared, &repository, watch)
 }
 
 /// Runs an evaluator-owned origin. Public task execution refuses every state-directory path;
@@ -466,12 +462,8 @@ pub(crate) fn execute_eval(task: &Task, settings: &Settings) -> Result<Report, E
     let limits = settings.ceilings.limits(task, settings.timeout)?;
     let prepared = prepare(settings)?;
     let repository = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
-    let seal = Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    };
     let watch = Watch::unwatched();
-    execute_prepared(task, settings, limits, &prepared, &repository, seal, watch)
+    execute_prepared(task, settings, limits, &prepared, &repository, watch)
 }
 
 /// Executes after the caller has supplied a repository authorized for this route.
@@ -481,10 +473,9 @@ fn execute_prepared(
     limits: ceiling::Limits,
     prepared: &Prepared,
     repository: &std::path::Path,
-    seal: Seal<'_>,
     watch: Watch<'_>,
 ) -> Result<Report, ExecError> {
-    let ledger = &prepared.ledger;
+    let (ledger, seal) = (&prepared.ledger, prepared.seal());
     let task_id = identity::run_id(task, &prepared.tenant)?;
     let task_digest = digest_hex(task.bytes());
     // A task that names an idempotency key is the client's statement that a retry
@@ -554,10 +545,7 @@ fn run_task(
 ) -> Result<Report, ExecError> {
     let ledger = &prepared.ledger;
     let tenant_text = prepared.tenant_text.as_str();
-    let tenant_seal = Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    };
+    let tenant_seal = prepared.seal();
     // The digest names the same bytes admission checked, recomputed where the report seals them.
     let task_digest = digest_hex(task.bytes());
     // The one clock the deadline reads, anchored like every executor clock (larry#268).
