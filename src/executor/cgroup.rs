@@ -1,4 +1,4 @@
-//! One command's cgroup v2 slice, under the cgroup the host delegated to Larry (larry#499).
+//! One command's cgroup v2 slice, under the delegated cgroup (larry#499, ADR 0181).
 //! A cgroup bounds the whole command, which an rlimit cannot: `memory.max` and
 //! `pids.max` count every process in it, and the kernel records each time one was passed.
 //!

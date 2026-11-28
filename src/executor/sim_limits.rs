@@ -326,6 +326,30 @@ fn sim_a_store_at_the_earlier_steps_gains_the_limit_row() -> TestResult {
     Ok(())
 }
 
+/// The first read of a tenant seeds the shipped row. Another process may store the tenant's
+/// own row between that read and its seed, so the seed keeps what is there; only
+/// `larry limits` replaces it.
+#[test]
+fn sim_a_first_reads_seed_never_replaces_a_stored_row() -> TestResult {
+    let state = scratch("larry-limits-seed")?;
+    for seed in 0..ROW_SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let which = any(&mut rng)?;
+        let (name, least, most) = which.spec();
+        let value = within(&mut rng, least, most)?;
+        let tenant = format!("tenant-{seed}");
+        let word = format!("{name}={value}");
+        let stored = command_limits(environment(&state, &tenant), &[word.as_str()])?;
+        let ledger = Ledger::open(&state)?;
+        // A row is keyed by the tenant's id, not by the name the environment gives.
+        let (_, key) = ledger.selected_tenant(&state, &environment(&state, &tenant))?;
+        // The late seed of a reader that found no row before that write landed.
+        ledger.seed_limits(&key)?;
+        assert_eq!(ledger.command_limits(&key)?.listed(), stored, "seed {seed}");
+    }
+    Ok(())
+}
+
 #[test]
 fn sim_a_damaged_limit_row_is_refused_typed() -> TestResult {
     let state = scratch("larry-limits-damage")?;

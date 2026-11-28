@@ -1,4 +1,4 @@
-//! The limits journey of `larry exec` (larry#499): a 10 GiB write, a 10 GiB
+//! The limits journey of `larry exec` (larry#499, ADR 0181): a 10 GiB write, a 10 GiB
 //! allocation and a fork bomb each end refused, the host takes the next task, and the run's
 //! peak memory is printed. Where the user manager delegates a cgroup (`systemd-run --scope -p
 //! Delegate=yes`), the run is made inside one and every refusal is named in the report; where

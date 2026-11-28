@@ -1,4 +1,4 @@
-//! The limits every command runs under (larry#499): the tenant's row, the words
+//! The limits every command runs under (larry#499, ADR 0181): the tenant's row, the words
 //! the start gate sets them from, and what one command's result says was set and passed.
 //!
 //! Nothing here sets a limit itself. `pre_exec` is unsafe code, which the workspace forbids,

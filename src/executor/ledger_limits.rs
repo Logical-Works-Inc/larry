@@ -1,4 +1,4 @@
-//! The tenant's command limits row (larry#499) and `larry limits`, which prints
+//! The tenant's command limits row (larry#499, ADR 0181) and `larry limits`, which prints
 //! and changes it. Every command a tenant's task, session or evaluation runs reads this row,
 //! through a remote door too, and only this machine's operator writes it.
 
@@ -40,9 +40,19 @@ impl Ledger {
         if let Some(row) = self.stored_limits(tenant)? {
             return Ok(row);
         }
-        self.write_limits(tenant, CommandLimits::SHIPPED, false)?;
+        self.seed_limits(tenant)?;
         self.stored_limits(tenant)?
             .ok_or(ExecError::Sql(rusqlite::Error::QueryReturnedNoRows))
+    }
+
+    /// Writes the shipped row for a `tenant` that has none (ADR 0181). Another process may
+    /// have stored the tenant's own row since the caller looked, and that row stays.
+    ///
+    /// # Errors
+    ///
+    /// The store's error.
+    pub(in crate::executor) fn seed_limits(&self, tenant: &str) -> Result<(), ExecError> {
+        self.write_limits(tenant, CommandLimits::SHIPPED, false)
     }
 
     /// The stored row, checked value by value.
