@@ -2,25 +2,61 @@
 //! larry#566): the one loopback OpenAI-compatible gateway (completions, HTTP
 //! refusals and dropped connections, served in order, every request body kept so
 //! a test reads exactly what the model was sent) and the scripted person who
-//! approves, declines or cancels.
+//! approves, declines or cancels. `larry acp`'s sims drive the same gateway with
+//! a remote door's [`remote_settings`] (larry#507).
 
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lgwks_std::json::{self, Value, json};
 
 use super::session::{Approval, Observer};
+use super::{ExecError, Ledger, Settings};
 
 /// What every simulation over this gateway returns.
-pub(in crate::executor) type TestResult<Outcome = ()> =
+pub(crate) type TestResult<Outcome = ()> =
     Result<Outcome, Box<dyn std::error::Error + Send + Sync>>;
+
+/// A remote door's settings over a fresh `state` and the gateway at `url`:
+/// the tenant's stored policy is `policy` and `work` is its one allowed root,
+/// as `larry serve provision` leaves them.
+pub(crate) fn remote_settings(
+    state: &str,
+    url: &str,
+    policy: &str,
+    work: &Path,
+) -> Result<Settings, ExecError> {
+    let environment: Vec<(String, String)> = [
+        ("LARRY_STATE_DIR", state),
+        ("PATH", "/usr/bin:/bin"),
+        ("LARRY_MODEL_KEY", "sim-turn"),
+        ("LARRY_MODEL_URL", url),
+        ("LARRY_MODEL", "sim-turn"),
+        ("LARRY_POLICY", policy),
+    ]
+    .iter()
+    .map(|&(name, value)| (name.to_owned(), value.to_owned()))
+    .collect();
+    let read = move |name: &str| {
+        environment
+            .iter()
+            .find(|entry| entry.0.as_str() == name)
+            .map(|entry| entry.1.clone())
+    };
+    let local = Settings::from_env(read.clone())?;
+    let ledger = Ledger::open(&local.state_dir)?;
+    ledger.set_tenant_policy(local.tenant_text(), &local.policy)?;
+    ledger.set_tenant_repo_root(local.tenant_text(), work)?;
+    Settings::remote_from_env(read)
+}
 
 /// One scripted answer of the gateway.
 #[derive(Debug, Clone)]
-pub(in crate::executor) enum Reply {
+pub(crate) enum Reply {
     /// A finished completion whose content is the text.
     Said(String),
     /// A finished completion that also reports what it spent.
@@ -59,7 +95,7 @@ impl From<String> for Reply {
 /// scoped thread, and drops it once the run returned. The server thread always
 /// exits: after the run the test sets `done` and opens one more connection,
 /// which wakes the one accept the server holds, so no thread outlives the test.
-pub(in crate::executor) struct StubGateway {
+pub(crate) struct StubGateway {
     /// Where the client posts its completions.
     url: String,
     /// Set once the run returned, so the server stops after its wake-up.
@@ -70,7 +106,7 @@ pub(in crate::executor) struct StubGateway {
 
 impl StubGateway {
     /// Binds a loopback socket for the scripted replies.
-    pub(in crate::executor) fn bind() -> TestResult<Self> {
+    pub(crate) fn bind() -> TestResult<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let url = format!("http://{}", listener.local_addr()?);
         Ok(Self {
@@ -81,7 +117,7 @@ impl StubGateway {
     }
 
     /// Where this gateway listens.
-    pub(in crate::executor) fn url(&self) -> &str {
+    pub(crate) fn url(&self) -> &str {
         &self.url
     }
 
@@ -89,7 +125,7 @@ impl StubGateway {
     /// under test, and returns what it made with the body of every request that
     /// was answered. A request past the script is refused with a 400, so a run
     /// that asks too often fails at once instead of waiting out a timeout.
-    pub(in crate::executor) fn serve_while<R>(
+    pub(crate) fn serve_while<R>(
         &self,
         replies: Vec<Reply>,
         run: impl FnOnce() -> TestResult<R>,
