@@ -29,18 +29,22 @@ const EXPIRED: Decision = Decision::Denied {
 
 /// The decision for a request that passes every other check, observed `observed` nanoseconds
 /// after the epoch against a lease ending at `expiry`, under `skew`. `None` when the host
-/// cannot hold one of the instants.
+/// cannot hold one of the instants or the request is not built.
 fn judged(expiry: u64, observed: u64, skew: Duration) -> Option<Decision> {
     let at = |nanos: u64| SystemTime::UNIX_EPOCH.checked_add(Duration::from_nanos(nanos));
     let scopes: BTreeSet<Scope> = BTreeSet::from([Scope::FileRead]);
+    let request = EffectRequest::new(
+        OperationId::from_bytes([1; 16]),
+        scopes.clone(),
+        1,
+        BudgetUnit::Tokens,
+        at(observed)?,
+    );
+    let Ok(request) = request else {
+        return None;
+    };
     Some(decide(
-        &EffectRequest::new(
-            OperationId::from_bytes([1; 16]),
-            scopes.clone(),
-            1,
-            BudgetUnit::Tokens,
-            at(observed)?,
-        ),
+        &request,
         &PolicySnapshot::new(1, scopes.clone()),
         &BudgetSnapshot::new(10, BudgetUnit::Tokens),
         &CapabilitySnapshot::new(scopes),
