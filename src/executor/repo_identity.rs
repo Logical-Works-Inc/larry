@@ -2,7 +2,7 @@
 //! never its spelling. A link, a `..` segment, a trailing slash and, on a case-insensitive
 //! volume, a letter case settle to one identity. A path that cannot be resolved has no
 //! identity, so it is refused typed and nothing binds, stores or clones it by name (CWE-59,
-//! CWE-367, ADR 0174).
+//! CWE-367, ADR 0176).
 
 use std::path::{Path, PathBuf};
 

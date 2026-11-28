@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0174: a repository binds only by its resolved identity"
+title: "ADR 0176: a repository binds only by its resolved identity"
 description: "A repository path that cannot be resolved, or no longer resolves to itself, is a typed binding error. Nothing binds, stores or runs over a path by its spelling."
-resource: /docs/adr/0174-a-repository-binds-by-its-resolved-identity.md
+resource: /docs/adr/0176-a-repository-binds-by-its-resolved-identity.md
 tags: [larry, adr, executor, binding, security]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-28}
