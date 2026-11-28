@@ -19,7 +19,7 @@ use super::redact::Redactor;
 use super::run::{CommandResult, Place, RunHooks, clip, run_command};
 use super::session::reply::{Reply, parse_reply};
 use super::session::{Approval, MAX_REPLY_BYTES, OBSERVED_BYTES, Observer, Stop};
-use crate::model::{Completion, ModelClient, Usage};
+use crate::model::{Completion, ModelClient, ModelError, Usage};
 
 /// Most steps one session takes before it stops with `MaxTurnRequests`. The
 /// conversation is bounded by compaction, not by this; it bounds the report, whose
@@ -415,8 +415,14 @@ impl Turn<'_> {
             let request = conversation
                 .prepare(self.client)
                 .map_err(|overflow| self.refuse(format!("model: {overflow}")))?;
-            match self.client.send(&request) {
+            // The person's cancel ends the call in flight, not only the next one (larry#522).
+            let observer = &self.observer;
+            let sent = self
+                .client
+                .send_unless(&request, Some(&|| observer.cancelled()));
+            match sent {
                 Ok(completion) => return Ok(completion),
+                Err(ModelError::Cancelled) => return Err(Stop::Cancelled),
                 Err(cause) if cause.is_context_overflow() => conversation
                     .shrink(request.bytes(), cause.window())
                     .map_err(|overflow| self.refuse(format!("model: {cause}; {overflow}")))?,

@@ -303,12 +303,25 @@ pub fn run() -> Result<(), TuiError> {
         Err(cause) => Err(TuiError::Terminal(cause)),
     });
     // Every return reaps the session here, so its panic is reported, never dropped (larry#412).
-    let panicked = match worker.take().and_then(Worker::finish) {
+    let (left, session) = close(|| screen.leave(), worker.take());
+    let session = match session {
         Some(why) => Err(TuiError::Session(why)),
         None => Ok(()),
     };
-    let left = screen.leave().map_err(TuiError::Terminal);
-    ended.and(outcome).and(panicked).and(left)
+    ended
+        .and(outcome)
+        .and(session)
+        .and(left.map_err(TuiError::Terminal))
+}
+
+/// Restores the terminal with `restore`, then stops and reaps the session: the person has their
+/// screen back before anything is waited on (larry#522).
+fn close<Fault>(
+    restore: impl FnOnce() -> Result<(), Fault>,
+    worker: Option<Worker>,
+) -> (Result<(), Fault>, Option<String>) {
+    let restored = restore();
+    (restored, worker.and_then(Worker::finish))
 }
 
 /// The loop: paint, wait for a key or a tick, take the session's events, act.

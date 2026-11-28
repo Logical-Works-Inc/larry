@@ -1,0 +1,181 @@
+//! A cancel ends a model call the gateway holds (larry#522, ADR 0153). Before this a quit waited
+//! for the reply or the route's timeout. The gateway here reads a request and holds its reply
+//! until the test lets it go, and the cancel turns true only once the gateway has the request,
+//! so every run meets the same state: no sleep and no clock decides a result.
+//! Requirement: cancellation and bounded resources (RFC 9110 9: an abandoned request may still
+//! have been processed, so its cost is counted).
+
+use std::error::Error;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, sync_channel};
+use std::time::Duration;
+
+use lgwks_bot::kernel::clock::Clock;
+use lgwks_std::http::Options;
+
+use super::Exchanges;
+use crate::model::{Draft, Kind, Message, ModelClient, ModelConfig, ModelError, Role, Route};
+
+/// The bound a wait that should end at once may take before the test names it.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// What a sim returns.
+type Sim = Result<(), Box<dyn Error>>;
+
+/// Reads one request off `stream`: its head and the body the head declares.
+fn read_request(stream: &TcpStream) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream);
+    let mut length = 0_u64;
+    let mut line = String::new();
+    while reader.read_line(&mut line)? > 2 {
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value
+                .trim()
+                .parse()
+                .map_err(|cause| std::io::Error::new(std::io::ErrorKind::InvalidData, cause))?;
+        }
+        line.clear();
+    }
+    std::io::copy(&mut reader.take(length), &mut std::io::sink())?;
+    Ok(())
+}
+
+/// A gateway for `calls` requests: it counts each one read, holds the first until `release`
+/// hears or closes, and answers 200.
+fn gateway(
+    listener: &TcpListener,
+    calls: usize,
+    held: &AtomicUsize,
+    release: &Receiver<()>,
+) -> std::io::Result<()> {
+    for call in 0..calls {
+        let (mut stream, _) = listener.accept()?;
+        stream.set_read_timeout(Some(PATIENCE))?;
+        read_request(&stream)?;
+        held.fetch_add(1, Ordering::SeqCst);
+        if call == 0 && release.recv().is_err() {
+            return Ok(());
+        }
+        stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")?;
+    }
+    Ok(())
+}
+
+/// Yields until the exchange `exchanges` holds has ended: its own event, with no clock. One
+/// that never ends is stopped by the runner's own time limit.
+fn settled(exchanges: &Exchanges) -> Sim {
+    while exchanges
+        .left()?
+        .as_ref()
+        .is_some_and(|left| !left.is_finished())
+    {
+        std::thread::yield_now();
+    }
+    Ok(())
+}
+
+/// The caller is answered while the gateway still holds the reply, sends nothing more until the
+/// call it left has ended, and then sends again; a call already cancelled sends nothing.
+#[test]
+fn sim_a_cancel_answers_while_the_gateway_holds_the_reply() -> Sim {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let held = AtomicUsize::new(0);
+    std::thread::scope(|scope| -> Sim {
+        let (release, released) = sync_channel::<()>(1);
+        let (listener, count) = (&listener, &held);
+        let server = scope.spawn(move || gateway(listener, 3, count, &released));
+        let exchanges = Exchanges::default();
+        let post = |cancel: Option<&dyn Fn() -> bool>| {
+            exchanges.post(url.clone(), b"{}", Options::default(), cancel)
+        };
+        assert_eq!(
+            post(Some(&|| true)).map(|reply| reply.status()),
+            Err(ModelError::Cancelled)
+        );
+        let seen = || held.load(Ordering::SeqCst) > 0;
+        assert_eq!(
+            post(Some(&seen)).map(|reply| reply.status()),
+            Err(ModelError::Cancelled),
+            "answered while the gateway holds the reply"
+        );
+        assert_eq!(held.load(Ordering::SeqCst), 1, "one request was sent");
+        assert_eq!(
+            post(Some(&|| false)).map(|reply| reply.status()),
+            Err(ModelError::CallOpen),
+            "nothing more is sent while the left call is open"
+        );
+        release.send(())?;
+        settled(&exchanges)?;
+        assert_eq!(post(Some(&|| false)).map(|reply| reply.status()), Ok(200));
+        assert_eq!(post(None).map(|reply| reply.status()), Ok(200));
+        server
+            .join()
+            .map_err(|panic| crate::panic_text(&*panic))??;
+        assert_eq!(
+            held.load(Ordering::SeqCst),
+            3,
+            "no cancelled call was resent"
+        );
+        Ok(())
+    })
+}
+
+/// A call cancelled before it is sent costs nothing; one cancelled in flight is counted at its
+/// hold, so the next call finds the budget spent and a person's cancel never buys a free call.
+#[test]
+fn sim_a_call_cancelled_in_flight_is_counted_against_the_budget() -> Sim {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}", listener.local_addr()?);
+    let route = Route::new(&Draft {
+        id: "held",
+        kind: Kind::OpenAiChat,
+        base_url: &base,
+        model: "held-model",
+        key_env: "LARRY_KEY_HELD",
+        temperature: None,
+        request_bytes: None,
+        residency: None,
+        prompt: None,
+        describe: "a route the cancel sim drives",
+    })?;
+    let config = ModelConfig::for_route(&route, &|name: &str| match name {
+        "LARRY_KEY_HELD" => Some(String::from("held-key")),
+        "LARRY_MODEL_TOKEN_BUDGET" => Some(String::from("1")),
+        _ => None,
+    })?;
+    let held = AtomicUsize::new(0);
+    std::thread::scope(|scope| -> Sim {
+        let (release, released) = sync_channel::<()>(1);
+        let (listener, count) = (&listener, &held);
+        let server = scope.spawn(move || gateway(listener, 1, count, &released));
+        let client = ModelClient::new(config, Clock::virtual_at(Duration::ZERO), |_| false);
+        let request = client.encode(&[Message::new(Role::User, "hold this")]);
+        assert_eq!(
+            client.send_unless(&request, Some(&|| true)),
+            Err(ModelError::Cancelled)
+        );
+        let seen = || held.load(Ordering::SeqCst) > 0;
+        assert_eq!(
+            client.send_unless(&request, Some(&seen)),
+            Err(ModelError::Cancelled),
+            "the first call cost nothing, so this one was admitted"
+        );
+        assert_eq!(
+            client.send(&request),
+            Err(ModelError::BudgetExceeded {
+                tokens: u64::try_from(request.bytes())?,
+                limit: 1,
+            })
+        );
+        release.send(())?;
+        server
+            .join()
+            .map_err(|panic| crate::panic_text(&*panic))??;
+        Ok(())
+    })
+}

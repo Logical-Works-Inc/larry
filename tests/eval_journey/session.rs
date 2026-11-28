@@ -64,17 +64,37 @@ fn check_session_result(ran: &Ran, outcome: &str) -> TestResult {
     Ok(())
 }
 
+/// Whether the linked `git` finds its helpers with no environment to point it at them. A git
+/// hook puts `git --exec-path` first on PATH, and the `git` there, run through a link, may look
+/// for them in a directory this host does not have: it then cannot clone (larry#642).
+fn runs_alone(git: &std::path::Path) -> TestResult<bool> {
+    let mut ask = std::process::Command::new(git);
+    ask.arg("--exec-path").env_clear();
+    crate::coverage::forward(&mut ask);
+    let asked = ask.output()?;
+    let helpers = String::from_utf8(asked.stdout)?;
+    Ok(asked.status.success()
+        && std::path::Path::new(helpers.trim())
+            .join("git-upload-pack")
+            .is_file())
+}
+
 /// A directory holding `git` alone, found on this process's PATH: the PATH of a host that can
 /// make an origin and has no `sh` to run a verifier.
 fn git_alone() -> TestResult<TempDir> {
     let ambient = std::env::var_os("PATH").ok_or("PATH is unset")?;
-    let git = std::env::split_paths(&ambient)
-        .map(|directory| directory.join("git"))
-        .find(|candidate| candidate.is_file())
-        .ok_or("no git on PATH")?;
-    let tools = TempDir::new()?;
-    std::os::unix::fs::symlink(git, tools.join("git"))?;
-    Ok(tools)
+    for candidate in std::env::split_paths(&ambient).map(|directory| directory.join("git")) {
+        if !candidate.is_file() {
+            continue;
+        }
+        let tools = TempDir::new()?;
+        let linked = tools.join("git");
+        std::os::unix::fs::symlink(candidate, &linked)?;
+        if runs_alone(&linked)? {
+            return Ok(tools);
+        }
+    }
+    Err("no git on PATH runs on its own".into())
 }
 
 /// Runs `set` on a PATH with no `sh` and checks the arm stopped at `id` naming the missing
