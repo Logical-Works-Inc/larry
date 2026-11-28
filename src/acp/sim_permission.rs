@@ -25,6 +25,7 @@ use super::{Book, Host, abandon_all, locked, mark, prove, serve_bounded};
 use crate::executor::sim_gateway::{Reply, StubGateway, TestResult, remote_settings};
 use crate::executor::sim_tree::scratch;
 use crate::executor::{Approval, ExecError, Isolation, Observer, Settings};
+use crate::faults::Faults;
 use crate::json_at::At;
 use crate::mcp::wire;
 use crate::sim_error::SimError;
@@ -47,7 +48,7 @@ struct Served {
 
 /// Writes one frame to the agent.
 fn tell(to: &mut UnixStream, frame: &Value) -> io::Result<()> {
-    to.write_all(&wire::encode(frame))
+    to.write_all(&wire::encode(frame, &Faults::operator(None)))
 }
 
 /// Reads one frame from the agent.
@@ -247,7 +248,16 @@ fn sim_acp_updates_a_new_prompt_holds_no_standing_allow() {
     let book: Book = Mutex::new(BTreeMap::new());
     let mut requests = 0;
     let mut out = Vec::new();
-    let mut updates = Updates::new(&mut out, "only", &book, 1, DEFAULT_WAIT, &mut requests);
+    let faults = Faults::operator(None);
+    let mut updates = Updates::new(
+        &mut out,
+        "only",
+        &book,
+        1,
+        DEFAULT_WAIT,
+        &mut requests,
+        faults,
+    );
     assert_eq!(updates.permit_step(0, "touch made.txt"), Approval::Decline);
     assert!(out.is_empty(), "no request was written");
 }
@@ -283,7 +293,16 @@ fn sim_acp_updates_a_failed_write_ends_the_stream() {
     let book: Book = Mutex::new(BTreeMap::new());
     let mut requests = 0;
     let mut out = FailsOnce::default();
-    let mut updates = Updates::new(&mut out, "only", &book, 1, DEFAULT_WAIT, &mut requests);
+    let faults = Faults::operator(None);
+    let mut updates = Updates::new(
+        &mut out,
+        "only",
+        &book,
+        1,
+        DEFAULT_WAIT,
+        &mut requests,
+        faults,
+    );
     updates.message("first");
     updates.message("second");
     let closed = updates.close(json!({})).map_err(|cause| cause.to_string());

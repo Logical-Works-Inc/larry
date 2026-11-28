@@ -12,10 +12,9 @@ use lgwks_std::seeded::Seeded;
 use super::super::ExecError;
 #[cfg(unix)]
 use super::mode::reset_with;
-use super::{
-    hold_origin, origin_lock_path, remove_workspace, stranded_event, strands, sweep, sweep_dir,
-    sweep_origins,
-};
+use super::{SweepFault, hold_origin, origin_lock_path, strands, sweep_dir};
+use crate::faults::tests::collected;
+use crate::faults::{Fault, Faults};
 
 /// Fault injection through git, the diff stream and the origin locks (larry#575).
 #[path = "sim_workspace_faults.rs"]
@@ -23,6 +22,25 @@ mod faults;
 
 /// What every simulation here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// [`super::sweep`] reporting on the operator's channel of `state`.
+fn sweep(
+    state: &std::path::Path,
+    live: &[String],
+    owner_live: impl Fn(&str) -> Result<bool, ExecError>,
+) -> Result<Vec<SweepFault>, ExecError> {
+    super::sweep(&Faults::operator(Some(state)), state, live, owner_live)
+}
+
+/// [`super::sweep_origins`] reporting on the operator's channel of `state`.
+fn sweep_origins(state: &std::path::Path) -> Result<Vec<SweepFault>, ExecError> {
+    super::sweep_origins(&Faults::operator(Some(state)), state)
+}
+
+/// [`super::remove_workspace`] reporting on a channel of no directory.
+fn remove_workspace(root: &std::path::Path) -> Result<(), ExecError> {
+    super::remove_workspace(root, &Faults::operator(None))
+}
 
 /// A pid no live process holds: the largest positive `i32` less one.
 const DEAD_PID: i32 = 2_147_483_646;
@@ -314,13 +332,25 @@ fn sim_every_unreadable_origin_lock_is_kept_and_every_unheld_one_removed() -> Te
     Ok(())
 }
 
-/// A stranded workspace is one typed JSON event naming the tree, why it was kept, and how
-/// many this process has stranded, so the counter is read (larry#343).
+/// A stranded workspace is one typed JSON event naming the tree, why it was kept, how many
+/// its state directory has stranded, and that directory, so the counter is read (larry#343,
+/// larry#515).
 #[test]
 fn a_stranded_workspace_is_one_typed_event() -> TestResult {
     let root = std::path::Path::new("/state/ws/run-0");
     let cause = ExecError::Workspace(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-    let event = stranded_event(root, &cause.to_string(), 3);
+    let (channel, seen) = collected(Some(std::path::Path::new("/state")));
+    for _ in 0..3 {
+        channel.stranded(root, cause.to_string());
+    }
+    let events = seen.events()?;
+    assert_eq!(events.len(), 3, "one event per stranded tree");
+    let event = events.last().ok_or("a third event")?.json();
+    assert_eq!(
+        event.get("state").and_then(|value| value.as_str()),
+        Some("/state"),
+        "the state directory is named"
+    );
     assert_eq!(
         event.get("sweep").and_then(|value| value.as_str()),
         Some("stranded"),
@@ -541,23 +571,13 @@ fn sim_a_kept_link_is_one_json_event() -> TestResult {
     let target = state.join("sentinel");
     std::fs::write(&target, b"outside the tree")?;
     std::os::unix::fs::symlink(&target, &link)?;
-    let links = reset_with(&workspace, &mut |_| Ok(()))?;
-    let mut out = Vec::new();
-    super::mode::report_all(&links, &mut out)?;
-    let line = std::str::from_utf8(&out)?;
-    assert!(
-        line.starts_with('{') && line.ends_with("}\n"),
-        "the event is one JSON line: {line:?}"
+    let (channel, seen) = collected(Some(&state));
+    super::mode::reset(&workspace, &channel)?;
+    assert_eq!(
+        seen.faults()?,
+        [Fault::LinkKept { entry: link }],
+        "one typed event naming the link"
     );
-    assert!(
-        line.contains("\"workspace\":\"link\""),
-        "the event names the kept link: {line:?}"
-    );
-    assert!(
-        line.contains(&format!("\"{}\"", link.display())),
-        "the event names the entry: {line:?}"
-    );
-    assert_eq!(line.matches('\n').count(), 1, "one event, one line");
     Ok(())
 }
 

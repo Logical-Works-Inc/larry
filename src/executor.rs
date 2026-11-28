@@ -32,8 +32,11 @@ mod sim_env;
 #[cfg(test)]
 pub(crate) mod sim_gateway;
 #[cfg(test)]
+mod sim_secondary;
+#[cfg(test)]
 pub(crate) mod sim_tree;
 mod task;
+mod watch;
 mod workspace;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,6 +57,7 @@ use seal::{SealedRun, seal_run};
 use workspace::{Workspace, sweep};
 pub(crate) use workspace::{hold_origin, origin_lock_path};
 
+use crate::faults::{Event as FaultEvent, Faults};
 use crate::model::{ModelConfig, Route, is_proxy_variable};
 pub use author::AuthorFault;
 pub use confine::ConfineError;
@@ -76,14 +80,12 @@ pub(crate) use session::{
 };
 pub(crate) use task::Knobs;
 pub use task::{Task, TaskError};
+pub(crate) use watch::Watch;
 
 /// The denial a task asking for model commands receives until Nova isolation
 /// lands (logicalworks-crates#846): nothing runs, and the signed report says so.
 const MODEL_COMMANDS_DENIED: &str =
     "model_commands: isolation unavailable until Nova lands (logicalworks-crates#846)";
-
-/// Default longest an acceptance command may run, in milliseconds.
-const DEFAULT_TIMEOUT_MS: u64 = 600_000;
 
 /// Largest accepted command timeout, in milliseconds (one day).
 pub(crate) const MAX_TIMEOUT_MS: u64 = 86_400_000;
@@ -252,6 +254,11 @@ pub struct Settings {
     limiter: Arc<crate::model::Limiter>,
     /// Optional host authority action for the next admitted task.
     pub(crate) fence_control: Option<fence_control::FenceControl>,
+    /// Where this state directory's secondary faults go (larry#515).
+    faults: Faults,
+    /// The journal capacity a simulation gives a run, to make its record fail.
+    #[cfg(test)]
+    journal_capacity: Option<usize>,
 }
 
 impl fmt::Debug for Settings {
@@ -292,16 +299,7 @@ impl Settings {
         local: bool,
     ) -> Result<Settings, ExecError> {
         let state_dir = state_dir(&read)?;
-        let explicit = match read("LARRY_EXEC_TIMEOUT_MS") {
-            None => None,
-            Some(value) => match value.parse::<u64>() {
-                Ok(milliseconds) if (1..=MAX_TIMEOUT_MS).contains(&milliseconds) => {
-                    Some(milliseconds)
-                }
-                _ => return Err(ExecError::BadTimeout { value }),
-            },
-        };
-        let (ceilings, timeout) = ceiling::Ceilings::from_env(&read, explicit, DEFAULT_TIMEOUT_MS)?;
+        let (ceilings, timeout) = ceiling::Ceilings::from_env(&read)?;
         let path = read("PATH").ok_or(ExecError::PathUnset)?;
         let store = Ledger::open(&state_dir)?;
         let (tenant, tenant_text) = store.selected_tenant(&state_dir, &read)?;
@@ -316,6 +314,9 @@ impl Settings {
         };
         let fence_control = fence_control::read(&read)?;
         Ok(Settings {
+            faults: Faults::operator(Some(&state_dir)),
+            #[cfg(test)]
+            journal_capacity: None,
             state_dir,
             tenant,
             tenant_text,
@@ -338,6 +339,21 @@ impl Settings {
     /// The directory holding the ledger, the workspaces and `larry eval`'s origins.
     pub(crate) fn state_dir(&self) -> &std::path::Path {
         self.state_dir.as_path()
+    }
+
+    /// The channel of this state directory's secondary faults.
+    pub(crate) fn faults(&self) -> &Faults {
+        &self.faults
+    }
+
+    /// These settings with the secondary faults of their state directory claimed by `sink`,
+    /// which answers whether it took the event.
+    pub(crate) fn hosted_by(
+        mut self,
+        sink: impl Fn(&FaultEvent) -> bool + Send + Sync + 'static,
+    ) -> Settings {
+        self.faults = self.faults.hosted_by(sink);
+        self
     }
 
     /// The tenant this run executes as.
@@ -384,14 +400,15 @@ impl Settings {
 
     /// The model configuration for calls over `route`: its key is read now, from
     /// the variable the route names. A remote door is refused a stored route that
-    /// points inside this host's network before the key is read (larry#627).
+    /// points inside this host's network before the key is read (larry#627), and its
+    /// calls over a stored route judge every address they dial (larry#510).
     pub(crate) fn model_config(&self, route: &Route) -> Result<ModelConfig, ExecError> {
-        if !self.local
-            && let Some(refusal) = route.destination_refusal()
-        {
+        let judged = !self.local && route.is_stored();
+        if judged && let Some(refusal) = route.destination_refusal() {
             return Err(ExecError::Route(refusal));
         }
         ModelConfig::for_route(route, &|name: &str| (self.read)(name))
+            .map(|config| config.public_only(judged))
             .map_err(ExecError::ModelConfig)
     }
 
@@ -403,8 +420,8 @@ impl Settings {
     /// Removes the origins a dead `larry eval` left under the state directory. An origin
     /// that cannot be settled is reported and kept, never a refusal of the eval (larry#334).
     pub(crate) fn sweep_origins(&self) -> Result<(), ExecError> {
-        for fault in workspace::sweep_origins(&self.state_dir)? {
-            fault.report();
+        for fault in workspace::sweep_origins(&self.faults, &self.state_dir)? {
+            fault.report(&self.faults);
         }
         Ok(())
     }
@@ -424,7 +441,22 @@ pub(super) const fn backoff(wait: Duration) -> bool {
 /// commands is denied: nothing runs, and its sealed report is never accepted. Every other
 /// task runs only after the admission gate authorized it (larry#164): the task body is the
 /// runtime's one dispatched effect, and a policy refusal seals a report that ran nothing.
+///
+/// # Errors
+///
+/// The task is refused before or while it runs; see [`ExecError`].
 pub fn execute(task: &Task, settings: &Settings) -> Result<Report, ExecError> {
+    execute_watched(task, settings, Watch::unwatched())
+}
+
+/// [`execute`] for an owner that can cancel the run and hears each command finish
+/// (larry#506). A cancelled run is [`ExecError::Cancelled`] with nothing sealed.
+pub(crate) fn execute_watched(
+    task: &Task,
+    settings: &Settings,
+    watch: Watch<'_>,
+) -> Result<Report, ExecError> {
+    watch.check()?;
     // The tenant's ceilings decide first: a shell, base, timeout or deadline past one is
     // refused before the ledger opens, so nothing is cloned and nothing runs (larry#439).
     let limits = settings.ceilings.limits(task, settings.timeout)?;
@@ -435,11 +467,7 @@ pub fn execute(task: &Task, settings: &Settings) -> Result<Report, ExecError> {
         task.repo(),
         settings.is_local(),
     )?;
-    let seal = Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    };
-    execute_prepared(task, settings, limits, &prepared, &repository, seal)
+    execute_prepared(task, settings, limits, &prepared, &repository, watch)
 }
 
 /// Runs an evaluator-owned origin. Public task execution refuses every state-directory path;
@@ -451,11 +479,8 @@ pub(crate) fn execute_eval(task: &Task, settings: &Settings) -> Result<Report, E
     let limits = settings.ceilings.limits(task, settings.timeout)?;
     let prepared = prepare(settings)?;
     let repository = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
-    let seal = Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    };
-    execute_prepared(task, settings, limits, &prepared, &repository, seal)
+    let watch = Watch::unwatched();
+    execute_prepared(task, settings, limits, &prepared, &repository, watch)
 }
 
 /// Executes after the caller has supplied a repository authorized for this route.
@@ -465,9 +490,9 @@ fn execute_prepared(
     limits: ceiling::Limits,
     prepared: &Prepared,
     repository: &std::path::Path,
-    seal: Seal<'_>,
+    watch: Watch<'_>,
 ) -> Result<Report, ExecError> {
-    let ledger = &prepared.ledger;
+    let (ledger, seal) = (&prepared.ledger, prepared.seal());
     let task_id = identity::run_id(task, &prepared.tenant)?;
     let task_digest = digest_hex(task.bytes());
     // A task that names an idempotency key is the client's statement that a retry
@@ -507,7 +532,11 @@ fn execute_prepared(
         &task_digest,
         prepared.tenant,
         seal,
-        || run_task(task, repository, settings, &task_id, limits, prepared),
+        || {
+            run_task(
+                task, repository, settings, &task_id, limits, prepared, watch,
+            )
+        },
     )?;
     if resumable && report.carries_a_seal() {
         ledger.keep_report(&task_id, &task_digest, report.bytes())?;
@@ -529,13 +558,11 @@ fn run_task(
     task_id: &str,
     limits: ceiling::Limits,
     prepared: &Prepared,
+    watch: Watch<'_>,
 ) -> Result<Report, ExecError> {
     let ledger = &prepared.ledger;
     let tenant_text = prepared.tenant_text.as_str();
-    let tenant_seal = Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    };
+    let tenant_seal = prepared.seal();
     // The digest names the same bytes admission checked, recomputed where the report seals them.
     let task_digest = digest_hex(task.bytes());
     // The one clock the deadline reads, anchored like every executor clock (larry#268).
@@ -552,37 +579,26 @@ fn run_task(
     }
     let step = author::model_step(task, settings, ledger, task_id)?;
     deadline.cap(limits.timeout)?;
-    let workspace = Workspace::create(
+    let mut workspace = Workspace::create(
         &settings.state_dir,
         repository,
         task.base(),
         task_id,
         &settings.path,
     )?;
+    workspace.faults = settings.faults().clone();
     // The tenant's digest, the same text a route row is keyed by, names the
     // cache partition so no two tenants share a prompt prefix (larry#230).
     let partition = digest_hex(tenant_text.as_bytes());
     let redactor = settings.redactor(ledger)?;
+    // A clone in progress finishes first; a cancel then stops the run before the model.
+    watch.check()?;
     let mut authored = step
-        .map(|step| step.write(workspace.path(), &partition, &redactor))
+        .map(|step| step.write(workspace.path(), &partition, &redactor, watch))
         .transpose()?;
-    let confine = if confined {
-        // The scratch directory sits beside the tree and outside it, so a command's scratch
-        // files never enter the diff (larry#243).
-        std::fs::create_dir_all(workspace.scratch()).map_err(ExecError::Workspace)?;
-        let confine = confine::Confine::new(
-            confine::Platform::host(),
-            &settings.state_dir,
-            workspace.path(),
-            &workspace.scratch(),
-        )
-        .map_err(ExecError::Confine)?;
-        // The host proves it enforces the confinement before a command runs (larry#243).
-        confine.probe(&settings.path).map_err(ExecError::Confine)?;
-        Some(confine)
-    } else {
-        None
-    };
+    let confine = confined
+        .then(|| island::confine_over(confine::Platform::host(), settings, &workspace))
+        .transpose()?;
     let mut seal = |results: Vec<lgwks_std::json::Value>, deadline_ms: Option<u64>| {
         seal_run(
             SealedRun {
@@ -600,8 +616,9 @@ fn run_task(
     };
     let mut results = Vec::with_capacity(task.acceptance().len());
     for argv in task.acceptance() {
-        // An acceptance command has no person watching it who could cancel it, so only its
-        // timeout or the task's deadline ends it (larry#242, larry#439).
+        // A command ends at its timeout, at the task's deadline, or when the run's owner
+        // cancels (larry#242, larry#439, larry#506).
+        watch.check()?;
         let place = match confine {
             Some(ref confine) => Place::Confined(confine),
             None => Place::Open(workspace.path()),
@@ -622,12 +639,17 @@ fn run_task(
             timeout,
             ledger,
             task_id,
-            RunHooks::new(&|| false, None),
+            RunHooks::new(watch.cancelled, None),
         )?;
+        // A cancelled command's group is already reaped; a run cut short is never sealed.
+        if result.interrupted() {
+            return Err(ExecError::Cancelled);
+        }
         // The group the deadline killed is already reaped: its result stays, the task ends
         // sealed, and no later command starts.
         let cut = deadline.after(capped, result.timed_out()).is_err();
         results.push(result.into_json());
+        (watch.ran)(results.len(), task.acceptance().len());
         if cut {
             return seal(results, Some(limits.deadline_ms));
         }

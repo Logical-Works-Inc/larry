@@ -13,7 +13,7 @@ use super::exchange::{Cancel, Exchanges};
 use super::pacing::{self, Jitter};
 use super::route::Kind;
 use super::wire;
-use super::{Completion, Limiter, MAX_MESSAGES, MAX_REPLY_BYTES, Message, ModelError};
+use super::{Completion, Limiter, MAX_MESSAGES, MAX_REPLY_BYTES, Message, ModelError, RouteError};
 
 /// The `User-Agent` every request names itself with (larry#230): a gateway that
 /// meters or routes by client sees Larry and its version, not the HTTP library's.
@@ -362,6 +362,11 @@ impl ModelClient {
                 options = options.header("anthropic-version", ANTHROPIC_VERSION);
             }
         }
+        // Last, so the address rule and the name lookup are set on the options sent.
+        let options = self
+            .config
+            .dialling()
+            .applied(self.config.base_url(), options);
         let url = format!("{}{}", self.config.base_url(), kind.path());
         let response = self.exchanges.post(url, body, options, cancel)?;
         if !(200..300).contains(&response.status()) {
@@ -407,6 +412,10 @@ fn retry_after_wait(refusal: &ModelError) -> Option<Duration> {
 pub(super) fn map_transport(error: HttpError) -> ModelError {
     match error {
         HttpError::BodyTooLarge { .. } => ModelError::BodyTooLarge,
+        // The answer is dropped: a remote caller is not told what the name resolves to here.
+        HttpError::AddressRefused { host, .. } => {
+            ModelError::Destination(Box::new(RouteError::ResolvesPrivate { host }))
+        }
         HttpError::Failure {
             kind: FailureKind::Timeout,
             ..

@@ -22,7 +22,7 @@ use crate::model::{
 
 use super::redact::Redactor;
 use super::route_select::task_select;
-use super::{ExecError, Ledger, Settings, Task, TaskError, backoff, digest_hex};
+use super::{ExecError, Ledger, Settings, Task, TaskError, Watch, backoff, digest_hex};
 
 /// Longest goal, in bytes.
 const MAX_GOAL_BYTES: usize = 8192;
@@ -181,6 +181,7 @@ pub(crate) fn author(
     route: &Route,
     partition: &str,
     redactor: &Redactor,
+    watch: Watch<'_>,
 ) -> Result<Vec<Value>, ExecError> {
     let mut sources: Vec<Source<'_>> = Vec::with_capacity(brief.files.len());
     for path in &brief.files {
@@ -216,6 +217,7 @@ pub(crate) fn author(
     let prefix = prefix_label(shared.as_deref());
     let mut authored = Vec::with_capacity(sources.len());
     for source in &sources {
+        watch.check()?;
         let path = source.path;
         let turn = user_turn(
             shared.as_deref(),
@@ -228,8 +230,11 @@ pub(crate) fn author(
             Message::new(Role::User, turn),
         ];
         let completion: Completion = client
-            .complete(&messages)
-            .map_err(|cause| refused(path, AuthorFault::Model(cause)))?;
+            .send_unless(&client.encode(&messages), Some(watch.cancelled))
+            .map_err(|cause| match cause {
+                ModelError::Cancelled => ExecError::Cancelled,
+                cause => refused(path, AuthorFault::Model(cause)),
+            })?;
         let content =
             reply_file(route.kind(), completion.content()).map_err(|fault| refused(path, fault))?;
         if let Some(parent) = source.target.parent() {
@@ -472,6 +477,7 @@ impl ModelStep<'_> {
         tree: &Path,
         partition: &str,
         redactor: &Redactor,
+        watch: Watch<'_>,
     ) -> Result<Vec<Value>, ExecError> {
         let mut records = author(
             self.brief,
@@ -480,6 +486,7 @@ impl ModelStep<'_> {
             &self.route,
             partition,
             redactor,
+            watch,
         )?;
         for record in &mut records {
             if let Some(object) = record.as_object_mut() {

@@ -20,6 +20,7 @@ use lgwks_std::seeded::Seeded;
 use super::permission::DEFAULT_WAIT;
 use super::{Agent, Book, Entry, Host, PromptFault, Updates, instruction, serve_bounded};
 use crate::executor::{ExecError, Isolation, Observer};
+use crate::faults::Faults;
 use crate::json_at::At;
 use crate::mcp::wire;
 use crate::sim_error::SimError;
@@ -601,6 +602,7 @@ fn stops(book: &Book, session: &str, prompt_no: u64) -> bool {
         prompt_no,
         DEFAULT_WAIT,
         &mut requests,
+        Faults::operator(None),
     )
     .cancelled()
 }
@@ -636,7 +638,15 @@ fn sim_acp_a_write_fault_abandons_every_live_session() -> SimResult {
     let mut gone = GoneClient;
     {
         let mut requests = 0;
-        let mut updates = Updates::new(&mut gone, "first", &book, 1, DEFAULT_WAIT, &mut requests);
+        let mut updates = Updates::new(
+            &mut gone,
+            "first",
+            &book,
+            1,
+            DEFAULT_WAIT,
+            &mut requests,
+            Faults::operator(None),
+        );
         updates.update(&json!({"sessionUpdate": "agent_message_chunk"}));
         assert!(updates.failed.is_some(), "the fault is recorded");
     }

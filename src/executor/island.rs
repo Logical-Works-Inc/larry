@@ -24,6 +24,7 @@ use super::gate;
 use super::run::Place;
 use super::session::{Handoff, Observer};
 use super::workspace::{Diff, Workspace, summary};
+use crate::faults::Fault;
 
 /// What the policy refusal tells a person whose commands would run on the host.
 const HOST_REFUSED: &str = "model commands are off: LARRY_POLICY must name model.command and net.egress to run them on this host";
@@ -99,6 +100,23 @@ impl Isolation {
     }
 }
 
+/// The confinement of `workspace`'s tree on `platform`, for a session and a one-shot
+/// run alike: its scratch directory is made beside the tree, so a command's scratch
+/// files never enter the diff, and the host proves it enforces the confinement before
+/// anything runs there (larry#243).
+pub(super) fn confine_over(
+    platform: Platform,
+    settings: &Settings,
+    workspace: &Workspace,
+) -> Result<Confine, ExecError> {
+    let scratch = workspace.scratch();
+    std::fs::create_dir_all(&scratch).map_err(ExecError::Workspace)?;
+    let confine = Confine::new(platform, &settings.state_dir, workspace.path(), &scratch)
+        .map_err(ExecError::Confine)?;
+    confine.probe(&settings.path).map_err(ExecError::Confine)?;
+    Ok(confine)
+}
+
 /// What became of the change a session made, as the report names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -151,16 +169,10 @@ impl Island {
         task_id: &str,
         origin: &Path,
     ) -> Result<Island, ExecError> {
-        let (workspace, copied) =
+        let (mut workspace, copied) =
             Workspace::snapshot(&settings.state_dir, origin, task_id, &settings.path)?;
-        let confine = Confine::new(
-            platform,
-            &settings.state_dir,
-            workspace.path(),
-            &workspace.scratch(),
-        )
-        .map_err(ExecError::Confine)?;
-        confine.probe(&settings.path).map_err(ExecError::Confine)?;
+        workspace.faults = settings.faults().clone();
+        let confine = confine_over(platform, settings, &workspace)?;
         let base = workspace.head()?;
         Ok(Island {
             workspace,
@@ -203,7 +215,14 @@ impl Island {
         observer: &mut dyn Observer,
     ) -> Outcome {
         let Some(diff) = diff else {
-            return Outcome::None;
+            // The commands removed the work tree: the person and the host are told, never
+            // that there was nothing to hand over (larry#515).
+            self.workspace.faults.emit(Fault::TreeGone);
+            observer.handed(
+                "the commands removed the work tree, so no change can be offered; your folder is unchanged",
+                false,
+            );
+            return Outcome::Failed;
         };
         if diff.truncated {
             observer.handed(

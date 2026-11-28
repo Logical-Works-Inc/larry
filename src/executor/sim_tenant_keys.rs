@@ -513,6 +513,40 @@ fn sim_a_damaged_policy_row_never_grants() -> TestResult {
     Ok(())
 }
 
+/// The seal a prepared run hands every door is the tenant's active key under its
+/// own id, before and after a rotation, so what `larry verify` reads accepts what
+/// was sealed with it (larry#211, larry#506).
+#[test]
+fn sim_a_prepared_runs_seal_is_the_tenants_active_key() -> TestResult {
+    use crate::executor::prepared::prepare;
+    use crate::executor::{Report, Settings, verify_state_report};
+    let state = sim_tree::scratch("larry-prepared-seal")?;
+    let directory = state.to_str().ok_or("a UTF-8 scratch")?.to_owned();
+    let read = move |name: &str| match name {
+        "LARRY_STATE_DIR" => Some(directory.clone()),
+        "PATH" => Some(String::from("/usr/bin:/bin")),
+        _ => None,
+    };
+    let settings = Settings::from_env(read.clone())?;
+    for active in [1_i64, 2] {
+        let prepared = prepare(&settings)?;
+        let seal = prepared.seal();
+        assert_eq!(seal.id, active, "the seal names the active key id");
+        let body = lgwks_std::json::json!({
+            "task_id": "prepared",
+            "task_digest": "prepared",
+            "diff": "x",
+            "results": [{"argv": ["true"], "exit_code": 0, "timed_out": false}],
+            "denied": [],
+        });
+        let sealed = Report::sealed(body, seal.key, seal.id);
+        let verdict = verify_state_report(&read, sealed.bytes())?;
+        assert_eq!(verdict.task_id(), "prepared", "key id {active} verifies");
+        prepared.ledger.rotate_receipt_key(&prepared.tenant_text)?;
+    }
+    Ok(())
+}
+
 /// A ledger whose policy tables are gone refuses every read and write typed, and
 /// an unreadable root list never reads as a tenant with no roots, which would
 /// open the local door (CWE-636, larry#207, larry#635).

@@ -7,12 +7,12 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, TryLockError};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::ExecError;
+use crate::faults::{Fault, Faults};
 
 #[cfg(unix)]
 mod mode;
@@ -106,6 +106,8 @@ pub(crate) struct Workspace {
     state: PathBuf,
     /// The PATH git runs under in this workspace.
     path_env: String,
+    /// Where its secondary faults go; its host sets its own channel (larry#515).
+    pub(super) faults: Faults,
 }
 
 impl Workspace {
@@ -127,6 +129,7 @@ impl Workspace {
             root,
             state: state.to_path_buf(),
             path_env: path_env.to_owned(),
+            faults: Faults::operator(Some(state)),
         };
         workspace.populate(repo, base)?;
         Ok(workspace)
@@ -227,31 +230,16 @@ impl Workspace {
     }
 }
 
-/// Workspaces this process could not remove when they dropped. Each is a directory under
-/// `<state>/ws` that no live run owns, so the next start's sweep collects it.
-static STRANDED: AtomicU64 = AtomicU64::new(0);
-
+/// A workspace that cannot be removed when it drops is a directory under `<state>/ws` that no
+/// live run owns, so the next start's sweep collects it; its channel counts and reports it
+/// (larry#343, larry#515).
 impl Drop for Workspace {
     fn drop(&mut self) {
-        if let Some(refused) = stranded_cause(&remove_workspace(&self.root)) {
-            let stranded = STRANDED.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-            let event = stranded_event(&self.root, &refused, stranded);
-            let mut err = io::stderr().lock();
-            let written = writeln!(err, "{event}");
-            drop(written);
+        let removed = remove_workspace(&self.root, &self.faults);
+        if let Some(refused) = stranded_cause(&removed) {
+            self.faults.stranded(&self.root, refused);
         }
     }
-}
-
-/// One stranded workspace as the operator's channel reads it: the tree kept, why, and how
-/// many this process has stranded (larry#343).
-fn stranded_event(root: &Path, refused: &str, stranded: u64) -> lgwks_std::json::Value {
-    lgwks_std::json::json!({
-        "sweep": "stranded",
-        "entry": format!("{}", root.display()),
-        "refused": refused,
-        "stranded": stranded,
-    })
 }
 
 /// Why a removal left a workspace behind, or `None` when nothing was: a tree already gone is
@@ -274,14 +262,14 @@ fn strands(removed: &Result<(), ExecError>) -> bool {
 /// Resets `root` and every directory beneath it to owner rwx before the tree is removed
 /// (larry#334, larry#366).
 #[cfg(unix)]
-fn reset_modes(root: &Path) -> io::Result<()> {
-    mode::reset(root)
+fn reset_modes(root: &Path, faults: &Faults) -> io::Result<()> {
+    mode::reset(root, faults)
 }
 
 /// A target with no modes to reset removes the tree as it is; the executor builds only where
 /// commands run in a process group, so this arm exists to keep the walk portable (larry#334).
 #[cfg(not(unix))]
-fn reset_modes(_root: &Path) -> io::Result<()> {
+fn reset_modes(_root: &Path, _faults: &Faults) -> io::Result<()> {
     Ok(())
 }
 
@@ -289,8 +277,8 @@ fn reset_modes(_root: &Path) -> io::Result<()> {
 /// may have left a directory with no permission, and removing a tree has to list each
 /// directory, so the tree was otherwise undeletable and the next start refused every run
 /// (larry#334).
-fn remove_workspace(root: &Path) -> Result<(), ExecError> {
-    reset_modes(root).map_err(ExecError::Workspace)?;
+fn remove_workspace(root: &Path, faults: &Faults) -> Result<(), ExecError> {
+    reset_modes(root, faults).map_err(ExecError::Workspace)?;
     std::fs::remove_dir_all(root).map_err(ExecError::Workspace)
 }
 
@@ -305,16 +293,12 @@ pub(crate) struct SweepFault {
 }
 
 impl SweepFault {
-    /// Reports the fault as one typed JSON line on standard error, the operator's channel.
-    pub(crate) fn report(&self) {
-        let event = lgwks_std::json::json!({
-            "sweep": "kept",
-            "entry": format!("{}", self.entry.display()),
-            "refused": self.cause.to_string(),
+    /// Reports the fault as one typed event on its host's channel.
+    pub(crate) fn report(&self, faults: &Faults) {
+        faults.emit(Fault::SweepKept {
+            entry: self.entry.clone(),
+            refused: self.cause.to_string(),
         });
-        let mut err = io::stderr().lock();
-        let written = writeln!(err, "{event}");
-        drop(written);
     }
 }
 
@@ -515,11 +499,14 @@ pub(crate) fn seed_origin(state: &Path, path_env: &str, dir: &Path) -> Result<()
 /// Returns the entries kept because they could not be settled: a per-entry refusal
 /// is reported and skipped, never a refusal of the run (larry#334).
 pub(crate) fn sweep(
+    faults: &Faults,
     state: &Path,
     live: &[String],
     owner_live: impl Fn(&str) -> Result<bool, ExecError>,
 ) -> Result<Vec<SweepFault>, ExecError> {
-    sweep_dir(&state.join("ws"), live, owner_live, remove_workspace)
+    sweep_dir(&state.join("ws"), live, owner_live, |root| {
+        remove_workspace(root, faults)
+    })
 }
 
 /// Removes every `<state>/eval/origin-<pid>-<n>` directory whose `larry eval` holds no
@@ -528,16 +515,16 @@ pub(crate) fn sweep(
 /// lock files of removed origins go with them.
 ///
 /// Returns the entries kept because they could not be settled (larry#334).
-pub(crate) fn sweep_origins(state: &Path) -> Result<Vec<SweepFault>, ExecError> {
+pub(crate) fn sweep_origins(faults: &Faults, state: &Path) -> Result<Vec<SweepFault>, ExecError> {
     let eval = state.join("eval");
-    let mut faults = sweep_dir(
+    let mut kept = sweep_dir(
         &eval,
         &[],
         |origin| origin_held(&eval, origin),
-        remove_workspace,
+        |root| remove_workspace(root, faults),
     )?;
-    faults.extend(remove_unheld_locks(&eval)?);
-    Ok(faults)
+    kept.extend(remove_unheld_locks(&eval)?);
+    Ok(kept)
 }
 
 /// The lock file of origin `name` under `eval`: a sibling of the origin directory, so
@@ -708,7 +695,7 @@ mod sim;
 /// Unit tests of the origin lock (larry#214).
 #[cfg(test)]
 mod tests {
-    use super::{hold_origin, origin_held, sweep_origins};
+    use super::{Faults, hold_origin, origin_held, sweep_origins};
 
     /// A pid no live process holds: the largest positive `i32` less one.
     const DEAD_PID: i32 = 2_147_483_646;
@@ -727,14 +714,15 @@ mod tests {
             origin_held(&eval, &name)?,
             "a held lock reads as live, whatever pid the name carries"
         );
-        sweep_origins(&state)?;
+        let faults = Faults::operator(Some(&state));
+        sweep_origins(&faults, &state)?;
         assert!(
             origin.is_dir(),
             "the sweep keeps an origin whose lock is held"
         );
         drop(held);
         assert!(!origin_held(&eval, &name)?, "a released lock reads as dead");
-        sweep_origins(&state)?;
+        sweep_origins(&faults, &state)?;
         assert!(
             !origin.exists(),
             "the sweep removes an origin once its lock is released"
