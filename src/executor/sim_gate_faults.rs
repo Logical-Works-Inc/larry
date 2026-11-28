@@ -365,5 +365,13 @@ fn an_unresolvable_repo_path_is_a_binding_error_and_nothing_runs() {
     for call in 0..2 {
         assert_eq!(owner.resolve(&asked), refused, "call {call}");
     }
+    // The refusal is one line that names the field and the cause, and no path (ADR 0174).
+    assert_eq!(
+        owner.resolve(&asked).map_err(|error| error.to_string()),
+        Err(
+            "display field Resource could not be resolved (entity not found); nothing was bound"
+                .to_owned()
+        )
+    );
     assert_eq!(runs.get(), 0, "nothing ran");
 }
