@@ -7,6 +7,7 @@
 //! Larry's own: a line longer than the bound is discarded as it streams in, so a
 //! peer that never sends a newline cannot grow the server's memory.
 
+use crate::faults::{Fault, Faults};
 use lgwks_std::json::{self, Map, Value, json};
 use std::io::{self, BufRead, ErrorKind};
 
@@ -261,10 +262,21 @@ fn with_id(id: &Value, mut frame: Value) -> Value {
 /// Encodes one reply as a newline-terminated compact line.
 ///
 /// Compact JSON never contains a raw newline.
-pub(crate) fn encode(value: &Value) -> Vec<u8> {
-    let mut bytes = match json::to_vec(value) {
+pub(crate) fn encode(value: &Value, faults: &Faults) -> Vec<u8> {
+    framed(json::to_vec(value), faults)
+}
+
+/// The line of an encoding `attempt`: its bytes, or [`FALLBACK_REPLY`] with the refusal told
+/// to `faults` as one event (larry#515).
+fn framed(attempt: Result<Vec<u8>, json::Error>, faults: &Faults) -> Vec<u8> {
+    let mut bytes = match attempt {
         Ok(encoded) => encoded,
-        Err(_) => FALLBACK_REPLY.to_vec(),
+        Err(cause) => {
+            faults.emit(Fault::ReplyUnencodable {
+                refused: cause.to_string(),
+            });
+            FALLBACK_REPLY.to_vec()
+        }
     };
     bytes.push(b'\n');
     bytes
@@ -272,9 +284,11 @@ pub(crate) fn encode(value: &Value) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Frame, encode, error, error_with_data, notification, read_frame, result};
+    use super::{Frame, encode, error, error_with_data, framed, notification, read_frame, result};
+    use crate::faults::tests::collected;
+    use crate::faults::{Fault, Faults};
     use crate::json_at::At;
-    use lgwks_std::json::{Value, json};
+    use lgwks_std::json::{self, Value, json};
     use std::io::{BufReader, Cursor};
 
     /// A two-byte buffer forces the reader across many `fill_buf` chunks.
@@ -374,12 +388,44 @@ mod tests {
     /// Encoded replies are one line and carry the id back.
     #[test]
     fn replies_are_single_newline_terminated_lines() {
-        let bytes = encode(&error(&Value::from(7), -32601, "no"));
+        let faults = Faults::operator(None);
+        let bytes = encode(&error(&Value::from(7), -32601, "no"), &faults);
         assert_eq!(bytes.last(), Some(&b'\n'), "terminated");
         assert_eq!(
             bytes.iter().filter(|byte| **byte == b'\n').count(),
             1,
             "exactly one newline"
         );
+    }
+
+    /// A reply that cannot be encoded sends the fallback line and tells the host why, once
+    /// (larry#515). Source: JSON-RPC 2.0 section 5.1, `-32603` for a server-side failure.
+    #[test]
+    fn a_reply_that_cannot_be_encoded_is_one_typed_event() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (faults, seen) = collected(None);
+        let refused = json::from_slice::<Value>(b"{")
+            .err()
+            .ok_or("a cut object is refused")?;
+        let why = refused.to_string();
+        let bytes = framed(Err(refused), &faults);
+        assert_eq!(
+            bytes,
+            [super::FALLBACK_REPLY, b"\n"].concat(),
+            "the fallback line goes out"
+        );
+        let events = seen.faults()?;
+        assert_eq!(
+            events,
+            [Fault::ReplyUnencodable { refused: why }],
+            "one typed event with its cause"
+        );
+        assert_eq!(
+            framed(Ok(b"{}".to_vec()), &faults),
+            b"{}\n",
+            "a sound reply is framed"
+        );
+        assert_eq!(seen.faults()?.len(), 1, "and reports nothing");
+        Ok(())
     }
 }
