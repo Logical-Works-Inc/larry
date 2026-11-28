@@ -5,7 +5,6 @@
 
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use lgwks_std::seeded::Seeded;
 
@@ -14,9 +13,11 @@ use super::super::super::sim_tree::{Scratch, path_env, scratch};
 #[cfg(unix)]
 use super::super::mode::reset_with;
 use super::super::{
-    DiffSink, STRANDED, STREAM_CHUNK, Workspace, hold_origin, origin_lock_path, pump, seed_origin,
-    sweep, sweep_origins,
+    DiffSink, STREAM_CHUNK, Workspace, hold_origin, origin_lock_path, pump, seed_origin,
 };
+use super::{sweep, sweep_origins};
+use crate::faults::Fault;
+use crate::faults::tests::collected;
 
 /// What every simulation here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -154,29 +155,47 @@ fn sim_a_destroyed_tree_has_no_diff_and_an_unknown_base_is_a_failed_diff() -> Te
     Ok(())
 }
 
-/// A workspace its drop cannot remove is counted as stranded and left for the next sweep, never
-/// silently forgotten. The parent is swapped for a link to itself, which refuses even root
-/// (CWE-59, larry#343).
+/// A workspace its drop cannot remove is counted as stranded under its own state directory,
+/// told to that directory's channel and left for the next sweep, never silently forgotten. The
+/// parent is swapped for a link to itself, which refuses even root (CWE-59, larry#343,
+/// larry#515).
 #[cfg(unix)]
 #[test]
 fn sim_a_workspace_that_cannot_be_removed_is_counted_stranded() -> TestResult {
-    let state = state_directory()?;
-    let origin = committed(&state, "origin", SEEDS[0])?;
-    let workspace = Workspace::create(&state, &origin, "HEAD", "run", &path_env()?)?;
-    let ws = state.join("ws");
-    let moved = state.join("ws-moved");
-    std::fs::rename(&ws, &moved)?;
-    std::os::unix::fs::symlink(&ws, &ws)?;
-    let before = STRANDED.load(Ordering::Relaxed);
-    drop(workspace);
-    assert!(
-        STRANDED.load(Ordering::Relaxed) > before,
-        "the refused removal is counted"
-    );
-    assert!(
-        moved.join("run").join("tree").is_dir(),
-        "the stranded tree is kept"
-    );
+    for count in 1..=2 {
+        let state = state_directory()?;
+        let origin = committed(&state, "origin", SEEDS[0])?;
+        let (channel, seen) = collected(Some(&state));
+        for number in 1..=count {
+            let run = format!("run-{number}");
+            let mut workspace = Workspace::create(&state, &origin, "HEAD", &run, &path_env()?)?;
+            workspace.faults = channel.clone();
+            let ws = state.join("ws");
+            let moved = state.join(format!("ws-moved-{number}"));
+            std::fs::rename(&ws, &moved)?;
+            std::os::unix::fs::symlink(&ws, &ws)?;
+            drop(workspace);
+            std::fs::remove_file(&ws)?;
+            std::fs::create_dir(&ws)?;
+            assert!(
+                moved.join(&run).join("tree").is_dir(),
+                "the stranded tree is kept"
+            );
+        }
+        let counted: Vec<u64> = seen
+            .faults()?
+            .into_iter()
+            .map(|fault| match fault {
+                Fault::Stranded { stranded, .. } => Ok(stranded),
+                other => Err(format!("not a stranded event: {other:?}")),
+            })
+            .collect::<Result<_, _>>()?;
+        assert_eq!(
+            counted,
+            (1..=count).collect::<Vec<u64>>(),
+            "each state directory counts its own trees"
+        );
+    }
     Ok(())
 }
 
