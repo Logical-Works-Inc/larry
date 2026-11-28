@@ -135,6 +135,14 @@ pub(crate) enum EditError {
         /// The existing path.
         path: String,
     },
+    /// The undo record of a patch could not be kept, so nothing was written, or
+    /// could not be cleared, so the patch was given back.
+    #[error("patch undo log failed: {cause}")]
+    UndoLog {
+        /// The ledger failure.
+        #[source]
+        cause: Box<super::ExecError>,
+    },
     /// A patch write failed and a file could not be put back.
     #[error("patch failed and could not put back {left:?}: {cause}")]
     PartlyApplied {
