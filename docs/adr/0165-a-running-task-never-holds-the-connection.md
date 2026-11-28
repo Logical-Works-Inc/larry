@@ -70,6 +70,11 @@ blocks from end to end, so each task would still hold one thread, and the server
 would gain a runtime to own; the thread scope already joins every spawn.
 Rejected: one thread per request, which has no bound.
 
+A seeded sim drives the reader, runners and writer with 100 requests while one
+task is held, then 100 task calls at once: every reader reply keeps frame order,
+a second task finishes beside the held one, and with one runner it fails. It
+names the task run through `serve_with`; `larry mcp` passes `tools::run`.
+
 A task whose work waits more than it computes, with clients that need more than
 four at once, reverses the runner count: measured as `task_overloaded` replies
 or a queue wait longer than the run on an idle host.

@@ -26,7 +26,6 @@ pub(crate) mod wire;
 
 use lgwks_std::json::{Map, Value, json};
 use std::io::{self, BufRead, Write};
-use std::sync::Mutex;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use tasks::{Admission, Era, Job, Outbox, Submission};
 
@@ -75,16 +74,27 @@ pub fn serve<R: BufRead, W: Write + Send>(reader: R, writer: W) -> io::Result<()
 }
 
 /// `serve` with an explicit frame bound and executor, so a unit test can use small ones.
-/// The scope owns every runner and joins it before this returns.
 fn serve_bounded<R: BufRead, W: Write + Send>(
     reader: R,
     writer: W,
     max: usize,
     executor: &tools::Executor,
 ) -> io::Result<()> {
+    serve_with(reader, writer, max, executor, &tools::run)
+}
+
+/// `serve_bounded` with the run behind each task named, so a simulation can hold
+/// one. The scope owns every runner and joins it before this returns.
+fn serve_with<R: BufRead, W: Write + Send, F: tasks::TaskRun>(
+    reader: R,
+    writer: W,
+    max: usize,
+    executor: &tools::Executor,
+    run: &F,
+) -> io::Result<()> {
     let outbox = Outbox::new(writer);
-    let (queue, waiting) = sync_channel(tasks::MAX_HELD);
-    let waiting = Mutex::new(waiting);
+    let (queue, receiver) = sync_channel(tasks::MAX_HELD);
+    let waiting = tasks::Waiting::new(receiver, run);
     let read = std::thread::scope(|runners| {
         // Moved in, so every way out of this scope ends the runners' queue.
         let queue = queue;

@@ -15,7 +15,7 @@ use std::sync::{Mutex, MutexGuard};
 use lgwks_bot::rt::sync::CancellationToken;
 use lgwks_std::json::{Value, json};
 
-use super::{modern, tools, wire};
+use super::{modern, wire};
 use crate::executor::{Settings, Task, Watch};
 
 /// Task runs at once.
@@ -203,19 +203,43 @@ impl<W: Write> Outbox<W> {
     }
 }
 
-/// One runner: takes admitted runs until the reader drops its end of the queue.
-pub(super) fn work<W: Write>(queue: &Mutex<Receiver<Job<'_>>>, outbox: &Outbox<W>) {
-    loop {
-        let next = locked(queue).recv();
-        let Ok(job) = next else {
-            return;
-        };
-        run(job, outbox);
+/// What a runner does with one task: `tools::run` in `larry mcp`.
+pub(super) trait TaskRun: Fn(&Task, &Settings, Watch<'_>) -> Value + Sync {}
+
+impl<F: Fn(&Task, &Settings, Watch<'_>) -> Value + Sync> TaskRun for F {}
+
+/// What the runners share: the queue they take from and what runs each task.
+pub(super) struct Waiting<'run, 'with, F> {
+    /// Admitted runs, oldest first.
+    queue: Mutex<Receiver<Job<'run>>>,
+    /// What runs one.
+    task_run: &'with F,
+}
+
+impl<'run, 'with, F: TaskRun> Waiting<'run, 'with, F> {
+    /// The runners' side of `queue`, each run done by `task_run`.
+    pub(super) fn new(queue: Receiver<Job<'run>>, task_run: &'with F) -> Self {
+        Self {
+            queue: Mutex::new(queue),
+            task_run,
+        }
     }
 }
 
-/// Runs one task and answers it. A run cancelled while it waited never starts.
-fn run<W: Write>(job: Job<'_>, outbox: &Outbox<W>) {
+/// One runner: takes admitted runs until the reader drops its end of the queue.
+pub(super) fn work<W: Write, F: TaskRun>(waiting: &Waiting<'_, '_, F>, outbox: &Outbox<W>) {
+    loop {
+        let next = locked(&waiting.queue).recv();
+        let Ok(job) = next else {
+            return;
+        };
+        run(job, outbox, waiting.task_run);
+    }
+}
+
+/// Runs one task and answers it. A run cancelled while it waited never starts:
+/// the executor reads the cancel before its first step.
+fn run<W: Write, F: TaskRun>(job: Job<'_>, outbox: &Outbox<W>, task_run: &F) {
     let Job { submission, cancel } = job;
     let cancelled = || cancel.is_cancelled();
     let ran = |finished: usize, total: usize| {
@@ -232,7 +256,7 @@ fn run<W: Write>(job: Job<'_>, outbox: &Outbox<W>) {
         cancelled: &cancelled,
         ran: &ran,
     };
-    let body = tools::run(&submission.task, submission.settings, watch);
+    let body = task_run(&submission.task, submission.settings, watch);
     let reply = wire::result(&submission.id, submission.era.shape(body));
     outbox.finish(&submission.id, submission.era, &cancel, &reply);
 }

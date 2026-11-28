@@ -18,6 +18,10 @@ use super::{Admission, Era, MAX_HELD, Outbox};
 mod rng;
 use rng::Rng;
 
+/// The same bound and order through the real reader and runners.
+#[path = "sim_reader.rs"]
+mod reader;
+
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn Error>>;
 
