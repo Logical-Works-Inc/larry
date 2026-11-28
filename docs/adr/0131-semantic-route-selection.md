@@ -67,8 +67,11 @@ standing in for meaning (SD-2).
   `sim_a_tied_ranking_keeps_table_order`,
   `sim_hostile_descriptions_rank_and_seal_cleanly`,
   `sim_a_plaintext_route_never_ranks` (larry#536: a stored route the resolver
-  would refuse never ranks), the four `selection_*` journeys in
-  `route_cli_journey.rs`.
+  would refuse never ranks), the `selection_*` journeys in
+  `route_select_journey.rs`. Between two eligible routes each build has its
+  own journey: `selection_sends_the_eligible_default_and_seals_default`
+  without `rerank`, `selection_ranks_the_eligible_routes_and_seals_the_winner`
+  with it, which needs the pinned snapshot on the host (larry#669).
 - `ranked_choice_latency_with_the_pinned_ranker` (in `select_latency.rs`, a
   measurement control outside the `sim_*` modules, feature `rerank` only,
   toronto box): cold 38824.4 ms (weights load over 2 routes, winner `beta`,
