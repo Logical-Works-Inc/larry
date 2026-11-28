@@ -30,6 +30,7 @@ use larry_runtime::runtime::{
 };
 use lgwks_bot::kernel::clock::Clock;
 
+use support::admitted::admitted;
 use support::temp_dir::TempDir;
 use support::{
     TestRuntime, cancel, clock, command_id, epoch, operation, proposal, run, seeded, settings,
@@ -42,7 +43,7 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 const OPEN_SECS: u64 = 600;
 
 fn worker(byte: u8) -> WorkerId {
-    WorkerId::from_bytes([byte; 16])
+    admitted(WorkerId::from_bytes, [byte; 16])
 }
 
 fn schema() -> ContentDigest {
@@ -471,9 +472,12 @@ fn e30_pending_questions_refuse_past_their_bound_and_recover() -> Outcome {
     // a bound that never binds below 1024 fails the case.
     for index in 0..1024_usize {
         let byte = u8::try_from(index % 250)?;
-        let run_id = RunId::from_bytes(wide(index, 0x51));
-        let id = CommandId::from_bytes(wide(index, 0x52));
-        let op = larry_contracts::ids::OperationId::from_bytes(wide(index, 0x53));
+        let run_id = admitted(RunId::from_bytes, wide(index, 0x51));
+        let id = admitted(CommandId::from_bytes, wide(index, 0x52));
+        let op = admitted(
+            larry_contracts::ids::OperationId::from_bytes,
+            wide(index, 0x53),
+        );
         let subject = Subject::new(run_id, op, ContentDigest::over(&[&[byte]]), schema());
         let question = Question::new(
             subject,

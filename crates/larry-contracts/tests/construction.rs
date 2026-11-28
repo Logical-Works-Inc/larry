@@ -1,8 +1,12 @@
 //! Cross-crate construction and canonical identity regression tests.
 
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
+
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
+use admitted::admitted;
 use larry_contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
 use larry_contracts::command::{CommandContent, CommandKind};
 use larry_contracts::effect::{
@@ -27,8 +31,8 @@ fn canonical_kind_tags_preserve_existing_command_and_event_digests()
         assert_eq!(kind.tag(), tag, "command tags must remain stable");
         assert_eq!(content.digest(), ContentDigest::over(&[&[tag], b"payload"]));
     }
-    let run = RunId::from_bytes([1; 16]);
-    let tenant = TenantId::from_bytes([2; 16]);
+    let run = admitted(RunId::from_bytes, [1; 16]);
+    let tenant = admitted(TenantId::from_bytes, [2; 16]);
     let parent = CausalRef::new(run, EventSequence::FIRST);
     assert_eq!(parent.run, run);
     assert_eq!(parent.sequence, EventSequence::FIRST);
@@ -62,10 +66,10 @@ fn canonical_kind_tags_preserve_existing_command_and_event_digests()
 
 #[test]
 fn intent_construction_preserves_scope_and_receipt_identity() {
-    let operation = OperationId::from_bytes([3; 16]);
-    let run = RunId::from_bytes([1; 16]);
-    let tenant = TenantId::from_bytes([2; 16]);
-    let identity = EffectId::from_bytes([4; 16]);
+    let operation = admitted(OperationId::from_bytes, [3; 16]);
+    let run = admitted(RunId::from_bytes, [1; 16]);
+    let tenant = admitted(TenantId::from_bytes, [2; 16]);
+    let identity = admitted(EffectId::from_bytes, [4; 16]);
     let epoch = SecurityEpoch::new(9);
     let intent = EffectIntent::new(
         identity,
@@ -104,7 +108,7 @@ fn intent_construction_preserves_scope_and_receipt_identity() {
 #[test]
 fn constructed_snapshots_still_deny_expired_authority_and_replay_divergence() {
     let request = EffectRequest::new(
-        OperationId::from_bytes([3; 16]),
+        admitted(OperationId::from_bytes, [3; 16]),
         BTreeSet::from([Scope::FileRead]),
         1,
         BudgetUnit::Requests,

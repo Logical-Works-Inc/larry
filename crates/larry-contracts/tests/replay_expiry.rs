@@ -3,9 +3,13 @@
 //! `lgwks_bot::kernel::skew::lease_holds`, which refuses once the observer's reading reaches
 //! the expiry plus the bound.
 
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
+use admitted::admitted;
 use larry_contracts::authority::{BudgetUnit, Scope};
 use larry_contracts::ids::OperationId;
 use larry_contracts::replay::{
@@ -35,7 +39,7 @@ fn judged(expiry: u64, observed: u64, skew: Duration) -> Option<Decision> {
     let scopes: BTreeSet<Scope> = BTreeSet::from([Scope::FileRead]);
     Some(decide(
         &EffectRequest::new(
-            OperationId::from_bytes([1; 16]),
+            admitted(OperationId::from_bytes, [1; 16]),
             scopes.clone(),
             1,
             BudgetUnit::Tokens,

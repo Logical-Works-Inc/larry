@@ -134,15 +134,16 @@ pub(super) fn decide(
 mod tests {
     use larry_contracts::authority::SecurityEpoch;
     use larry_contracts::effect::{EffectIntent, ReconciliationStrategy};
+    use larry_contracts::error::IdError;
     use larry_contracts::ids::{EffectId, OperationId, RunId, TenantId};
 
-    use crate::error::RuntimeError;
+    use crate::admitted::admitted;
     use crate::fence::effect_key;
 
     /// An intent for `operation`, `run` and `tenant` under the retry-safe strategy.
     fn intent(operation: OperationId, run: RunId, tenant: TenantId) -> EffectIntent {
         EffectIntent::new(
-            EffectId::from_bytes([1; 16]),
+            admitted(EffectId::from_bytes, [1; 16]),
             operation,
             run,
             tenant,
@@ -151,49 +152,20 @@ mod tests {
         )
     }
 
-    /// Each all-zero Larry identifier is refused with a typed error naming it.
+    /// An all-zero Larry identifier names no effect key: each id type refuses it with a
+    /// typed error, so no intent can carry one to [`effect_key`] (larry#480).
     #[test]
     fn an_all_zero_operation_is_a_typed_refusal() {
-        let zero_operation = intent(
-            OperationId::from_bytes([0; 16]),
-            RunId::from_bytes([2; 16]),
-            TenantId::from_bytes([3; 16]),
-        );
         assert!(
-            matches!(
-                effect_key(&zero_operation, 1),
-                Err(RuntimeError::EffectIdentity {
-                    field: "operation",
-                    ..
-                })
-            ),
+            matches!(OperationId::from_bytes([0; 16]), Err(IdError::Nil)),
             "an all-zero operation names no effect key"
         );
-        let zero_run = intent(
-            OperationId::from_bytes([4; 16]),
-            RunId::from_bytes([0; 16]),
-            TenantId::from_bytes([3; 16]),
-        );
         assert!(
-            matches!(
-                effect_key(&zero_run, 1),
-                Err(RuntimeError::EffectIdentity { field: "run", .. })
-            ),
+            matches!(RunId::from_bytes([0; 16]), Err(IdError::Nil)),
             "an all-zero run names no effect key"
         );
-        let zero_tenant = intent(
-            OperationId::from_bytes([4; 16]),
-            RunId::from_bytes([2; 16]),
-            TenantId::from_bytes([0; 16]),
-        );
         assert!(
-            matches!(
-                effect_key(&zero_tenant, 1),
-                Err(RuntimeError::EffectIdentity {
-                    field: "tenant",
-                    ..
-                })
-            ),
+            matches!(TenantId::from_bytes([0; 16]), Err(IdError::Nil)),
             "an all-zero tenant names no effect key"
         );
     }
@@ -204,17 +176,17 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let first_key = effect_key(
             &intent(
-                OperationId::from_bytes([5; 16]),
-                RunId::from_bytes([6; 16]),
-                TenantId::from_bytes([1; 16]),
+                admitted(OperationId::from_bytes, [5; 16]),
+                admitted(RunId::from_bytes, [6; 16]),
+                admitted(TenantId::from_bytes, [1; 16]),
             ),
             1,
         )?;
         let second_key = effect_key(
             &intent(
-                OperationId::from_bytes([5; 16]),
-                RunId::from_bytes([6; 16]),
-                TenantId::from_bytes([2; 16]),
+                admitted(OperationId::from_bytes, [5; 16]),
+                admitted(RunId::from_bytes, [6; 16]),
+                admitted(TenantId::from_bytes, [2; 16]),
             ),
             1,
         )?;
@@ -273,6 +245,7 @@ mod sim {
     use lgwks_bot::kernel::retry::RetryRefusal;
 
     use super::{LiveEffect, decide};
+    use crate::admitted::admitted;
 
     /// One splitmix-style step over `state`, a pure function of the seed.
     fn next(state: &mut u64) -> u64 {
@@ -320,10 +293,10 @@ mod sim {
                 .checked_add(Duration::from_secs(offset_secs))
                 .ok_or("fixture time overflow")?;
             let intent = EffectIntent::new(
-                EffectId::from_bytes([7; 16]),
-                OperationId::from_bytes([8; 16]),
-                RunId::from_bytes([9; 16]),
-                TenantId::from_bytes([10; 16]),
+                admitted(EffectId::from_bytes, [7; 16]),
+                admitted(OperationId::from_bytes, [8; 16]),
+                admitted(RunId::from_bytes, [9; 16]),
+                admitted(TenantId::from_bytes, [10; 16]),
                 ReconciliationStrategy::IdempotentRetrySafe,
                 SecurityEpoch::INITIAL,
             );
@@ -331,10 +304,10 @@ mod sim {
             // operation named, whose digest differs (a changed intent).
             let sent_intent = if changed {
                 EffectIntent::new(
-                    EffectId::from_bytes([7; 16]),
-                    OperationId::from_bytes([8; 16]),
-                    RunId::from_bytes([9; 16]),
-                    TenantId::from_bytes([11; 16]),
+                    admitted(EffectId::from_bytes, [7; 16]),
+                    admitted(OperationId::from_bytes, [8; 16]),
+                    admitted(RunId::from_bytes, [9; 16]),
+                    admitted(TenantId::from_bytes, [11; 16]),
                     ReconciliationStrategy::IdempotentRetrySafe,
                     SecurityEpoch::INITIAL,
                 )

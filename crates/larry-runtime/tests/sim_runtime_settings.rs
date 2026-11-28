@@ -32,6 +32,7 @@ use larry_runtime::protocol::{
 };
 use larry_runtime::runtime::{Runtime, RuntimeSettings, restore};
 
+use support::admitted::admitted;
 use support::{TestRuntime, clock, proposal, settings, submit, tenant};
 
 /// The declared maxima the settings must respect, retyped here deliberately: a
@@ -57,9 +58,9 @@ const TRACKED_RUNS: u128 = 2_000;
 /// The proposal of run `index`: one unit of read work, one identity per run.
 fn indexed_proposal(index: u128) -> WorkProposal {
     proposal(
-        RunId::from_bytes(index.to_be_bytes()),
+        admitted(RunId::from_bytes, index.to_be_bytes()),
         tenant(1),
-        OperationId::from_bytes(index.to_be_bytes()),
+        admitted(OperationId::from_bytes, index.to_be_bytes()),
         &[Scope::FileRead],
         1,
         ReconciliationStrategy::Queryable,
@@ -98,7 +99,10 @@ fn sim_a_runtime_set_to_4096_runs_fills_2000_and_restores_them() -> Outcome {
     let mut runtime: TestRuntime = Runtime::new(capped.clone(), ScriptedOwner::new(), clock()?)?;
     for index in 1..=TRACKED_RUNS {
         let body = indexed_proposal(index);
-        runtime.submit(submit(CommandId::from_bytes(index.to_be_bytes()), &body)?)?;
+        runtime.submit(submit(
+            admitted(CommandId::from_bytes, index.to_be_bytes()),
+            &body,
+        )?)?;
         runtime.tick()?;
     }
     assert_eq!(
@@ -128,7 +132,7 @@ fn sim_a_runtime_set_to_4096_runs_fills_2000_and_restores_them() -> Outcome {
     assert_eq!(
         restored
             .projection()
-            .run_state(RunId::from_bytes(1_u128.to_be_bytes())),
+            .run_state(admitted(RunId::from_bytes, 1_u128.to_be_bytes())),
         Some(RunState::Reconciling),
         "a restored run keeps the state the journal recorded"
     );
@@ -146,9 +150,9 @@ fn padded_steer(
     payload_len: usize,
 ) -> Result<Command, Box<dyn std::error::Error>> {
     let body = WorkProposal::new(
-        RunId::from_bytes(identity.to_be_bytes()),
+        admitted(RunId::from_bytes, identity.to_be_bytes()),
         scope,
-        OperationId::from_bytes(identity.to_be_bytes()),
+        admitted(OperationId::from_bytes, identity.to_be_bytes()),
         BTreeSet::new(),
         0,
         BudgetUnit::Requests,
@@ -174,7 +178,7 @@ fn padded_steer(
         "the payload is the exact size asked"
     );
     Ok(Command::new(
-        CommandId::from_bytes(identity.to_be_bytes()),
+        admitted(CommandId::from_bytes, identity.to_be_bytes()),
         scope,
         Vec::new(),
         CommandContent::new(CommandKind::Steer, bytes),

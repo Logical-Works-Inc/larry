@@ -7,6 +7,12 @@
 //! `api-newtype-safety`). Generation uses OS entropy through lgwks_std;
 //! rehydration accepts canonical RFC 4122 text or raw bytes.
 //!
+//! No identifier is the nil or the max UUID (RFC 9562 sections 5.9 and 5.10):
+//! either one is a value two callers can both name without ever being given it,
+//! so every way to build an identifier, serde included, goes through the one
+//! check that refuses both (larry#480). No version is required: recorded ids are
+//! random or BLAKE3-derived bytes.
+//!
 //! [`ContentDigest`] is a BLAKE3 digest (lgwks_std feature `hash`,
 //! INV-HASH-DETERMINISTIC: the same bytes always produce the same digest)
 //! and is the canonical content-identity primitive used for command
@@ -29,6 +35,20 @@ use lgwks_std::json::serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::IdError;
 
+/// The nil UUID's bytes (RFC 9562 section 5.9).
+const NIL: [u8; 16] = [0x00; 16];
+/// The max UUID's bytes (RFC 9562 section 5.10).
+const MAX: [u8; 16] = [0xff; 16];
+
+/// The one admission every identifier passes, whatever built the bytes.
+fn admitted(uuid: Uuid) -> Result<Uuid, IdError> {
+    match *uuid.as_bytes() {
+        NIL => Err(IdError::Nil),
+        MAX => Err(IdError::Max),
+        _ => Ok(uuid),
+    }
+}
+
 /// Generates the identifier newtypes shared across the contract layer.
 macro_rules! define_id {
     (
@@ -46,16 +66,22 @@ macro_rules! define_id {
             ///
             /// Returns [`IdError::Entropy`] when the OS entropy source fails.
             pub fn generate() -> Result<Self, IdError> {
-                Uuid::new_v4().map(Self).map_err(IdError::Entropy)
+                Uuid::new_v4()
+                    .map_err(IdError::Entropy)
+                    .and_then(admitted)
+                    .map(Self)
             }
 
             /// Rehydrates an identifier from its raw 16 network-order bytes.
             ///
-            /// This is the deserialization path for recorded values; it
-            /// imposes no version bits, mirroring `Uuid`'s `From<[u8; 16]>`.
-            #[must_use]
-            pub fn from_bytes(raw: [u8; 16]) -> Self {
-                Self(Uuid::from(raw))
+            /// This is the path for recorded and derived values; it imposes no
+            /// version bits, mirroring `Uuid`'s `From<[u8; 16]>`.
+            ///
+            /// # Errors
+            ///
+            /// [`IdError::Nil`] or [`IdError::Max`] for the reserved values.
+            pub fn from_bytes(raw: [u8; 16]) -> Result<Self, IdError> {
+                admitted(Uuid::from(raw)).map(Self)
             }
 
             /// The identifier's raw 16 network-order bytes.
@@ -75,7 +101,10 @@ macro_rules! define_id {
             type Err = IdError;
 
             fn from_str(text: &str) -> Result<Self, Self::Err> {
-                Uuid::parse(text).map(Self).map_err(IdError::Parse)
+                Uuid::parse(text)
+                    .map_err(IdError::Parse)
+                    .and_then(admitted)
+                    .map(Self)
             }
         }
 
@@ -96,9 +125,7 @@ macro_rules! define_id {
                 D: Deserializer<'de>,
             {
                 let text = String::deserialize(deserializer)?;
-                Uuid::parse(&text)
-                    .map(Self)
-                    .map_err(lgwks_serde::de::Error::custom)
+                text.parse().map_err(lgwks_serde::de::Error::custom)
             }
         }
     };
@@ -138,6 +165,16 @@ define_id!(
     /// attempt, so endpoints can deduplicate (Cell 04 effect protocol).
     OperationId
 );
+
+impl EffectId {
+    /// The local effect identity of `operation`: the same bytes, so a resumed
+    /// run rebuilds the identity it recorded. An operation id is already an
+    /// admitted value, so nothing here can be refused.
+    #[must_use]
+    pub const fn of_operation(operation: OperationId) -> Self {
+        Self(operation.0)
+    }
+}
 
 /// A BLAKE3 content digest (32 bytes) over canonical contract content.
 ///
@@ -220,25 +257,27 @@ mod tests {
     ];
 
     #[test]
-    fn same_bytes_rehydrate_to_equal_identifiers() {
-        let run_a = RunId::from_bytes(RAW);
-        let run_b = RunId::from_bytes(RAW);
+    fn same_bytes_rehydrate_to_equal_identifiers() -> Result<(), IdError> {
+        let run_a = RunId::from_bytes(RAW)?;
+        let run_b = RunId::from_bytes(RAW)?;
         assert_eq!(run_a, run_b);
+        Ok(())
     }
 
     #[test]
-    fn identifier_kinds_are_distinct_newtypes() {
+    fn identifier_kinds_are_distinct_newtypes() -> Result<(), IdError> {
         // Distinct kinds over the same bytes are equal to themselves but
         // cannot be assigned to each other; the type system enforces it.
-        let run = RunId::from_bytes(RAW);
-        let tenant = TenantId::from_bytes(RAW);
-        assert_eq!(run, RunId::from_bytes(run.as_bytes().to_owned()));
-        assert_eq!(tenant, TenantId::from_bytes(tenant.as_bytes().to_owned()));
+        let run = RunId::from_bytes(RAW)?;
+        let tenant = TenantId::from_bytes(RAW)?;
+        assert_eq!(run, RunId::from_bytes(run.as_bytes().to_owned())?);
+        assert_eq!(tenant, TenantId::from_bytes(tenant.as_bytes().to_owned())?);
+        Ok(())
     }
 
     #[test]
-    fn display_roundtrips_through_parse() {
-        let id = TenantId::from_bytes(RAW);
+    fn display_roundtrips_through_parse() -> Result<(), IdError> {
+        let id = TenantId::from_bytes(RAW)?;
         let text = id.to_string();
         assert_eq!(text.len(), 36);
         let parsed = text.parse::<TenantId>();
@@ -246,6 +285,7 @@ mod tests {
             matches!(parsed, Ok(ref value) if *value == id),
             "canonical display must parse: {parsed:?}"
         );
+        Ok(())
     }
 
     #[test]
@@ -281,7 +321,7 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn identifiers_and_digests_roundtrip_through_json() -> Result<(), Box<dyn std::error::Error>> {
-        let id = RunId::from_bytes(RAW);
+        let id = RunId::from_bytes(RAW)?;
         let decoded: RunId = lgwks_std::json::from_str(&lgwks_std::json::to_string(&id)?)?;
         assert_eq!(decoded, id, "identifier must roundtrip through JSON");
 

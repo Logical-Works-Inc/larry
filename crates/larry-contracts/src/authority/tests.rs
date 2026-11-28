@@ -1,11 +1,12 @@
 use super::*;
+use crate::admitted::admitted;
 
 fn tid() -> TenantId {
-    TenantId::from_bytes([0x44; 16])
+    admitted(TenantId::from_bytes, [0x44; 16])
 }
 
 fn worker(byte: u8) -> WorkerId {
-    WorkerId::from_bytes([byte; 16])
+    admitted(WorkerId::from_bytes, [byte; 16])
 }
 
 fn scopes(list: &[Scope]) -> BTreeSet<Scope> {

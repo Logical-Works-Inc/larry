@@ -41,6 +41,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
 pub mod authority;
 pub mod binding;
 pub mod command;

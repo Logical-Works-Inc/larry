@@ -34,6 +34,7 @@ use super::{
     JOURNALS_DIR, KeptCause, Recovered, Recovery, RunLock, journal_live, journal_path,
     live_between, recovered_evidence, run_held,
 };
+use crate::admitted::admitted;
 use crate::faults::Faults;
 
 /// [`super::recover`] on the operator's channel of `state`.
@@ -498,12 +499,12 @@ fn sim_the_recovery_owner_answers_unknown_only_for_a_full_proof() -> TestResult 
     for seed in SEEDS {
         let mut rng = Seeded::from_seed(seed);
         let byte = u8::try_from(rng.below(200)?)?.saturating_add(1);
-        let operation = OperationId::from_bytes([byte; 16]);
+        let operation = admitted(OperationId::from_bytes, [byte; 16]);
         let intent = EffectIntent::new(
-            EffectId::from_bytes([byte; 16]),
+            admitted(EffectId::from_bytes, [byte; 16]),
             operation,
-            RunId::from_bytes([byte; 16]),
-            TenantId::from_bytes([byte; 16]),
+            admitted(RunId::from_bytes, [byte; 16]),
+            admitted(TenantId::from_bytes, [byte; 16]),
             ReconciliationStrategy::RequiresHuman,
             SecurityEpoch::INITIAL,
         );
@@ -628,9 +629,9 @@ fn admitted_but_never_ticked(
     scopes: &BTreeSet<Scope>,
     id: &str,
 ) -> Result<RunId, Box<dyn std::error::Error>> {
-    let tenant = TenantId::from_bytes([9; 16]);
-    let holder = identity::worker_of(&tenant);
-    let (run_id, operation, command_id) = identity::ids_of(id);
+    let tenant = admitted(TenantId::from_bytes, [9; 16]);
+    let holder = identity::worker_of(&tenant)?;
+    let (run_id, operation, command_id) = identity::ids_of(id)?;
     let clock = larry_runtime::live_clock()?;
     let run_settings = with_expiry(task_settings(scopes), lease_start(&clock)?)?;
     let proposal = WorkProposal::new(

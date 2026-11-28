@@ -82,6 +82,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
 pub mod consumer;
 pub mod error;
 pub mod gate;

@@ -1,9 +1,10 @@
 use super::*;
+use crate::admitted::admitted;
 use crate::fixture::instant;
 use crate::ids::OperationId;
 
 fn op(byte: u8) -> OperationId {
-    OperationId::from_bytes([byte; 16])
+    admitted(OperationId::from_bytes, [byte; 16])
 }
 
 fn scopes(list: &[Scope]) -> BTreeSet<Scope> {

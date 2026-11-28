@@ -9,9 +9,13 @@ mod simulation;
 #[path = "support/atomic.rs"]
 mod atomic;
 
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
+use admitted::admitted;
 use atomic::{AtomicOwner, holder, resolved, swapped_field};
 use larry_contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
 use larry_contracts::binding::{
@@ -62,7 +66,7 @@ fn identity(number: u64, tenant: u8) -> [u8; 16] {
 /// One independently covering host grant.
 fn grant(tenant: u8, scopes: &[Scope], budget: u64, seed: u64) -> Result<Grant> {
     Ok(Grant::new(
-        TenantId::from_bytes([tenant; 16]),
+        admitted(TenantId::from_bytes, [tenant; 16]),
         holder(),
         scopes.iter().copied().collect(),
         Budget::new(budget, BudgetUnit::Requests),
@@ -79,18 +83,18 @@ fn command(
     strategy: ReconciliationStrategy,
 ) -> Result<Command> {
     let bytes = identity(number, tenant);
-    let tenant = TenantId::from_bytes([tenant; 16]);
+    let tenant = admitted(TenantId::from_bytes, [tenant; 16]);
     let proposal = WorkProposal::new(
-        RunId::from_bytes(bytes),
+        admitted(RunId::from_bytes, bytes),
         tenant,
-        OperationId::from_bytes(bytes),
+        admitted(OperationId::from_bytes, bytes),
         scopes.iter().copied().collect(),
         3,
         BudgetUnit::Requests,
         strategy,
     );
     Ok(Command::new(
-        CommandId::from_bytes(bytes),
+        admitted(CommandId::from_bytes, bytes),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -103,18 +107,18 @@ fn command(
 /// A `Submit` for `run_number`'s run, carrying an operation and command
 /// identity of its own, so two submissions can share one run.
 fn work_on(run_number: u64, number: u64, tenant_byte: u8) -> Result<Command> {
-    let tenant = TenantId::from_bytes([tenant_byte; 16]);
+    let tenant = admitted(TenantId::from_bytes, [tenant_byte; 16]);
     let proposal = WorkProposal::new(
-        RunId::from_bytes(identity(run_number, tenant_byte)),
+        admitted(RunId::from_bytes, identity(run_number, tenant_byte)),
         tenant,
-        OperationId::from_bytes(identity(number, tenant_byte)),
+        admitted(OperationId::from_bytes, identity(number, tenant_byte)),
         [Scope::FileRead].into_iter().collect(),
         3,
         BudgetUnit::Requests,
         ReconciliationStrategy::Queryable,
     );
     Ok(Command::new(
-        CommandId::from_bytes(identity(number, tenant_byte)),
+        admitted(CommandId::from_bytes, identity(number, tenant_byte)),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -127,18 +131,18 @@ fn work_on(run_number: u64, number: u64, tenant_byte: u8) -> Result<Command> {
 /// A correction for `run_number`'s run: no scope and no cost, so it changes
 /// nothing when it is finally promoted.
 fn steer_on(run_number: u64, number: u64, tenant_byte: u8) -> Result<Command> {
-    let tenant = TenantId::from_bytes([tenant_byte; 16]);
+    let tenant = admitted(TenantId::from_bytes, [tenant_byte; 16]);
     let proposal = WorkProposal::new(
-        RunId::from_bytes(identity(run_number, tenant_byte)),
+        admitted(RunId::from_bytes, identity(run_number, tenant_byte)),
         tenant,
-        OperationId::from_bytes(identity(number, tenant_byte)),
+        admitted(OperationId::from_bytes, identity(number, tenant_byte)),
         BTreeSet::new(),
         0,
         BudgetUnit::Requests,
         ReconciliationStrategy::Queryable,
     );
     Ok(Command::new(
-        CommandId::from_bytes(identity(number, tenant_byte)),
+        admitted(CommandId::from_bytes, identity(number, tenant_byte)),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -216,7 +220,7 @@ fn e65_a_held_submit_refuses_a_revocation_since_its_display() -> Result {
     );
     assert_eq!(
         runtime.owner().executed().last().map(|entry| entry.0),
-        Some(TenantId::from_bytes([2; 16])),
+        Some(admitted(TenantId::from_bytes, [2; 16])),
         "the dispatched effect is the second tenant's"
     );
     Ok(())
@@ -315,7 +319,7 @@ fn swap_journey(seed: u64, change_on: u64) -> Result<ContentDigest> {
             "admission swap must be atomic"
         );
         assert_eq!(
-            runtime.remaining_budget(TenantId::from_bytes([1; 16])),
+            runtime.remaining_budget(admitted(TenantId::from_bytes, [1; 16])),
             10_000,
             "no reservation on admission refusal"
         );
@@ -330,7 +334,7 @@ fn swap_journey(seed: u64, change_on: u64) -> Result<ContentDigest> {
             "the durable intent must retain exactly what was shown"
         );
         assert_eq!(
-            runtime.remaining_budget(TenantId::from_bytes([1; 16])),
+            runtime.remaining_budget(admitted(TenantId::from_bytes, [1; 16])),
             9_997,
             "ambiguous reservation remains held"
         );
@@ -668,7 +672,7 @@ fn e65_unsupported_owner_and_malformed_display_refuse() -> Result {
         matches!(
             runtime.display(
                 &command,
-                WorkerId::from_bytes([99; 16]),
+                admitted(WorkerId::from_bytes, [99; 16]),
                 std::slice::from_ref(&grant)
             ),
             Err(RuntimeError::Binding(BindingError::NoCoveringGrant))

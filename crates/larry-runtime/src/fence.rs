@@ -561,14 +561,15 @@ impl RevocationFence {
 #[cfg(test)]
 mod attempt_zero_tests {
     use super::*;
+    use crate::admitted::admitted;
 
     #[test]
     fn effect_key_refuses_zero_attempt() {
         let intent = EffectIntent::new(
-            larry_contracts::ids::EffectId::from_bytes([3; 16]),
-            OperationId::from_bytes([1; 16]),
-            larry_contracts::ids::RunId::from_bytes([2; 16]),
-            larry_contracts::ids::TenantId::from_bytes([4; 16]),
+            admitted(larry_contracts::ids::EffectId::from_bytes, [3; 16]),
+            admitted(OperationId::from_bytes, [1; 16]),
+            admitted(larry_contracts::ids::RunId::from_bytes, [2; 16]),
+            admitted(larry_contracts::ids::TenantId::from_bytes, [4; 16]),
             ReconciliationStrategy::RequiresHuman,
             SecurityEpoch::INITIAL,
         );

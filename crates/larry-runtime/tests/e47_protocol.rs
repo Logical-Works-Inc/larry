@@ -24,6 +24,7 @@ use larry_runtime::protocol::{
 use larry_runtime::runtime::Runtime;
 
 use atomic::{AtomicOwner, holder};
+use support::admitted::{self, admitted};
 use support::{
     TestRuntime, assert_state, clock, command_id, epoch, operation, proposal, run, runtime,
     runtime_with, settings, submit, succeeded, tenant,
@@ -206,9 +207,9 @@ fn e47_overload_backoff_is_bounded_deterministic_and_does_not_append()
         let mut bytes = [0xE4_u8; 16];
         bytes[8..].copy_from_slice(&u64::try_from(index)?.to_be_bytes());
         let body = proposal(
-            RunId::from_bytes(bytes),
+            admitted(RunId::from_bytes, bytes),
             tenant_id,
-            OperationId::from_bytes(bytes),
+            admitted(OperationId::from_bytes, bytes),
             &[],
             0,
             ReconciliationStrategy::Queryable,
@@ -216,7 +217,7 @@ fn e47_overload_backoff_is_bounded_deterministic_and_does_not_append()
         let payload = lgwks_std::json::to_vec(&body)?.into_boxed_slice();
         let content = CommandContent::new(CommandKind::Steer, payload);
         Ok(Command::new(
-            CommandId::from_bytes(bytes),
+            admitted(CommandId::from_bytes, bytes),
             tenant_id,
             Vec::new(),
             content,
@@ -300,11 +301,11 @@ fn e47_seeded_negotiation_replays_the_same_trace_for_one_thousand_seeds()
         for seed in 0_u64..1_000 {
             let mut identity = [0_u8; 16];
             identity[..8].copy_from_slice(&seed.to_le_bytes());
-            let tenant_id = TenantId::from_bytes([0x55; 16]);
+            let tenant_id = admitted(TenantId::from_bytes, [0x55; 16]);
             let command = command_for(
                 tenant_id,
-                CommandId::from_bytes(identity),
-                RunId::from_bytes(identity),
+                admitted(CommandId::from_bytes, identity),
+                admitted(RunId::from_bytes, identity),
             )?;
             let mut rt = runtime()?;
             let version = if seed & 1 == 0 { 1 } else { 2 };

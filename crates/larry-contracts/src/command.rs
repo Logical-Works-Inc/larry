@@ -285,18 +285,19 @@ pub fn accept(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::admitted::admitted;
     use crate::ids::RunId;
 
     fn tid(byte: u8) -> TenantId {
-        TenantId::from_bytes([byte; 16])
+        admitted(TenantId::from_bytes, [byte; 16])
     }
 
     fn rid(byte: u8) -> RunId {
-        RunId::from_bytes([byte; 16])
+        admitted(RunId::from_bytes, [byte; 16])
     }
 
     fn cid(byte: u8) -> CommandId {
-        CommandId::from_bytes([byte; 16])
+        admitted(CommandId::from_bytes, [byte; 16])
     }
 
     fn causal(run: RunId, sequence: u64) -> CausalRef {

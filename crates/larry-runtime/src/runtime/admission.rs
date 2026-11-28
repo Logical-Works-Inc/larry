@@ -64,8 +64,8 @@ mod restore_tests {
     {
         let mut journal = Journal::new(4)?;
         let command = Command::new(
-            larry_contracts::ids::CommandId::from_bytes([1; 16]),
-            TenantId::from_bytes([2; 16]),
+            crate::admitted::admitted(larry_contracts::ids::CommandId::from_bytes, [1; 16]),
+            crate::admitted::admitted(TenantId::from_bytes, [2; 16]),
             Vec::new(),
             larry_contracts::command::CommandContent::new(
                 CommandKind::Submit,

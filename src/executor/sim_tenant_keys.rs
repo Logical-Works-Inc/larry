@@ -10,6 +10,7 @@ use super::super::Ledger;
 use crate::executor::{ExecError, sim_tree};
 use crate::sim_error::SimError;
 use larry_contracts::authority::Scope;
+use larry_contracts::error::IdError;
 use lgwks_std::seeded::Seeded;
 
 /// Two tenants hold disjoint keys, rotate without crossing, and history answers
@@ -98,9 +99,33 @@ fn sim_a_fresh_directory_draws_its_tenant() -> Result<(), SimError> {
     let dir = sim_tree::scratch("larry-tenant-draw")?;
     let ledger = Ledger::open(&dir)?;
     let stored = ledger.dir_tenant(&dir)?;
-    let legacy = crate::executor::identity::legacy_tenant_of(&dir);
+    let legacy = crate::executor::identity::legacy_tenant_of(&dir)?;
     if stored.as_bytes() == legacy.as_bytes() {
         return Err(SimError::Missing("a fresh directory draws, never derives"));
+    }
+    Ok(())
+}
+
+/// A stored default tenant that spells the nil or the max UUID is damage: it is
+/// refused typed and never read as a shared identity (larry#480, CWE-20).
+#[test]
+fn sim_a_stored_reserved_tenant_row_is_refused_typed() -> TestResult {
+    for digit in ["0", "f"] {
+        let dir = sim_tree::scratch("larry-tenant-reserved")?;
+        let ledger = Ledger::open(&dir)?;
+        ledger.conn.execute(
+            "INSERT OR REPLACE INTO dir_tenant (id, tenant) VALUES (1, ?1)",
+            [digit.repeat(32)],
+        )?;
+        let got = ledger.dir_tenant(&dir);
+        assert!(
+            matches!(
+                (digit, &got),
+                ("0", Err(ExecError::Identifier(IdError::Nil)))
+                    | ("f", Err(ExecError::Identifier(IdError::Max)))
+            ),
+            "{digit}: {got:?}"
+        );
     }
     Ok(())
 }
@@ -119,7 +144,8 @@ fn sim_one_directory_through_two_spellings_holds_one_tenant() -> Result<(), SimE
             "one directory is one tenant whatever the spelling",
         ));
     }
-    if crate::executor::identity::worker_of(&plain) != crate::executor::identity::worker_of(&again)
+    if crate::executor::identity::worker_of(&plain)?
+        != crate::executor::identity::worker_of(&again)?
     {
         return Err(SimError::Missing(
             "one tenant is one worker whatever the spelling",
@@ -138,7 +164,7 @@ fn sim_a_legacy_store_is_rekeyed_onto_a_drawn_tenant() -> Result<(), SimError> {
     use larry_contracts::authority::Scope;
 
     let dir = sim_tree::scratch("larry-tenant-migrate")?;
-    let legacy = crate::executor::identity::legacy_tenant_of(&dir);
+    let legacy = crate::executor::identity::legacy_tenant_of(&dir)?;
     let legacy_hex = lgwks_std::hex::encode(legacy.as_bytes());
     let policy = [Scope::FileRead].into_iter().collect::<BTreeSet<_>>();
     {

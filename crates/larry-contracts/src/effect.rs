@@ -411,22 +411,23 @@ impl SupersedingResolution {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::admitted::admitted;
 
     fn op(byte: u8) -> OperationId {
-        OperationId::from_bytes([byte; 16])
+        admitted(OperationId::from_bytes, [byte; 16])
     }
 
     fn run() -> RunId {
-        RunId::from_bytes([0x11; 16])
+        admitted(RunId::from_bytes, [0x11; 16])
     }
 
     fn tenant() -> TenantId {
-        TenantId::from_bytes([0x22; 16])
+        admitted(TenantId::from_bytes, [0x22; 16])
     }
 
     fn intent(strategy: ReconciliationStrategy) -> EffectIntent {
         EffectIntent {
-            id: EffectId::from_bytes([0x33; 16]),
+            id: admitted(EffectId::from_bytes, [0x33; 16]),
             operation: op(9),
             run: run(),
             tenant: tenant(),

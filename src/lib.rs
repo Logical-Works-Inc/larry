@@ -11,6 +11,10 @@ use lgwks_macros::Error;
 use lgwks_std::json::{self, Serialize};
 
 pub mod acp;
+/// Fixture identifiers, shared with the other packages' tests (larry#480).
+#[cfg(test)]
+#[path = "../tests/support/admitted.rs"]
+pub(crate) mod admitted;
 pub mod eval;
 pub mod executor;
 mod faults;

@@ -29,6 +29,7 @@ use larry_runtime::runtime::{
 };
 
 use sim_kit::{Sim, replay};
+use support::admitted::admitted;
 use support::{
     TestRuntime, clock, command_id, epoch, operation, proposal, run, settings, submit, succeeded,
     tenant, unknown,
@@ -105,7 +106,7 @@ fn client(tenant: TenantId) -> ProtocolOffer {
 
 /// The worker a question names.
 fn worker(byte: u8) -> WorkerId {
-    WorkerId::from_bytes([byte.saturating_add(1); 16])
+    admitted(WorkerId::from_bytes, [byte.saturating_add(1); 16])
 }
 
 /// An `Ask` command about `run`'s `op`, from `requester` to `respondent`.
@@ -209,7 +210,7 @@ fn refuse_fifth_run(runtime: &mut TestRuntime, first: TenantId, second: TenantId
 fn fill_question_share(runtime: &mut TestRuntime, first: TenantId, second: TenantId) -> Sim<()> {
     for (index, target) in [(0_u32, (run(1), operation(1))), (1, (run(2), operation(2)))] {
         let item = ask(
-            CommandId::from_bytes(wide(index, 0x21)),
+            admitted(CommandId::from_bytes, wide(index, 0x21)),
             first,
             target.0,
             target.1,
@@ -219,7 +220,7 @@ fn fill_question_share(runtime: &mut TestRuntime, first: TenantId, second: Tenan
         runtime.submit_protocol(&human(first, worker(2)), item, None)?;
     }
     let third = ask(
-        CommandId::from_bytes(wide(2, 0x21)),
+        admitted(CommandId::from_bytes, wide(2, 0x21)),
         first,
         run(3),
         operation(3),
@@ -236,7 +237,7 @@ fn fill_question_share(runtime: &mut TestRuntime, first: TenantId, second: Tenan
         other => return Err(format!("the third question must be refused: {other:?}").into()),
     }
     let second_question = ask(
-        CommandId::from_bytes(wide(3, 0x31)),
+        admitted(CommandId::from_bytes, wide(3, 0x31)),
         second,
         run(7),
         operation(7),
@@ -259,7 +260,7 @@ fn fill_ready_share(
     let filler = read(first, run(8), operation(8));
     let mut filled = 0_usize;
     loop {
-        let id = CommandId::from_bytes(wide(u32::try_from(filled)?, 0x41));
+        let id = admitted(CommandId::from_bytes, wide(u32::try_from(filled)?, 0x41));
         let before = runtime.journal().len();
         match runtime.submit_protocol(&client(first), steer(id, &filler)?, None) {
             Ok(_) => filled = filled.saturating_add(1),
@@ -293,7 +294,7 @@ fn fill_ready_share(
     runtime.submit_protocol(
         &client(second),
         steer(
-            CommandId::from_bytes(wide(0, 0x42)),
+            admitted(CommandId::from_bytes, wide(0, 0x42)),
             &read(second, run(9), operation(9)),
         )?,
         None,
@@ -400,11 +401,11 @@ fn sim_a_full_tenants_queued_command_never_holds_another_tenants() -> Sim<()> {
         // Tenant 1 fills its pending share with corrections its open run holds.
         let filler = read(holder, run(1), operation(1));
         for index in 0..u32::try_from(READY_SHARE)? {
-            let id = CommandId::from_bytes(wide(index, 0x51));
+            let id = admitted(CommandId::from_bytes, wide(index, 0x51));
             runtime.submit_protocol(&client(holder), steer(id, &filler)?, None)?;
         }
         // Tenant 1's command sits ahead of tenant 2's in the ready queue.
-        let waiting = CommandId::from_bytes(wide(0, 0x52));
+        let waiting = admitted(CommandId::from_bytes, wide(0, 0x52));
         runtime.submit(steer(waiting, &filler)?)?;
         let body = proposal(
             run(6),
@@ -508,7 +509,7 @@ fn sim_three_tenants_at_one_share_hold_the_global_question_bound() -> Sim<()> {
         // One tenant fills the global ceiling of four questions.
         for index in 11_u8..=14 {
             let item = ask(
-                CommandId::from_bytes(wide(u32::from(index), 0x61)),
+                admitted(CommandId::from_bytes, wide(u32::from(index), 0x61)),
                 alice,
                 run(index),
                 operation(index),
@@ -520,7 +521,7 @@ fn sim_three_tenants_at_one_share_hold_the_global_question_bound() -> Sim<()> {
         // Its own share is whole, but the global ceiling holds for the others.
         for (tag, asked, principal) in [(0x62_u8, bob, worker(4)), (0x63, carol, worker(6))] {
             let item = ask(
-                CommandId::from_bytes(wide(0, tag)),
+                admitted(CommandId::from_bytes, wide(0, tag)),
                 asked,
                 run(15),
                 operation(15),

@@ -24,6 +24,10 @@ use lgwks_bot::kernel::clock::Clock;
 #[path = "../../../../tests/support/temp_dir.rs"]
 pub(crate) mod temp_dir;
 
+#[path = "../../../../tests/support/admitted.rs"]
+pub(crate) mod admitted;
+use admitted::admitted;
+
 /// The alias the tests use for the concrete runtime under test.
 pub(crate) type TestRuntime = Runtime<FoldProjection, ScriptedOwner>;
 
@@ -82,22 +86,22 @@ pub(crate) fn clock() -> Result<Clock, Box<dyn std::error::Error>> {
 
 /// A run identifier from one byte.
 pub(crate) fn run(byte: u8) -> RunId {
-    RunId::from_bytes(id_bytes(byte))
+    admitted(RunId::from_bytes, id_bytes(byte))
 }
 
 /// A tenant identifier from one byte.
 pub(crate) fn tenant(byte: u8) -> TenantId {
-    TenantId::from_bytes(id_bytes(byte))
+    admitted(TenantId::from_bytes, id_bytes(byte))
 }
 
 /// An operation identifier from one byte.
 pub(crate) fn operation(byte: u8) -> OperationId {
-    OperationId::from_bytes(id_bytes(byte))
+    admitted(OperationId::from_bytes, id_bytes(byte))
 }
 
 /// A command identifier from one byte.
 pub(crate) fn command_id(byte: u8) -> CommandId {
-    CommandId::from_bytes(id_bytes(byte))
+    admitted(CommandId::from_bytes, id_bytes(byte))
 }
 
 /// The pinned validity window the tests use: valid for an hour from [`epoch`].
@@ -275,7 +279,11 @@ fn fixture_contracts() -> Result<(), Box<dyn std::error::Error>> {
         "an untracked run is an error, never a match"
     );
     assert_eq!(tick.receipts(), &[]);
-    assert_eq!(run(7), RunId::from_bytes([7; 16]), "seed zero is unseeded");
+    assert_eq!(
+        run(7),
+        admitted(RunId::from_bytes, [7; 16]),
+        "seed zero is unseeded"
+    );
     let (seeded_run, seeded_epoch) = seeded(3, || {
         Ok::<_, Box<dyn std::error::Error>>((run(7), epoch()?))
     })?;
@@ -283,7 +291,7 @@ fn fixture_contracts() -> Result<(), Box<dyn std::error::Error>> {
     assert_ne!(seeded_epoch, epoch()?, "a seed shifts the epoch");
     assert_eq!(
         run(7),
-        RunId::from_bytes([7; 16]),
+        admitted(RunId::from_bytes, [7; 16]),
         "the seed is restored after its scope"
     );
     Ok(())
