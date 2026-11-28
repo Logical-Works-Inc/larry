@@ -13,7 +13,8 @@ sources: [larry#396, larry#128, larry#236, OpenAI chat completion object finish_
 
 # 0096: an unfinished model reply is never a file
 
-Status: accepted, 2026-11-23 (larry#396).
+Status: accepted, 2026-11-23 (larry#396). The missing-or-null clause below is superseded by
+[ADR 0155](/docs/adr/0155-a-reply-with-no-finish-reason-is-cut.md): such a reply is now cut (larry#513).
 
 ## Context
 

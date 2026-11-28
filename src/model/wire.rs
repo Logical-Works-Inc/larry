@@ -223,16 +223,20 @@ pub(crate) fn structured_content(text: &str) -> Result<String, ModelError> {
         ))
 }
 
-/// Refuses a reply whose first choice says the model did not finish it. A missing or `null`
-/// reason reads as finished, because many gateways send none; a reason that is not text is
-/// malformed (larry#396).
+/// Refuses a reply whose first choice does not say the model finished it. A missing or `null`
+/// reason is a cut reply named `absent`: no served route is documented to omit it, so silence
+/// is no proof (larry#513). A reason that is not text is malformed (larry#396).
 fn finished(document: &Value) -> Result<(), ModelError> {
     let reason = match document
         .get("choices")
         .and_then(|choices| choices.get(0_usize))
         .and_then(|choice| choice.get("finish_reason"))
     {
-        None | Some(&Value::Null) => return Ok(()),
+        None | Some(&Value::Null) => {
+            return Err(ModelError::Unfinished {
+                reason: String::from("absent"),
+            });
+        }
         Some(reason) => reason.as_str().ok_or(ModelError::Malformed(
             "the reply's finish_reason is not text",
         ))?,
