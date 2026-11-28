@@ -13,7 +13,7 @@ use lgwks_deps::storefront::rusqlite::{
 use crate::executor::ExecError;
 use crate::executor::patch::undo::{Before, PatchRecord, PatchedFile};
 
-/// Schema of the patch undo records, migration step 13 (larry#640).
+/// Schema of the patch undo records, migration step 14 (larry#640).
 pub(super) const PATCH_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS patch_writes(id TEXT PRIMARY KEY, \
     task_id TEXT NOT NULL, root BLOB NOT NULL); \
     CREATE TABLE IF NOT EXISTS patch_files(patch TEXT NOT NULL, folder INTEGER NOT NULL, \

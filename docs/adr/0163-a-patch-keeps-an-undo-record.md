@@ -31,7 +31,7 @@ that runs on the host (`larry eval`, and `larry acp` in a proven container, ADR
 
 Before the first byte, `executor.db` keeps one record in one transaction: the
 folder, each file's path, text, mode and new BLAKE3 digest, and each folder the
-patch will make (migration 13). After the last write the record is deleted.
+patch will make (migration 14). After the last write the record is deleted.
 
 `executor::patch::undo` is the one rollback. A failed write calls it at once.
 Every run's start calls it for each record whose run holds no lock, newest record
