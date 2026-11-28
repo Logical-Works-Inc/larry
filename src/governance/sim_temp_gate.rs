@@ -153,7 +153,7 @@ struct Arm {
 }
 
 /// One arm that raises one refusal through the verdict pass.
-const fn leak(name: &'static str, source: &'static str) -> Arm {
+fn leak(name: &'static str, source: &'static str) -> Arm {
     Arm {
         name,
         source,
@@ -163,7 +163,7 @@ const fn leak(name: &'static str, source: &'static str) -> Arm {
 }
 
 /// One arm the rule passes, with the gate answer worked by hand.
-const fn passes(name: &'static str, source: &'static str, gate: (bool, bool)) -> Arm {
+fn passes(name: &'static str, source: &'static str, gate: (bool, bool)) -> Arm {
     Arm {
         name,
         source,
@@ -173,7 +173,7 @@ const fn passes(name: &'static str, source: &'static str, gate: (bool, bool)) ->
 }
 
 /// One arm that raises one refusal through the follow pass.
-const fn follow(name: &'static str, source: &'static str) -> Arm {
+fn follow(name: &'static str, source: &'static str) -> Arm {
     Arm {
         name,
         source,
@@ -182,171 +182,188 @@ const fn follow(name: &'static str, source: &'static str) -> Arm {
     }
 }
 
-/// Every arm of `first_temp` (`syntax.rs:106`) and `first_pid` (`uses.rs:83`), then the lookalikes
-/// no arm reads and the follow spellings. Each leak holds `process` and a temp token; each
-/// lookalike is a source the rule passes whatever the gate answers.
-const ARMS: &[Arm] = &[
-    leak("tests/std_path.rs", STD_LEAK),
-    leak(
-        "tests/std_prefix.rs",
-        "fn f() -> String {\n    let d = ::std::env::temp_dir();\n    format!(\"{d:?}{}\", ::std::process::id())\n}\n",
-    ),
-    leak(
-        "tests/module_alias.rs",
-        "use std::env as e;\nuse std::process as p;\nfn f() -> String {\n    let d = e::temp_dir();\n    format!(\"{d:?}{}\", p::id())\n}\n",
-    ),
-    leak(
-        "tests/self_group.rs",
-        "use std::{env::{self}, process::{self}};\nfn f() -> String {\n    let d = env::temp_dir();\n    format!(\"{d:?}{}\", process::id())\n}\n",
-    ),
-    leak(
-        "tests/imported.rs",
-        "use std::env::temp_dir;\nuse std::process::id;\nfn f() -> String {\n    let d = temp_dir();\n    format!(\"{d:?}{}\", id())\n}\n",
-    ),
-    leak(
-        "tests/renamed.rs",
-        "use std::env::temp_dir as td;\nuse std::process::id as pid;\nfn f() -> String {\n    let d = td();\n    format!(\"{d:?}{}\", pid())\n}\n",
-    ),
-    leak(
-        "tests/globs.rs",
-        "use std::env::*;\nuse std::process::*;\nfn f() -> String {\n    let d = temp_dir();\n    format!(\"{d:?}{}\", id())\n}\n",
-    ),
-    leak(
-        "tests/tmp_literal.rs",
-        "fn f() -> String {\n    let d = \"/tmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
-    ),
-    leak(
-        "tests/var_tmp_literal.rs",
-        "fn f() -> String {\n    let d = \"/var/tmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
-    ),
-    leak(
-        "tests/tmp_prefix.rs",
-        "fn f() -> String {\n    let d = \"/tmpfile\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
-    ),
-    leak(
-        "tests/raw_literal.rs",
-        "fn f() -> String {\n    let d = r#\"/tmp/x\"#;\n    format!(\"{d}{}\", std::process::id())\n}\n",
-    ),
-    leak(
-        "tests/byte_literal.rs",
-        "fn f() -> String {\n    let d = b\"/tmp/x\";\n    format!(\"{d:?}{}\", std::process::id())\n}\n",
-    ),
-    leak(
-        "tests/var_call.rs",
-        "fn f() -> String {\n    let d = std::env::var(\"TMPDIR\");\n    format!(\"{d:?}{}\", std::process::id())\n}\n",
-    ),
-    leak(
-        "tests/var_import.rs",
-        "use std::env::var;\nfn f() -> String {\n    let d = var(\"TMPDIR\");\n    format!(\"{d:?}{}\", std::process::id())\n}\n",
-    ),
-    leak(
-        "tests/var_in_macro.rs",
-        "fn f() -> String {\n    format!(\"{:?}{}\", std::env::var(\"TMPDIR\"), std::process::id())\n}\n",
-    ),
-    leak(
-        "tests/env_macro.rs",
-        "fn f() -> String {\n    let d = env!(\"TMPDIR\");\n    format!(\"{d}{}\", std::process::id())\n}\n",
-    ),
-    leak("src/sim_leak.rs", STD_LEAK),
-    leak("src/leak_tests.rs", STD_LEAK),
-    leak(
-        "src/marked.rs",
-        "#[cfg(test)]\nmod marker {}\nfn f() -> String {\n    let d = \"/tmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
-    ),
-    passes("src/production.rs", STD_LEAK, (true, false)),
-    passes(
-        "tests/temp_only.rs",
-        "fn f() -> std::path::PathBuf {\n    std::env::temp_dir().join(\"x\")\n}\n",
-        (false, false),
-    ),
-    passes(
-        "tests/pid_only.rs",
-        "fn f() -> u32 {\n    std::process::id()\n}\n",
-        (false, false),
-    ),
-    passes(
-        "tests/two_functions.rs",
-        "fn a() -> std::path::PathBuf {\n    std::env::temp_dir()\n}\nfn b() -> u32 {\n    std::process::id()\n}\n",
-        (true, false),
-    ),
-    passes(
-        "tests/tmp_name.rs",
-        "fn f() -> String {\n    format!(\"{:?}{}\", std::env::var(\"TMP\"), std::process::id())\n}\n",
-        (false, false),
-    ),
-    passes(
-        "tests/var_os.rs",
-        "fn f() -> String {\n    format!(\"{:?}{}\", std::env::var_os(\"TMPDIR\"), std::process::id())\n}\n",
-        (true, false),
-    ),
-    passes(
-        "tests/folders.rs",
-        "fn f() -> String {\n    let d = \"/var/folders/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
-        (false, false),
-    ),
-    passes(
-        "tests/upper.rs",
-        "fn f() -> String {\n    let d = \"/TMP/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
-        (false, false),
-    ),
-    passes(
-        "tests/usr_tmp.rs",
-        "fn f() -> String {\n    let d = \"/usr/tmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
-        (true, false),
-    ),
-    passes(
-        "tests/escaped.rs",
-        "fn f() -> String {\n    let d = \"\\x2ftmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
-        (true, false),
-    ),
-    passes(
-        "tests/reexport.rs",
-        "fn f() -> String {\n    let d = std::env::temp_dir();\n    format!(\"{d:?}{}\", helper::pid())\n}\n",
-        (false, false),
-    ),
-    passes(
-        "tests/comment_only.rs",
-        "// std::process::id temp_dir\nfn f() {}\n",
-        (true, false),
-    ),
-    passes(
-        "tests/rebound.rs",
-        "use std::env::temp_dir;\nuse std::process::id;\nfn f() {\n    let temp_dir = 1_u8;\n    let id = 2_u8;\n    drop((temp_dir, id));\n}\n",
-        (true, false),
-    ),
-    follow("tests/path_attr.rs", "#[path = \"/etc/x.rs\"]\nmod m;\n"),
-    follow(
-        "tests/path_attr_tight.rs",
-        "#[path =\"/etc/x.rs\"]\nmod m;\n",
-    ),
-    follow(
-        "tests/include_macro.rs",
-        "fn f() {\n    include!(\"/etc/x.rs\");\n}\n",
-    ),
-    passes(
-        "tests/path_spaced.rs",
-        "#[ path = \"/etc/x.rs\"]\nmod m;\n",
-        (false, false),
-    ),
-    passes(
-        "tests/path_conditional.rs",
-        "#[cfg_attr(test, path = \"/etc/x.rs\")]\nmod m;\n",
-        (false, false),
-    ),
-    passes(
-        "tests/include_qualified.rs",
-        "fn f() {\n    std::include!(\"/etc/x.rs\");\n}\n",
-        (false, true),
-    ),
-    passes("tests/include_word.rs", "fn included() {}\n", (false, true)),
-];
+/// Every arm of `first_temp` (`syntax.rs:106`) and `first_pid` (`uses.rs:83`). Each holds
+/// `process` and a temp token.
+fn leaking_arms() -> Vec<Arm> {
+    vec![
+        leak("tests/std_path.rs", STD_LEAK),
+        leak(
+            "tests/std_prefix.rs",
+            "fn f() -> String {\n    let d = ::std::env::temp_dir();\n    format!(\"{d:?}{}\", ::std::process::id())\n}\n",
+        ),
+        leak(
+            "tests/module_alias.rs",
+            "use std::env as e;\nuse std::process as p;\nfn f() -> String {\n    let d = e::temp_dir();\n    format!(\"{d:?}{}\", p::id())\n}\n",
+        ),
+        leak(
+            "tests/self_group.rs",
+            "use std::{env::{self}, process::{self}};\nfn f() -> String {\n    let d = env::temp_dir();\n    format!(\"{d:?}{}\", process::id())\n}\n",
+        ),
+        leak(
+            "tests/imported.rs",
+            "use std::env::temp_dir;\nuse std::process::id;\nfn f() -> String {\n    let d = temp_dir();\n    format!(\"{d:?}{}\", id())\n}\n",
+        ),
+        leak(
+            "tests/renamed.rs",
+            "use std::env::temp_dir as td;\nuse std::process::id as pid;\nfn f() -> String {\n    let d = td();\n    format!(\"{d:?}{}\", pid())\n}\n",
+        ),
+        leak(
+            "tests/globs.rs",
+            "use std::env::*;\nuse std::process::*;\nfn f() -> String {\n    let d = temp_dir();\n    format!(\"{d:?}{}\", id())\n}\n",
+        ),
+        leak(
+            "tests/tmp_literal.rs",
+            "fn f() -> String {\n    let d = \"/tmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
+        ),
+        leak(
+            "tests/var_tmp_literal.rs",
+            "fn f() -> String {\n    let d = \"/var/tmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
+        ),
+        leak(
+            "tests/tmp_prefix.rs",
+            "fn f() -> String {\n    let d = \"/tmpfile\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
+        ),
+        leak(
+            "tests/raw_literal.rs",
+            "fn f() -> String {\n    let d = r#\"/tmp/x\"#;\n    format!(\"{d}{}\", std::process::id())\n}\n",
+        ),
+        leak(
+            "tests/byte_literal.rs",
+            "fn f() -> String {\n    let d = b\"/tmp/x\";\n    format!(\"{d:?}{}\", std::process::id())\n}\n",
+        ),
+        leak(
+            "tests/var_call.rs",
+            "fn f() -> String {\n    let d = std::env::var(\"TMPDIR\");\n    format!(\"{d:?}{}\", std::process::id())\n}\n",
+        ),
+        leak(
+            "tests/var_import.rs",
+            "use std::env::var;\nfn f() -> String {\n    let d = var(\"TMPDIR\");\n    format!(\"{d:?}{}\", std::process::id())\n}\n",
+        ),
+        leak(
+            "tests/var_in_macro.rs",
+            "fn f() -> String {\n    format!(\"{:?}{}\", std::env::var(\"TMPDIR\"), std::process::id())\n}\n",
+        ),
+        leak(
+            "tests/env_macro.rs",
+            "fn f() -> String {\n    let d = env!(\"TMPDIR\");\n    format!(\"{d}{}\", std::process::id())\n}\n",
+        ),
+        leak("src/sim_leak.rs", STD_LEAK),
+        leak("src/leak_tests.rs", STD_LEAK),
+        leak(
+            "src/marked.rs",
+            "#[cfg(test)]\nmod marker {}\nfn f() -> String {\n    let d = \"/tmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
+        ),
+    ]
+}
+
+/// The lookalikes no arm reads: each is a source the rule passes whatever the gate answers.
+fn passing_arms() -> Vec<Arm> {
+    vec![
+        passes("src/production.rs", STD_LEAK, (true, false)),
+        passes(
+            "tests/temp_only.rs",
+            "fn f() -> std::path::PathBuf {\n    std::env::temp_dir().join(\"x\")\n}\n",
+            (false, false),
+        ),
+        passes(
+            "tests/pid_only.rs",
+            "fn f() -> u32 {\n    std::process::id()\n}\n",
+            (false, false),
+        ),
+        passes(
+            "tests/two_functions.rs",
+            "fn a() -> std::path::PathBuf {\n    std::env::temp_dir()\n}\nfn b() -> u32 {\n    std::process::id()\n}\n",
+            (true, false),
+        ),
+        passes(
+            "tests/tmp_name.rs",
+            "fn f() -> String {\n    format!(\"{:?}{}\", std::env::var(\"TMP\"), std::process::id())\n}\n",
+            (false, false),
+        ),
+        passes(
+            "tests/var_os.rs",
+            "fn f() -> String {\n    format!(\"{:?}{}\", std::env::var_os(\"TMPDIR\"), std::process::id())\n}\n",
+            (true, false),
+        ),
+        passes(
+            "tests/folders.rs",
+            "fn f() -> String {\n    let d = \"/var/folders/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
+            (false, false),
+        ),
+        passes(
+            "tests/upper.rs",
+            "fn f() -> String {\n    let d = \"/TMP/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
+            (false, false),
+        ),
+        passes(
+            "tests/usr_tmp.rs",
+            "fn f() -> String {\n    let d = \"/usr/tmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
+            (true, false),
+        ),
+        passes(
+            "tests/escaped.rs",
+            "fn f() -> String {\n    let d = \"\\x2ftmp/x\";\n    format!(\"{d}{}\", std::process::id())\n}\n",
+            (true, false),
+        ),
+        passes(
+            "tests/reexport.rs",
+            "fn f() -> String {\n    let d = std::env::temp_dir();\n    format!(\"{d:?}{}\", helper::pid())\n}\n",
+            (false, false),
+        ),
+        passes(
+            "tests/comment_only.rs",
+            "// std::process::id temp_dir\nfn f() {}\n",
+            (true, false),
+        ),
+        passes(
+            "tests/rebound.rs",
+            "use std::env::temp_dir;\nuse std::process::id;\nfn f() {\n    let temp_dir = 1_u8;\n    let id = 2_u8;\n    drop((temp_dir, id));\n}\n",
+            (true, false),
+        ),
+    ]
+}
+
+/// The follow spellings, and the near ones the follow pass does not read.
+fn following_arms() -> Vec<Arm> {
+    vec![
+        follow("tests/path_attr.rs", "#[path = \"/etc/x.rs\"]\nmod m;\n"),
+        follow(
+            "tests/path_attr_tight.rs",
+            "#[path =\"/etc/x.rs\"]\nmod m;\n",
+        ),
+        follow(
+            "tests/include_macro.rs",
+            "fn f() {\n    include!(\"/etc/x.rs\");\n}\n",
+        ),
+        passes(
+            "tests/path_spaced.rs",
+            "#[ path = \"/etc/x.rs\"]\nmod m;\n",
+            (false, false),
+        ),
+        passes(
+            "tests/path_conditional.rs",
+            "#[cfg_attr(test, path = \"/etc/x.rs\")]\nmod m;\n",
+            (false, false),
+        ),
+        passes(
+            "tests/include_qualified.rs",
+            "fn f() {\n    std::include!(\"/etc/x.rs\");\n}\n",
+            (false, true),
+        ),
+        passes("tests/include_word.rs", "fn included() {}\n", (false, true)),
+    ]
+}
 
 /// Each arm gives the reference refusals, the hand-worked gate answer and the same report gated and
 /// ungated; and whichever pass raised a refusal, its gate is open, so the table cannot be right by
 /// listing the answer the code gives.
 #[test]
 fn sim_every_arm_of_the_rule_is_inside_its_gate() -> SimResult {
-    for arm in ARMS {
+    let arms = leaking_arms()
+        .into_iter()
+        .chain(passing_arms())
+        .chain(following_arms());
+    for arm in arms {
         let tree = fixture("temp-arm", arm.name, arm.source)?;
         let gated = temp_paths::errors(tree.path())?;
         let ungated = temp_paths::errors_ungated(tree.path())?;
