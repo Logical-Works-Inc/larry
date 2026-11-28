@@ -51,12 +51,13 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     let state = settings.state_dir.as_path();
     ledger.reap(&clock, |task| Ok(recovery::run_held(state, task)))?;
     let policy = &settings.policy;
-    for fault in sweep(&settings.state_dir, &ledger.live_tasks()?, |task| {
+    let faults = settings.faults();
+    for fault in sweep(faults, state, &ledger.live_tasks()?, |task| {
         recovery::journal_live(state, policy, task)
     })? {
-        fault.report();
+        fault.report(faults);
     }
-    recovery::recover(&settings.state_dir, &settings.policy)?;
+    recovery::recover(faults, state, &settings.policy)?;
     Ok(Prepared {
         ledger,
         tenant,

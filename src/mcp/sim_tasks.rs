@@ -13,6 +13,7 @@ use lgwks_std::json::{self, Value, json};
 
 use super::super::wire;
 use super::{Admission, Era, MAX_HELD, Outbox};
+use crate::faults::Faults;
 
 #[path = "../../tests/support/rng.rs"]
 mod rng;
@@ -49,8 +50,9 @@ fn replay(seed: u64) -> io::Result<(Vec<u8>, u32)> {
     let mut written = Vec::new();
     let mut owed = Vec::new();
     let mut full = 0_u32;
+    let faults = Faults::operator(None);
     {
-        let outbox = Outbox::new(&mut written);
+        let outbox = Outbox::new(&mut written, Faults::operator(None));
         let mut held: BTreeMap<u32, Model> = BTreeMap::new();
         for step in 0..STEPS {
             let id = rng.below(IDS);
@@ -92,7 +94,7 @@ fn replay(seed: u64) -> io::Result<(Vec<u8>, u32)> {
                         let note = wire::notification("notifications/progress", json!(step));
                         outbox.progress(&model.token, &note);
                         if !model.cancelled {
-                            owed.extend(wire::encode(&note));
+                            owed.extend(wire::encode(&note, &faults));
                         }
                     }
                 }
@@ -101,7 +103,7 @@ fn replay(seed: u64) -> io::Result<(Vec<u8>, u32)> {
                         let reply = wire::result(&key, json!(step));
                         outbox.finish(&key, model.era, &model.token, &reply);
                         if !(model.era == Era::Stateless && model.cancelled) {
-                            owed.extend(wire::encode(&reply));
+                            owed.extend(wire::encode(&reply, &faults));
                         }
                     }
                 }
@@ -140,6 +142,22 @@ fn sim_the_registry_matches_the_reference_for_every_seed() -> TestResult {
     Ok(())
 }
 
+/// The writer encodes with its server's channel of secondary faults, and a sound
+/// reply goes out as one line with nothing reported on it (larry#515, ADR 0169).
+#[test]
+fn a_sound_reply_is_one_line_and_reports_no_secondary_fault() -> TestResult {
+    let (faults, seen) = crate::faults::tests::collected(None);
+    let mut written = Vec::new();
+    {
+        let outbox = Outbox::new(&mut written, faults);
+        outbox.send(&wire::result(&json!(1), json!({})));
+        outbox.close()?;
+    }
+    assert_eq!(written.iter().filter(|byte| **byte == b'\n').count(), 1);
+    assert_eq!(seen.faults()?, [], "a sound reply reports nothing");
+    Ok(())
+}
+
 /// A writer that takes `left` lines and then fails.
 struct Failing<'a> {
     /// Lines it still takes.
@@ -174,10 +192,11 @@ fn sim_a_write_fault_cancels_every_run_and_writes_nothing_more() -> TestResult {
         let takes = rng.below(8);
         let runs = rng.index(20)?.saturating_add(1);
         let mut tried = 0_u32;
-        let outbox = Outbox::new(Failing {
+        let writer = Failing {
             left: takes,
             tried: &mut tried,
-        });
+        };
+        let outbox = Outbox::new(writer, Faults::operator(None));
         let mut tokens = Vec::new();
         for id in 0..runs {
             if let Admission::Held(token) = outbox.admit(&Value::from(id)) {
@@ -217,7 +236,7 @@ fn sim_concurrent_runners_never_tear_a_line() -> TestResult {
     for seed in 0..64_u64 {
         let mut written = Vec::new();
         {
-            let outbox = Outbox::new(&mut written);
+            let outbox = Outbox::new(&mut written, Faults::operator(None));
             let mut runs = Vec::new();
             for id in 0..MAX_HELD {
                 let key = json!(format!("{seed}-{id}"));

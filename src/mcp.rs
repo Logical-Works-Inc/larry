@@ -24,6 +24,7 @@ mod tasks;
 mod tools;
 pub(crate) mod wire;
 
+use crate::faults::Faults;
 use lgwks_std::json::{Map, Value, json};
 use std::io::{self, BufRead, Write};
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
@@ -92,7 +93,12 @@ fn serve_with<R: BufRead, W: Write + Send, F: tasks::TaskRun>(
     executor: &tools::Executor,
     run: &F,
 ) -> io::Result<()> {
-    let outbox = Outbox::new(writer);
+    // A server with no executor has no state directory to name (larry#515).
+    let faults = match *executor {
+        tools::Executor::Connected(ref settings) => settings.faults().clone(),
+        tools::Executor::Absent(_) => Faults::operator(None),
+    };
+    let outbox = Outbox::new(writer, faults);
     let (queue, receiver) = sync_channel(tasks::MAX_HELD);
     let waiting = tasks::Waiting::new(receiver, run);
     let read = std::thread::scope(|runners| {

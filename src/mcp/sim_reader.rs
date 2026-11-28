@@ -20,6 +20,7 @@ use super::super::super::{serve_with, wire};
 use super::super::{MAX_HELD, locked};
 use super::rng::Rng;
 use crate::executor::{Settings, Task, Watch, sim_tree};
+use crate::faults::Faults;
 
 /// What the simulation returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -160,9 +161,14 @@ fn owed(id: &str, ended: &str) -> Owed {
     }
 }
 
+/// One frame as the client sends it.
+fn line(frame: &Value) -> Vec<u8> {
+    wire::encode(frame, &Faults::operator(None))
+}
+
 /// One request line.
 fn request(id: &str, method: &str, params: &Value) -> Vec<u8> {
-    wire::encode(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
+    line(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
 }
 
 /// One task call under `id` whose acceptance command is `command`.
@@ -217,7 +223,7 @@ fn script(seed: u64) -> Script {
         }
     }
     let cancel = wire::notification("notifications/cancelled", json!({"requestId":"long"}));
-    script.lockstep(wire::encode(&cancel), "long", "task_cancelled");
+    script.lockstep(line(&cancel), "long", "task_cancelled");
 
     // Burst: one hundred task calls at once, every one of them held.
     let start = script.replies.len();

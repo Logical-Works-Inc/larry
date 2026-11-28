@@ -17,6 +17,7 @@ use lgwks_std::json::{Value, json};
 
 use super::{modern, wire};
 use crate::executor::{Settings, Task, Watch};
+use crate::faults::Faults;
 
 /// Task runs at once.
 pub(super) const RUNNERS: usize = 4;
@@ -91,6 +92,8 @@ pub(super) struct Outbox<W> {
     sink: Mutex<Sink<W>>,
     /// Each held run's token, by the compact text of its request id.
     held: Mutex<BTreeMap<String, CancellationToken>>,
+    /// Where a reply that cannot be encoded is reported (larry#515).
+    faults: Faults,
 }
 
 /// The guard of `mutex`. A holder cannot leave these values torn (every update
@@ -103,14 +106,16 @@ pub(super) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl<W: Write> Outbox<W> {
-    /// An outbox over `writer` holding nothing.
-    pub(super) fn new(writer: W) -> Self {
+    /// An outbox over `writer` holding nothing, on the server's channel of
+    /// secondary faults.
+    pub(super) fn new(writer: W, faults: Faults) -> Self {
         Self {
             sink: Mutex::new(Sink {
                 writer,
                 fault: None,
             }),
             held: Mutex::new(BTreeMap::new()),
+            faults,
         }
     }
 
@@ -122,7 +127,7 @@ impl<W: Write> Outbox<W> {
         }
         let written = sink
             .writer
-            .write_all(&wire::encode(value))
+            .write_all(&wire::encode(value, &self.faults))
             .and_then(|()| sink.writer.flush());
         if let Err(fault) = written {
             sink.fault = Some(fault);

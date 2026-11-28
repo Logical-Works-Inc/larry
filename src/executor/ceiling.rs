@@ -21,6 +21,9 @@ const MAX_BASES: usize = 64;
 /// The shells a tenant allows when it names none: the one a planner's task runs under.
 const DEFAULT_SHELLS: &str = "sh";
 
+/// Default longest an acceptance command may run, in milliseconds.
+const DEFAULT_TIMEOUT_MS: u64 = 600_000;
+
 /// The form a millisecond ceiling must take.
 const MILLIS: &str = "milliseconds in 1..=86400000";
 
@@ -49,19 +52,21 @@ pub(super) struct Limits {
 }
 
 impl Ceilings {
-    /// The ceilings `read` names, and the default command timeout under them: the
-    /// `LARRY_EXEC_TIMEOUT_MS` the settings read (`explicit`), which may not pass the timeout
-    /// ceiling, or else `fallback` cut to it.
+    /// The ceilings `read` names, and the default command timeout under them:
+    /// `LARRY_EXEC_TIMEOUT_MS`, which may not pass the timeout ceiling, or else ten
+    /// minutes cut to it.
     ///
     /// # Errors
     ///
-    /// [`ExecError::BadCeiling`] naming the first variable that is not its form, and the
+    /// [`ExecError::BadTimeout`] for a timeout that is not its form,
+    /// [`ExecError::BadCeiling`] naming the first ceiling variable that is not, and the
     /// timeout variable when an explicit default passes the ceiling.
     pub(super) fn from_env(
         read: &impl Fn(&str) -> Option<String>,
-        explicit: Option<u64>,
-        fallback: u64,
     ) -> Result<(Ceilings, Duration), ExecError> {
+        let explicit = milliseconds(read, "LARRY_EXEC_TIMEOUT_MS", |value| {
+            ExecError::BadTimeout { value }
+        })?;
         let max_timeout_ms = millis(read, "LARRY_EXEC_MAX_TIMEOUT_MS")?;
         let max_deadline_ms = millis(read, "LARRY_EXEC_MAX_DEADLINE_MS")?;
         let default_ms = match explicit {
@@ -73,7 +78,7 @@ impl Ceilings {
                 });
             }
             Some(value) => value,
-            None => fallback.min(max_timeout_ms),
+            None => DEFAULT_TIMEOUT_MS.min(max_timeout_ms),
         };
         let shells = match read("LARRY_EXEC_SHELLS") {
             Some(text) => list(&text, "LARRY_EXEC_SHELLS", MAX_SHELLS, is_shell)?,
@@ -163,19 +168,33 @@ fn past(what: &'static str, value: &str, ceiling: &str) -> ExecError {
     }
 }
 
-/// The millisecond ceiling `name` holds: unset is the executor's own bound of one day.
-fn millis(read: &impl Fn(&str) -> Option<String>, name: &'static str) -> Result<u64, ExecError> {
+/// The milliseconds `name` holds, `None` when unset; a value outside 1..=86400000
+/// is the typed refusal `refused` makes of its text.
+fn milliseconds(
+    read: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    refused: impl FnOnce(String) -> ExecError,
+) -> Result<Option<u64>, ExecError> {
     let Some(value) = read(name) else {
-        return Ok(MAX_TIMEOUT_MS);
+        return Ok(None);
     };
     match value.parse::<u64>() {
-        Ok(parsed) if (1..=MAX_TIMEOUT_MS).contains(&parsed) => Ok(parsed),
-        _ => Err(ExecError::BadCeiling {
-            name,
-            expected: MILLIS,
-            value,
-        }),
+        Ok(parsed) if (1..=MAX_TIMEOUT_MS).contains(&parsed) => Ok(Some(parsed)),
+        _ => Err(refused(value)),
     }
+}
+
+/// The millisecond ceiling `name` holds: unset is the executor's own bound of one day.
+fn millis(read: &impl Fn(&str) -> Option<String>, name: &'static str) -> Result<u64, ExecError> {
+    let held = milliseconds(read, name, |value| ExecError::BadCeiling {
+        name,
+        expected: MILLIS,
+        value,
+    })?;
+    Ok(match held {
+        Some(milliseconds) => milliseconds,
+        None => MAX_TIMEOUT_MS,
+    })
 }
 
 /// The comma-separated entries of `text`, 1 to `max` of them, each one `valid` admits.

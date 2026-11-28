@@ -32,6 +32,8 @@ mod sim_env;
 #[cfg(test)]
 pub(crate) mod sim_gateway;
 #[cfg(test)]
+mod sim_secondary;
+#[cfg(test)]
 pub(crate) mod sim_tree;
 mod task;
 mod watch;
@@ -55,6 +57,7 @@ use seal::{SealedRun, seal_run};
 use workspace::{Workspace, sweep};
 pub(crate) use workspace::{hold_origin, origin_lock_path};
 
+use crate::faults::{Event as FaultEvent, Faults};
 use crate::model::{ModelConfig, Route, is_proxy_variable};
 pub use author::AuthorFault;
 pub use confine::ConfineError;
@@ -83,9 +86,6 @@ pub(crate) use watch::Watch;
 /// lands (logicalworks-crates#846): nothing runs, and the signed report says so.
 const MODEL_COMMANDS_DENIED: &str =
     "model_commands: isolation unavailable until Nova lands (logicalworks-crates#846)";
-
-/// Default longest an acceptance command may run, in milliseconds.
-const DEFAULT_TIMEOUT_MS: u64 = 600_000;
 
 /// Largest accepted command timeout, in milliseconds (one day).
 pub(crate) const MAX_TIMEOUT_MS: u64 = 86_400_000;
@@ -254,6 +254,11 @@ pub struct Settings {
     limiter: Arc<crate::model::Limiter>,
     /// Optional host authority action for the next admitted task.
     pub(crate) fence_control: Option<fence_control::FenceControl>,
+    /// Where this state directory's secondary faults go (larry#515).
+    faults: Faults,
+    /// The journal capacity a simulation gives a run, to make its record fail.
+    #[cfg(test)]
+    journal_capacity: Option<usize>,
 }
 
 impl fmt::Debug for Settings {
@@ -294,16 +299,7 @@ impl Settings {
         local: bool,
     ) -> Result<Settings, ExecError> {
         let state_dir = state_dir(&read)?;
-        let explicit = match read("LARRY_EXEC_TIMEOUT_MS") {
-            None => None,
-            Some(value) => match value.parse::<u64>() {
-                Ok(milliseconds) if (1..=MAX_TIMEOUT_MS).contains(&milliseconds) => {
-                    Some(milliseconds)
-                }
-                _ => return Err(ExecError::BadTimeout { value }),
-            },
-        };
-        let (ceilings, timeout) = ceiling::Ceilings::from_env(&read, explicit, DEFAULT_TIMEOUT_MS)?;
+        let (ceilings, timeout) = ceiling::Ceilings::from_env(&read)?;
         let path = read("PATH").ok_or(ExecError::PathUnset)?;
         let store = Ledger::open(&state_dir)?;
         let (tenant, tenant_text) = store.selected_tenant(&state_dir, &read)?;
@@ -318,6 +314,9 @@ impl Settings {
         };
         let fence_control = fence_control::read(&read)?;
         Ok(Settings {
+            faults: Faults::operator(Some(&state_dir)),
+            #[cfg(test)]
+            journal_capacity: None,
             state_dir,
             tenant,
             tenant_text,
@@ -340,6 +339,21 @@ impl Settings {
     /// The directory holding the ledger, the workspaces and `larry eval`'s origins.
     pub(crate) fn state_dir(&self) -> &std::path::Path {
         self.state_dir.as_path()
+    }
+
+    /// The channel of this state directory's secondary faults.
+    pub(crate) fn faults(&self) -> &Faults {
+        &self.faults
+    }
+
+    /// These settings with the secondary faults of their state directory claimed by `sink`,
+    /// which answers whether it took the event.
+    pub(crate) fn hosted_by(
+        mut self,
+        sink: impl Fn(&FaultEvent) -> bool + Send + Sync + 'static,
+    ) -> Settings {
+        self.faults = self.faults.hosted_by(sink);
+        self
     }
 
     /// The tenant this run executes as.
@@ -405,8 +419,8 @@ impl Settings {
     /// Removes the origins a dead `larry eval` left under the state directory. An origin
     /// that cannot be settled is reported and kept, never a refusal of the eval (larry#334).
     pub(crate) fn sweep_origins(&self) -> Result<(), ExecError> {
-        for fault in workspace::sweep_origins(&self.state_dir)? {
-            fault.report();
+        for fault in workspace::sweep_origins(&self.faults, &self.state_dir)? {
+            fault.report(&self.faults);
         }
         Ok(())
     }
@@ -564,13 +578,14 @@ fn run_task(
     }
     let step = author::model_step(task, settings, ledger, task_id)?;
     deadline.cap(limits.timeout)?;
-    let workspace = Workspace::create(
+    let mut workspace = Workspace::create(
         &settings.state_dir,
         repository,
         task.base(),
         task_id,
         &settings.path,
     )?;
+    workspace.faults = settings.faults().clone();
     // The tenant's digest, the same text a route row is keyed by, names the
     // cache partition so no two tenants share a prompt prefix (larry#230).
     let partition = digest_hex(tenant_text.as_bytes());
@@ -580,23 +595,9 @@ fn run_task(
     let mut authored = step
         .map(|step| step.write(workspace.path(), &partition, &redactor, watch))
         .transpose()?;
-    let confine = if confined {
-        // The scratch directory sits beside the tree and outside it, so a command's scratch
-        // files never enter the diff (larry#243).
-        std::fs::create_dir_all(workspace.scratch()).map_err(ExecError::Workspace)?;
-        let confine = confine::Confine::new(
-            confine::Platform::host(),
-            &settings.state_dir,
-            workspace.path(),
-            &workspace.scratch(),
-        )
-        .map_err(ExecError::Confine)?;
-        // The host proves it enforces the confinement before a command runs (larry#243).
-        confine.probe(&settings.path).map_err(ExecError::Confine)?;
-        Some(confine)
-    } else {
-        None
-    };
+    let confine = confined
+        .then(|| island::confine_over(confine::Platform::host(), settings, &workspace))
+        .transpose()?;
     let mut seal = |results: Vec<lgwks_std::json::Value>, deadline_ms: Option<u64>| {
         seal_run(
             SealedRun {
