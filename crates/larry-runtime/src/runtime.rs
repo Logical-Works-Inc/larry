@@ -42,6 +42,7 @@
 
 mod admission;
 mod approval;
+mod boundary;
 mod display;
 mod ingress;
 pub(crate) mod instant;
@@ -723,6 +724,11 @@ where
             LiveEffect {
                 intent: *intent,
                 proof,
+                boundary: projection
+                    .presented(intent.operation)
+                    .map(|(grant, holder, request)| {
+                        boundary::Boundary::new(grant.clone(), holder, request.clone())
+                    }),
                 // The journal proves the effect was reserved and cannot prove
                 // it was never sent, so every restored effect counts as
                 // possibly-sent — including one that merely read as `Reserved`

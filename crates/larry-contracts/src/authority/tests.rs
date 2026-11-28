@@ -160,6 +160,70 @@ fn budget_units_are_never_coerced_across_each_other() -> Result<(), AuthorityErr
     Ok(())
 }
 
+/// The boundary check of the root grant's own holder and tenant for one scope
+/// at `cost` tokens.
+fn at_boundary(
+    grant: &Grant,
+    required: Scope,
+    cost: u64,
+    policy: &ResourcePolicy,
+    now: SystemTime,
+) -> Result<(), AuthorityError> {
+    let required = scopes(&[required]);
+    let claim = EffectClaim::new(
+        tid(),
+        worker(1),
+        &required,
+        Budget::new(cost, BudgetUnit::Tokens),
+    );
+    validate_at_effect_boundary(grant, &claim, policy, now)
+}
+
+// Source: CWE-639, a caller presenting another principal's record.
+#[test]
+fn the_boundary_refuses_another_tenants_effect_and_another_workers_grant()
+-> Result<(), AuthorityError> {
+    let grant = root_grant()?;
+    let required = scopes(&[Scope::FileRead]);
+    let cost = Budget::new(1, BudgetUnit::Tokens);
+    let stranger = TenantId::from_bytes([0x55; 16]);
+    let claim = EffectClaim::new(stranger, worker(1), &required, cost);
+    assert_eq!(
+        validate_at_effect_boundary(&grant, &claim, &full_policy(), epoch_plus(500)),
+        Err(AuthorityError::ForeignTenant {
+            grant: tid(),
+            effect: stranger
+        })
+    );
+    let claim = EffectClaim::new(tid(), worker(2), &required, cost);
+    assert_eq!(
+        validate_at_effect_boundary(&grant, &claim, &full_policy(), epoch_plus(500)),
+        Err(AuthorityError::ForeignHolder {
+            holder: worker(1),
+            presenter: worker(2)
+        })
+    );
+    Ok(())
+}
+
+// Source: CWE-1339, an amount compared across units.
+#[test]
+fn the_boundary_never_compares_a_cost_across_units() -> Result<(), AuthorityError> {
+    let required = scopes(&[Scope::FileRead]);
+    for unit in [BudgetUnit::Requests, BudgetUnit::MilliCents] {
+        // One unit of cost fits any ceiling as a bare number.
+        let claim = EffectClaim::new(tid(), worker(1), &required, Budget::new(1, unit));
+        assert_eq!(
+            validate_at_effect_boundary(&root_grant()?, &claim, &full_policy(), epoch_plus(500)),
+            Err(AuthorityError::BudgetUnitMismatch {
+                parent: BudgetUnit::Tokens,
+                requested: unit
+            })
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn e30_expired_approval_yields_a_typed_refusal_no_consent_from_timeout()
 -> Result<(), AuthorityError> {
@@ -167,12 +231,12 @@ fn e30_expired_approval_yields_a_typed_refusal_no_consent_from_timeout()
     let policy = full_policy();
     // Before expiry the same scope and cost validate.
     assert_eq!(
-        validate_at_effect_boundary(&grant, Scope::FileRead, 10, &policy, epoch_plus(999)),
+        at_boundary(&grant, Scope::FileRead, 10, &policy, epoch_plus(999)),
         Ok(())
     );
     // At the exact expiry instant validity has ended.
     assert_eq!(
-        validate_at_effect_boundary(&grant, Scope::FileRead, 10, &policy, epoch_plus(1_000)),
+        at_boundary(&grant, Scope::FileRead, 10, &policy, epoch_plus(1_000)),
         Err(AuthorityError::GrantExpired {
             expiry: epoch_plus(1_000),
             now: epoch_plus(1_000)
@@ -181,7 +245,7 @@ fn e30_expired_approval_yields_a_typed_refusal_no_consent_from_timeout()
     // After expiry: typed refusal, and expiry wins even over a
     // perfectly granted, policy-allowed, affordable scope.
     assert_eq!(
-        validate_at_effect_boundary(&grant, Scope::FileRead, 10, &policy, epoch_plus(1_001)),
+        at_boundary(&grant, Scope::FileRead, 10, &policy, epoch_plus(1_001)),
         Err(AuthorityError::GrantExpired {
             expiry: epoch_plus(1_000),
             now: epoch_plus(1_001)
@@ -197,7 +261,7 @@ fn the_boundary_revalidates_against_the_current_policy() -> Result<(), Authority
     // is no longer allowed even though it is still granted.
     let narrowed = ResourcePolicy::new(scopes(&[Scope::FileRead, Scope::FileWrite]));
     assert_eq!(
-        validate_at_effect_boundary(&grant, Scope::NetworkEgress, 1, &narrowed, epoch_plus(500)),
+        at_boundary(&grant, Scope::NetworkEgress, 1, &narrowed, epoch_plus(500)),
         Err(AuthorityError::ScopeOutsidePolicy {
             scope: Scope::NetworkEgress
         })
@@ -211,13 +275,13 @@ fn the_boundary_refuses_ungranted_scopes_and_overspend_with_typed_errors()
     let grant = root_grant()?;
     let policy = full_policy();
     assert_eq!(
-        validate_at_effect_boundary(&grant, Scope::ProcessSpawn, 1, &policy, epoch_plus(500)),
+        at_boundary(&grant, Scope::ProcessSpawn, 1, &policy, epoch_plus(500)),
         Err(AuthorityError::ScopeNotGranted {
             scope: Scope::ProcessSpawn
         })
     );
     assert_eq!(
-        validate_at_effect_boundary(&grant, Scope::FileWrite, 101, &policy, epoch_plus(500)),
+        at_boundary(&grant, Scope::FileWrite, 101, &policy, epoch_plus(500)),
         Err(AuthorityError::BudgetExhausted {
             required: 101,
             available: 100,
@@ -226,7 +290,7 @@ fn the_boundary_refuses_ungranted_scopes_and_overspend_with_typed_errors()
     );
     // Exactly at the ceiling is still affordable.
     assert_eq!(
-        validate_at_effect_boundary(&grant, Scope::FileWrite, 100, &policy, epoch_plus(500)),
+        at_boundary(&grant, Scope::FileWrite, 100, &policy, epoch_plus(500)),
         Ok(())
     );
     Ok(())

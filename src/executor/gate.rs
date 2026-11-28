@@ -25,10 +25,13 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use larry_contracts::authority::{Budget, BudgetUnit, Grant, Scope};
+use larry_contracts::authority::{
+    AttenuationRequest, Budget, BudgetUnit, Grant, ResourcePolicy, Scope, attenuate,
+};
 use larry_contracts::binding::BindingError;
 use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::ReconciliationStrategy;
+use larry_contracts::error::AuthorityError;
 use larry_contracts::ids::{OperationId, RunId, TenantId, WorkerId};
 use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
 use larry_runtime::error::RuntimeError;
@@ -337,9 +340,6 @@ pub(super) fn admit_and_run(
         .iter()
         .copied()
         .collect::<BTreeSet<_>>();
-    // One grant, scope for scope the policy admits and the executor is capable
-    // of: the display's cover check needs one grant that stands alone.
-    let granted: BTreeSet<Scope> = policy.intersection(&capabilities).copied().collect();
     // The one clock of this run, built once: the lease starts at its reading and the runtime
     // ticks on the same clock, so the expiry and the tick share one timeline (larry#436).
     let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
@@ -369,15 +369,20 @@ pub(super) fn admit_and_run(
         CommandContent::new(CommandKind::Submit, payload.into_boxed_slice()),
     )
     .map_err(RuntimeError::from)?;
-    let grant = Grant::new(
-        tenant,
-        holder,
-        granted,
-        Budget::new(TASK_COST, BudgetUnit::Requests),
-        expiry,
-        0,
-    )
-    .map_err(RuntimeError::from)?;
+    // The executor holds what it is capable of, and the task's worker gets
+    // that attenuated by the current policy (Cell 04's authority equation,
+    // larry#477): one grant that stands alone for the display's cover check.
+    let budget = Budget::new(TASK_COST, BudgetUnit::Requests);
+    let held = Grant::new(tenant, holder, capabilities.clone(), budget, expiry, 0)
+        .map_err(RuntimeError::from)?;
+    let request = AttenuationRequest::new(holder, capabilities, budget, expiry);
+    // A policy that admits nothing the executor can do leaves no grant, and
+    // the display below refuses the task as covered by none.
+    let grant = match attenuate(&held, &ResourcePolicy::new(policy.clone()), &request) {
+        Ok(child) => Some(child),
+        Err(AuthorityError::EmptyAttenuation) => None,
+        Err(refused) => return Err(ExecError::Gate(refused.into())),
+    };
 
     let slot: Rc<RefCell<Option<Result<Report, ExecError>>>> = Rc::new(RefCell::new(None));
     let owner = owner::TaskOwner {
@@ -432,8 +437,8 @@ struct Admission<'a> {
     command: Command,
     /// The worker the grant is held by.
     holder: WorkerId,
-    /// The one grant the policy and capabilities allow.
-    grant: Grant,
+    /// The one grant the policy and capabilities allow, if they allow any.
+    grant: Option<Grant>,
     /// The state directory's tenant.
     tenant: TenantId,
     /// The scopes the task needs.
@@ -507,7 +512,7 @@ fn drive<O: EffectOwner>(
         seal,
         fence_control,
     } = admission;
-    let shown = match runtime.display(&command, holder, &[grant]) {
+    let shown = match runtime.display(&command, holder, grant.as_slice()) {
         Ok(shown) => shown,
         Err(RuntimeError::Binding(BindingError::NoCoveringGrant)) => {
             // The policy does not admit what the task needs (the executor is
