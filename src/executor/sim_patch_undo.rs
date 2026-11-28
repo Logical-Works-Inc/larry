@@ -5,6 +5,7 @@
 //! check and a write).
 
 use std::io;
+use std::path::Path;
 
 use lgwks_std::seeded::Seeded;
 
@@ -143,6 +144,27 @@ fn sim_a_file_held_at_the_rollback_is_named_and_kept() -> TestResult {
     assert_eq!(std::fs::read_to_string(&first)?, "ALPHA\n");
     assert!(!root.join("new").exists(), "the made folders go");
     drop(other);
+    Ok(())
+}
+
+/// A folder that is gone by the time the patch fails has nothing to give back,
+/// and nothing is made again.
+#[test]
+fn sim_a_rollback_of_a_folder_that_is_gone_names_nothing() -> TestResult {
+    let (root, sent) = five("sim-undo-gone")?;
+    let folder: &Path = &root;
+    let outcome = apply_patch_with(folder, &sent, &mut |at| {
+        if at == 2 {
+            std::fs::remove_dir_all(folder)?;
+            return Err(io::Error::other("injected"));
+        }
+        Ok(())
+    });
+    assert!(
+        matches!(outcome, Err(EditError::Io { ref path, .. }) if path == "b.txt"),
+        "{outcome:?}"
+    );
+    assert!(!folder.exists(), "nothing is made again");
     Ok(())
 }
 

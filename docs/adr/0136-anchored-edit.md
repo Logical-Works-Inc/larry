@@ -57,9 +57,9 @@ Part 3 (larry#624) adds the reply `{"patch": {"text", "expect_digests"}}`, the
 Codex `apply_patch` shape: Add, Delete and Update File, Move to, `@@` hunks and
 End of File, read by a line parser. It names at most 16 files. Each file it
 changes or removes is opened, locked, read and digest-checked as an edit is, and
-every change is planned before the first write. A write that fails puts the
-written files back and names any it could not. The record holds a receipt per
-file, never the patch.
+every change is planned before the first write. A write that fails gives the
+written files back from the undo record (ADR 0163) and names any it kept. The
+report holds a receipt per file, never the patch.
 
 A kill between two writes leaves the files already written: each file is whole,
 the set may not be. A terminal session writes in its copy, so the person's folder
