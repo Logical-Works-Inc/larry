@@ -134,7 +134,7 @@ fn sim_a_child_that_vanished_before_identification_is_killed_and_reaped() -> Tes
 /// A child that is recorded but cannot be released is killed and reaped: it would otherwise
 /// wait behind its gate for as long as the executor lives (CWE-404, larry#645). This child was
 /// started with no gate. The row it leaves names a dead group, which the next reap drops
-/// (ADR 0157).
+/// (ADR 0158).
 #[test]
 fn sim_a_child_that_cannot_be_released_is_killed_and_reaped() -> TestResult {
     let dir = scratch("run-ungated")?;
