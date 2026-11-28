@@ -185,7 +185,7 @@ mod tests {
                 1,
                 BudgetUnit::Requests,
                 at(100)?,
-            ),
+            )?,
             PolicySnapshot::new(1, [Scope::FileRead].into_iter().collect()),
             BudgetSnapshot::new(10, BudgetUnit::Requests),
             CapabilitySnapshot::new(capable.iter().copied().collect()),

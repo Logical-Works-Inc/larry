@@ -213,6 +213,9 @@ where
             if kind == CommandKind::Submit {
                 let proposal: WorkProposal =
                     lgwks_std::json::from_slice(command.content().payload())?;
+                // Refused here, a scope-less submission leaves nothing written
+                // (larry#476).
+                proposal.ensure_scoped()?;
                 let at = sample(&self.clock)?;
                 self.validate_display(&command, &proposal, display.as_ref(), at)?;
             }
@@ -504,6 +507,13 @@ where
                 operation: proposal.operation(),
             });
         }
+        // A command a restore holds pending can reach here naming no scope.
+        // It is refused before its run moves, and the refusal is recorded for
+        // a restart to read (larry#476).
+        if let Err(error) = proposal.ensure_scoped() {
+            self.record_command_refused(command_id, tenant, run, CommandRefusal::NoScope)?;
+            return Err(error.into());
+        }
         // Admissibility is decided from the runtime's own run table, never
         // inferred from the projection alone: recording the command already
         // created a run view, so a projection-based check would read `Draft`
@@ -544,7 +554,7 @@ where
         // snapshot is that tenant's own remainder, so the decision bounds one
         // tenant's spend and never another's (larry#208).
         let tenant = self.tenant_of(run)?;
-        let mut pinned = self.pinned_inputs(tenant, proposal, at);
+        let mut pinned = self.pinned_inputs(tenant, proposal, at)?;
         if let Some(shown) = display {
             shown.constrain(&mut pinned);
         }

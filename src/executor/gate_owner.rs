@@ -17,7 +17,7 @@ use larry_contracts::ids::TenantId;
 use larry_runtime::owner::{EffectOwner, validate_proof};
 use lgwks_bot::kernel::cap::{Auth, Cap};
 
-use super::super::{ExecError, Report};
+use super::super::{ExecError, Report, repo_identity};
 
 /// The schema version of the executor's own adapter contract, which a resolved
 /// effect records.
@@ -54,17 +54,13 @@ where
     F: FnOnce() -> Result<Report, ExecError>,
 {
     fn resolve(&mut self, _intent: &EffectIntent) -> Result<Option<ResolvedEffect>, BindingError> {
-        let raw = self.repo.as_os_str().as_encoded_bytes();
-        // The resolved link identity is the canonical repository path. A path
-        // that cannot be canonicalized binds to its raw bytes instead, which
-        // resolves identically on every call for a path that does not move.
-        let canonical = match std::fs::canonicalize(self.repo) {
-            Ok(path) => path.as_os_str().as_encoded_bytes().to_vec(),
-            Err(_) => raw.to_vec(),
-        };
+        // The identity is the path the kernel resolves, never the spelling: one that
+        // cannot be resolved, or no longer resolves to itself, binds nothing (larry#496).
+        let identity = repo_identity::bound(self.repo)?;
+        let identity = identity.as_os_str().as_encoded_bytes();
         let target = EffectTarget::new(
-            raw,
-            &canonical,
+            identity,
+            identity,
             b"",
             self.tenant.as_bytes(),
             self.task_bytes,

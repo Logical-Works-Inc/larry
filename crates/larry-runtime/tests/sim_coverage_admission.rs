@@ -174,7 +174,7 @@ fn sim_run_at_effect_capacity_refuses_one_more() -> Outcome {
                 1,
                 BudgetUnit::Requests,
                 epoch()?,
-            ),
+            )?,
             PolicySnapshot::new(1, [Scope::FileRead].into_iter().collect()),
             BudgetSnapshot::new(100, BudgetUnit::Requests),
             CapabilitySnapshot::new([Scope::FileRead].into_iter().collect()),
@@ -274,11 +274,12 @@ fn sim_correction_holds_later_commands_until_settled() -> Outcome {
         0,
         ReconciliationStrategy::Queryable,
     );
+    // A `Submit` names a scope or the door refuses it (larry#476).
     let later_body = proposal(
         run,
         tenant,
         operation(62),
-        no_scopes,
+        &[Scope::FileRead],
         0,
         ReconciliationStrategy::Queryable,
     );
@@ -595,7 +596,7 @@ fn sim_full_journal_refuses_the_reconciliation_record() -> Outcome {
             1,
             BudgetUnit::Requests,
             epoch()?,
-        ),
+        )?,
         PolicySnapshot::new(1, [Scope::FileRead].into_iter().collect()),
         BudgetSnapshot::new(100, BudgetUnit::Requests),
         CapabilitySnapshot::new([Scope::FileRead].into_iter().collect()),
