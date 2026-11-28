@@ -250,7 +250,8 @@ impl Turn<'_> {
 
     /// Puts `summary` to the person as step `step`. `None` means run it;
     /// otherwise the outcome of not running it: a decline the model is told of
-    /// with `status`, or a cancellation that arrived while the person decided.
+    /// with `status`, a refusal when nobody could answer, or a cancellation that
+    /// arrived while the person decided.
     fn consent(
         &mut self,
         tally: &mut Tally,
@@ -258,19 +259,23 @@ impl Turn<'_> {
         summary: &str,
         status: &str,
     ) -> Option<Outcome> {
-        if self.observer.approve(step, summary) == Approval::Decline {
-            tally.declined = tally.declined.saturating_add(1);
-            let answer = Answer::Observed {
-                step,
-                command: summary.to_owned(),
-                status: status.to_owned(),
-                output: Some(String::new()),
-            };
-            return Some((Some(answer), None));
+        match self.observer.approve(step, summary) {
+            Approval::Run => self
+                .observer
+                .cancelled()
+                .then_some((None, Some(Stop::Cancelled))),
+            Approval::Decline => {
+                tally.declined = tally.declined.saturating_add(1);
+                let answer = Answer::Observed {
+                    step,
+                    command: summary.to_owned(),
+                    status: status.to_owned(),
+                    output: Some(String::new()),
+                };
+                Some((Some(answer), None))
+            }
+            Approval::Halt(line) => Some((None, Some(self.refuse(line)))),
         }
-        self.observer
-            .cancelled()
-            .then_some((None, Some(Stop::Cancelled)))
     }
 
     /// Runs `command` as step `step` and observes it: live output streams while the
@@ -420,4 +425,4 @@ impl Turn<'_> {
 
 #[cfg(test)]
 #[path = "sim_turn.rs"]
-mod sim;
+pub(crate) mod sim;

@@ -9,7 +9,7 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -32,12 +32,12 @@ type Reply = String;
 /// scripted replies on a scoped thread, and drops it once the run returned.
 /// The server thread always exits: after the run the test sets `done` and
 /// opens one more connection, which wakes the one accept the server may
-/// still hold; the server reads EOF, answers no one, and exits, so no thread
+/// still hold; the server sees `done`, answers no one, and exits, so no thread
 /// outlives the test even when the run under test makes fewer requests than
 /// scripted.
-struct StubGateway {
+pub(crate) struct StubGateway {
     /// Where the client posts its completions.
-    url: String,
+    pub(crate) url: String,
     /// Replies served so far.
     served: Arc<AtomicUsize>,
     /// Set once the run returned, so the server stops after its wake-up.
@@ -48,7 +48,7 @@ struct StubGateway {
 
 impl StubGateway {
     /// Binds a loopback socket for the scripted replies.
-    fn bind() -> TestResult<Self> {
+    pub(crate) fn bind() -> std::io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let url = format!("http://{}", listener.local_addr()?);
         Ok(Self {
@@ -63,11 +63,11 @@ impl StubGateway {
     /// replies it served while `run` drove the turn: the count the run's
     /// stops are asserted against. The thread is scoped, so it is joined
     /// before this function returns.
-    fn serve_while<R>(
+    pub(crate) fn serve_while<R, E: From<std::io::Error>>(
         &self,
         replies: Vec<Reply>,
-        run: impl FnOnce() -> TestResult<R>,
-    ) -> TestResult<(R, usize)> {
+        run: impl FnOnce() -> Result<R, E>,
+    ) -> Result<(R, usize), E> {
         let outcome = std::thread::scope(|owner| {
             let server = owner.spawn(|| {
                 for reply in replies {
@@ -85,11 +85,15 @@ impl StubGateway {
             });
             let outcome = run();
             self.done.store(true, Ordering::SeqCst);
-            let wake = TcpStream::connect(self.listener.local_addr()?)?;
-            wake.shutdown(Shutdown::Both)?;
+            // Dropped at once: the server reads nothing from it. A `shutdown` here
+            // fails on macOS when the server has already accepted and closed it.
+            drop(TcpStream::connect(self.listener.local_addr()?)?);
             match server.join() {
                 Ok(()) => {}
-                Err(panic) => return Err(format!("the gateway thread panicked: {panic:?}").into()),
+                Err(panic) => {
+                    let text = format!("the gateway thread panicked: {panic:?}");
+                    return Err(E::from(std::io::Error::other(text)));
+                }
             }
             outcome
         });
@@ -193,6 +197,30 @@ fn table(state: &str, url: &str) -> Vec<(String, String)> {
     ]
 }
 
+/// A remote door's settings over a fresh `state` and the gateway at `url`:
+/// the tenant's stored policy is `policy` and `work` is its one allowed root,
+/// as `larry serve provision` leaves them.
+pub(crate) fn remote_settings(
+    state: &str,
+    url: &str,
+    policy: &str,
+    work: &std::path::Path,
+) -> Result<Settings, super::super::ExecError> {
+    let mut environment = table(state, url);
+    environment.push((String::from("LARRY_POLICY"), policy.to_owned()));
+    let read = move |name: &str| {
+        environment
+            .iter()
+            .find(|entry| entry.0.as_str() == name)
+            .map(|entry| entry.1.clone())
+    };
+    let local = Settings::from_env(read.clone())?;
+    let ledger = Ledger::open(&local.state_dir)?;
+    ledger.set_tenant_policy(local.tenant_text(), &local.policy)?;
+    ledger.set_tenant_repo_root(local.tenant_text(), work)?;
+    Settings::remote_from_env(read)
+}
+
 /// Runs one turn of `replies` against the stub gateway, the person answering
 /// from `approvals`, in a fresh state directory over `work`.
 fn drive(
@@ -242,7 +270,9 @@ fn drive(
         system: String::from(super::SYSTEM),
         observer: &mut observer,
     };
-    let (steps, served) = gateway.serve_while(replies, || Ok(turn.run("a simulated task")?))?;
+    let (steps, served) = gateway.serve_while(replies, || -> TestResult<_> {
+        Ok(turn.run("a simulated task")?)
+    })?;
     Ok((steps, observer, served))
 }
 

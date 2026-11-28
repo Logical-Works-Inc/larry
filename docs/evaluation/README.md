@@ -8,7 +8,7 @@ generated: {by: opencode, at: 2026-09-16}
 verified: {by: opencode, method: structural gate and source review of /specification.md Cell 09/10 and /research-ledger.md; nothing executed}
 status: final-structure-v1.2
 stale_after: 2026-12-09
-updated: {by: claude-code, at: 2026-11-11, note: larry acp, the Terminal-Bench 2.0 Harbor adapter (larry#93)}
+updated: {by: claude-code, at: 2026-11-28, note: larry acp asks first and confines outside a container (larry#507)}
 sources: [Director conversation 2026-09-16, /specification.md, /research-ledger.md]
 ---
 
@@ -28,8 +28,11 @@ agent drives. Each `session/prompt` runs the task instruction as a terminal
 session in the task's working directory. Harbor's agent installs agents from the
 ACP Registry and passes settings with `--agent-env`, so a run sets
 `LARRY_POLICY=file.read,file.write,process.spawn,model.invoke,model.command`,
-`LARRY_STATE_DIR`, `LARRY_MODEL_URL` and `LARRY_MODEL_KEY`. `model.command` is
-named only because Harbor's task container isolates the commands. A remote door
+`LARRY_STATE_DIR`, `LARRY_MODEL_URL` and `LARRY_MODEL_KEY`. Larry asks Harbor's
+runner before every step, and it takes the first allow, `allow-once`. Commands
+run in the task directory only where Larry reads a container (`/.dockerenv`,
+`/run/.containerenv` or a cgroup v2 container name, ADR 0153); elsewhere they run
+in a confined copy. `model.command` is needed only for the first. A remote door
 needs `larry serve provision <root>` first: with no provisioned root row the
 session is refused deny-by-default. Local doors stay open until that first
 provision. Each prompt

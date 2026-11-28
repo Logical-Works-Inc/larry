@@ -106,12 +106,15 @@ impl Stop {
 }
 
 /// The person's answer to one command, before it runs (larry#239).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Approval {
     /// Run it.
     Run,
     /// Do not run it; the model is told and may choose another.
     Decline,
+    /// Nobody could answer: run nothing and end the session as a refusal saying
+    /// this (larry#507).
+    Halt(String),
 }
 
 /// The person's answer to the change a session made in its copy of their folder (larry#243).
@@ -145,8 +148,8 @@ pub(crate) trait Observer {
     fn handed(&mut self, _line: &str, _applied: bool) {}
     /// The model asks to take step `step`, which `command` describes: a shell
     /// command, `read <path>` or an edit with its texts. Nothing happens unless this
-    /// answers [`Approval::Run`]. A frontend asks the person; `larry acp` runs
-    /// inside the operator's isolated container under the same gate and runs it.
+    /// answers [`Approval::Run`]. A frontend asks the person; `larry acp` asks its
+    /// client through `session/request_permission` (larry#507).
     /// No default: every observer says aloud whether a step may run (larry#239).
     fn approve(&mut self, step: usize, command: &str) -> Approval;
     /// Step `step` is about to run `command`. An observer that records nothing

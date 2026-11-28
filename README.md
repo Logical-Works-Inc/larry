@@ -35,7 +35,8 @@ expiry is never consent.
   - `larry mcp`: a stateless MCP 2026-07-28 server. Its `larry_submit_task` tool runs a typed task through the
     executor and reports success only when the sealed run is accepted (ADR 0008).
   - `larry acp`: an Agent Client Protocol agent, the way Harbor runs Terminal-Bench 2.0. Each prompt is a terminal
-    session, which runs only under `LARRY_POLICY` naming `model.command` (ADR 0035).
+    session that asks the client before every step. Its commands run in a confined copy of the folder unless the
+    host proves a container; only there do they run in the folder, under `model.command` (ADR 0035, ADR 0153).
   - `larry exec`: runs one task document in a fresh clone. `acceptance` is a list of argv lists. First run:
     1. Set `LARRY_STATE_DIR` to a directory you own.
     2. Pipe a task to `larry exec > report.json`, where the task is

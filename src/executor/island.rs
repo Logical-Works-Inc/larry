@@ -16,6 +16,7 @@ use std::path::Path;
 use larry_contracts::authority::Scope;
 use lgwks_std::json::{Value, json};
 
+use super::ContainerProof;
 use super::ExecError;
 use super::Settings;
 use super::confine::{Confine, Platform, supported};
@@ -35,8 +36,9 @@ const POLICY_REFUSED: &str = "the policy does not allow a session: LARRY_POLICY 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub(crate) enum Isolation {
-    /// On the host, in the directory itself: only where an operator isolates them
-    /// outside Larry and names `model.command` (`larry acp`, larry#93).
+    /// On the host, in the directory itself: only where a container proves that
+    /// something outside Larry isolates them (`larry acp`, larry#507) and the
+    /// operator names `model.command` (larry#93).
     Host,
     /// In a copy of the folder that the kernel confines each command to (larry#243).
     Workspace(Platform),
@@ -46,6 +48,16 @@ impl Isolation {
     /// Confinement on the platform this binary was built for.
     pub(crate) const fn workspace() -> Self {
         Self::Workspace(Platform::host())
+    }
+
+    /// What a session with no person at this host runs under (`larry acp`,
+    /// larry#507): the host only where `proof` shows a container, else a
+    /// confined copy.
+    pub(crate) const fn proven(proof: Option<ContainerProof>) -> Self {
+        match proof {
+            Some(_) => Self::Host,
+            None => Self::workspace(),
+        }
     }
 
     /// The scopes the gate requires of a session under this isolation.

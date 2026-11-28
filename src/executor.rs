@@ -5,6 +5,7 @@ mod author;
 mod ceiling;
 mod compact;
 mod confine;
+mod container;
 mod edit;
 mod error;
 pub(super) mod fence_control;
@@ -46,6 +47,8 @@ pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
 use seal::{SealedRun, seal_run};
+#[cfg(test)]
+pub(crate) use session_turn::sim::{StubGateway, remote_settings};
 use workspace::{Workspace, sweep};
 pub(crate) use workspace::{hold_origin, origin_lock_path};
 
@@ -54,6 +57,7 @@ pub use author::AuthorFault;
 pub use confine::ConfineError;
 #[cfg(test)]
 pub(crate) use confine::Platform;
+pub(crate) use container::{ContainerProof, container_proof};
 pub use error::ExecError;
 pub(crate) use island::Isolation;
 pub(crate) use keys::state_ledger;
