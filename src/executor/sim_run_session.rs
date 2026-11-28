@@ -22,7 +22,8 @@ use crate::json_at::At;
 use crate::model::{Draft, Kind, Route, Usage, tenant_namespace};
 
 /// Every scope a terminal session on the host needs.
-const HOST_POLICY: &str = "file.read,file.write,process.spawn,model.invoke,model.command";
+const HOST_POLICY: &str =
+    "file.read,file.write,process.spawn,model.invoke,model.command,net.egress";
 
 /// The model key every settings here hold, a value no path or name repeats.
 const SIM_KEY: &str = "sim-secret-never-printed";

@@ -13,10 +13,12 @@ use std::sync::Arc;
 use lgwks_macros::Error;
 use lgwks_std::json::{Map, Value, json};
 
+use crate::governance::read::{ReadFault, open_regular, read_open};
 use crate::model::{
     Completion, Kind, Message, ModelClient, ModelError, Role, Route, Selection, structured_content,
 };
 
+use super::redact::Redactor;
 use super::route_select::task_select;
 use super::{ExecError, Ledger, Settings, Task, TaskError, backoff, digest_hex};
 
@@ -166,17 +168,22 @@ struct Source<'brief> {
 /// holds at most 64 files of 256 KiB; past
 /// [`MAX_CONTEXT_BYTES`] of context, or when any request carrying it would pass
 /// the route's request bound, each prompt carries only its own file.
+///
+/// A file is rewritten from the model's reply, so a masked one would be written
+/// back masked: a goal or a file holding a secret refuses the whole brief before
+/// the first request (larry#589).
 pub(crate) fn author(
     brief: &Brief,
     tree: &Path,
     client: &ModelClient,
     route: &Route,
     partition: &str,
+    redactor: &Redactor,
 ) -> Result<Vec<Value>, ExecError> {
     let mut sources: Vec<Source<'_>> = Vec::with_capacity(brief.files.len());
     for path in &brief.files {
         let target = checked_target(tree, path)?;
-        let before = current_content(&target, path)?;
+        let before = current_content(tree, path)?;
         sources.push(Source {
             path: path.as_str(),
             target,
@@ -187,6 +194,15 @@ pub(crate) fn author(
         .iter()
         .map(|source| (source.path, source.before.as_deref()))
         .collect();
+    let parts = std::iter::once(("the goal", brief.goal.as_str()))
+        .chain(views.iter().filter_map(|view| Some((view.0, view.1?))));
+    for (part, text) in parts {
+        if redactor.holds_secret(text) {
+            return Err(ExecError::BriefSecret {
+                part: part.to_owned(),
+            });
+        }
+    }
     let system = system_line(route, partition);
     let paths: Vec<&str> = sources.iter().map(|source| source.path).collect();
     let shared = fitting_context(
@@ -346,23 +362,35 @@ pub(crate) fn checked_target<P: AsRef<Path>>(tree: &Path, path: P) -> Result<Pat
     Ok(target)
 }
 
-/// The file's current text, `None` when it does not exist yet.
-fn current_content(target: &Path, path: &str) -> Result<Option<String>, ExecError> {
-    let meta = match fs::metadata(target) {
-        Ok(meta) => meta,
-        Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(cause) => return Err(refused(path, AuthorFault::Io(cause))),
+/// The current text of the file `path` under `tree`, `None` when it does not exist yet.
+fn current_content(tree: &Path, path: &str) -> Result<Option<String>, ExecError> {
+    current_content_with(|| Ok(()), tree, path)
+}
+
+/// [`current_content`] with the window between its length check and its read, for a
+/// simulation. The open and the bound are the governance reader's (`crate::governance::read`):
+/// through no link, a regular file, read no further than one byte past the bound, so a file
+/// that grows after its length was checked is still refused (CWE-367, larry#617).
+fn current_content_with(
+    after_stat: impl FnOnce() -> io::Result<()>,
+    tree: &Path,
+    path: &str,
+) -> Result<Option<String>, ExecError> {
+    let read = open_regular(tree, Path::new(path), |_| Ok(()))
+        .and_then(|(_, file)| read_open(&file, MAX_SOURCE_BYTES, after_stat));
+    let fault = match read {
+        Ok(bytes) => {
+            return String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|cause| refused(path, AuthorFault::NotText(cause.utf8_error())));
+        }
+        Err(ReadFault::Missing(_)) => return Ok(None),
+        Err(ReadFault::Symlink) => AuthorFault::Symlink,
+        Err(ReadFault::NotRegular { .. }) => AuthorFault::NotAFile,
+        Err(ReadFault::TooLarge { bytes }) => AuthorFault::TooLarge { len: bytes },
+        Err(ReadFault::Unreadable(cause)) => AuthorFault::Io(cause),
     };
-    if !meta.is_file() {
-        return Err(refused(path, AuthorFault::NotAFile));
-    }
-    if meta.len() > MAX_SOURCE_BYTES {
-        return Err(refused(path, AuthorFault::TooLarge { len: meta.len() }));
-    }
-    let bytes = fs::read(target).map_err(|cause| refused(path, AuthorFault::Io(cause)))?;
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|cause| refused(path, AuthorFault::NotText(cause.utf8_error())))
+    Err(refused(path, fault))
 }
 
 /// The user turn: the goal, the path and the current content.
@@ -420,13 +448,40 @@ pub(super) fn unfenced(reply: &str) -> &str {
 /// from it.
 pub(super) struct ModelStep<'task> {
     /// The route the task resolved to; the sealed report records it.
-    pub(super) route: Route,
+    route: Route,
     /// How the route was chosen; the sealed report records it beside the route.
-    pub(super) selection: Selection,
+    selection: Selection,
     /// The brief the model writes files for.
-    pub(super) brief: &'task Brief,
+    brief: &'task Brief,
     /// The client over `route`, holding the key read for this task alone.
-    pub(super) client: ModelClient,
+    client: ModelClient,
+}
+
+impl ModelStep<'_> {
+    /// [`author`] over this step's route, each record naming the route and how
+    /// it was chosen.
+    pub(super) fn write(
+        &self,
+        tree: &Path,
+        partition: &str,
+        redactor: &Redactor,
+    ) -> Result<Vec<Value>, ExecError> {
+        let mut records = author(
+            self.brief,
+            tree,
+            &self.client,
+            &self.route,
+            partition,
+            redactor,
+        )?;
+        for record in &mut records {
+            if let Some(object) = record.as_object_mut() {
+                object.insert(String::from("route"), self.route.seal());
+                object.insert(String::from("route_selection"), self.selection.seal());
+            }
+        }
+        Ok(records)
+    }
 }
 
 /// Resolves the task's route and builds its client, only when the task has a
