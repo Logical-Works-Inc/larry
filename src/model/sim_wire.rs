@@ -44,7 +44,9 @@ const fn counts(prompt: u64, completion: u64, cached: Option<u64>, written: Opti
 
 /// A bare completion document whose `usage` member is the JSON text `usage`.
 fn bare(usage: &str) -> String {
-    format!(r#"{{"choices":[{{"message":{{"content":"ok"}}}}],"usage":{usage}}}"#)
+    format!(
+        r#"{{"choices":[{{"message":{{"content":"ok"}},"finish_reason":"stop"}}],"usage":{usage}}}"#
+    )
 }
 
 /// Each usage text a gateway sends and the usage a reader must report for it.
@@ -119,7 +121,7 @@ fn cached_tokens_are_read_from_every_usage_shape_and_sse() -> TestResult {
     let stream = format!(
         concat!(
             "data: {{\"choices\":[{{\"delta\":{{\"content\":\"he\"}}}}],\"usage\":null}}\n\n",
-            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"llo\"}}}}],\"usage\":null}}\n\n",
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":\"llo\"}},\"finish_reason\":\"stop\"}}],\"usage\":null}}\n\n",
             "data: {{\"choices\":[],\"usage\":{}}}\n\n",
             "data: [DONE]\n\n",
         ),
@@ -136,13 +138,13 @@ fn cached_tokens_are_read_from_every_usage_shape_and_sse() -> TestResult {
         Some(counts(10, 2, Some(8), None)),
         "the last chunk's usage survives the stream and its done marker"
     );
-    let silent = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n";
+    let silent = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
     assert_eq!(
         reported(silent)?,
         None,
         "a stream that reports nothing is priced at nothing"
     );
-    let text = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":\"lots\"}\n\n";
+    let text = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],\"usage\":\"lots\"}\n\n";
     assert_eq!(
         reported(text)?,
         None,
@@ -331,16 +333,17 @@ fn usage_value(draw: &Draw) -> Value {
 /// The reply body the draw's gateway sends, in its framing.
 fn body(draw: &Draw) -> String {
     let usage = usage_value(draw);
+    let whole = json!({
+        "choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}],
+        "usage": usage
+    });
     match draw.framing {
-        0 => json!({"choices": [{"message": {"content": "hello"}}], "usage": usage}).to_string(),
-        1 => format!(
-            "{}\n\ndata: [DONE]\n\n",
-            json!({"choices": [{"message": {"content": "hello"}}], "usage": usage})
-        ),
+        0 => whole.to_string(),
+        1 => format!("{whole}\n\ndata: [DONE]\n\n"),
         _ => format!(
             "data: {}\n\ndata: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
             json!({"choices": [{"delta": {"content": "he"}}], "usage": null}),
-            json!({"choices": [{"delta": {"content": "llo"}}], "usage": null}),
+            json!({"choices": [{"delta": {"content": "llo"}, "finish_reason": "stop"}], "usage": null}),
             json!({"choices": [], "usage": usage}),
         ),
     }
@@ -458,8 +461,8 @@ fn sim_client_fits_exactly_at_its_byte_and_message_bounds() -> TestResult {
 /// `content_filter`, `tool_calls`), Anthropic's stop reasons (`end_turn`, `stop_sequence`,
 /// `max_tokens`, `refusal`) and Gemini's finish reasons (`STOP`, `MAX_TOKENS`, `SAFETY`).
 const REASONS: [(&str, bool); 14] = [
-    ("", true),
-    ("null", true),
+    ("", false),
+    ("null", false),
     ("\"stop\"", true),
     ("\"STOP\"", true),
     ("\"end_turn\"", true),
@@ -519,7 +522,8 @@ fn sim_every_finish_reason_in_every_framing_gets_the_reference_verdict() -> Test
                     || named.contains("TOKENS")
                     || named.contains("SAFETY")
                     || named.contains("calls")
-                    || named.contains("refusal"),
+                    || named.contains("refusal")
+                    || named.contains("absent"),
                 "seed {seed}: the refusal names {reason}: {named:?}"
             ),
             (outcome, _) => {
@@ -559,6 +563,43 @@ fn sim_every_finish_reason_in_every_framing_gets_the_reference_verdict() -> Test
             "the reply's finish_reason is not text"
         ))
     );
+    Ok(())
+}
+
+/// larry#513: a reply that names no `finish_reason` is a cut reply, in every framing and for
+/// every seeded length of text, and so is a stream whose chunks never carry one. Source: the
+/// OpenAI chat completion object, which requires `finish_reason` on every finished choice.
+/// Catches a reader that reads a gateway's silence as a finished file.
+#[test]
+fn a_reply_with_no_finish_reason_on_a_strict_route_is_unfinished() -> TestResult {
+    let absent = Err(ModelError::Unfinished {
+        reason: String::from("absent"),
+    });
+    for seed in 0..64_u64 {
+        let mut rng = Seeded::from_seed(seed);
+        let cut = "fn main() {".repeat(usize::try_from(rng.below(40)?.saturating_add(1))?);
+        for reason in ["", "null"] {
+            for framing in 0..3 {
+                assert_eq!(
+                    parse_completion(
+                        Kind::OpenAiChat,
+                        finish_body(reason, framing, &cut).as_bytes()
+                    ),
+                    absent,
+                    "seed {seed}: reason {reason:?} in framing {framing}"
+                );
+            }
+        }
+        let content = json!(cut).to_string();
+        let closed = format!(
+            "data: {{\"choices\":[{{\"delta\":{{\"content\":{content}}}}}]}}\n\ndata: [DONE]\n\n"
+        );
+        assert_eq!(
+            parse_completion(Kind::OpenAiChat, closed.as_bytes()),
+            absent,
+            "seed {seed}: a done marker is no finish reason"
+        );
+    }
     Ok(())
 }
 
