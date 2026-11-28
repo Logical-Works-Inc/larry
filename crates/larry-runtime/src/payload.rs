@@ -16,12 +16,12 @@
 
 use std::collections::BTreeSet;
 
-use larry_contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
+use larry_contracts::authority::{BudgetUnit, Grant, Scope, SecurityEpoch};
 use larry_contracts::command::CommandKind;
 use larry_contracts::effect::{
     EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalReceipt,
 };
-use larry_contracts::ids::{CommandId, EffectId, OperationId, RunId, TenantId};
+use larry_contracts::ids::{CommandId, EffectId, OperationId, RunId, TenantId, WorkerId};
 use larry_contracts::replay::ReplayRecord;
 use larry_contracts::state::{RunState, TransitionEvent};
 use lgwks_std::json::serde::{Deserialize, Serialize};
@@ -195,6 +195,31 @@ pub struct IntentPayload {
     /// The pinned authorization inputs and the decision they produced. This
     /// is what makes the journal replayable (E55).
     pub authorization: ReplayRecord,
+}
+
+/// What the journal holds for an intent: its [`IntentPayload`] and, beside it,
+/// the grant a displayed effect was admitted under, so a retry after a restart
+/// is judged against it (larry#477).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "lgwks_std::json::serde")]
+pub(crate) struct JournaledIntent {
+    /// The public payload, its fields at the record's top level.
+    #[serde(flatten)]
+    pub(crate) body: IntentPayload,
+    /// Absent for an effect with no displayed target, and in a journal written
+    /// before the record carried it; a bound effect without it is not sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) presentation: Option<Presentation>,
+}
+
+/// One grant and the worker that presented it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "lgwks_std::json::serde")]
+pub(crate) struct Presentation {
+    /// The one grant the effect was displayed under.
+    pub(crate) grant: Grant,
+    /// The host-authenticated principal, or the holder the display was made for.
+    pub(crate) holder: WorkerId,
 }
 
 /// The body of an [`EventKind::EffectOutcomeRecorded`](larry_contracts::event::EventKind::EffectOutcomeRecorded)

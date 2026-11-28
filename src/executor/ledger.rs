@@ -85,11 +85,12 @@ impl Ledger {
         // step claimed 8 first (larry#204) and its route-prompts step 9
         // (larry#205, #534); the tenant key step appends as 10
         // (larry#211 part B) and the residency step as 11 (larry#203). The TUI
-        // session table appends as 12 (larry#256). Reports and live groups keep
-        // their shape here; their tenant columns land in part C.
+        // session table appends as 12 (larry#256), the model budgets as 13
+        // (larry#672) and the patch undo records as 14 (larry#640). Reports and
+        // live groups keep their shape here; their tenant columns land in part C.
         lgwks_deps::sqlite::migrate(
             &conn,
-            12,
+            14,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -103,6 +104,8 @@ impl Ledger {
                 tenant::STEP_TEN,
                 routes::RESIDENCY_SCHEMA,
                 sessions::SESSIONS_SCHEMA,
+                budgets::BUDGET_SCHEMA,
+                patches::PATCH_SCHEMA,
             ],
         )
         .map_err(ExecError::Ledger)?;
@@ -368,9 +371,17 @@ impl Ledger {
     }
 }
 
+/// The model budgets every door of the state directory spends from (larry#672).
+#[path = "ledger_budgets.rs"]
+mod budgets;
+
 /// The TUI session rows, kept apart from the process rows.
 #[path = "ledger_sessions.rs"]
 pub(crate) mod sessions;
+
+/// The undo records of the patches sessions are writing (larry#640).
+#[path = "ledger_patches.rs"]
+mod patches;
 
 /// The route table's reads and writes (larry#201), a child module so the
 /// connection stays private to the ledger.

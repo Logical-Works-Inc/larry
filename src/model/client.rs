@@ -1,6 +1,6 @@
-//! The blocking completion client: one exchange per attempt, retried within the
-//! config's `lgwks_std::retry::RetryPolicy` at the waits `super::pacing` sets, with every
-//! bound checked before a byte is sent.
+//! The blocking completion client: one exchange per attempt, on connections the client
+//! keeps, retried within the config's `lgwks_std::retry::RetryPolicy` at the waits
+//! `super::pacing` sets, with every bound checked before a byte is sent.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -58,8 +58,9 @@ impl Request {
 
 /// A blocking completion client for the route's provider kind.
 ///
-/// Built per task from the route the task resolved to (larry#201). It holds no
-/// connection; each attempt opens its own exchange through `lgwks_std::http`.
+/// Built per task from the route the task resolved to (larry#201). Its calls go through
+/// one `lgwks_std::http::Client`, so the connection a call opens serves the next one
+/// (larry#692); two model clients never share a connection.
 pub struct ModelClient {
     /// Everything one completion needs, fixed at construction.
     config: ModelConfig,
@@ -81,7 +82,7 @@ pub struct ModelClient {
     /// Seeded per run, so replay gives the same retry sequence and two runs
     /// refused at once do not return together (larry#509).
     jitter: Jitter,
-    /// The exchanges a cancel can leave.
+    /// The connections it keeps, and the exchange a cancel left.
     exchanges: Exchanges,
 }
 
@@ -103,16 +104,7 @@ impl ModelClient {
         clock: Clock,
         pause: impl Fn(Duration) -> bool + Send + Sync + 'static,
     ) -> Self {
-        Self {
-            config,
-            clock,
-            pause: Box::new(pause),
-            limiter: Limiter::new(),
-            tenant: String::new(),
-            route: String::new(),
-            jitter: Jitter::none(),
-            exchanges: Exchanges::default(),
-        }
+        Self::with_limiter(config, clock, Limiter::new(), "", "", pause)
     }
 
     /// This client drawing its retry jitter from the stream the run `run` names
@@ -131,6 +123,10 @@ impl ModelClient {
         route: impl Into<String>,
         pause: impl Fn(Duration) -> bool + Send + Sync + 'static,
     ) -> Self {
+        // The route's address rule and lookup (larry#510) go on the kept client once:
+        // set on each call, every call would dial anew (larry#692).
+        let dialling = config.dialling().clone();
+        let base_url = config.base_url().to_owned();
         Self {
             config,
             clock,
@@ -139,7 +135,7 @@ impl ModelClient {
             tenant: tenant.into(),
             route: route.into(),
             jitter: Jitter::none(),
-            exchanges: Exchanges::default(),
+            exchanges: Exchanges::under(move |options| dialling.applied(&base_url, options)),
         }
     }
 
@@ -362,11 +358,6 @@ impl ModelClient {
                 options = options.header("anthropic-version", ANTHROPIC_VERSION);
             }
         }
-        // Last, so the address rule and the name lookup are set on the options sent.
-        let options = self
-            .config
-            .dialling()
-            .applied(self.config.base_url(), options);
         let url = format!("{}{}", self.config.base_url(), kind.path());
         let response = self.exchanges.post(url, body, options, cancel)?;
         if !(200..300).contains(&response.status()) {
