@@ -14,7 +14,7 @@ use std::time::Duration;
 use larry_runtime::error::RuntimeError;
 use lgwks_std::seeded::Seeded;
 
-use super::{HOST_REFUSED, Island, Isolation, Outcome, POLICY_REFUSED};
+use super::{HOST_REFUSED, Island, Isolation, Outcome, POLICY_REFUSED, confine_over};
 use crate::executor::confine::{ConfineError, Platform};
 use crate::executor::gate::{self, Subject, admit_and_run};
 use crate::executor::prepared::prepare;
@@ -25,7 +25,7 @@ use crate::executor::session::run_session;
 use crate::executor::sim_tree::{
     Origin, Scratch, Shape, files_beneath, origin, scratch, settings, tree_digest,
 };
-use crate::executor::workspace::{ApplyFault, Diff, DiffSink};
+use crate::executor::workspace::{ApplyFault, Diff, DiffSink, Workspace};
 use crate::executor::{Approval, ExecError, Handoff, Ledger, Observer, Settings};
 use crate::faults::Fault;
 use crate::faults::tests::collected;
@@ -76,6 +76,30 @@ impl Observer for Scripted {
     fn handed(&mut self, line: &str, applied: bool) {
         self.handed.push((line.to_owned(), applied));
     }
+}
+
+/// A one-shot run and a terminal session confine their copy through one owner: the
+/// scratch directory is made beside the tree, outside it, and the host proves the
+/// confinement before anything runs there (larry#243).
+#[test]
+fn sim_a_copy_is_confined_with_its_scratch_beside_the_tree() -> TestResult {
+    for seed in 0..REPLAYED {
+        let rig = Rig::new("island-confine", seed, Shape::Git)?;
+        let workspace = Workspace::create(
+            rig.settings.state_dir(),
+            &rig.origin.dir,
+            "HEAD",
+            &format!("confine-over-{seed}"),
+            &rig.settings.path,
+        )?;
+        let confine = confine_over(Platform::host(), &rig.settings, &workspace)?;
+        assert!(confine.scratch().is_dir(), "seed {seed}: made before a run");
+        assert!(
+            !confine.scratch().starts_with(workspace.path()),
+            "seed {seed}: scratch files never enter the diff"
+        );
+    }
+    Ok(())
 }
 
 /// One tenant's state directory, ledger and origin folder.

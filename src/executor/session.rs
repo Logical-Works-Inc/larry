@@ -37,7 +37,7 @@ use super::ExecError;
 use super::Ledger;
 use super::Report;
 use super::Settings;
-use super::backoff;
+use super::author::run_client;
 use super::digest_hex;
 use super::gate::{self, Subject};
 use super::identity::fresh_id;
@@ -46,7 +46,7 @@ use super::redact::Redactor;
 use super::run::{Place, StreamCallback};
 use super::session_turn::{SYSTEM, Turn};
 use super::workspace::report_members;
-use crate::model::{ModelClient, Route, Usage};
+use crate::model::{Route, Usage};
 
 /// A terminal session's reply protocol: one JSON object per turn, parsed and
 /// refused with an exact reason the model can retry from (larry#545).
@@ -293,15 +293,6 @@ fn session_system(route: &Route) -> String {
     }
 }
 
-/// The seal a session's report carries: the selected tenant's active key, so
-/// a remote caller verifies under the tenant that ran it (larry#211).
-fn session_seal(prepared: &super::prepared::Prepared) -> super::Seal<'_> {
-    super::Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    }
-}
-
 /// The confined copy an isolated session works in; `None` on the host.
 fn open_island(
     isolation: Isolation,
@@ -354,7 +345,7 @@ fn run_session_prepared(
         path: cwd,
         bytes: &document,
     };
-    let seal = session_seal(prepared);
+    let seal = prepared.seal();
     let report = gate::admit_and_run(
         subject,
         settings,
@@ -368,7 +359,7 @@ fn run_session_prepared(
             let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
             // Opened inside the gate: a denied session copies nothing.
             let island = open_island(isolation, settings, &task_id, cwd)?;
-            let client = ModelClient::new(config, clock, backoff).seeded(&task_id);
+            let client = run_client(settings, &route, config, clock, &task_id);
             let system = session_system(&route);
             let redactor = session_redactor(settings, ledger, cwd, island.as_ref())?;
             let mut turn = Turn {

@@ -124,8 +124,9 @@ pub(crate) fn envelope(frame: &Map) -> Result<Envelope<'_>, Option<Value>> {
     })
 }
 
-/// Whether `value` is a legal request id: a string or an integer, never null.
-fn is_valid_id(value: &Value) -> bool {
+/// Whether `value` is a legal request id or progress token: a string or an
+/// integer, never null.
+pub(super) fn is_valid_id(value: &Value) -> bool {
     value.is_string() || value.as_i64().is_some() || value.as_u64().is_some()
 }
 

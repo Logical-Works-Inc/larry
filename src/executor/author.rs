@@ -10,17 +10,19 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use lgwks_bot::kernel::clock::Clock;
 use lgwks_macros::Error;
 use lgwks_std::json::{Map, Value, json};
 
 use crate::governance::read::{ReadFault, open_regular, read_open};
 use crate::model::{
-    Completion, Kind, Message, ModelClient, ModelError, Role, Route, Selection, structured_content,
+    Completion, Kind, Message, ModelClient, ModelConfig, ModelError, Role, Route, Selection,
+    structured_content,
 };
 
 use super::redact::Redactor;
 use super::route_select::task_select;
-use super::{ExecError, Ledger, Settings, Task, TaskError, backoff, digest_hex};
+use super::{ExecError, Ledger, Settings, Task, TaskError, Watch, backoff, digest_hex};
 
 /// Longest goal, in bytes.
 const MAX_GOAL_BYTES: usize = 8192;
@@ -179,6 +181,7 @@ pub(crate) fn author(
     route: &Route,
     partition: &str,
     redactor: &Redactor,
+    watch: Watch<'_>,
 ) -> Result<Vec<Value>, ExecError> {
     let mut sources: Vec<Source<'_>> = Vec::with_capacity(brief.files.len());
     for path in &brief.files {
@@ -214,6 +217,7 @@ pub(crate) fn author(
     let prefix = prefix_label(shared.as_deref());
     let mut authored = Vec::with_capacity(sources.len());
     for source in &sources {
+        watch.check()?;
         let path = source.path;
         let turn = user_turn(
             shared.as_deref(),
@@ -226,8 +230,11 @@ pub(crate) fn author(
             Message::new(Role::User, turn),
         ];
         let completion: Completion = client
-            .complete(&messages)
-            .map_err(|cause| refused(path, AuthorFault::Model(cause)))?;
+            .send_unless(&client.encode(&messages), Some(watch.cancelled))
+            .map_err(|cause| match cause {
+                ModelError::Cancelled => ExecError::Cancelled,
+                cause => refused(path, AuthorFault::Model(cause)),
+            })?;
         let content =
             reply_file(route.kind(), completion.content()).map_err(|fault| refused(path, fault))?;
         if let Some(parent) = source.target.parent() {
@@ -470,6 +477,7 @@ impl ModelStep<'_> {
         tree: &Path,
         partition: &str,
         redactor: &Redactor,
+        watch: Watch<'_>,
     ) -> Result<Vec<Value>, ExecError> {
         let mut records = author(
             self.brief,
@@ -478,6 +486,7 @@ impl ModelStep<'_> {
             &self.route,
             partition,
             redactor,
+            watch,
         )?;
         for record in &mut records {
             if let Some(object) = record.as_object_mut() {
@@ -509,12 +518,30 @@ pub(super) fn model_step<'task>(
     let route = selection.route().clone();
     // The one timeline the retry budget reads, built the way the gate builds its own (larry#436).
     let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
-    // The client shares the executor's tenant-route limiter, so the budgets
-    // bind every brief task (larry#204): the tenant is the task's selected
-    // tenant, the route the one this task resolved to.
+    let config = settings.model_config(&route)?;
+    let client = run_client(settings, &route, config, clock, task_id);
+    Ok(Some(ModelStep {
+        route,
+        selection,
+        brief,
+        client,
+    }))
+}
+
+/// The client one run's model calls go through, the same for a brief and a
+/// terminal session (larry#672): it spends from the budget the store holds for
+/// the selected tenant and the resolved route, which every door of the state
+/// directory shares (larry#204).
+pub(super) fn run_client(
+    settings: &Settings,
+    route: &Route,
+    config: ModelConfig,
+    clock: Clock,
+    run: &str,
+) -> ModelClient {
     let tenant = digest_hex(settings.tenant_text().as_bytes());
-    let client = ModelClient::with_limiter(
-        settings.model_config(&route)?,
+    ModelClient::with_limiter(
+        config,
         clock,
         Arc::clone(&settings.limiter),
         tenant,
@@ -523,13 +550,7 @@ pub(super) fn model_step<'task>(
     )
     // The run's own jitter stream, so runs refused at once do not return together
     // and one run id replays its waits (larry#509).
-    .seeded(task_id);
-    Ok(Some(ModelStep {
-        route,
-        selection,
-        brief,
-        client,
-    }))
+    .seeded(run)
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0174: a nil or max UUID names nothing"
+title: "ADR 0177: a nil or max UUID names nothing"
 description: "No Larry identifier holds the nil or max UUID: the id type refuses both typed at every door, and a tenant name that spells one is refused before any state changes."
-resource: /docs/adr/0174-a-nil-or-max-uuid-names-nothing.md
+resource: /docs/adr/0177-a-nil-or-max-uuid-names-nothing.md
 tags: [larry, adr, identity, tenant]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-28}
@@ -46,6 +46,7 @@ takes such a name, so a key minted before this change can be removed.
 
 - A journal or payload that records a nil or max identifier now fails to decode,
   so `restore` refuses it. Before, the tick refused the one effect and went on.
+  The same holds for the grant and holder a displayed effect records (larry#477).
 - The all-zero refusals in `fence::effect_key` and `revoke` can no longer be
   reached with a typed identifier. They stay as the integer conversion requires.
 - Larry has no `--tenant` flag; the name doors above are the command line.

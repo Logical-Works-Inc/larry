@@ -18,8 +18,8 @@ use larry_contracts::binding::{BindingError, BindingField};
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, ReconciliationStrategy, TerminalReceipt};
 use larry_contracts::event::{Event, EventKind};
-use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
-use larry_contracts::replay::ReplayRecord;
+use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
+use larry_contracts::replay::{EffectRequest, ReplayRecord};
 use larry_contracts::state::RunState;
 use larry_runtime::error::RuntimeError;
 use larry_runtime::journal::{Journal, JournalEntry};
@@ -602,6 +602,10 @@ impl ProjectionBackend for Diverging {
 
     fn intents(&self) -> &[EffectIntent] {
         self.0.intents()
+    }
+
+    fn presented(&self, operation: OperationId) -> Option<(&Grant, WorkerId, &EffectRequest)> {
+        self.0.presented(operation)
     }
 
     fn run_ids(&self) -> Vec<RunId> {

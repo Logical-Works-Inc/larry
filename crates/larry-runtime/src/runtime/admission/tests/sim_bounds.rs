@@ -297,7 +297,7 @@ fn sim_reach_without_live_entry_is_denied() -> Outcome {
     );
     let record = crate::gate::authorize(&authorized_pinned(operation)?)?;
     runtime.track_run(run, admitted(TenantId::from_bytes, [0xD4; 16]))?;
-    runtime.record_intent(run, intent, record)?;
+    runtime.record_intent(run, intent, record, None)?;
     let mut report = TickReport::default();
     runtime.dispatch(run, intent, SystemTime::UNIX_EPOCH, &mut report)?;
     assert_eq!(report.denied().len(), 1, "exactly the denial is recorded");

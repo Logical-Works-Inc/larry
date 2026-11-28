@@ -281,6 +281,72 @@ fn sim_a_leader_another_waiter_reaped_is_a_typed_cleanup_failure() -> TestResult
     Ok(())
 }
 
+/// Marks the copy of this test process that ignores `SIGCHLD`, so that copy runs the body.
+#[cfg(target_os = "linux")]
+const SIGCHLD_IGNORED: &str = "SIM_SIGCHLD_IGNORED";
+
+/// Runs the named sim of this module again in a process that ignores `SIGCHLD`, set by coreutils
+/// `env` before `exec`. It holds that copy to one passed test, because a name that matched no
+/// test would pass too.
+#[cfg(target_os = "linux")]
+fn run_with_sigchld_ignored(name: &str) -> TestResult {
+    let (_crate_name, module) = module_path!()
+        .split_once("::")
+        .ok_or(SimError::Missing("the module path past the crate name"))?;
+    let test = format!("{module}::{name}");
+    let output = Command::new("env")
+        .arg("--ignore-signal=CHLD")
+        .arg(std::env::current_exe()?)
+        .args(["--exact", test.as_str(), "--test-threads=1"])
+        .env(SIGCHLD_IGNORED, "1")
+        .output()?;
+    let report = String::from_utf8_lossy(&output.stdout);
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && report.contains("test result: ok. 1 passed"),
+        "{report}{errors}"
+    );
+    Ok(())
+}
+
+/// A leader that took the kill but cannot be reaped. A parent can hand an executor an ignored
+/// `SIGCHLD` across `exec`; the kernel then reaps each child itself and `wait` fails with
+/// `ECHILD` (POSIX.1 `waitpid`). Both cleanups name that step and keep the caller's own refusal
+/// (CWE-404, CWE-754, larry#690). No second thread reaps here, so nothing races.
+#[cfg(target_os = "linux")]
+#[test]
+fn sim_a_killed_leader_that_cannot_be_reaped_is_a_typed_cleanup_failure() -> TestResult {
+    if std::env::var_os(SIGCHLD_IGNORED).is_none() {
+        return run_with_sigchld_ignored(
+            "sim_a_killed_leader_that_cannot_be_reaped_is_a_typed_cleanup_failure",
+        );
+    }
+    let no_child = rustix::io::Errno::CHILD.raw_os_error();
+
+    let mut child = sleeper()?;
+    let (step, kept, errno) = cleanup_refusal(discard(&mut child, ExecError::PathUnset))?;
+    assert_eq!((step, errno), ("the child could not be reaped", no_child));
+    assert!(matches!(kept, ExecError::PathUnset), "{kept:?}");
+
+    let dir = scratch("run-unreapable")?;
+    let ledger = Ledger::open(&dir)?;
+    let clock = larry_runtime::live_clock()?;
+    let mut child = sleeper()?;
+    let Err(refused) = track(&clock, &mut child, DEAD_PID, "sleep", (&ledger, "task")) else {
+        return Err("a vanished leader was tracked".into());
+    };
+    let (step, kept, errno) = cleanup_refusal(refused)?;
+    assert_eq!((step, errno), ("the leader could not be reaped", no_child));
+    assert_eq!(
+        spawn_refusal::<()>(Err(kept))?,
+        (
+            "sleep".to_owned(),
+            "the child vanished before it was identified".to_owned()
+        )
+    );
+    Ok(())
+}
+
 /// One scripted answer per read, last first: an interrupt, a length, a failure or a lie.
 struct Answers(Vec<io::Result<usize>>);
 
