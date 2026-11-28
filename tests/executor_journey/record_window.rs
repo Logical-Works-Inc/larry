@@ -71,7 +71,10 @@ fn host_git() -> Result<PathBuf, Box<dyn Error>> {
         if !git.is_file() {
             continue;
         }
-        let helpers = Command::new(&git).arg("--exec-path").env_clear().output()?;
+        let mut probe = Command::new(&git);
+        probe.arg("--exec-path").env_clear();
+        crate::coverage::forward(&mut probe);
+        let helpers = probe.output()?;
         let helpers = String::from_utf8_lossy(&helpers.stdout);
         if Path::new(helpers.trim()).join("git-upload-pack").exists() {
             return Ok(git);
