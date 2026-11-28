@@ -13,9 +13,11 @@ use std::io;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use lgwks_std::seeded::Seeded;
+use lgwks_bot::kernel::clock::Clock;
+use lgwks_macros::Error;
+use lgwks_std::seeded::{DrawError, Seeded};
 
-use super::{DRAIN_GRACE, Drained, drain};
+use super::{DRAIN_GRACE, Drained, capture_on_clock, drain};
 
 /// Fault injection through the run's other seams (larry#575).
 #[path = "sim_run_faults.rs"]
@@ -143,6 +145,90 @@ fn sim_a_settled_stream_silent_inside_the_grace_is_whole_when_it_ends() -> TestR
             "seed {seed}: silence is read until the grace, no longer"
         );
     }
+    Ok(())
+}
+
+/// A stream a child still holds: its first read moves the run's clock and finds nothing, and
+/// the next, if the drain issues one, is the end.
+struct HeldThenClosed<'a> {
+    /// The run's clock, which only this stream moves.
+    clock: &'a Clock,
+    /// How far the first read moves it.
+    quiet_for: Duration,
+    /// Reads the drain issued.
+    reads: u32,
+}
+
+impl io::Read for HeldThenClosed<'_> {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        self.reads = self.reads.saturating_add(1);
+        if self.reads > 1 {
+            return Ok(0);
+        }
+        self.clock
+            .advance(self.quiet_for)
+            .map_err(io::Error::other)?;
+        Err(io::Error::from(io::ErrorKind::WouldBlock))
+    }
+}
+
+/// Why one grace boundary simulation could not be driven to its assertions.
+#[derive(Debug, Error)]
+enum GraceSimError {
+    /// The seeded stream refused a draw.
+    #[error("seeded draw refused: {0}")]
+    Draw(#[from] DrawError),
+    /// The drain refused the stream.
+    #[error("the drain refused: {0}")]
+    Drain(#[from] io::Error),
+}
+
+/// The shipped drain on a virtual clock at the grace, one tick short of it and one tick past
+/// it, for one seed: the trace of every reading and verdict.
+fn grace_boundary_trace(seed: u64) -> Result<String, GraceSimError> {
+    let mut seeded = Seeded::from_seed(seed);
+    let tick = Duration::from_nanos(seeded.below(1_000_000)?.saturating_add(1));
+    // A live run's clock reads time since the epoch, so the drain never starts at zero.
+    let placed = Duration::from_secs(seeded.below(2_000_000_000)?);
+    let short = DRAIN_GRACE.saturating_sub(tick);
+    let past = DRAIN_GRACE.saturating_add(tick);
+    let mut trace = vec![format!("tick={tick:?} placed={placed:?}")];
+    for (quiet_for, open, reads) in [(short, false, 2), (DRAIN_GRACE, true, 1), (past, true, 1)] {
+        let clock = Clock::virtual_at(placed);
+        let mut stream = HeldThenClosed {
+            clock: &clock,
+            quiet_for,
+            reads: 0,
+        };
+        let drained = capture_on_clock(&mut stream, &clock, &AtomicBool::new(true), None)?;
+        assert_eq!(
+            (drained.open, stream.reads),
+            (open, reads),
+            "seed {seed}: a stream quiet for {quiet_for:?} of a {DRAIN_GRACE:?} grace"
+        );
+        trace.push(format!(
+            "quiet={quiet_for:?} open={} reads={} now={:?}",
+            drained.open,
+            stream.reads,
+            clock.now()
+        ));
+    }
+    Ok(trace.join(" "))
+}
+
+/// The drain's grace is read on the run's injected clock, never the wall: it ends exactly at
+/// the bound, not one tick short of it, and one seed gives one trace hash twice (larry#516,
+/// SD-4).
+#[test]
+fn sim_drain_grace_on_one_seed_gives_one_open_flag() -> TestResult {
+    let sweep = || -> Result<_, GraceSimError> {
+        let mut hasher = lgwks_std::hash::Hasher::new();
+        for seed in 0..SEEDS {
+            hasher.update(grace_boundary_trace(seed)?.as_bytes());
+        }
+        Ok(hasher.finalize())
+    };
+    assert_eq!(sweep()?, sweep()?, "one seed, one trace");
     Ok(())
 }
 
