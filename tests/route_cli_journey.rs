@@ -473,6 +473,68 @@ fn a_route_stored_before_the_binding_is_refused_at_resolve() -> TestResult {
     })
 }
 
+/// Copies the one stored route `count` times under the ids `zz000` upward, the way an
+/// edited or damaged store holds more rows than `route add` would ever write.
+fn add_rows(state: &Path, count: u32) -> Result<(), Box<dyn Error>> {
+    Connection::open(state.join("executor.db"))?.execute(
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?1) \
+         INSERT INTO routes (tenant, id, kind, base_url, key_env, model, temperature, \
+         request_bytes, residency, describe, is_default, price_version, price_input, \
+         price_output) SELECT tenant, printf('zz%03d', i), kind, base_url, key_env, model, \
+         temperature, request_bytes, residency, describe, 0, price_version, price_input, \
+         price_output FROM routes, n WHERE routes.id = 'main'",
+        [count],
+    )?;
+    Ok(())
+}
+
+/// A tenant may hold 256 routes. A store that holds 257 is refused by `route list`,
+/// `route list --json` and `route resolve`, naming the count, the bound and one route to
+/// remove, with no row printed; a briefed task is refused the same way and sends nothing;
+/// removing that route lists all 256 again. Bug caught: the listing silently dropping every
+/// row past the bound, the default among them (larry#518).
+#[test]
+fn a_store_past_the_route_bound_is_refused_naming_it() -> TestResult {
+    let (state, origin) = fixture()?;
+    run(Config::seeded(12), |mock| -> TestResult {
+        let tenant = Tenant::standard(&state, &origin, mock);
+        tenant.add_route("main")?;
+        add_rows(state.path(), 256)?;
+        for args in [&["list"][..], &["list", "--json"], &["resolve"]] {
+            let refused = larry_route(state.path(), &[], args)?;
+            let said = stderr_of(&refused);
+            assert_eq!(refused.status.code(), Some(1), "{args:?}: {said}");
+            assert!(refused.stdout.is_empty(), "{args:?}: no partial table");
+            assert!(
+                said.contains(
+                    "this tenant holds 257 stored routes, past the bound of 256; \
+                     remove one with `larry route remove zz255`"
+                ),
+                "{args:?}: {said}"
+            );
+        }
+        let run = tenant.exec(&tenant.briefed(None, None)?)?;
+        assert!(!run.status.success(), "a task over the store fails");
+        assert!(
+            stderr_of(&run).contains("holds 257 stored routes, past the bound of 256"),
+            "{}",
+            stderr_of(&run)
+        );
+        assert_eq!(mock.served(), 0, "nothing reached the gateway");
+        let removed = larry_route(state.path(), &[], &["remove", "zz255"])?;
+        assert!(removed.status.success(), "{}", stderr_of(&removed));
+        let listed = larry_route(state.path(), &[], &["list"])?;
+        assert!(listed.status.success(), "{}", stderr_of(&listed));
+        let rows = String::from_utf8(listed.stdout)?;
+        assert_eq!(
+            rows.lines().count(),
+            256,
+            "every row at the bound is listed"
+        );
+        Ok(())
+    })
+}
+
 /// A briefed task over a fresh tenant whose gateway answers its first request
 /// with `fault`; the exec child also gets `extra`. Returns its output and how
 /// many requests the gateway served.

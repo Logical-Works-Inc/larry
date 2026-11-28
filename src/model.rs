@@ -15,6 +15,7 @@ mod client;
 mod config;
 mod exchange;
 mod limiter;
+mod pacing;
 mod route;
 mod route_transport;
 mod select;
@@ -100,7 +101,9 @@ pub enum ModelError {
     /// The gateway answered 429. `retry_after` is its hint in seconds, when it sent one.
     #[error("the model gateway rate limited the request{}", retry_hint(*retry_after))]
     RateLimited {
-        /// The `Retry-After` value in seconds, if the header was a whole number.
+        /// The wait `Retry-After` asked for, in whole seconds and at most one
+        /// day, whether it gave seconds or an HTTP-date (larry#509); absent
+        /// when the header was missing or neither form.
         retry_after: Option<u64>,
     },
     /// The gateway answered a 5xx status.
