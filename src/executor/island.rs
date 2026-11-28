@@ -100,6 +100,23 @@ impl Isolation {
     }
 }
 
+/// The confinement of `workspace`'s tree on `platform`, for a session and a one-shot
+/// run alike: its scratch directory is made beside the tree, so a command's scratch
+/// files never enter the diff, and the host proves it enforces the confinement before
+/// anything runs there (larry#243).
+pub(super) fn confine_over(
+    platform: Platform,
+    settings: &Settings,
+    workspace: &Workspace,
+) -> Result<Confine, ExecError> {
+    let scratch = workspace.scratch();
+    std::fs::create_dir_all(&scratch).map_err(ExecError::Workspace)?;
+    let confine = Confine::new(platform, &settings.state_dir, workspace.path(), &scratch)
+        .map_err(ExecError::Confine)?;
+    confine.probe(&settings.path).map_err(ExecError::Confine)?;
+    Ok(confine)
+}
+
 /// What became of the change a session made, as the report names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -155,14 +172,7 @@ impl Island {
         let (mut workspace, copied) =
             Workspace::snapshot(&settings.state_dir, origin, task_id, &settings.path)?;
         workspace.faults = settings.faults().clone();
-        let confine = Confine::new(
-            platform,
-            &settings.state_dir,
-            workspace.path(),
-            &workspace.scratch(),
-        )
-        .map_err(ExecError::Confine)?;
-        confine.probe(&settings.path).map_err(ExecError::Confine)?;
+        let confine = confine_over(platform, settings, &workspace)?;
         let base = workspace.head()?;
         Ok(Island {
             workspace,

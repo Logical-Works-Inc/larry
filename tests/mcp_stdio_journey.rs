@@ -17,8 +17,12 @@ use json_at::At;
 
 #[path = "mcp_stdio_journey/accepted.rs"]
 mod accepted;
+#[path = "mcp_stdio_journey/cancel.rs"]
+mod cancel;
 #[path = "mcp_stdio_journey/confine.rs"]
 mod confine;
+#[path = "support/deadline.rs"]
+mod deadline;
 #[path = "support/http_wire.rs"]
 mod http_wire;
 #[path = "support/larry_guard.rs"]
@@ -32,6 +36,8 @@ mod mock_model;
 mod origin;
 #[path = "mcp_stdio_journey/private_route.rs"]
 mod private_route;
+#[path = "support/ps.rs"]
+mod ps;
 #[path = "support/route_key.rs"]
 mod route_key;
 #[path = "support/tree_digest.rs"]
