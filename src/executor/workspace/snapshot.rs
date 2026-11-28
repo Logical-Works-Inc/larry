@@ -15,7 +15,8 @@
 //! git-apply(1) and CWE-59 (a link followed out of a tree).
 
 use std::ffi::OsStr;
-use std::io::{self, Read};
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 
@@ -391,6 +392,11 @@ fn copy_entries(
         if copied.files >= limits.files {
             return Err(too_many("files", limits.files));
         }
+        // The directories above an entry count as `walk` counts them: a git listing names
+        // depths no walk reaches (larry#514).
+        if relative.components().count().saturating_sub(1) > limits.depth {
+            return Err(too_many("directory levels", limits.depth));
+        }
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent).map_err(ExecError::Workspace)?;
         }
@@ -398,18 +404,61 @@ fn copy_entries(
             let target = std::fs::read_link(&from).map_err(ExecError::Workspace)?;
             link(&target, &to).map_err(ExecError::Workspace)?;
         } else {
-            let wrote = std::fs::copy(&from, &to).map_err(ExecError::Workspace)?;
-            copied.bytes = copied.bytes.saturating_add(wrote);
-            if copied.bytes > limits.bytes {
-                return Err(ExecError::SnapshotTooLarge {
-                    what: "bytes",
-                    limit: limits.bytes,
-                });
+            let left = limits.bytes.saturating_sub(copied.bytes);
+            // Judged from the stat, so a file already past the bound is never written.
+            if meta.len() > left {
+                return Err(past_bytes(limits.bytes));
             }
+            let wrote = copy_file(&from, &to, left, limits.bytes)?;
+            copied.bytes = copied.bytes.saturating_add(wrote);
         }
         copied.files = copied.files.saturating_add(1);
     }
     Ok(copied)
+}
+
+/// The refusal for a folder holding more than `limit` bytes.
+fn past_bytes(limit: u64) -> ExecError {
+    ExecError::SnapshotTooLarge {
+        what: "bytes",
+        limit,
+    }
+}
+
+/// Copies the file `from` to `to` with its permission bits and returns the bytes written, at
+/// most `left` of them; `limit` is the bound a refusal names. What opens must be a regular
+/// file, so a link swapped in after the stat never makes the copy read a device.
+fn copy_file(from: &Path, to: &Path, left: u64, limit: u64) -> Result<u64, ExecError> {
+    let source = File::open(from).map_err(ExecError::Workspace)?;
+    let opened = source.metadata().map_err(ExecError::Workspace)?;
+    if !opened.is_file() {
+        return Err(ExecError::Workspace(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("a listed file is no regular file: {}", from.display()),
+        )));
+    }
+    let mut copy = File::create(to).map_err(ExecError::Workspace)?;
+    let wrote = copy_bounded(&source, &mut copy, left, limit)?;
+    copy.set_permissions(opened.permissions())
+        .map_err(ExecError::Workspace)?;
+    Ok(wrote)
+}
+
+/// Streams `from` into `to`, reading no further than the one byte past `left` that proves
+/// there is more: a file that grew after its stat is refused, never copied on (CWE-367,
+/// CWE-400, larry#514).
+fn copy_bounded<R: Read, W: Write>(
+    from: R,
+    to: &mut W,
+    left: u64,
+    limit: u64,
+) -> Result<u64, ExecError> {
+    let mut from = from.take(left.saturating_add(1));
+    let wrote = io::copy(&mut from, to).map_err(ExecError::Workspace)?;
+    if wrote > left {
+        return Err(past_bytes(limit));
+    }
+    Ok(wrote)
 }
 
 impl Workspace {

@@ -1,6 +1,6 @@
 //! URL authority validation and the loopback plaintext exception.
 
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use super::route::MAX_URL_BYTES;
 
@@ -66,10 +66,19 @@ fn is_loopback_host(host: &str) -> bool {
         || matches!(bare.parse::<Ipv4Addr>(), Ok(v4) if v4.is_loopback())
 }
 
+/// Whether `address` is one a remote door's stored route may connect to: the one address
+/// rule, read for the written host (larry#627) and for each answer a call dials (larry#510).
+pub(super) fn is_public_address(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(v4) => is_public_v4(v4),
+        IpAddr::V6(v6) => is_public_v6(v6),
+    }
+}
+
 /// Whether `authority` names a destination a remote door never sends to (larry#627): an
 /// address that is not public, a numeric spelling of an address, or a name only this host
-/// or its own network answers. A public name that resolves inward is not caught here; the
-/// connected peer check is larry#510.
+/// or its own network answers. A public name that resolves inward is not caught here; each
+/// dialled answer is judged in `super::destination` (larry#510).
 pub(super) fn is_private_destination(authority: &str) -> bool {
     match authority.strip_prefix('[') {
         Some(rest) => !rest.split_once(']').is_some_and(
@@ -139,9 +148,10 @@ fn is_port(text: &str) -> bool {
     text.parse::<u16>().is_ok()
 }
 
-/// The variables ureq 3.5.1 takes a proxy from, in the order it tries them. The
-/// client under `lgwks_std::http` reads them for every scheme and address, and has
-/// no setting to stop it (gap logicalworks-crates#1169).
+/// The variables ureq 3.5.2 takes a proxy from, in the order it tries them. The
+/// client under `lgwks_std::http` reads them for every scheme and address; only a
+/// call that sets an address rule or a lookup uses none (`super::destination`), and
+/// there is no setting of its own to stop it (gap logicalworks-crates#1169).
 const PROXY_VARIABLES: [&str; 6] = [
     "ALL_PROXY",
     "all_proxy",

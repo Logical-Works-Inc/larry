@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0170: the grant is judged at the effect boundary"
+title: "ADR 0171: the grant is judged at the effect boundary"
 description: "Larry journals the grant and presenter of a displayed effect and judges them against the current policy before every mutating reach."
-resource: /docs/adr/0170-the-grant-is-judged-at-the-effect-boundary.md
+resource: /docs/adr/0171-the-grant-is-judged-at-the-effect-boundary.md
 tags: [larry, adr, runtime, authority]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -13,7 +13,7 @@ sources: [larry#477, larry#475, larry#418, /docs/adr/0017-retry-on-lgwks-bot.md]
 
 ## Status
 
-Accepted. Number 0170: `main` holds 0169 (larry#515), and open pull requests
+Accepted. Number 0171: `main` holds 0170 (larry#510), and open pull requests
 name no later one.
 
 ## Context

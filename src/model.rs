@@ -13,6 +13,7 @@
 
 mod client;
 mod config;
+mod destination;
 mod exchange;
 mod limiter;
 mod pacing;
@@ -209,6 +210,17 @@ pub enum ModelError {
     /// A `LARRY_MODEL_*` setting parses but is outside what the client accepts.
     #[error("{0} is out of range")]
     OutOfRange(&'static str),
+    /// `LARRY_MODEL_RESOLVE` is not `host=address` pairs, or holds more than its bound.
+    #[error("LARRY_MODEL_RESOLVE is not at most 64 host=address pairs; pair {pair} is refused")]
+    BadResolve {
+        /// The first refused pair, counted from one.
+        pair: usize,
+    },
+    /// The route's host answered an address a remote door never dials (larry#510). No
+    /// socket was opened to that answer. Boxed, so this enum and every error that
+    /// wraps it keep their size.
+    #[error("{0}")]
+    Destination(#[source] Box<RouteError>),
     /// A request or reply exceeded its size bound. Nothing past the bound was read.
     #[error("a model request or reply exceeded its size bound")]
     BodyTooLarge,
