@@ -31,7 +31,7 @@ fn ceilings(pairs: &[(&str, String)]) -> Result<(Ceilings, Duration), ExecError>
             .find(|pair| pair.0 == name)
             .map(|pair| pair.1.clone())
     };
-    Ceilings::from_env(&read, None, 600_000)
+    Ceilings::from_env(&read)
 }
 
 /// For every seed, a task's timeout and deadline are admitted exactly when they are at or under
@@ -142,26 +142,39 @@ fn shells_bases_and_bad_settings_are_refused_by_name() -> TestResult {
             (outcome, _) => return Err(format!("{base} {members}: {outcome:?}").into()),
         }
     }
-    let read = |_: &str| None;
     assert!(matches!(
-        Ceilings::from_env(&read, None, 600_000),
+        ceilings(&[]),
         Ok((_, timeout)) if timeout == Duration::from_millis(600_000)
     ));
-    let low = |name: &str| (name == "LARRY_EXEC_MAX_TIMEOUT_MS").then(|| String::from("10"));
+    let under_ten = |explicit: &str| {
+        ceilings(&[
+            ("LARRY_EXEC_MAX_TIMEOUT_MS", String::from("10")),
+            ("LARRY_EXEC_TIMEOUT_MS", String::from(explicit)),
+        ])
+    };
     assert!(
         matches!(
-            Ceilings::from_env(&low, Some(10), 600_000),
+            under_ten("10"),
             Ok((_, timeout)) if timeout == Duration::from_millis(10)
         ),
         "an explicit default at the ceiling is admitted"
     );
     assert!(matches!(
-        Ceilings::from_env(&low, Some(11), 600_000),
+        under_ten("11"),
         Err(ExecError::BadCeiling {
             name: "LARRY_EXEC_TIMEOUT_MS",
             ..
         })
     ));
+    for value in ["0", "86400001", "soon"] {
+        assert!(
+            matches!(
+                ceilings(&[("LARRY_EXEC_TIMEOUT_MS", String::from(value))]),
+                Err(ExecError::BadTimeout { value: refused }) if refused == value
+            ),
+            "{value} is not a timeout"
+        );
+    }
     for (name, value) in [
         ("LARRY_EXEC_MAX_TIMEOUT_MS", "0"),
         ("LARRY_EXEC_MAX_DEADLINE_MS", "86400001"),
