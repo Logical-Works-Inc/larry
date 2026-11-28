@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use crate::authority::{BudgetUnit, Scope};
+use crate::error::AuthorityError;
 // lgwks_bot 9.0.0 exports no root items (crates#1016): the grant and capability types come
 // through the supported `kernel` surface, and `admit`'s error through its own module.
 use lgwks_bot::error::KernelError;
@@ -159,7 +160,8 @@ impl ValiditySnapshot {
 pub struct EffectRequest {
     /// The stable operation ID of the effect to dispatch.
     operation: crate::ids::OperationId,
-    /// The scopes the effect requires; every one must pass.
+    /// The scopes the effect requires; every one must pass, and there is at least one.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "named_scopes"))]
     required_scopes: BTreeSet<Scope>,
     /// The cost the effect declares.
     cost: u64,
@@ -172,21 +174,28 @@ pub struct EffectRequest {
 
 impl EffectRequest {
     /// Declares an effect for validation; construction grants no authority.
-    #[must_use]
-    pub const fn new(
+    ///
+    /// # Errors
+    ///
+    /// [`AuthorityError::NoScope`] for an empty `required_scopes`: the reducer judges
+    /// coverage scope by scope, so there would be nothing to refuse (larry#476).
+    pub fn new(
         operation: crate::ids::OperationId,
         required_scopes: BTreeSet<Scope>,
         cost: u64,
         unit: BudgetUnit,
         observed_at: SystemTime,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, AuthorityError> {
+        if required_scopes.is_empty() {
+            return Err(AuthorityError::NoScope);
+        }
+        Ok(Self {
             operation,
             required_scopes,
             cost,
             unit,
             observed_at,
-        }
+        })
     }
 
     /// Returns the scopes this effect requires at admission.
@@ -218,6 +227,22 @@ impl EffectRequest {
     pub const fn observed_at(&self) -> SystemTime {
         self.observed_at
     }
+}
+
+/// Decodes the scopes under [`EffectRequest::new`]'s rule, so a record cannot hold an
+/// effect the constructor refuses (larry#476).
+#[cfg(feature = "serde")]
+fn named_scopes<'de, D>(deserializer: D) -> Result<BTreeSet<Scope>, D::Error>
+where
+    D: lgwks_std::json::serde::Deserializer<'de>,
+{
+    let scopes = BTreeSet::<Scope>::deserialize(deserializer)?;
+    if scopes.is_empty() {
+        return Err(lgwks_std::json::serde::de::Error::custom(
+            AuthorityError::NoScope,
+        ));
+    }
+    Ok(scopes)
 }
 
 /// Why a request was denied.
@@ -292,24 +317,33 @@ pub fn capability(scope: Scope) -> Cap {
 }
 
 /// The first required scope (in sorted order) that `granted` does not cover, judged by
-/// lgwks_bot's `GrantSet::admit`, so coverage has one owner (larry#77). Any refusal that
-/// is not a named deficit fails closed on the first required scope.
+/// lgwks_bot's `GrantSet::admit`, so coverage has one owner (larry#77).
 fn first_uncovered(required: &BTreeSet<Scope>, granted: &BTreeSet<Scope>) -> Option<Scope> {
     let grants = granted.iter().fold(GrantSet::empty(), |grants, &scope| {
         grants.grant(capability(scope))
     });
     let caps: Vec<Cap> = required.iter().map(|&scope| capability(scope)).collect();
-    match grants.admit(&caps) {
-        Ok(()) => None,
-        Err(KernelError::CapabilityDenied { deficit }) => {
+    grants
+        .admit(&caps)
+        .err()
+        .and_then(|refusal| refused_scope(required, &refusal))
+}
+
+/// The scope a refusal of `required` is reported against. A deficit that names a required
+/// scope's capability is that scope. Any other refusal, a deficit naming none of them
+/// included, is the first required scope: a refusal is never read as covered (larry#476).
+fn refused_scope(required: &BTreeSet<Scope>, refusal: &KernelError) -> Option<Scope> {
+    let named = match *refusal {
+        KernelError::CapabilityDenied { ref deficit } => {
             let missing = deficit.first().required();
             required
                 .iter()
                 .copied()
                 .find(|&scope| capability(scope) == *missing)
         }
-        Err(_) => required.iter().copied().next(),
-    }
+        _ => None,
+    };
+    named.or_else(|| required.iter().copied().next())
 }
 
 /// The pure authorization reducer (D36, R71).
