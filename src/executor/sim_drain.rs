@@ -206,6 +206,11 @@ fn grace_boundary_trace(seed: u64) -> Result<String, GraceSimError> {
             (open, reads),
             "seed {seed}: a stream quiet for {quiet_for:?} of a {DRAIN_GRACE:?} grace"
         );
+        assert_eq!(
+            clock.now(),
+            placed.saturating_add(quiet_for),
+            "seed {seed}: the drain reads the run's clock and never moves it"
+        );
         trace.push(format!(
             "quiet={quiet_for:?} open={} reads={} now={:?}",
             drained.open,
