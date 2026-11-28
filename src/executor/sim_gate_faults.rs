@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use larry_contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
-use larry_contracts::binding::{BindingError, BindingField, EffectTarget, ResolvedEffect};
+use larry_contracts::binding::{BindingError, BindingField, ResolvedEffect};
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
 use larry_contracts::error::OrderingError;
@@ -289,7 +289,7 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
         let runs = Rc::new(Cell::new(0_u32));
         let slot = Rc::new(RefCell::new(None));
         let mut owner = TaskOwner {
-            repo: Path::new("."),
+            repo: Path::new("/"),
             tenant,
             epoch: SecurityEpoch::INITIAL,
             task_bytes: b"task",
@@ -343,35 +343,27 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
     Ok(())
 }
 
-/// A repository path that cannot be canonicalized binds to its raw bytes, the same on every
-/// call, so the effect's identity never changes between admission and reach (CWE-367, ADR 0019).
+/// A repository path nothing can resolve has no identity, so the owner refuses it typed on
+/// every call and nothing runs; it is never bound by its raw bytes (CWE-59, larry#496).
 #[test]
-fn sim_a_repository_that_cannot_be_resolved_binds_to_its_own_bytes() -> TestResult {
+fn an_unresolvable_repo_path_is_a_binding_error_and_nothing_runs() {
     let tenant = TenantId::from_bytes([6; 16]);
-    let repo = Path::new("/larry/no/such/repository");
-    let raw = repo.as_os_str().as_encoded_bytes();
+    let runs = Rc::new(Cell::new(0_u32));
     let mut owner = TaskOwner {
-        repo,
+        repo: Path::new("/larry/no/such/repository"),
         tenant,
         epoch: SecurityEpoch::new(3),
         task_bytes: b"task",
-        run: Some(body(false, Rc::new(Cell::new(0)))),
+        run: Some(body(false, Rc::clone(&runs))),
         slot: Rc::new(RefCell::new(None)),
     };
-    let want = ResolvedEffect::new(
-        EffectTarget::new(
-            raw,
-            raw,
-            b"",
-            tenant.as_bytes(),
-            b"task",
-            b"larry.executor/v1",
-        )?,
-        1,
-        SecurityEpoch::new(3),
-    );
     let asked = intent(6, tenant);
-    assert_eq!(owner.resolve(&asked), Ok(Some(want)));
-    assert_eq!(owner.resolve(&asked), Ok(Some(want)));
-    Ok(())
+    let refused = Err(BindingError::Unresolved {
+        field: BindingField::Resource,
+        kind: std::io::ErrorKind::NotFound,
+    });
+    for call in 0..2 {
+        assert_eq!(owner.resolve(&asked), refused, "call {call}");
+    }
+    assert_eq!(runs.get(), 0, "nothing ran");
 }
