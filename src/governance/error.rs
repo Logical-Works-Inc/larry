@@ -34,6 +34,20 @@ pub(crate) enum GovernanceError {
         /// The document, relative to the root.
         relative: String,
     },
+    /// The documents together are past the bytes one load holds (larry#527, ADR 0169).
+    #[error(
+        "documents exceed the total byte limit of {limit} at {relative}: {count} documents of {held} bytes were admitted before it"
+    )]
+    TotalTooLarge {
+        /// The first document that did not fit, relative to the root.
+        relative: String,
+        /// The bound, in bytes.
+        limit: u64,
+        /// The documents admitted before it.
+        count: usize,
+        /// Their bytes together.
+        held: u64,
+    },
     /// More documents than the bound, counted before any is read.
     #[error("document count exceeds {limit}")]
     TooMany {

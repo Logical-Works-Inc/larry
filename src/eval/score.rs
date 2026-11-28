@@ -358,6 +358,17 @@ impl Scorecard {
         self
     }
 
+    /// The card naming the origins the arm left behind whose line standard error refused
+    /// (larry#527). A card with none holds no such member.
+    pub(crate) fn with_unreported(mut self, origins: &[Value]) -> Scorecard {
+        if !origins.is_empty()
+            && let Some(object) = self.json.as_object_mut()
+        {
+            object.insert(String::from("unreported_origins"), json!(origins));
+        }
+        self
+    }
+
     /// The card of an arm an infrastructure fault stopped at `task` (larry#399): the outcomes
     /// before it stand and were paid for, `complete` is false and `stopped` names the task and
     /// its typed cause.

@@ -36,6 +36,9 @@ pub(crate) const MAX_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DOCUMENT_BYTES_WIDE: u64 = 2 * 1024 * 1024;
 /// Largest admitted number of documents, counted before any is read.
 pub(crate) const MAX_DOCUMENTS: usize = 4096;
+/// Most bytes one load holds, all documents together (larry#527, ADR 0169): the two bounds
+/// above alone admit 8 GiB.
+const MAX_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The loaded documents, keyed by their `/`-separated path, in load order.
 #[derive(Clone)]
@@ -170,13 +173,41 @@ pub(crate) fn load(root: &Path) -> Result<Documents, GovernanceError> {
         order: Vec::new(),
         texts: BTreeMap::new(),
     };
+    let mut held = 0_u64;
     for relative in paths {
-        if let Some(text) = read_one(root, &relative)? {
-            documents.order.push(relative.clone());
-            documents.texts.insert(relative, text);
+        match read_one(root, &relative, MAX_TOTAL_BYTES.saturating_sub(held))? {
+            Admission::Absent => {}
+            Admission::PastTotal => {
+                return Err(GovernanceError::TotalTooLarge {
+                    relative,
+                    limit: MAX_TOTAL_BYTES,
+                    count: documents.order.len(),
+                    held,
+                });
+            }
+            Admission::Admitted { text, bytes } => {
+                held = held.saturating_add(bytes);
+                documents.order.push(relative.clone());
+                documents.texts.insert(relative, text);
+            }
         }
     }
     Ok(documents)
+}
+
+/// What the loader does with one governed name.
+enum Admission {
+    /// A top-level document the tree does not have.
+    Absent,
+    /// The document is longer than the room the total bound has left.
+    PastTotal,
+    /// The document, and the bytes it holds.
+    Admitted {
+        /// Its text.
+        text: String,
+        /// Its length in bytes.
+        bytes: u64,
+    },
 }
 
 /// Whether `path` is a symbolic link; a missing path is not one, as `Path.is_symlink` says.
@@ -239,14 +270,20 @@ fn relative_of(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-/// Reads one admitted document through the bounded, link-refusing reader. `Ok(None)` skips a
-/// missing top-level file; every refusal names the document, as the Python loader's messages do,
-/// and a decode error quotes CPython's codec.
-fn read_one(root: &Path, relative: &str) -> Result<Option<String>, GovernanceError> {
+/// Reads one admitted document through the bounded, link-refusing reader, at most `room` bytes
+/// of it and one more, so a load never holds past its total bound. A missing top-level file is
+/// skipped; every refusal names the document, as the Python loader's messages do, and a decode
+/// error quotes CPython's codec.
+fn read_one(root: &Path, relative: &str, room: u64) -> Result<Admission, GovernanceError> {
     let named = || String::from(relative);
-    let bytes = match read::read_bounded(root, Path::new(relative), MAX_DOCUMENT_BYTES_WIDE) {
+    let limit = MAX_DOCUMENT_BYTES_WIDE.min(room);
+    let bytes = match read::read_bounded(root, Path::new(relative), limit) {
         Ok(bytes) => bytes,
-        Err(ReadFault::Missing(_)) => return Ok(None),
+        Err(ReadFault::Missing(_)) => return Ok(Admission::Absent),
+        // Within a document's own bound, only the room left can have refused it.
+        Err(ReadFault::TooLarge { bytes }) if bytes <= MAX_DOCUMENT_BYTES_WIDE => {
+            return Ok(Admission::PastTotal);
+        }
         Err(ReadFault::Symlink) => {
             return Err(GovernanceError::Symlink { relative: named() });
         }
@@ -261,8 +298,15 @@ fn read_one(root: &Path, relative: &str) -> Result<Option<String>, GovernanceErr
         }
         Err(ReadFault::Unreadable(cause)) => return Err(unreadable(relative, cause)),
     };
+    // A length no `u64` holds is past any bound.
+    let Ok(length) = u64::try_from(bytes.len()) else {
+        return Ok(Admission::PastTotal);
+    };
     match String::from_utf8(bytes) {
-        Ok(text) => Ok(Some(text)),
+        Ok(text) => Ok(Admission::Admitted {
+            text,
+            bytes: length,
+        }),
         Err(error) => Err(GovernanceError::NotUtf8 {
             codec: pystr::utf8_error(error.as_bytes(), &error.utf8_error()),
         }),
@@ -273,6 +317,45 @@ fn read_one(root: &Path, relative: &str) -> Result<Option<String>, GovernanceErr
 mod tests {
     use super::super::sim_support::{Scratch, SimResult};
     use super::*;
+
+    /// Requirement: one load admits exactly its total bound and refuses the first document past
+    /// it, naming what was admitted; a document within its own bound that does not fit is the
+    /// total's refusal and one past its own bound is its own (larry#527). Source: CWE-770.
+    #[test]
+    fn sim_load_holds_the_total_bound_at_each_edge() -> SimResult {
+        let scratch = Scratch::new("documents-total")?;
+        let grow = |name: &str, bytes: u64| -> SimResult {
+            std::fs::create_dir_all(scratch.path().join("docs"))?;
+            std::fs::File::create(scratch.path().join(name))?.set_len(bytes)?;
+            Ok(())
+        };
+        let document = MAX_DOCUMENT_BYTES_WIDE;
+        for name in ["a", "b", "c", "d", "e", "f", "g"] {
+            grow(&format!("docs/{name}.md"), document)?;
+        }
+        grow("docs/h.md", document.saturating_sub(1))?;
+        grow("docs/i.md", 1)?;
+        assert_eq!(load(scratch.path())?.iter().count(), 9, "the bound itself");
+        let held = MAX_TOTAL_BYTES.saturating_sub(1);
+        for past in [2, document] {
+            grow("docs/i.md", past)?;
+            let refused = load(scratch.path()).map(|loaded| loaded.iter().count());
+            assert!(
+                matches!(
+                    refused,
+                    Err(GovernanceError::TotalTooLarge { ref relative, limit, count: 8, held: admitted })
+                        if relative == "docs/i.md" && limit == MAX_TOTAL_BYTES && admitted == held
+                ),
+                "{past} bytes with one byte of room: {refused:?}"
+            );
+        }
+        grow("docs/i.md", document.saturating_add(1))?;
+        assert!(matches!(
+            load(scratch.path()),
+            Err(GovernanceError::TooLarge { ref relative }) if relative == "docs/i.md"
+        ));
+        Ok(())
+    }
 
     /// Requirement: the in-memory document set behaves as the Python `dict` did.
     /// Source: `tools/check_governance.py` loader. Adversarial: split parts,

@@ -12,11 +12,13 @@ use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
+use lgwks_std::json::{Value, json};
 use lgwks_std::seeded::Seeded;
 
+use crate::eval::score::card;
 use crate::eval::{
-    EvalError, EvalPath, EvalTask, Origin, Prices, run, run_in, session_acceptance_passed,
-    session_outcome,
+    EvalError, EvalPath, EvalTask, KeptOrigins, Origin, Prices, report_origin_kept, run, run_in,
+    session_acceptance_passed, session_outcome,
 };
 use crate::executor::{ExecError, Settings, TaskError, origin_lock_path};
 use crate::sim_error::SimError;
@@ -57,15 +59,19 @@ fn task(id: &str) -> EvalTask {
     }
 }
 
-/// An origin handle over `dir` that no drop cleans up.
+/// An origin handle over `dir`, which nothing seeded.
 fn unowned(state: &Path, dir: PathBuf) -> Result<Origin, io::Error> {
     let lock = state.join("unowned.lock");
     Ok(Origin {
         dir,
         _held: fs::File::create(&lock)?,
         lock,
-        cleaned: true,
     })
+}
+
+/// `Origin::create` reporting to a channel nothing is expected on.
+fn create(settings: &Settings, index: usize, task: &EvalTask) -> Result<Origin, EvalError> {
+    Origin::create(settings, index, task, &mut KeptOrigins::new(io::sink()))
 }
 
 /// The id and cause of an executor failure, or the error it was instead.
@@ -103,7 +109,7 @@ fn sim_eval_every_origin_fault_is_typed_and_names_its_task() -> TestResult {
         let healthy = settings(&state, &host, &[])?;
 
         fs::create_dir_all(&lock)?;
-        let (named, cause) = exec_failure(Origin::create(&healthy, index, &wanted))?;
+        let (named, cause) = exec_failure(create(&healthy, index, &wanted))?;
         assert_eq!(named, id, "seed {seed}: the lock fault names its task");
         assert!(
             matches!(cause, ExecError::Workspace(ref why) if why.kind() == io::ErrorKind::IsADirectory),
@@ -112,7 +118,7 @@ fn sim_eval_every_origin_fault_is_typed_and_names_its_task() -> TestResult {
         fs::remove_dir(&lock)?;
 
         fs::write(&dir, b"a file where the origin goes")?;
-        match Origin::create(&healthy, index, &wanted) {
+        match create(&healthy, index, &wanted) {
             Err(EvalError::Origin { id: named, cause }) => {
                 assert_eq!(named, id, "seed {seed}: the origin fault names its task");
                 assert_eq!(cause.kind(), io::ErrorKind::NotADirectory, "seed {seed}");
@@ -125,7 +131,7 @@ fn sim_eval_every_origin_fault_is_typed_and_names_its_task() -> TestResult {
         let bare = state.join("no-tools");
         fs::create_dir_all(&bare)?;
         let blind = settings(&state, &bare.to_string_lossy(), &[])?;
-        let (named, cause) = exec_failure(Origin::create(&blind, index, &wanted))?;
+        let (named, cause) = exec_failure(create(&blind, index, &wanted))?;
         assert_eq!(named, id, "seed {seed}: the seed fault names its task");
         assert!(cause.to_string().contains("git"), "seed {seed}: {cause}");
         assert!(!dir.exists(), "seed {seed}: the partial origin is removed");
@@ -133,7 +139,7 @@ fn sim_eval_every_origin_fault_is_typed_and_names_its_task() -> TestResult {
 
         fs::create_dir_all(&dir)?;
         fs::write(dir.join("stale.txt"), b"a dead run's file")?;
-        let origin = Origin::create(&healthy, index, &wanted)?;
+        let origin = create(&healthy, index, &wanted)?;
         assert!(!dir.join("stale.txt").exists(), "seed {seed}: stale gone");
         assert_eq!(fs::read(dir.join("README.md"))?, b"seed\n", "seed {seed}");
         origin.remove()?;
@@ -142,20 +148,151 @@ fn sim_eval_every_origin_fault_is_typed_and_names_its_task() -> TestResult {
     Ok(())
 }
 
-/// broken-machine (larry#343): an origin dropped while its tree cannot be removed keeps the
-/// entry for the next sweep and still removes the lock, so the sweep sees it unheld.
-/// Catches a drop that skips the lock once the tree failed.
+/// broken-machine (larry#343): an origin discarded while its tree cannot be removed keeps
+/// the entry for the next sweep and still removes the lock, so the sweep sees it unheld.
+/// Catches a removal that skips the lock once the tree failed.
 #[test]
-fn sim_eval_a_dropped_origin_it_cannot_remove_keeps_the_tree_and_frees_the_lock() -> TestResult {
-    let state = crate::executor::sim_tree::scratch("larry-eval-drop")?;
+fn sim_eval_a_discarded_origin_it_cannot_remove_keeps_the_tree_and_frees_the_lock() -> TestResult {
+    let state = crate::executor::sim_tree::scratch("larry-eval-discard")?;
     let dir = state.join("not-a-directory");
     fs::write(&dir, b"x")?;
-    let mut origin = unowned(&state, dir.clone())?;
-    origin.cleaned = false;
+    let origin = unowned(&state, dir.clone())?;
     let lock = origin.lock.clone();
-    drop(origin);
+    KeptOrigins::new(io::sink()).discard(origin);
     assert!(dir.exists(), "the entry is left for the next sweep");
     assert!(!lock.exists(), "the lock is released and removed");
+    Ok(())
+}
+
+/// An operator channel that takes `room` bytes and then refuses with `kind`, as a pipe
+/// whose reader left or a full disk does.
+struct Refusing {
+    /// What it took.
+    taken: Vec<u8>,
+    /// How many more bytes it takes.
+    room: usize,
+    /// How it refuses.
+    kind: io::ErrorKind,
+}
+
+impl io::Write for Refusing {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let took = bytes.len().min(self.room);
+        if took == 0 {
+            return Err(io::Error::new(self.kind, "the channel refused"));
+        }
+        self.room = self.room.saturating_sub(took);
+        self.taken.extend(bytes.iter().take(took));
+        Ok(took)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A seeded name of `length` characters, quotes, newlines and a backslash among them.
+fn hostile_name(rng: &mut Seeded, length: usize) -> Result<String, SimError> {
+    const KEYS: [char; 8] = ['a', '7', ' ', '"', '\\', '\n', '\u{e9}', '{'];
+    let mut name = String::new();
+    for _ in 0..length {
+        let at = rng.index(KEYS.len())?;
+        name.push(
+            *KEYS
+                .get(at)
+                .ok_or(SimError::Missing("a key to type the name with"))?,
+        );
+    }
+    Ok(name)
+}
+
+/// broken-machine (larry#527, `EPIPE` and `ENOSPC`): for every seed the origin-kept event is
+/// exactly one line of JSON naming the origin and the cause, whatever bytes either holds; a
+/// channel that refuses it at any byte hands that refusal back; and the arm then answers
+/// [`EvalError::Unreported`] with a card naming every such origin. Catches a dropped write
+/// result, a line torn by a newline in a name and an origin missing from the card.
+#[test]
+fn sim_report_origin_kept_returns_write_error() -> TestResult {
+    for seed in 0..64 {
+        let mut rng = Seeded::from_seed(seed);
+        let entry = PathBuf::from(format!("/state/eval/{}", hostile_name(&mut rng, 12)?));
+        let refused = io::Error::other(hostile_name(&mut rng, 9)?);
+
+        let mut read = Vec::new();
+        report_origin_kept(&mut read, &entry, &refused)?;
+        let line = String::from_utf8(read)?;
+        assert_eq!(line.matches('\n').count(), 1, "seed {seed}: {line:?}");
+        assert!(line.ends_with('\n'), "seed {seed}: {line:?}");
+        let event: Value = lgwks_std::json::from_str(line.trim_end())?;
+        let wanted = json!({
+            "sweep": "origin-kept",
+            "entry": entry.display().to_string(),
+            "refused": refused.to_string(),
+        });
+        assert_eq!(event, wanted, "seed {seed}");
+
+        let kind = if rng.index(2)? == 0 {
+            io::ErrorKind::BrokenPipe
+        } else {
+            io::ErrorKind::StorageFull
+        };
+        let mut channel = Refusing {
+            taken: Vec::new(),
+            room: rng.index(line.len())?,
+            kind,
+        };
+        let outcome = report_origin_kept(&mut channel, &entry, &refused);
+        assert!(
+            matches!(outcome, Err(ref cause) if cause.kind() == kind),
+            "seed {seed}: {outcome:?}"
+        );
+        assert!(
+            line.as_bytes().starts_with(&channel.taken),
+            "seed {seed}: only a head of the line was taken"
+        );
+    }
+    check_unreported_arms()
+}
+
+/// An arm that left `seed` origins behind over a channel that refuses every line answers
+/// with all of them on its card; one that left none answers with the card alone.
+fn check_unreported_arms() -> TestResult {
+    let state = crate::executor::sim_tree::scratch("larry-eval-unreported")?;
+    for count in 0..4_usize {
+        let mut kept = KeptOrigins::new(Refusing {
+            taken: Vec::new(),
+            room: 0,
+            kind: io::ErrorKind::BrokenPipe,
+        });
+        let mut entries = Vec::new();
+        for index in 0..count {
+            let dir = state.join(format!("file-{count}-{index}"));
+            fs::write(&dir, b"a file where an origin was")?;
+            kept.discard(unowned(&state, dir.clone())?);
+            entries.push(json!(dir.display().to_string()));
+        }
+        let scored = card("set", "model", Prices::micro(1, 1), &[]);
+        match kept.finish(scored) {
+            Ok(whole) => {
+                assert_eq!(count, 0, "{count} origins left and no fault");
+                assert!(whole.json().get("unreported_origins").is_none());
+            }
+            Err(fault @ EvalError::Unreported { .. }) => {
+                let said = fault.to_string();
+                assert!(said.contains("file-"), "the first origin is named: {said}");
+                assert!(said.contains("the channel refused"), "{said}");
+                let whole = fault.card().ok_or("the fault keeps its card")?;
+                let listed: Vec<Value> = whole.json()["unreported_origins"]
+                    .as_array()
+                    .ok_or("the card lists the origins")?
+                    .iter()
+                    .map(|origin| origin["entry"].clone())
+                    .collect();
+                assert_eq!(listed, entries, "every origin, in the order left");
+            }
+            Err(other) => return Err(other.into()),
+        }
+    }
     Ok(())
 }
 
