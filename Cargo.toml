@@ -128,9 +128,10 @@ required-features = ["rerank"]
 lgwks_std = { workspace = true, features = ["json", "hash"] }
 
 [target.'cfg(unix)'.dev-dependencies]
-# Test support only: the ledger lock test reads the waiter's thread CPU clock (larry#398).
-# The same pinned crate as the build; `time` adds no dependency and stays out of `larry`.
-rustix = { workspace = true, features = ["time"] }
+# Test support only: the ledger lock test reads the waiter's thread CPU clock (larry#398), and a
+# run cleanup sim reaps a child behind the standard library's back (larry#663). The same pinned
+# crate as the build; neither feature adds a dependency or reaches `larry`.
+rustix = { workspace = true, features = ["time", "process"] }  # gap: Logical-Works-Inc/logicalworks-crates#1113
 
 [lints]
 workspace = true
