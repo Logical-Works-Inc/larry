@@ -56,6 +56,7 @@ use larry_contracts::ids::TenantId;
 pub(crate) use ledger::Ledger;
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
+pub use proof::{Floor, FloorError, floor_of, set_floor};
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
 use workspace::sweep;
 pub(crate) use workspace::{hold_origin, origin_lock_path};

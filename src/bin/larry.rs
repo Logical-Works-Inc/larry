@@ -8,6 +8,7 @@
 //! `larry governance` and `larry tracker`, the document gate (larry#53, ADR 0010), and
 //! `larry mascot`, the pixel raccoon's SVG, preview and pet package (larry#152, ADR 0014), and
 //! `larry mutants verdict`, the mutation lane's verdict from main's build (larry#387, ADR 0098), and
+//! `larry floor`, the proof floor of a repository's delegated runs (larry#711, ADR 0176), and
 //! `larry serve`, the HTTP host on lgwks_bot's app edge (larry#88, ADR 0021), and
 //! `larry help`, `--help` and `-h`, the one table every subcommand and the
 //! `LARRY_*` variables it reads are printed from (larry#228, ADR 0054).
@@ -36,6 +37,11 @@ use governance_cli::{governance_once, tracker_once};
 #[path = "larry/eval_cli.rs"]
 mod eval_cli;
 use eval_cli::eval_once;
+
+/// `larry floor`, split out by responsibility (larry#711, ADR 0176).
+#[path = "larry/floor_cli.rs"]
+mod floor_cli;
+use floor_cli::floor_run;
 
 /// Arguments read from the command line; `larry route add` takes the most: a
 /// subcommand, an id and eight flags with their values.
@@ -107,7 +113,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 14] = [
+static COMMANDS: [Subcommand; 15] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -202,6 +208,12 @@ static COMMANDS: [Subcommand; 14] = [
                 .map(verdict_status)
                 .map_err(failed(""))
         },
+    },
+    Subcommand {
+        name: "floor",
+        summary: "`floor <repo> [<mutants per 100 lines> <killed %> <journeys>]` shows or sets the proof floor",
+        env: "LARRY_STATE_DIR, LARRY_TENANT",
+        run: floor_run,
     },
     Subcommand {
         name: "serve",

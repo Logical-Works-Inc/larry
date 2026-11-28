@@ -1,7 +1,9 @@
 //! The task body the admission gate runs: the clone, the model step, the acceptance commands,
-//! the proof commands and the one seal (larry#439, larry#701).
+//! the proof the repo's floor is judged on, and the one seal (larry#439, larry#701, larry#711).
 
 use std::path::Path;
+
+use lgwks_std::json::Value;
 
 use super::proof_run::Runner;
 use super::seal::{SealedRun, seal_run};
@@ -43,6 +45,11 @@ pub(super) fn run_task(
     if confined {
         confine::supported(confine::Platform::host()).map_err(ExecError::Confine)?;
     }
+    // The repo's floor is read before anything runs: a store that cannot answer runs nothing.
+    let floor = match ledger.proof_floor(tenant_text, repository)? {
+        Some(floor) => floor.to_json(),
+        None => Value::Null,
+    };
     let step = author::model_step(task, settings, ledger, task_id)?;
     deadline.cap(limits.timeout)?;
     let workspace = clone(task, repository, settings, task_id)?;
@@ -119,6 +126,7 @@ pub(super) fn run_task(
     let diff = workspace.diff(task.base())?;
     let proof = runner.after(
         plan,
+        &floor,
         &before,
         place(confine.as_ref(), workspace.path()),
         workspace.path(),
