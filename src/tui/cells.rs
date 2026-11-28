@@ -175,6 +175,14 @@ impl Entry {
 
     /// The lines this entry paints in a column `width` cells wide.
     pub(crate) fn lines(&self, width: usize) -> Vec<Line> {
+        let rows = self.wrapped(width);
+        #[cfg(test)]
+        wrap_count::add(rows.len());
+        rows
+    }
+
+    /// [`Entry::lines`], uncounted.
+    fn wrapped(&self, width: usize) -> Vec<Line> {
         let indent = vec![Span::new("  ", Style::PLAIN)];
         match *self {
             Self::Header(ref header) => header_lines(header, width),
@@ -252,4 +260,27 @@ fn ran_lines(
         out.push(line);
     }
     out
+}
+
+/// The wrap work of the thread a test paints on (larry#523): every entry wrapped and the rows
+/// it made, so a sim states what a paint cost without a clock.
+#[cfg(test)]
+pub(crate) mod wrap_count {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ENTRIES: Cell<usize> = const { Cell::new(0) };
+        static ROWS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// One entry was wrapped into `rows` rows.
+    pub(super) fn add(rows: usize) {
+        ENTRIES.set(ENTRIES.get().saturating_add(1));
+        ROWS.set(ROWS.get().saturating_add(rows));
+    }
+
+    /// The entries wrapped and rows made since the last call.
+    pub(crate) fn take() -> (usize, usize) {
+        (ENTRIES.replace(0), ROWS.replace(0))
+    }
 }
