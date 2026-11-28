@@ -5,17 +5,16 @@
 //! frame, it only reads it through shared refs.
 
 use std::cell::Cell;
-use std::collections::VecDeque;
 use std::time::Duration;
 
 use super::app::Phase;
 use super::ask::{Reading, command_rows, lay, marked, offer};
 use super::buffer::{Buffer, Frame};
-use super::cells::Entry;
 use super::composer::Composer;
 use super::layout::split;
 use super::pane::Pane;
 use super::pending::{Pending, first_line};
+use super::rows::Log;
 use super::style::{Line, Span, Style, ellipsize, sanitize_line, text_width};
 use super::worker::Decision;
 
@@ -26,8 +25,8 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 /// [`super::app::App::view`]. Every method below reads only these, so a paint
 /// can never change what it shows.
 pub(crate) struct View<'frame> {
-    /// The transcript, oldest first.
-    pub entries: &'frame VecDeque<Entry>,
+    /// The transcript, oldest first, and its wrapped rows.
+    pub log: &'frame Log,
     /// Where the machine is.
     pub phase: &'frame Phase,
     /// The text box.
@@ -104,22 +103,9 @@ impl View<'_> {
             .max(1)
     }
 
-    /// Every transcript row at the inner width, a blank row between entries.
-    fn transcript_rows(&self) -> Vec<Line> {
-        let width = self.inner();
-        let mut rows = Vec::new();
-        for (index, entry) in self.entries.iter().enumerate() {
-            if index > 0 {
-                rows.push(Vec::new());
-            }
-            rows.extend(entry.lines(width));
-        }
-        rows
-    }
-
-    /// The most rows the transcript can scroll up.
-    pub(crate) fn max_scroll(&self) -> usize {
-        self.transcript_rows().len()
+    /// How far a scroll of `want` rows up goes: `want`, or the transcript's rows when fewer.
+    pub(crate) fn reach(&self, want: usize) -> usize {
+        self.log.reach(self.inner(), want)
     }
 
     /// The status row while a session runs.
@@ -261,13 +247,10 @@ impl View<'_> {
         let (bottom, cursor) = self.bottom(width, chat.height);
         let bottom_rows = bottom.len().min(chat.height);
         let area = chat.height.saturating_sub(bottom_rows);
-        let rows = self.transcript_rows();
-        let lift = self.scroll.min(rows.len().saturating_sub(area));
-        let end = rows.len().saturating_sub(lift);
-        let start = end.saturating_sub(area);
-        for (offset, line) in rows.get(start..end).into_iter().flatten().enumerate() {
-            buffer.put_line(left, chat.y.saturating_add(offset), right, line);
-        }
+        self.log
+            .window(self.inner(), self.scroll, area, |offset, line| {
+                buffer.put_line(left, chat.y.saturating_add(offset), right, line);
+            });
         let top = chat.y.saturating_add(area);
         let skip = bottom.len().saturating_sub(bottom_rows);
         for (offset, line) in bottom.iter().skip(skip).enumerate() {
