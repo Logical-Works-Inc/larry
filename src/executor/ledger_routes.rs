@@ -6,7 +6,8 @@
 //! fields (the default flag stays); `remove` makes it absent and, if it was the
 //! default, leaves the tenant with none; `set_default` moves the one flag in a
 //! single statement, so there is never a moment with two defaults or a default
-//! naming a route that is gone.
+//! naming a route that is gone. Past the bound only `remove` writes: `put`,
+//! price and default check it in their own transaction and change nothing.
 //!
 //! A route's optional prompt template lives beside its row in `route_prompts`
 //! (larry#205), keyed by the same tenant and id.
@@ -89,8 +90,6 @@ struct Stored {
     price_output: i64,
     /// 1 for the tenant's default route, else 0.
     is_default: i64,
-    /// The rows the tenant holds in all, counted by the same statement.
-    held: i64,
 }
 
 impl Stored {
@@ -176,8 +175,10 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// [`RouteError::TableFull`] (as [`ExecError::Route`]) when the tenant
-    /// holds 256 routes and this id is new; [`ExecError::Sql`] otherwise.
+    /// [`RouteError::Overfull`] (as [`ExecError::Route`]) when the store holds
+    /// more rows for the tenant than it may; [`RouteError::TableFull`] when it
+    /// holds 256 routes and this id is new; [`ExecError::Sql`] otherwise. Each
+    /// refusal writes nothing.
     pub(crate) fn put_route(
         &self,
         tenant: &str,
@@ -198,8 +199,7 @@ impl Ledger {
         let Ok(output) = i64::try_from(route.price_output()) else {
             return Err(ExecError::Route(RouteError::BadPrice { field: "output" }));
         };
-        let step = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
-            .map_err(ExecError::Sql)?;
+        let step = self.bounded_step(tenant)?;
         let written = step
             .execute(
                 UPSERT,
@@ -263,14 +263,18 @@ impl Ledger {
     /// validation (a key variable outside `LARRY_KEY_*` included) or a second
     /// default; [`ExecError::Sql`] otherwise.
     pub(crate) fn routes(&self, tenant: &str) -> Result<Table, ExecError> {
+        // One read transaction, so the bound, the rows and the prompts are one state.
+        let snapshot = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)
+            .map_err(ExecError::Sql)?;
+        let table = self.table(tenant)?;
+        snapshot.commit().map_err(ExecError::Sql)?;
+        Ok(table)
+    }
+
+    /// [`Ledger::routes`] inside the transaction its caller holds.
+    fn table(&self, tenant: &str) -> Result<Table, ExecError> {
+        self.within_bound(tenant)?;
         let stored_rows = self.stored(tenant)?;
-        if let Some(extra) = stored_rows.get(usize::from(MAX_ROUTES)) {
-            return Err(ExecError::Route(RouteError::Overfull {
-                stored: extra.held.unsigned_abs(),
-                limit: usize::from(MAX_ROUTES),
-                id: extra.id.clone(),
-            }));
-        }
         let prompts = self.prompts(tenant)?;
         let mut routes = Vec::new();
         let mut default: Option<String> = None;
@@ -293,20 +297,52 @@ impl Ledger {
         Ok(Table::new(routes, default))
     }
 
-    /// `tenant`'s rows as stored, ordered by id: at most one past the bound, so a
-    /// store holding more is seen and never read as the whole table.
+    /// The one owner of the bound: [`RouteError::Overfull`] when the store holds
+    /// more rows for `tenant` than it may, naming the count and the first id past
+    /// the bound, with no other field of any row read (larry#518, larry#671).
+    fn within_bound(&self, tenant: &str) -> Result<(), ExecError> {
+        let past = self
+            .conn
+            .query_row(
+                "SELECT id, COUNT(*) OVER () FROM routes WHERE tenant = ?1 \
+                 ORDER BY id LIMIT 1 OFFSET ?2",
+                rusqlite::params![tenant, i64::from(MAX_ROUTES)],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()
+            .map_err(ExecError::Sql)?;
+        match past {
+            None => Ok(()),
+            Some((id, held)) => Err(ExecError::Route(RouteError::Overfull {
+                stored: held.unsigned_abs(),
+                limit: usize::from(MAX_ROUTES),
+                id,
+            })),
+        }
+    }
+
+    /// An immediate transaction over a tenant within the bound: every write of a
+    /// route row but `remove` starts here, and one dropped before its commit
+    /// writes nothing (larry#671).
+    fn bounded_step(&self, tenant: &str) -> Result<Transaction<'_>, ExecError> {
+        let step = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(ExecError::Sql)?;
+        self.within_bound(tenant)?;
+        Ok(step)
+    }
+
+    /// `tenant`'s rows as stored, ordered by id, at most the bound.
     fn stored(&self, tenant: &str) -> Result<Vec<Stored>, ExecError> {
         let mut statement = self
             .conn
             .prepare(
                 "SELECT id, kind, base_url, key_env, model, temperature, request_bytes, \
-                 residency, describe, price_version, price_input, price_output, is_default, \
-                 COUNT(*) OVER () FROM routes WHERE tenant = ?1 ORDER BY id LIMIT ?2",
+                 residency, describe, price_version, price_input, price_output, is_default \
+                 FROM routes WHERE tenant = ?1 ORDER BY id LIMIT ?2",
             )
             .map_err(ExecError::Sql)?;
-        let most = i64::from(MAX_ROUTES).saturating_add(1);
         let rows = statement
-            .query_map(rusqlite::params![tenant, most], |row| {
+            .query_map(rusqlite::params![tenant, i64::from(MAX_ROUTES)], |row| {
                 Ok(Stored {
                     id: row.get(0)?,
                     kind: row.get(1)?,
@@ -321,7 +357,6 @@ impl Ledger {
                     price_input: row.get(10)?,
                     price_output: row.get(11)?,
                     is_default: row.get(12)?,
-                    held: row.get(13)?,
                 })
             })
             .map_err(ExecError::Sql)?;
@@ -352,15 +387,18 @@ impl Ledger {
         Ok(prompts)
     }
 
-    /// Removes `tenant`'s route `id`. A removed default leaves the tenant with none.
+    /// Removes `tenant`'s route `id` and its prompt in one transaction. A removed
+    /// default leaves the tenant with none. It checks no bound: removing rows is
+    /// how a person brings an overfull store back (larry#518).
     ///
     /// # Errors
     ///
     /// [`RouteError::NoSuchId`] (as [`ExecError::Route`]) when the tenant has no
-    /// such route; [`ExecError::Sql`] otherwise.
+    /// such route; [`ExecError::Sql`] otherwise. Each refusal writes nothing.
     pub(crate) fn remove_route(&self, tenant: &str, id: &str) -> Result<(), ExecError> {
-        let removed = self
-            .conn
+        let step = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
+            .map_err(ExecError::Sql)?;
+        let removed = step
             .execute(
                 "DELETE FROM routes WHERE tenant = ?1 AND id = ?2",
                 rusqlite::params![tenant, id],
@@ -369,13 +407,12 @@ impl Ledger {
         if removed == 0 {
             return Err(ExecError::Route(RouteError::NoSuchId { id: id.to_owned() }));
         }
-        self.conn
-            .execute(
-                "DELETE FROM route_prompts WHERE tenant = ?1 AND id = ?2",
-                rusqlite::params![tenant, id],
-            )
-            .map_err(ExecError::Sql)?;
-        Ok(())
+        step.execute(
+            "DELETE FROM route_prompts WHERE tenant = ?1 AND id = ?2",
+            rusqlite::params![tenant, id],
+        )
+        .map_err(ExecError::Sql)?;
+        step.commit().map_err(ExecError::Sql)
     }
 
     /// Makes `id` the one default route of `tenant`, in one statement that
@@ -383,11 +420,12 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// [`RouteError::NoSuchId`] (as [`ExecError::Route`]) when the tenant has no
-    /// such route, which changes nothing; [`ExecError::Sql`] otherwise.
+    /// [`RouteError::Overfull`] (as [`ExecError::Route`]) past the bound;
+    /// [`RouteError::NoSuchId`] when the tenant has no such route;
+    /// [`ExecError::Sql`] otherwise. Each refusal changes nothing.
     pub(crate) fn set_default_route(&self, tenant: &str, id: &str) -> Result<(), ExecError> {
-        let moved = self
-            .conn
+        let step = self.bounded_step(tenant)?;
+        let moved = step
             .execute(
                 "UPDATE routes SET is_default = (id = ?2) WHERE tenant = ?1 \
                  AND EXISTS (SELECT 1 FROM routes WHERE tenant = ?1 AND id = ?2)",
@@ -397,25 +435,28 @@ impl Ledger {
         if moved == 0 {
             return Err(ExecError::Route(RouteError::NoSuchId { id: id.to_owned() }));
         }
-        Ok(())
+        step.commit().map_err(ExecError::Sql)
     }
 
     /// Sets the price table of `tenant`'s route `id` to `input` and `output`
     /// micro-dollars per million tokens, bumping its revision in the same
     /// statement, so two pricings cannot write one revision. Only `larry route
-    /// price` writes these columns; `route add` never does.
+    /// price` writes these columns; `route add` never does. The priced route is
+    /// read back before the commit, so the caller reads nothing after the write.
     ///
     /// # Errors
     ///
     /// [`RouteError::NoSuchId`] (as [`ExecError::Route`]) when the tenant has no
-    /// such route, which changes nothing; [`ExecError::Sql`] otherwise.
+    /// such route, and every refusal of [`Ledger::routes`] over the table as
+    /// priced; [`ExecError::Sql`] otherwise. Each refusal changes nothing
+    /// (larry#671).
     pub(crate) fn set_route_price(
         &self,
         tenant: &str,
         id: &str,
         input: u64,
         output: u64,
-    ) -> Result<(), ExecError> {
+    ) -> Result<Route, ExecError> {
         // No `route price` input reaches either arm uncaught: the grammar caps
         // a rate at 10^10 micro-dollars, which always fits an `i64`. Each check
         // stays typed (never a panic) for direct `u64` callers, and names the
@@ -426,284 +467,24 @@ impl Ledger {
         let Ok(output) = i64::try_from(output) else {
             return Err(ExecError::Route(RouteError::BadPrice { field: "output" }));
         };
+        let step = self.bounded_step(tenant)?;
+        step.execute(
+            "UPDATE routes SET price_version = price_version + 1, price_input = ?3, \
+             price_output = ?4 WHERE tenant = ?1 AND id = ?2",
+            rusqlite::params![tenant, id, input, output],
+        )
+        .map_err(ExecError::Sql)?;
         let priced = self
-            .conn
-            .execute(
-                "UPDATE routes SET price_version = price_version + 1, price_input = ?3, \
-                 price_output = ?4 WHERE tenant = ?1 AND id = ?2",
-                rusqlite::params![tenant, id, input, output],
-            )
-            .map_err(ExecError::Sql)?;
-        if priced == 0 {
-            return Err(ExecError::Route(RouteError::NoSuchId { id: id.to_owned() }));
-        }
-        Ok(())
+            .table(tenant)?
+            .lookup(Some(id))
+            .cloned()
+            .ok_or_else(|| ExecError::Route(RouteError::NoSuchId { id: id.to_owned() }))?;
+        step.commit().map_err(ExecError::Sql)?;
+        Ok(priced)
     }
 }
 
-/// The store round trip, the tenant wall and the damage refusal, through `Ledger` only.
+/// The store round trip, the tenant wall, the bound and the damage refusal.
 #[cfg(test)]
-mod tests {
-    use super::{Draft, Kind, Ledger, Route, RouteError};
-    use crate::executor::ExecError;
-
-    /// A route over `id` with `model`.
-    fn route(id: &str, model: &str) -> Result<Route, RouteError> {
-        Route::new(&Draft {
-            id,
-            kind: Kind::OpenAiChat,
-            base_url: "https://gateway.test:9/v1",
-            model,
-            key_env: "LARRY_KEY_TEST",
-            temperature: Some(0.5),
-            request_bytes: None,
-            residency: Some("CA"),
-            prompt: None,
-            describe: "a test route",
-        })
-    }
-
-    /// A fresh ledger in its own directory, and the directory: empty when it is made and removed
-    /// when its guard drops, so a reused process id never lands a test in a stale tree (larry#267).
-    fn open() -> Result<(Ledger, crate::executor::sim_tree::Scratch), Box<dyn std::error::Error>> {
-        let directory = crate::executor::sim_tree::scratch("larry-routes")?;
-        Ok((Ledger::open(&directory)?, directory))
-    }
-
-    /// Routes put, read back, defaulted, replaced and removed round trip; two
-    /// tenants on one id never see each other's row; a row edited into damage is refused.
-    #[test]
-    fn route_store_round_trips_through_the_ledger() -> Result<(), Box<dyn std::error::Error>> {
-        let (ledger, directory) = open()?;
-        ledger.put_route("tenant-a", &route("alpha", "model-a1")?, true)?;
-        ledger.put_route("tenant-a", &route("beta", "model-a2")?, false)?;
-        ledger.put_route("tenant-b", &route("alpha", "model-b1")?, false)?;
-        let table = ledger.routes("tenant-a")?;
-        let ids: Vec<&str> = table.routes().iter().map(Route::id).collect();
-        assert_eq!(ids, ["alpha", "beta"], "ordered by id, only this tenant's");
-        assert_eq!(table.default_id(), Some("alpha"), "the first default");
-        assert_eq!(
-            ledger.routes("tenant-b")?.default_id(),
-            None,
-            "another tenant's default is its own"
-        );
-
-        ledger.set_default_route("tenant-a", "beta")?;
-        assert_eq!(
-            ledger.routes("tenant-a")?.default_id(),
-            Some("beta"),
-            "the default moved"
-        );
-        ledger.put_route("tenant-a", &route("alpha", "model-a3")?, false)?;
-        let replaced = ledger.routes("tenant-a")?;
-        assert_eq!(
-            replaced.default_id(),
-            Some("beta"),
-            "a replacement without --default keeps the default where it was"
-        );
-        assert_eq!(
-            replaced.lookup(Some("alpha")).map(Route::model),
-            Some("model-a3"),
-            "the replacement changed the fields"
-        );
-        assert_eq!(
-            ledger
-                .routes("tenant-b")?
-                .lookup(Some("alpha"))
-                .map(Route::model),
-            Some("model-b1"),
-            "tenant b's alpha is untouched by tenant a's"
-        );
-
-        assert!(
-            matches!(
-                ledger.set_default_route("tenant-a", "nope"),
-                Err(ExecError::Route(RouteError::NoSuchId { .. }))
-            ),
-            "an unknown default is refused"
-        );
-        assert_eq!(
-            ledger.routes("tenant-a")?.default_id(),
-            Some("beta"),
-            "a refused default changes nothing"
-        );
-        ledger.remove_route("tenant-a", "beta")?;
-        assert_eq!(
-            ledger.routes("tenant-a")?.default_id(),
-            None,
-            "a removed default leaves none"
-        );
-        assert!(
-            matches!(
-                ledger.remove_route("tenant-a", "beta"),
-                Err(ExecError::Route(RouteError::NoSuchId { .. }))
-            ),
-            "removing twice is refused"
-        );
-
-        ledger.conn.execute(
-            "UPDATE routes SET key_env = 'GH_TOKEN' WHERE tenant = 'tenant-b'",
-            [],
-        )?;
-        assert!(
-            matches!(
-                ledger.routes("tenant-b"),
-                Err(ExecError::Route(RouteError::Damaged { cause: Some(ref inner), .. }))
-                    if **inner == RouteError::KeyEnvOutsideNamespace
-            ),
-            "a row naming a variable outside LARRY_KEY_ is damaged, not read"
-        );
-        ledger.conn.execute(
-            "UPDATE routes SET key_env = 'LARRY_KEY_TEST', kind = 'bogus' WHERE tenant = 'tenant-b'",
-            [],
-        )?;
-        assert!(
-            matches!(
-                ledger.routes("tenant-b"),
-                Err(ExecError::Route(RouteError::Damaged { .. }))
-            ),
-            "a damaged row is refused, never skipped"
-        );
-        assert!(
-            ledger.routes("tenant-a").is_ok(),
-            "tenant a still reads: the damage is tenant b's"
-        );
-        // A cleanup that fails is a test failure, never a dropped error.
-        std::fs::remove_dir_all(&directory)?;
-        Ok(())
-    }
-
-    /// Gives `tenant` exactly `rows` routes under `r00000` upward, written straight into
-    /// the store past the one the ledger puts, as an edit or a damaged file leaves them.
-    fn fill(ledger: &Ledger, tenant: &str, rows: u32) -> Result<(), Box<dyn std::error::Error>> {
-        if rows == 0 {
-            return Ok(());
-        }
-        ledger.put_route(tenant, &route("r00000", "model-a")?, false)?;
-        ledger.conn.execute(
-            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?2) \
-             INSERT INTO routes (tenant, id, kind, base_url, key_env, model, temperature, \
-             request_bytes, residency, describe, is_default, price_version, price_input, \
-             price_output) SELECT tenant, printf('r%05d', i), kind, base_url, key_env, model, \
-             temperature, request_bytes, residency, describe, 0, price_version, price_input, \
-             price_output FROM routes, n WHERE tenant = ?1 AND id = 'r00000' AND i < ?2",
-            lgwks_deps::storefront::rusqlite::params![tenant, rows],
-        )?;
-        Ok(())
-    }
-
-    /// Tables of 0, 255, 256, 257 and 10,000 rows, the default drawn anywhere among them:
-    /// up to the bound every row and the default are read; past it the read is refused with
-    /// the count, the bound and the first id past it, even with a row damaged, and another
-    /// tenant reads its own table. Bug caught: rows past 256 cut with no word, the default
-    /// among them (larry#518).
-    #[test]
-    fn sim_a_store_past_the_bound_is_refused_and_never_cut()
-    -> Result<(), Box<dyn std::error::Error>> {
-        for seed in 0..4_u64 {
-            let mut draws = lgwks_std::seeded::Seeded::from_seed(seed);
-            for rows in [0_u32, 255, 256, 257, 10_000] {
-                let (ledger, _directory) = open()?;
-                fill(&ledger, "tenant-a", rows)?;
-                fill(&ledger, "tenant-b", 3)?;
-                let mut chosen = None;
-                if rows > 0 {
-                    let id = format!("r{:05}", draws.below(u64::from(rows))?);
-                    ledger.set_default_route("tenant-a", &id)?;
-                    if rows > 256 {
-                        ledger.conn.execute(
-                            "UPDATE routes SET kind = 'bogus' WHERE tenant = 'tenant-a' AND id = ?1",
-                            [&id],
-                        )?;
-                    }
-                    chosen = Some(id);
-                }
-                match ledger.routes("tenant-a") {
-                    Ok(table) => {
-                        assert!(rows <= 256, "seed {seed}: {rows} rows were read");
-                        assert_eq!(table.routes().len(), usize::try_from(rows)?, "seed {seed}");
-                        assert_eq!(table.default_id(), chosen.as_deref(), "seed {seed}");
-                    }
-                    Err(ExecError::Route(RouteError::Overfull { stored, limit, id })) => {
-                        assert_eq!(
-                            (stored, limit, id.as_str()),
-                            (u64::from(rows), 256, "r00256"),
-                            "seed {seed}"
-                        );
-                        assert!(rows > 256, "seed {seed}: {rows} rows are within the bound");
-                    }
-                    Err(other) => return Err(other.into()),
-                }
-                assert_eq!(ledger.routes("tenant-b")?.routes().len(), 3, "seed {seed}");
-            }
-        }
-        Ok(())
-    }
-
-    /// Prices round trip beside the route: a new row carries revision 1 with no
-    /// rates, `set_route_price` bumps the revision and sets the rates, re-adding
-    /// the route keeps its priced table, and a row edited past the bound or
-    /// negative is damaged with the rate named (larry#204, part of #533).
-    #[test]
-    fn route_prices_round_trip_bump_and_refuse_damage() -> Result<(), Box<dyn std::error::Error>> {
-        let (ledger, directory) = open()?;
-        ledger.put_route("tenant-a", &route("alpha", "model-a1")?, true)?;
-        let stored = ledger.routes("tenant-a")?;
-        let first = stored.lookup(Some("alpha")).ok_or("stored route")?;
-        assert_eq!(first.price_version(), 1, "a new row carries revision 1");
-        assert_eq!(first.price_input(), 0, "no input rate until priced");
-        assert_eq!(first.price_output(), 0, "no output rate until priced");
-        ledger.set_route_price("tenant-a", "alpha", 300_000, 1_200_000)?;
-        let priced = ledger.routes("tenant-a")?;
-        let second = priced.lookup(Some("alpha")).ok_or("priced route")?;
-        assert_eq!(second.price_version(), 2, "the set bumps the revision");
-        assert_eq!(second.price_input(), 300_000, "thirty cents a million in");
-        assert_eq!(second.price_output(), 1_200_000, "a dollar twenty out");
-        ledger.set_route_price("tenant-a", "alpha", 300_000, 1_200_000)?;
-        let bumped = ledger.routes("tenant-a")?;
-        let third = bumped.lookup(Some("alpha")).ok_or("repriced route")?;
-        assert_eq!(third.price_version(), 3, "every set bumps the revision");
-        assert!(
-            matches!(
-                ledger.set_route_price("tenant-a", "nope", 1, 1),
-                Err(ExecError::Route(RouteError::NoSuchId { .. }))
-            ),
-            "an unknown id is refused"
-        );
-        ledger.put_route("tenant-a", &route("alpha", "model-a2")?, false)?;
-        let kept = ledger.routes("tenant-a")?;
-        let fourth = kept.lookup(Some("alpha")).ok_or("re-added route")?;
-        assert_eq!(fourth.price_version(), 3, "re-adding keeps the table");
-        assert_eq!(
-            fourth.model(),
-            "model-a2",
-            "re-adding still replaces the fields it names"
-        );
-        ledger.conn.execute(
-            "UPDATE routes SET price_input = -1 WHERE tenant = 'tenant-a'",
-            [],
-        )?;
-        assert!(
-            matches!(
-                ledger.routes("tenant-a"),
-                Err(ExecError::Route(RouteError::Damaged { cause: Some(ref inner), .. }))
-                    if **inner == RouteError::BadPrice { field: "input" }
-            ),
-            "a negative rate is damaged, not read"
-        );
-        ledger.conn.execute(
-            "UPDATE routes SET price_input = 0, price_output = 10000000001 WHERE tenant = 'tenant-a'",
-            [],
-        )?;
-        assert!(
-            matches!(
-                ledger.routes("tenant-a"),
-                Err(ExecError::Route(RouteError::Damaged { cause: Some(ref inner), .. }))
-                    if **inner == RouteError::BadPrice { field: "output" }
-            ),
-            "a rate past the bound is damaged, not read"
-        );
-        std::fs::remove_dir_all(&directory)?;
-        Ok(())
-    }
-}
+#[path = "ledger_routes_tests.rs"]
+mod tests;

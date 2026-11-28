@@ -321,7 +321,7 @@ fn add(
 /// `larry route price <id> --in <dollars> --out <dollars>`: sets the route's
 /// versioned price table in micro-dollars per million tokens, bumping its
 /// revision, and prints it. Only this command writes prices; `route add`
-/// never does.
+/// never does. A refusal leaves the store as it was (larry#671).
 fn price(
     read: &impl Fn(&str) -> Option<String>,
     id: &str,
@@ -352,13 +352,9 @@ fn price(
     let input = price_rate(input, "--in")?;
     let output = price_rate(output, "--out")?;
     let (ledger, tenant) = open(read)?;
-    ledger
+    let held = ledger
         .set_route_price(&tenant, id, input, output)
         .map_err(from_exec)?;
-    let table = ledger.routes(&tenant).map_err(from_exec)?;
-    let held = table
-        .lookup(Some(id))
-        .ok_or_else(|| RouteCliError::Route(RouteError::NoSuchId { id: id.to_owned() }))?;
     say(
         out,
         &json!({
