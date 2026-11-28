@@ -11,6 +11,7 @@ mod error;
 pub(super) mod fence_control;
 mod gate;
 mod identity;
+mod init;
 mod island;
 mod keys;
 mod ledger;
@@ -62,6 +63,7 @@ pub(crate) use confine::Platform;
 pub(crate) use container::{ContainerProof, container_proof};
 pub use error::ExecError;
 pub use gate::admit_egress;
+pub(crate) use init::run_init;
 pub(crate) use island::Isolation;
 pub(crate) use keys::state_ledger;
 pub use keys::{
