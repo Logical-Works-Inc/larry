@@ -227,6 +227,9 @@ fn sim_an_approved_edit_records_both_digests() -> TestResult<()> {
     Ok(())
 }
 
+#[path = "sim_turn_patch.rs"]
+mod patches;
+
 /// An approved read records the file's digest, which the model is shown; a read
 /// of a path outside the tree is a typed refusal, and a declined read runs not
 /// at all. A long file is cut for the model but digested whole.
@@ -300,11 +303,11 @@ fn sim_a_refused_reply_tells_the_model_its_exact_fault() -> TestResult<()> {
         ("[\"ls\"]", "the reply is not a JSON object"),
         (
             "{\"command\":\"a\",\"done\":\"b\"}",
-            "the object must hold exactly one key, command, done, read or edit",
+            "the object must hold exactly one key, command, done, read, edit or patch",
         ),
         (
             "{\"run\":\"ls\"}",
-            "the object must hold exactly one key, command, done, read or edit",
+            "the object must hold exactly one key, command, done, read, edit or patch",
         ),
         ("{\"command\":7}", "the value must be a string"),
         ("{\"command\":\"  \"}", "the command is empty"),
@@ -314,7 +317,7 @@ fn sim_a_refused_reply_tells_the_model_its_exact_fault() -> TestResult<()> {
         ),
         (
             "{\"command\":\"a\\u0000b\"}",
-            "the command, path or edit text holds a NUL byte",
+            "the command, path, edit or patch text holds a NUL byte",
         ),
         (
             "{\"edit\":{\"path\":\"a\"}}",
