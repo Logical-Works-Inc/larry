@@ -1,4 +1,4 @@
-//! The permission ask of `larry acp` (larry#507, ADR 0158): every step a model
+//! The permission ask of `larry acp` (larry#507, ADR 0159): every step a model
 //! takes, and the change a confined session made, is put to the client before it
 //! happens.
 //!

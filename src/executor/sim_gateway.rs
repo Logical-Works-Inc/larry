@@ -309,4 +309,10 @@ impl Observer for Scripted {
         self.asks.set(asks);
         self.cancelled || matches!(self.cancel, Cancel::AfterAsks(after) if asks > after)
     }
+
+    /// The poll of a call in flight runs as often as time passes, so it is no ask: a cancel
+    /// counted in asks lands at the same step on every run.
+    fn interrupts_call(&self) -> bool {
+        self.cancelled
+    }
 }
