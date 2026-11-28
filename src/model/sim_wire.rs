@@ -600,6 +600,12 @@ fn a_reply_with_no_finish_reason_on_a_strict_route_is_unfinished() -> TestResult
             "seed {seed}: a done marker is no finish reason"
         );
     }
+    let metered = r#"{"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":10,"completion_tokens":2}}"#;
+    assert_eq!(
+        parse_completion(Kind::OpenAiChat, metered.as_bytes()),
+        absent,
+        "usage counts tokens and is no proof the reply ended"
+    );
     Ok(())
 }
 
