@@ -166,6 +166,11 @@ pub(crate) trait Observer {
     fn cancelled(&self) -> bool {
         false
     }
+    /// Whether a cancel must end the model call in flight (larry#522). It is polled for as
+    /// long as the call waits, so it answers from state alone and counts nothing.
+    fn interrupts_call(&self) -> bool {
+        self.cancelled()
+    }
 }
 
 /// Checks a session's instruction and directory before anything runs.

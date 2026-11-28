@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0157: a retry is spread per run, and a dated Retry-After is kept"
+title: "ADR 0158: a retry is spread per run, and a dated Retry-After is kept"
 description: Why Larry draws full jitter from a stream each run names, and reads Retry-After as delta-seconds or an HTTP-date, at most one day.
-resource: /docs/adr/0157-a-retry-is-spread-and-a-dated-hint-is-kept.md
+resource: /docs/adr/0158-a-retry-is-spread-and-a-dated-hint-is-kept.md
 tags: [larry, adr, model, retry]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: a_date_form_retry_after_is_honoured red then green; model::pacing::sim on the build box, 2026-11-28}
@@ -11,7 +11,7 @@ stale_after: 2027-05-28
 sources: [larry#509, larry#475, RFC 9110 5.6.7 and 10.2.3, lgwks_std::retry, lgwks_std::seeded]
 ---
 
-# 0157: a retry is spread per run, and a dated Retry-After is kept
+# 0158: a retry is spread per run, and a dated Retry-After is kept
 
 Status: accepted, 2026-11-28 (larry#509). Extends ADR 0003 and ADR 0118.
 

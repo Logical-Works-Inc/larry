@@ -5,6 +5,7 @@
 use lgwks_deps::storefront::rusqlite::Connection;
 
 use super::journey::{background_kill_frame, background_pid};
+use super::pty::Launch;
 use super::*;
 
 /// One stored row: its name, model and snapshot JSON.
@@ -270,20 +271,23 @@ fn tui_journey_export_writes_the_session_and_recap_sums_it() -> Journey {
     })
 }
 
-/// Answers of the large session a mid-export kill writes.
-const BIG_ANSWERS: u32 = 64;
-/// Lines of 60 bytes in one answer, so the session is just under 4 MiB.
-const BIG_LINES: usize = 1_000;
-/// Kills tried before the journey gives up on landing one ahead of the publication.
-const KILL_ROUNDS: u32 = 10;
+/// Answers of the session a mid-export kill writes.
+const BIG_ANSWERS: u32 = 16;
+/// DEL characters in one answer. The row stores each in one byte and `/export` writes it as the
+/// 12 byte marker `⟨U+007F⟩`, so 192 KB of session exports to about 2.3 MB.
+const ANSWER_DELS: usize = 12_000;
+/// The `ulimit -f` blocks the killed terminal may write to any one file. A shell counts a block
+/// as 512 or 1024 bytes: either way the limit is above all its state database and log write
+/// before the export, and below the export.
+const EXPORT_BLOCKS: u64 = 1_600;
 
-/// Names the one row under `state` `big`, gives it [`BIG_ANSWERS`] answers of [`BIG_LINES`] and
-/// returns that transcript.
+/// Names the one row under `state` `big`, gives it [`BIG_ANSWERS`] answers of [`ANSWER_DELS`]
+/// and returns that transcript.
 fn enlarge(state: &Path) -> Journey<String> {
     use lgwks_std::json::{Value, from_str, json, to_string};
     let (_, _, transcript) = rows(state)?.into_iter().next().ok_or("the row")?;
     let mut held: Value = from_str(&transcript)?;
-    let lines = format!("{}\n", "x".repeat(59)).repeat(BIG_LINES);
+    let lines = "\u{7f}".repeat(ANSWER_DELS);
     let answers = (0..BIG_ANSWERS)
         .map(|at| json!({ "Said": format!("answer {at:04} \n{lines}") }))
         .collect();
@@ -319,31 +323,33 @@ fn assert_whole_export(path: &Path) -> Journey {
     Ok(())
 }
 
-/// A fresh terminal that has resumed the large session `big`, first put back in its row so no
-/// line an earlier terminal printed is on screen.
+/// A fresh terminal, started as `launch` says, that has resumed the session `big`, first put
+/// back in its row so no line an earlier terminal printed is on screen.
 fn resumed_big<'scope, 'env>(
     owner: &'scope std::thread::Scope<'scope, 'env>,
     work: &Path,
     env: &[(&'static str, std::ffi::OsString)],
     state: &Path,
     big: &str,
+    launch: &Launch<'_>,
 ) -> Journey<Pty<'scope>> {
     let put = Connection::open(state.join("executor.db"))?.execute(
         "UPDATE tui_sessions SET transcript = ?1 WHERE name = 'big'",
         [big],
     )?;
     assert_eq!(put, 1, "the one large row");
-    let mut pty = Pty::open(owner, work, env)?;
+    let mut pty = Pty::launch(owner, work, env, launch)?;
     pty.wait_for(READY)?;
     pty.send("/resume big\r")?;
     pty.wait_for("resumed big.")?;
     Ok(pty)
 }
 
-/// kill -9 while `/export` is writing a large session (larry#609): the target is absent or whole,
-/// never a part, and the next `/export` of the same name succeeds and leaves no other file.
-/// The kill is sent the moment the folder changes, and the journey holds until one lands before
-/// the file takes its name. Source: POSIX `kill(2)`, `link(2)`, `fsync(2)`.
+/// A kill while `/export` is writing (larry#609): the name never holds a part, and the next
+/// `/export` of it succeeds and leaves no other file. The kernel kills the writer on the write
+/// that crosses [`EXPORT_BLOCKS`], so the kill lands inside the export at any host load; a kill
+/// timed from outside raced the publication and missed its wait under load (larry#639). Source:
+/// POSIX `setrlimit(2)` `RLIMIT_FSIZE` and `SIGXFSZ`, `link(2)`, `fsync(2)`.
 #[test]
 fn tui_journey_a_kill_mid_export_leaves_no_part_file_and_the_next_export_succeeds() -> Journey {
     let (state, work) = fixture()?;
@@ -354,45 +360,58 @@ fn tui_journey_a_kill_mid_export_leaves_no_part_file_and_the_next_export_succeed
             first.send(QUIT)?;
             assert_exited(&first.finish()?.0, "Ctrl+C exits 0");
             let big = enlarge(state.path())?;
-            let mut after = names(work.path())?;
+            let before = names(work.path())?;
             let target = work.path().join("big.md");
-            after.insert(std::ffi::OsString::from("big.md"));
-            for round in 0..KILL_ROUNDS {
-                let mut pty = resumed_big(owner, work.path(), env, state.path(), &big)?;
-                let folder = names(work.path())?;
-                let pid = pty.pid()?;
-                // A shell already waiting, so the kill costs a pipe wake and no process start.
-                let mut killer = Command::new("sh")
-                    .args(["-c", &format!("read go; kill -9 {pid}")])
-                    .stdin(Stdio::piped())
-                    .spawn()?;
-                let mut go = killer.stdin.take().ok_or("the killer has no input")?;
-                pty.send("/export big.md\r")?;
-                await_event("the export reaches the folder", || {
-                    Ok((names(work.path())? != folder).then_some(()))
-                })?;
-                go.write_all(b"go\n")?;
-                assert!(killer.wait()?.success(), "kill -9 {pid} was delivered");
-                let (status, _) = pty.finish()?;
-                assert!(!status.success(), "kill -9 left a success: {status}");
-                if target.exists() {
-                    // The kill came after the publication: the name holds the whole file.
-                    assert_whole_export(&target)?;
-                    std::fs::remove_file(&target)?;
-                    continue;
-                }
 
-                let mut next = resumed_big(owner, work.path(), env, state.path(), &big)?;
-                next.send("/export big.md\r")?;
-                next.wait_for("exported to big.md")?;
-                next.send(QUIT)?;
-                assert_exited(&next.finish()?.0, "Ctrl+C exits 0");
-                assert_whole_export(&target)?;
-                assert_eq!(names(work.path())?, after, "no other file stays");
-                let figure = format!("{{\"kill_landed_before_publish_in_round\":{round}}}\n");
-                return Ok(std::io::stderr().lock().write_all(figure.as_bytes())?);
-            }
-            Err("no kill landed before the file took its name".into())
+            let limited = Launch::FileLimit(EXPORT_BLOCKS);
+            let mut pty = resumed_big(owner, work.path(), env, state.path(), &big, &limited)?;
+            // Pasted, so the line is one turn: a key a turn saves the whole session each time.
+            pty.send("\x1b[200~/export big.md\x1b[201~")?;
+            pty.wait_for("/export big.md")?;
+            pty.send("\r")?;
+            let (status, _) = pty.finish()?;
+            assert!(!status.success(), "the limit left a success: {status}");
+            assert!(!target.exists(), "a killed export took its name");
+            let left: Vec<_> = names(work.path())?.difference(&before).cloned().collect();
+            let [ref part] = *left.as_slice() else {
+                return Err(format!("the killed export left {left:?}").into());
+            };
+            assert!(
+                part.to_str().is_some_and(|name| {
+                    name.starts_with(".larry-export-") && name.ends_with(".part")
+                }),
+                "not a part file: {part:?}"
+            );
+            let written = std::fs::read(work.path().join(part))?;
+            // The larger block size: the bound that holds under either shell.
+            let limit = EXPORT_BLOCKS.saturating_mul(1_024);
+            assert!(
+                u64::try_from(written.len())? <= limit,
+                "{} bytes passed the limit of {limit}",
+                written.len()
+            );
+
+            let mut next = resumed_big(owner, work.path(), env, state.path(), &big, &Launch::Bare)?;
+            next.send("/export big.md\r")?;
+            next.wait_for("exported to big.md")?;
+            next.send(QUIT)?;
+            assert_exited(&next.finish()?.0, "Ctrl+C exits 0");
+            assert_whole_export(&target)?;
+            let whole = std::fs::read(&target)?;
+            assert!(
+                u64::try_from(whole.len())? > limit,
+                "the export fits under the limit, so no kill could land in it"
+            );
+            assert!(whole.starts_with(&written), "the part is no prefix");
+            let mut after = before;
+            after.insert(std::ffi::OsString::from("big.md"));
+            assert_eq!(names(work.path())?, after, "no other file stays");
+            let figure = format!(
+                "{{\"killed_export_bytes\":{},\"whole_export_bytes\":{}}}\n",
+                written.len(),
+                whole.len()
+            );
+            Ok(std::io::stderr().lock().write_all(figure.as_bytes())?)
         })
     })
 }

@@ -13,6 +13,7 @@
 
 mod client;
 mod config;
+mod exchange;
 mod limiter;
 mod pacing;
 mod route;
@@ -85,6 +86,18 @@ pub enum ModelError {
     /// The gateway did not answer within the configured timeout.
     #[error("the model gateway timed out")]
     Timeout,
+    /// The caller cancelled the call; the gateway may still bill it (larry#522).
+    #[error("the model call was cancelled")]
+    Cancelled,
+    /// A call this client cancelled has not ended, so nothing was sent.
+    #[error("a cancelled model call is still open")]
+    CallOpen,
+    /// The thread of an exchange could not be started or ended without an answer.
+    #[error("the model exchange was lost: {reason}")]
+    ExchangeLost {
+        /// What was refused or what the thread stopped on.
+        reason: String,
+    },
     /// The gateway answered 429. `retry_after` is its hint in seconds, when it sent one.
     #[error("the model gateway rate limited the request{}", retry_hint(*retry_after))]
     RateLimited {
