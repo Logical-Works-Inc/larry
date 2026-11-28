@@ -40,10 +40,10 @@ The lookup costs one `stat` per PATH entry. `command_for` with the lookup took
 p50 9.7 us, p95 10.2 us and p99 17.7 us (4,000 samples, 10 PATH entries with the
 program in the last, dev profile, Linux ARM64 build box).
 
-Two cases are not covered and still end as the wrapper's exit code: a script
-whose `#!` interpreter is missing, and a file with an execute bit that this user
-may not run. Reverse this ADR if `lgwks_bot` gives a spawn that reports an
-exec failure behind `setsid`.
+A missing `#!` interpreter, a file this user may not run and a file the kernel
+cannot execute were not covered here. ADR 0154 (larry#631) covers them in the same
+lookup. Reverse this ADR if `lgwks_bot` gives a spawn that reports an exec failure
+behind `setsid`.
 
 ## Proof
 

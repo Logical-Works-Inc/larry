@@ -10,6 +10,7 @@ use crate::mock_model::{Config, Handle};
 use crate::temp_dir::TempDir;
 use lgwks_std::json::json;
 use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt as _;
 
 /// A one-task session set named `name` whose acceptance is `acceptance`.
 fn session_set(name: &str, acceptance: &str) -> String {
@@ -65,23 +66,75 @@ fn check_session_result(ran: &Ran, outcome: &str) -> TestResult {
 }
 
 /// A directory holding `git` alone, found on this process's PATH: the PATH of a host that can
-/// make an origin and has no `sh` to run a verifier.
+/// make an origin and has no `sh` to run a verifier. A git hook puts `git --exec-path` first on
+/// PATH, and Apple's `git` linked from there looks for its helpers in an Xcode that may not be
+/// installed, so the one taken is the first that finds them from the link.
 fn git_alone() -> TestResult<TempDir> {
     let ambient = std::env::var_os("PATH").ok_or("PATH is unset")?;
-    let git = std::env::split_paths(&ambient)
-        .map(|directory| directory.join("git"))
-        .find(|candidate| candidate.is_file())
-        .ok_or("no git on PATH")?;
     let tools = TempDir::new()?;
-    std::os::unix::fs::symlink(git, tools.join("git"))?;
-    Ok(tools)
+    let link = tools.join("git");
+    for git in std::env::split_paths(&ambient).map(|directory| directory.join("git")) {
+        if !git.is_file() {
+            continue;
+        }
+        std::os::unix::fs::symlink(git, &link)?;
+        // The environment the executor gives git: nothing but PATH, so no GIT_EXEC_PATH.
+        let mut asked = std::process::Command::new(&link);
+        asked
+            .arg("--exec-path")
+            .env_clear()
+            .env("PATH", tools.as_os_str());
+        crate::coverage::forward(&mut asked);
+        let ran = asked.output()?;
+        let helpers = String::from_utf8(ran.stdout)?;
+        if ran.status.success()
+            && std::path::Path::new(helpers.trim_end())
+                .join("git-upload-pack")
+                .is_file()
+        {
+            return Ok(tools);
+        }
+        std::fs::remove_file(&link)?;
+    }
+    Err("no git on PATH finds its helpers from a link".into())
 }
 
 /// Runs `set` on a PATH with no `sh` and checks the arm stopped at `id` naming the missing
 /// program, with no outcome scored and no origin left.
 fn check_stopped_without_sh(set: &str, id: &str, reply: &str) -> TestResult {
-    let state = TempDir::new()?;
+    check_stopped(&git_alone()?, set, id, reply)
+}
+
+/// A PATH of `git` and an `sh` holding `body` with `mode`, which the kernel will not execute.
+fn broken_sh(body: &[u8], mode: u32) -> TestResult<TempDir> {
     let tools = git_alone()?;
+    std::fs::write(tools.join("sh"), body)?;
+    std::fs::set_permissions(tools.join("sh"), std::fs::Permissions::from_mode(mode))?;
+    Ok(tools)
+}
+
+/// Runs the session set and the brief set with the `sh` of `body` and `mode`, and checks each arm
+/// stopped naming it.
+fn check_stopped_by_sh(name: &str, body: &[u8], mode: u32) -> TestResult {
+    let tools = broken_sh(body, mode)?;
+    check_stopped(
+        &tools,
+        &session_set(name, "true"),
+        "session-path",
+        r#"{"done":"ok"}"#,
+    )?;
+    let brief = json!({
+        "name": name,
+        "tasks": [crate::eval_arm::task("brief", 1, &[])],
+    })
+    .to_string();
+    check_stopped(&tools, &brief, "brief", "generated\n")
+}
+
+/// Runs `set` with `tools` as the PATH and checks the arm stopped at `id` naming `sh`, with no
+/// outcome scored and no origin left.
+fn check_stopped(tools: &TempDir, set: &str, id: &str, reply: &str) -> TestResult {
+    let state = TempDir::new()?;
     let config = Config {
         contents: vec![reply.to_owned()],
         ..Config::seeded(7)
@@ -135,6 +188,62 @@ fn a_brief_verifier_missing_from_path_stops_the_arm() -> TestResult {
     })
     .to_string();
     check_stopped_without_sh(&set, "brief", "generated\n")
+}
+
+/// larry#631: a verifier whose `#!` interpreter is missing was never run, so the arm stops.
+#[test]
+fn a_verifier_with_a_missing_interpreter_stops_the_arm() -> TestResult {
+    check_stopped_by_sh("interpreter", b"#!/larry-no-such-interpreter\n", 0o755)
+}
+
+/// larry#631: a verifier this user may not execute was never run, so the arm stops.
+#[test]
+fn a_verifier_without_execute_permission_stops_the_arm() -> TestResult {
+    check_stopped_by_sh("mode", b"#!/bin/sh\nexit 0\n", 0o644)
+}
+
+/// larry#631: a file of random bytes marked executable is ENOEXEC; libc would have run it under
+/// `/bin/sh` and its exit would have read as a rejection.
+#[test]
+fn a_verifier_the_kernel_cannot_execute_stops_the_arm() -> TestResult {
+    check_stopped_by_sh("bytes", b"\x00\x01\x02\x03exit 0\n", 0o755)
+}
+
+/// The head of an executable for a CPU this host does not run: a `PowerPC` Mach-O on macOS, an
+/// ELF of no machine elsewhere.
+const OTHER_CPU: &[u8] = if cfg!(target_os = "macos") {
+    b"\xcf\xfa\xed\xfe\x12\x00\x00\x01\x00\x00\x00\x00\x02\x00\x00\x00"
+} else {
+    b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xfe\xff"
+};
+
+/// larry#631: a verifier built for another CPU was never run, so the arm stops. On macOS the
+/// confinement answers it with an exit code of its own.
+#[test]
+fn a_verifier_for_another_cpu_stops_the_arm() -> TestResult {
+    check_stopped_by_sh("arch", OTHER_CPU, 0o755)
+}
+
+/// larry#631: a verifier that itself exits 126 or 127 ran, so its task is rejected and the arm
+/// goes on.
+#[test]
+fn a_verifier_that_exits_as_a_wrapper_would_is_still_a_rejection() -> TestResult {
+    for code in ["exit 126", "exit 127"] {
+        let state = TempDir::new()?;
+        let ran = run_session_task(
+            &state,
+            &session_set("own-exit", code),
+            r#"{"command":"true"}"#,
+        )?;
+        assert_eq!(
+            ran.code,
+            Some(0),
+            "{code}: the arm completes: {}",
+            ran.stderr
+        );
+        check_session_result(&ran, "rejected")?;
+    }
+    Ok(())
 }
 
 /// scored-by-acceptance (larry#217): a session task whose commands all exit 0 but
