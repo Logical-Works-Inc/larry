@@ -654,6 +654,19 @@ fn the_cargo_sweep_names_every_locked_estate_release() -> Result<(), Box<dyn std
     else {
         return Err("docs/product/README.md has no `Newest estate pins` ruling".into());
     };
+    // larry#673: lgwks_std 5.1.0 was moved in the lock first. The estate crates are exact-pinned
+    // (AGENTS.md, Dependencies), so the manifest names the locked release with `=`: a caret pin
+    // would let a plain `cargo update` move the estate with no line in the diff saying so.
+    let manifest = std::fs::read_to_string(root().join("Cargo.toml"))?;
+    for name in SWEEP_ESTATE {
+        for version in locked_versions(&lock, name) {
+            let pin = format!("{name} = {{ version = \"={version}\"");
+            assert!(
+                manifest.lines().any(|line| line.starts_with(&pin)),
+                "the root manifest must exact-pin the locked release: `{pin}`"
+            );
+        }
+    }
     // larry#393: the ruling names lgwks_ast too, so all four follow the lock.
     for name in SWEEP_ESTATE {
         for version in locked_versions(&lock, name) {

@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -153,15 +153,42 @@ impl StubGateway {
             });
             let outcome = run();
             self.done.store(true, Ordering::SeqCst);
-            // Dropped at once: the server reads nothing from it. A `shutdown` here
-            // fails on macOS when the server has already accepted and closed it.
-            drop(TcpStream::connect(self.listener.local_addr()?)?);
+            wake(self.listener.local_addr()?, |_| Ok(()))?;
             match server.join() {
                 Ok(seen) => Ok((outcome?, seen)),
                 Err(panic) => Err(format!("the gateway thread panicked: {panic:?}").into()),
             }
         })
     }
+}
+
+/// Wakes the one accept the server holds with a connection to `address`.
+/// `connected` is what a test does while that connection is open. Dropping the
+/// connection closes it: an explicit shutdown is refused once the server has hung
+/// up first, which says nothing about the run under test (larry#659).
+fn wake(
+    address: SocketAddr,
+    connected: impl FnOnce(&TcpStream) -> io::Result<()>,
+) -> io::Result<()> {
+    let waking = TcpStream::connect(address)?;
+    connected(&waking)
+}
+
+/// The server can accept the wake-up and close its end before the test thread
+/// runs again, and a run that passed still passes. The end of stream read here is
+/// that close having arrived, so the order is forced, never raced. Source: POSIX
+/// `shutdown(2)`, which Darwin answers `ENOTCONN` on such a socket (larry#659).
+#[test]
+fn sim_the_gateway_wake_survives_a_server_that_hung_up_first() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let mut read = None;
+    wake(listener.local_addr()?, |mut waking| {
+        drop(listener.accept()?);
+        read = Some(waking.read(&mut [0_u8; 1])?);
+        Ok(())
+    })?;
+    assert_eq!(read, Some(0), "the server's close had not arrived");
+    Ok(())
 }
 
 /// Reads one HTTP request off `stream`, answers it as `reply` says and returns

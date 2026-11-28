@@ -367,7 +367,7 @@ fn run_session_prepared(
             let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
             // Opened inside the gate: a denied session copies nothing.
             let island = open_island(isolation, settings, &task_id, cwd)?;
-            let client = ModelClient::new(config, clock, backoff);
+            let client = ModelClient::new(config, clock, backoff).seeded(&task_id);
             let system = session_system(&route);
             let redactor = session_redactor(settings, ledger, cwd, island.as_ref())?;
             let mut turn = Turn {
