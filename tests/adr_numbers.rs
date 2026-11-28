@@ -93,6 +93,61 @@ fn citations(text: &str) -> Vec<String> {
     out
 }
 
+/// More entries than this under `src` is a tree the check refuses to walk.
+const MAX_SOURCE_ENTRIES: usize = 4096;
+
+/// Each `ADR NNNN` a comment line under `src` cites that no number in `held` holds. A link is
+/// never followed, and a string literal's text is data, not a citation.
+fn unheld_citations(root: &Path, held: &[String]) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut pending = vec![root.join("src")];
+    let mut seen = 0_usize;
+    let mut missing = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
+            seen = seen.saturating_add(1);
+            if seen > MAX_SOURCE_ENTRIES {
+                return Err(format!("src holds more than {MAX_SOURCE_ENTRIES} entries").into());
+            }
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                pending.push(path);
+            } else if !kind.is_symlink() && path.extension().is_some_and(|name| name == "rs") {
+                let text = fs::read_to_string(&path)?;
+                let comments = text
+                    .lines()
+                    .map(str::trim_start)
+                    .filter(|line| line.starts_with("//"));
+                for number in comments.flat_map(citations) {
+                    if !held.contains(&number) {
+                        missing.push(format!("{} cites ADR {number}", path.display()));
+                    }
+                }
+            }
+        }
+    }
+    missing.sort();
+    Ok(missing)
+}
+
+/// A renumbered ADR must not leave a source comment citing its old number: larry#509 and
+/// larry#506 each renumbered a decision after the code that cites it was written.
+#[test]
+fn every_adr_a_source_comment_cites_is_a_document() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let held: Vec<String> = adrs(root)?
+        .iter()
+        .filter_map(|adr| adr_number(&adr.0).map(str::to_owned))
+        .collect();
+    let missing = unheld_citations(root, &held)?;
+    assert!(
+        missing.is_empty(),
+        "source comments cite numbers no ADR holds: {missing:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn every_adr_number_names_one_document() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

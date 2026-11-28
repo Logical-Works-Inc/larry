@@ -14,7 +14,7 @@
 //! Bounds: a frame over `wire::MAX_FRAME_BYTES` (1 MiB) is discarded as it
 //! streams in and answered with `-32600`; the server keeps serving. The reader
 //! holds one frame at a time and answers it at once, except a task run, which
-//! goes to a bounded set of runners (`tasks`, ADR 0164): at most 20 are held,
+//! goes to a bounded set of runners (`tasks`, ADR 0165): at most 20 are held,
 //! one past that is `task_overloaded`, `notifications/cancelled` stops one and
 //! end of input stops them all, then ends the loop with exit code 0.
 

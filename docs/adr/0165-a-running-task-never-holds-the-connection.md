@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0164: a running task never holds the connection"
+title: "ADR 0165: a running task never holds the connection"
 description: "larry mcp answers at once while tasks run on a bounded set of runners; a cancel or end of input stops them."
-resource: /docs/adr/0164-a-running-task-never-holds-the-connection.md
+resource: /docs/adr/0165-a-running-task-never-holds-the-connection.md
 tags: [larry, adr, mcp, executor]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run on oracle, 2026-11-28}
@@ -13,8 +13,8 @@ sources: [larry#506, larry#123, larry#338, /docs/adr/0008-mcp-submit-task.md]
 
 ## Status
 
-Accepted. Number 0164: `main` holds up to 0162, open PRs #657 and #662 hold
-0159 and 0163.
+Accepted. Number 0165: `main` holds up to 0162, open PRs #657, #662 and #676
+hold 0159, 0163 and 0164.
 
 ## Context
 

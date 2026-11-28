@@ -1,5 +1,5 @@
 //! What the owner of a running task steers and hears: its cancel, and each
-//! acceptance command as it finishes (larry#506, ADR 0164).
+//! acceptance command as it finishes (larry#506, ADR 0165).
 
 use super::ExecError;
 
