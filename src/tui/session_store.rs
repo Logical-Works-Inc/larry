@@ -111,6 +111,9 @@ pub(crate) struct SessionStore {
     folder: PathBuf,
     /// The row the frame is held in, none until one is adopted.
     current: Option<Held>,
+    /// The frame this terminal last wrote to that row, so a turn that changed none of it
+    /// writes nothing (larry#656). A switch of rows forgets it.
+    written: Option<Snapshot>,
     /// Whether the refused save already left its one notice.
     warned: bool,
     /// Sessions this process started, naming the next `Session N`.
@@ -144,6 +147,7 @@ impl SessionStore {
             },
             folder: cwd.to_path_buf(),
             current: None,
+            written: None,
             warned: false,
             started: 0,
             listed: Vec::new(),
@@ -184,9 +188,11 @@ impl SessionStore {
     }
 
     /// Holds the frame in its row, after every turn, so a kill -9 loses at
-    /// most the turn in flight. A frame past the row's byte bound is held
-    /// without its oldest entries. One refusal leaves one notice; the frame
-    /// keeps running unsaved rather than nagging.
+    /// most the turn in flight. A frame the row already holds is not written
+    /// again: the composer is no part of it, so typing writes nothing. A frame
+    /// past the row's byte bound is held without its oldest entries. One
+    /// refusal leaves one notice; the frame keeps running unsaved rather than
+    /// nagging.
     pub(crate) fn save_app(&mut self, app: &mut App) {
         if self.warned {
             return;
@@ -197,15 +203,22 @@ impl SessionStore {
         let Some(held) = self.current.as_mut() else {
             return;
         };
-        let saved = app
-            .snapshot()
+        let frame = app.snapshot();
+        if self.written.as_ref() == Some(&frame) {
+            return;
+        }
+        let saved = frame
+            .clone()
             .fitted()
             .map_err(ExecError::TuiSession)
             .and_then(|snapshot| {
                 sessions::save(ledger, &self.owner, held, Self::now_ms(), &snapshot)
             });
         match saved {
-            Ok(stamp) => held.stamp = stamp,
+            Ok(stamp) => {
+                held.stamp = stamp;
+                self.written = Some(frame);
+            }
             Err(cause) => {
                 self.warned = true;
                 unsaved(app, Style::BAD, &cause);
@@ -333,6 +346,7 @@ impl SessionStore {
     fn hold(&mut self, app: &mut App, held: Held, snapshot: Snapshot) {
         app.show(snapshot);
         self.current = Some(held);
+        self.written = None;
         self.warned = false;
     }
 }

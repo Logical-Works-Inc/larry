@@ -14,7 +14,7 @@ use super::{
 };
 use crate::executor::{ExecError, Ledger, SessionStoreError, Settings, sim_tree};
 use crate::sim_error::SimError;
-use crate::tui::app::{App, Input, Key};
+use crate::tui::app::{App, Input, Key, SessionCommand};
 use crate::tui::cells::{Entry, Header};
 use crate::tui::session_store::{SessionStore, Transcript};
 use crate::tui::worker::{Event, Receipt};
@@ -353,6 +353,54 @@ fn sim_adopt_and_save_hold_the_frame() -> Outcome {
     assert!(
         updated > 1_600_000_000_000,
         "the stamp is wall clock milliseconds: {updated}"
+    );
+    Ok(())
+}
+
+/// A turn that changed nothing the row stores writes nothing, so a key typed into the composer
+/// never rewrites a transcript of megabytes (larry#656); a turn that changed it is written, and
+/// so is the first turn of the row a `/new` switches to. Source: `SQLite` atomic commit
+/// rewrites every changed page.
+#[test]
+fn sim_a_turn_that_changed_nothing_writes_nothing() -> Outcome {
+    let state = sim_tree::scratch("tui-sessions-unchanged")?;
+    let (mut app, mut store) = driver(&state)?;
+    store.adopt(&mut app);
+    app.transcript().push(Entry::Said("x".repeat(3_000_000)));
+    store.save_app(&mut app);
+    let written = stored(&state)?;
+
+    for character in "/export big.md".chars() {
+        app.handle(Input::Key(Key::Char(character)));
+        store.save_app(&mut app);
+        let after = stored(&state)?;
+        // Not `assert_eq!`: a failure would print 3 MB.
+        assert!(
+            after == written,
+            "typing {character:?} moved the row's stamp or bytes: {:?} to {:?}",
+            written.first().map(|row| row.0),
+            after.first().map(|row| row.0)
+        );
+    }
+
+    app.transcript()
+        .push(Entry::Said(String::from("one more line")));
+    store.save_app(&mut app);
+    let changed = stored(&state)?;
+    assert!(
+        changed.first().map(|row| row.0) > written.first().map(|row| row.0),
+        "a changed frame was not written"
+    );
+    assert!(
+        changed.first().map(|row| &row.1) == Some(&app.snapshot()),
+        "the row does not hold the changed frame"
+    );
+
+    store.command(&mut app, SessionCommand::New);
+    store.save_app(&mut app);
+    assert!(
+        stored(&state)?.last().map(|row| &row.1) == Some(&app.snapshot()),
+        "the new row does not hold the frame it switched to"
     );
     Ok(())
 }
