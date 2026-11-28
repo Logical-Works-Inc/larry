@@ -338,6 +338,25 @@ fn sim_an_observer_nobody_can_ask_discards_and_never_cancels() {
     );
     assert!(observer.stream_callback().is_none());
     assert!(!observer.cancelled());
+    assert!(!observer.interrupts_call());
+}
+
+/// A frontend that only says whether its session is cancelled, as the terminal and
+/// `larry acp` do, ends a model call in flight exactly when it is (larry#522).
+#[test]
+fn sim_a_call_is_interrupted_exactly_when_the_session_is_cancelled() {
+    struct Stops(bool);
+    impl Observer for Stops {
+        fn approve(&mut self, _step: usize, _command: &str) -> Approval {
+            Approval::Decline
+        }
+        fn cancelled(&self) -> bool {
+            self.0
+        }
+    }
+    for cancelled in [false, true] {
+        assert_eq!(Stops(cancelled).interrupts_call(), cancelled);
+    }
 }
 
 /// A tenant's route template leads the system turn of every request and the
