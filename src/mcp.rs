@@ -12,17 +12,23 @@
 //! framing is not ported.
 //!
 //! Bounds: a frame over `wire::MAX_FRAME_BYTES` (1 MiB) is discarded as it
-//! streams in and answered with `-32600`; the server keeps serving. Pending work
-//! is exactly one frame, read, answered, then the next is read, so a slow peer
-//! can never queue anything. End of input ends the loop with exit code 0.
+//! streams in and answered with `-32600`; the server keeps serving. The reader
+//! holds one frame at a time and answers it at once, except a task run, which
+//! goes to a bounded set of runners (`tasks`, ADR 0164): at most 20 are held,
+//! one past that is `task_overloaded`, `notifications/cancelled` stops one and
+//! end of input stops them all, then ends the loop with exit code 0.
 
 mod legacy;
 mod modern;
+mod tasks;
 mod tools;
 pub(crate) mod wire;
 
 use lgwks_std::json::{Map, Value, json};
 use std::io::{self, BufRead, Write};
+use std::sync::Mutex;
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use tasks::{Admission, Era, Job, Outbox, Submission};
 
 /// The stateless revision: newest, served per request.
 const MODERN_VERSION: &str = "2026-07-28";
@@ -57,7 +63,7 @@ fn capabilities() -> Value {
 /// # Errors
 ///
 /// The reader or the writer failed; a malformed or oversized frame is answered, never an error.
-pub fn serve<R: BufRead, W: Write>(reader: R, writer: W) -> io::Result<()> {
+pub fn serve<R: BufRead, W: Write + Send>(reader: R, writer: W) -> io::Result<()> {
     // A variable Larry reads that is not UTF-8 refuses the snapshot: the server
     // then runs with no executor and says why, never on a default it fell back to.
     let executor = match crate::executor::process_env() {
@@ -69,29 +75,122 @@ pub fn serve<R: BufRead, W: Write>(reader: R, writer: W) -> io::Result<()> {
 }
 
 /// `serve` with an explicit frame bound and executor, so a unit test can use small ones.
-fn serve_bounded<R: BufRead, W: Write>(
-    mut reader: R,
-    mut writer: W,
+/// The scope owns every runner and joins it before this returns.
+fn serve_bounded<R: BufRead, W: Write + Send>(
+    reader: R,
+    writer: W,
     max: usize,
     executor: &tools::Executor,
+) -> io::Result<()> {
+    let outbox = Outbox::new(writer);
+    let (queue, waiting) = sync_channel(tasks::MAX_HELD);
+    let waiting = Mutex::new(waiting);
+    let read = std::thread::scope(|runners| {
+        // Moved in, so every way out of this scope ends the runners' queue.
+        let queue = queue;
+        for _ in 0..tasks::RUNNERS {
+            std::thread::Builder::new()
+                .name(String::from("mcp-task"))
+                .spawn_scoped(runners, || tasks::work(&waiting, &outbox))?;
+        }
+        let read = read_frames(reader, max, executor, &outbox, &queue);
+        // The client is gone, or its stream is: nothing keeps running for it.
+        outbox.cancel_all();
+        read
+    });
+    read.and(outbox.close())
+}
+
+/// Reads frames until end of input or a write fault: each is answered at once,
+/// except a task run, which is queued.
+fn read_frames<'run, R: BufRead, W: Write>(
+    mut reader: R,
+    max: usize,
+    executor: &'run tools::Executor,
+    outbox: &Outbox<W>,
+    queue: &SyncSender<Job<'run>>,
 ) -> io::Result<()> {
     let mut session = Session {
         lifecycle: legacy::Lifecycle::default(),
         executor,
     };
-    loop {
-        let reply = match wire::read_frame(&mut reader, max)? {
-            wire::Frame::End => return Ok(()),
-            wire::Frame::Oversized => Some(wire::error(
+    while !outbox.broken() {
+        let step = match wire::read_frame(&mut reader, max)? {
+            wire::Frame::End => break,
+            wire::Frame::Oversized => Step::Reply(wire::error(
                 &Value::Null,
                 wire::INVALID_REQUEST,
                 "frame exceeds the size limit and was discarded",
             )),
             wire::Frame::Line(bytes) => session.handle(&bytes),
         };
-        if let Some(value) = reply {
-            writer.write_all(&wire::encode(&value))?;
-            writer.flush()?;
+        match step {
+            Step::Silent => {}
+            Step::Reply(reply) => outbox.send(&reply),
+            Step::Cancel(id) => outbox.cancel(&id),
+            Step::Run(submission) => hold(submission, outbox, queue),
+        }
+    }
+    Ok(())
+}
+
+/// Queues one task run, or refuses it at once.
+fn hold<'run, W: Write>(
+    submission: Box<Submission<'run>>,
+    outbox: &Outbox<W>,
+    queue: &SyncSender<Job<'run>>,
+) {
+    let refusal = match outbox.admit(&submission.id) {
+        Admission::Held(cancel) => {
+            // The queue takes MAX_HELD and no more are held, so it has room.
+            match queue.try_send(Job { submission, cancel }) {
+                Ok(()) => {}
+                Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => {
+                    let refused = overloaded(&job.submission);
+                    let submission = &job.submission;
+                    outbox.finish(&submission.id, submission.era, &job.cancel, &refused);
+                }
+            }
+            return;
+        }
+        Admission::Reused => wire::error(
+            &submission.id,
+            wire::INVALID_REQUEST,
+            "a request with this id is still running",
+        ),
+        Admission::Full => overloaded(&submission),
+    };
+    outbox.send(&refusal);
+}
+
+/// The reply to a task run past the bound.
+fn overloaded(submission: &Submission<'_>) -> Value {
+    let body = tools::tool_error(
+        "task_overloaded",
+        "20 tasks are already running or waiting; send this one again when one ends",
+    );
+    wire::result(&submission.id, submission.era.shape(body))
+}
+
+/// What one frame asks of the server.
+enum Step<'run> {
+    /// Nothing is owed.
+    Silent,
+    /// A reply the reader writes at once.
+    Reply(Value),
+    /// A task run for a runner.
+    Run(Box<Submission<'run>>),
+    /// The client cancelled the request with this id.
+    Cancel(Value),
+}
+
+#[cfg(test)]
+impl Step<'_> {
+    /// The reply the reader would write at once, if this is one.
+    fn reply(self) -> Option<Value> {
+        match self {
+            Self::Reply(reply) => Some(reply),
+            Self::Silent | Self::Run(_) | Self::Cancel(_) => None,
         }
     }
 }
@@ -105,19 +204,26 @@ struct Session<'run> {
     executor: &'run tools::Executor,
 }
 
-impl Session<'_> {
-    /// Maps one frame to its reply; `None` when JSON-RPC calls for silence.
-    fn handle(&mut self, bytes: &[u8]) -> Option<Value> {
+impl<'run> Session<'run> {
+    /// Maps one frame to what it asks for; silence when JSON-RPC calls for it.
+    fn handle(&mut self, bytes: &[u8]) -> Step<'run> {
         let frame = match wire::object(bytes) {
             Ok(frame) => frame,
-            Err(reply) => return Some(reply),
+            Err(reply) => return Step::Reply(reply),
         };
         match wire::envelope(&frame) {
-            Err(reply) => reply,
-            Ok(wire::Envelope::Request { id, method, params }) => {
-                Some(self.request(id, method, params))
+            Err(Some(reply)) => Step::Reply(reply),
+            Ok(wire::Envelope::Request { id, method, params }) => self.request(id, method, params),
+            Ok(wire::Envelope::Notification {
+                method: "notifications/cancelled",
+                params,
+            }) => match params.and_then(|map| map.get("requestId")) {
+                Some(id) => Step::Cancel(id.clone()),
+                None => Step::Silent,
+            },
+            Err(None) | Ok(wire::Envelope::Notification { .. } | wire::Envelope::Response) => {
+                Step::Silent
             }
-            Ok(wire::Envelope::Notification { .. } | wire::Envelope::Response) => None,
         }
     }
 
@@ -128,9 +234,9 @@ impl Session<'_> {
     /// session serves it (and `ping` before the handshake, which the legacy
     /// lifecycle allows). A stateless method with neither `_meta` nor a session
     /// lacks required fields; any other method is unknown.
-    fn request(&mut self, id: &Value, method: &str, params: Option<&Map>) -> Value {
+    fn request(&mut self, id: &Value, method: &str, params: Option<&Map>) -> Step<'run> {
         if method == "initialize" {
-            return self.lifecycle.initialize(id, params);
+            return Step::Reply(self.lifecycle.initialize(id, params));
         }
         if modern::is_stateless(params) {
             return modern::request(id, method, params, self.executor);
@@ -139,9 +245,9 @@ impl Session<'_> {
             return legacy::request(id, method, params, self.executor);
         }
         if modern::METHODS.contains(&method) {
-            return modern::missing_meta(id);
+            return Step::Reply(modern::missing_meta(id));
         }
-        wire::error(id, wire::METHOD_NOT_FOUND, "method not found")
+        Step::Reply(wire::error(id, wire::METHOD_NOT_FOUND, "method not found"))
     }
 }
 
@@ -155,42 +261,49 @@ fn list_tools(id: &Value, params: Option<&Map>, finish: &dyn Fn(Value) -> Value)
 }
 
 /// `tools/call`: an unknown tool or a malformed call is a protocol error; a
-/// tool's own failure comes back as a result with `isError` true, shaped for
-/// the era by `finish`.
-fn call_tool(
+/// refusal comes back at once as a result with `isError` true, shaped for the
+/// era; a task that passed goes to a runner.
+fn call_tool<'run>(
     id: &Value,
     params: Option<&Map>,
-    executor: &tools::Executor,
-    finish: &dyn Fn(Value) -> Value,
-) -> Value {
+    executor: &'run tools::Executor,
+    era: Era,
+) -> Step<'run> {
+    let invalid = |message: &str| Step::Reply(wire::error(id, wire::INVALID_PARAMS, message));
     let Some(name) = params
         .and_then(|map| map.get("name"))
         .and_then(Value::as_str)
     else {
-        return wire::error(
-            id,
-            wire::INVALID_PARAMS,
-            "tools/call requires params.name as a string",
-        );
+        return invalid("tools/call requires params.name as a string");
     };
     let none = Map::new();
     let arguments = match params.and_then(|map| map.get("arguments")) {
         None => &none,
         Some(value) => match value.as_object() {
             Some(map) => map,
-            None => {
-                return wire::error(
-                    id,
-                    wire::INVALID_PARAMS,
-                    "params.arguments must be an object",
-                );
-            }
+            None => return invalid("params.arguments must be an object"),
         },
     };
     match tools::call(name, arguments, executor) {
-        Some(outcome) => wire::result(id, finish(outcome)),
-        None => wire::error(id, wire::INVALID_PARAMS, "unknown tool"),
+        Some(tools::Call::Answered(outcome)) => Step::Reply(wire::result(id, era.shape(outcome))),
+        Some(tools::Call::Run { task, settings }) => Step::Run(Box::new(Submission {
+            id: id.clone(),
+            era,
+            task: *task,
+            settings,
+            progress: progress_token(params),
+        })),
+        None => invalid("unknown tool"),
     }
+}
+
+/// The `progressToken` of a request's `_meta`: a string or an integer (MCP,
+/// Progress). Anything else asks for no progress.
+fn progress_token(params: Option<&Map>) -> Option<Value> {
+    let meta = params?.get("_meta")?.as_object()?;
+    meta.get("progressToken")
+        .filter(|token| wire::is_valid_id(token))
+        .cloned()
 }
 
 #[cfg(test)]

@@ -117,7 +117,8 @@ static COMMANDS: [Subcommand; 14] = [
         env: EXECUTOR_ENV,
         run: |rest| {
             bare(rest)?;
-            let served = larry_demo::mcp::serve(io::stdin().lock(), io::stdout().lock());
+            // Task runners write too, so the server takes the handle, not one thread's lock.
+            let served = larry_demo::mcp::serve(io::stdin().lock(), io::stdout());
             ran("MCP server failed", served)
         },
     },

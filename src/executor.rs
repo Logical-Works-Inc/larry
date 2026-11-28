@@ -32,6 +32,7 @@ mod sim_gateway;
 #[cfg(test)]
 pub(crate) mod sim_tree;
 mod task;
+mod watch;
 mod workspace;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,6 +74,7 @@ pub(crate) use session::{
 };
 pub(crate) use task::Knobs;
 pub use task::{Task, TaskError};
+pub(crate) use watch::Watch;
 
 /// The denial a task asking for model commands receives until Nova isolation
 /// lands (logicalworks-crates#846): nothing runs, and the signed report says so.
@@ -421,7 +423,22 @@ pub(super) const fn backoff(wait: Duration) -> bool {
 /// commands is denied: nothing runs, and its sealed report is never accepted. Every other
 /// task runs only after the admission gate authorized it (larry#164): the task body is the
 /// runtime's one dispatched effect, and a policy refusal seals a report that ran nothing.
+///
+/// # Errors
+///
+/// The task is refused before or while it runs; see [`ExecError`].
 pub fn execute(task: &Task, settings: &Settings) -> Result<Report, ExecError> {
+    execute_watched(task, settings, Watch::unwatched())
+}
+
+/// [`execute`] for an owner that can cancel the run and hears each command finish
+/// (larry#506). A cancelled run is [`ExecError::Cancelled`] with nothing sealed.
+pub(crate) fn execute_watched(
+    task: &Task,
+    settings: &Settings,
+    watch: Watch<'_>,
+) -> Result<Report, ExecError> {
+    watch.check()?;
     // The tenant's ceilings decide first: a shell, base, timeout or deadline past one is
     // refused before the ledger opens, so nothing is cloned and nothing runs (larry#439).
     let limits = settings.ceilings.limits(task, settings.timeout)?;
@@ -436,7 +453,7 @@ pub fn execute(task: &Task, settings: &Settings) -> Result<Report, ExecError> {
         id: prepared.seal_id,
         key: &prepared.seal_key,
     };
-    execute_prepared(task, settings, limits, &prepared, &repository, seal)
+    execute_prepared(task, settings, limits, &prepared, &repository, seal, watch)
 }
 
 /// Runs an evaluator-owned origin. Public task execution refuses every state-directory path;
@@ -452,7 +469,8 @@ pub(crate) fn execute_eval(task: &Task, settings: &Settings) -> Result<Report, E
         id: prepared.seal_id,
         key: &prepared.seal_key,
     };
-    execute_prepared(task, settings, limits, &prepared, &repository, seal)
+    let watch = Watch::unwatched();
+    execute_prepared(task, settings, limits, &prepared, &repository, seal, watch)
 }
 
 /// Executes after the caller has supplied a repository authorized for this route.
@@ -463,6 +481,7 @@ fn execute_prepared(
     prepared: &Prepared,
     repository: &std::path::Path,
     seal: Seal<'_>,
+    watch: Watch<'_>,
 ) -> Result<Report, ExecError> {
     let ledger = &prepared.ledger;
     let task_id = identity::run_id(task, &prepared.tenant)?;
@@ -504,7 +523,11 @@ fn execute_prepared(
         &task_digest,
         prepared.tenant,
         seal,
-        || run_task(task, repository, settings, &task_id, limits, prepared),
+        || {
+            run_task(
+                task, repository, settings, &task_id, limits, prepared, watch,
+            )
+        },
     )?;
     if resumable && report.carries_a_seal() {
         ledger.keep_report(&task_id, &task_digest, report.bytes())?;
@@ -526,6 +549,7 @@ fn run_task(
     task_id: &str,
     limits: ceiling::Limits,
     prepared: &Prepared,
+    watch: Watch<'_>,
 ) -> Result<Report, ExecError> {
     let ledger = &prepared.ledger;
     let tenant_text = prepared.tenant_text.as_str();
@@ -560,8 +584,10 @@ fn run_task(
     // cache partition so no two tenants share a prompt prefix (larry#230).
     let partition = digest_hex(tenant_text.as_bytes());
     let redactor = settings.redactor(ledger)?;
+    // A clone in progress finishes first; a cancel then stops the run before the model.
+    watch.check()?;
     let mut authored = step
-        .map(|step| step.write(workspace.path(), &partition, &redactor))
+        .map(|step| step.write(workspace.path(), &partition, &redactor, watch))
         .transpose()?;
     let confine = if confined {
         // The scratch directory sits beside the tree and outside it, so a command's scratch
@@ -597,8 +623,9 @@ fn run_task(
     };
     let mut results = Vec::with_capacity(task.acceptance().len());
     for argv in task.acceptance() {
-        // An acceptance command has no person watching it who could cancel it, so only its
-        // timeout or the task's deadline ends it (larry#242, larry#439).
+        // A command ends at its timeout, at the task's deadline, or when the run's owner
+        // cancels (larry#242, larry#439, larry#506).
+        watch.check()?;
         let place = match confine {
             Some(ref confine) => Place::Confined(confine),
             None => Place::Open(workspace.path()),
@@ -619,12 +646,17 @@ fn run_task(
             timeout,
             ledger,
             task_id,
-            RunHooks::new(&|| false, None),
+            RunHooks::new(watch.cancelled, None),
         )?;
+        // A cancelled command's group is already reaped; a run cut short is never sealed.
+        if result.interrupted() {
+            return Err(ExecError::Cancelled);
+        }
         // The group the deadline killed is already reaped: its result stays, the task ends
         // sealed, and no later command starts.
         let cut = deadline.after(capped, result.timed_out()).is_err();
         results.push(result.into_json());
+        (watch.ran)(results.len(), task.acceptance().len());
         if cut {
             return seal(results, Some(limits.deadline_ms));
         }

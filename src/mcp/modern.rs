@@ -12,7 +12,8 @@
 //! per-request `logLevel`, and this server emits no logs over the wire at all.
 
 use super::{
-    INSTRUCTIONS, MODERN_VERSION, capabilities, identity, supported_versions, tools::Executor, wire,
+    INSTRUCTIONS, MODERN_VERSION, Step, capabilities, identity, supported_versions, tasks::Era,
+    tools::Executor, wire,
 };
 use lgwks_std::json::{Map, Value, json};
 
@@ -66,36 +67,36 @@ pub(super) fn missing_meta(id: &Value) -> Value {
     )
 }
 
-/// Answers one stateless request: version, then method, then the rest of `_meta`.
-pub(super) fn request(
+/// Takes one stateless request: version, then method, then the rest of `_meta`.
+pub(super) fn request<'run>(
     id: &Value,
     method: &str,
     params: Option<&Map>,
-    executor: &Executor,
-) -> Value {
+    executor: &'run Executor,
+) -> Step<'run> {
+    let refused = |code, message| Step::Reply(wire::error(id, code, message));
     let Some(meta) = meta_of(params) else {
-        return missing_meta(id);
+        return Step::Reply(missing_meta(id));
     };
     let Some(requested) = meta.get(VERSION_KEY).and_then(Value::as_str) else {
-        return wire::error(
-            id,
+        return refused(
             wire::INVALID_PARAMS,
             "io.modelcontextprotocol/protocolVersion must be a string",
         );
     };
     if requested != MODERN_VERSION {
-        return unsupported_version(id, requested);
+        return Step::Reply(unsupported_version(id, requested));
     }
     if !METHODS.contains(&method) {
-        return wire::error(id, wire::METHOD_NOT_FOUND, "method not found");
+        return refused(wire::METHOD_NOT_FOUND, "method not found");
     }
     if let Err(fault) = check_meta(meta) {
-        return wire::error(id, wire::INVALID_PARAMS, fault.message());
+        return refused(wire::INVALID_PARAMS, fault.message());
     }
     match method {
-        "server/discover" => complete(id, discover(), true),
-        "tools/list" => super::list_tools(id, params, &|body| finish(body, true)),
-        _ => super::call_tool(id, params, executor, &|body| finish(body, false)),
+        "server/discover" => Step::Reply(complete(id, discover(), true)),
+        "tools/list" => Step::Reply(super::list_tools(id, params, &|body| finish(body, true))),
+        _ => super::call_tool(id, params, executor, Era::Stateless),
     }
 }
 
@@ -173,7 +174,7 @@ fn discover() -> Value {
 /// Adds `resultType`, the server identity and, when cacheable, `ttlMs` and
 /// `cacheScope` to a result body. The tool set is the same for every caller,
 /// so the scope is `public`.
-fn finish(mut body: Value, cacheable: bool) -> Value {
+pub(super) fn finish(mut body: Value, cacheable: bool) -> Value {
     if let Some(map) = body.as_object_mut() {
         map.insert(String::from("resultType"), json!("complete"));
         let mut meta = Map::new();
@@ -251,15 +252,15 @@ mod tests {
                 "io.modelcontextprotocol/clientCapabilities": {}}})
         };
         let absent = Executor::Absent(crate::executor::ExecError::StateDirUnset);
-        let old = request(&id, "ping", params(&at("2025-11-25")), &absent);
+        let old = request(&id, "ping", params(&at("2025-11-25")), &absent).reply();
         assert_eq!(
-            old.member("/error/code"),
+            old.as_ref().and_then(|reply| reply.member("/error/code")),
             Some(&json!(-32022)),
             "older revision"
         );
-        let now = request(&id, "ping", params(&at("2026-07-28")), &absent);
+        let now = request(&id, "ping", params(&at("2026-07-28")), &absent).reply();
         assert_eq!(
-            now.member("/error/code"),
+            now.as_ref().and_then(|reply| reply.member("/error/code")),
             Some(&json!(-32601)),
             "removed method"
         );
