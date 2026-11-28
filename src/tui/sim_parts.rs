@@ -17,6 +17,12 @@ use super::worker::{Decision, Event};
 #[path = "sim_ask.rs"]
 mod asking;
 
+#[path = "sim_paint.rs"]
+mod painting;
+
+#[path = "paint_latency.rs"]
+mod latency;
+
 /// Seeds each simulation runs.
 const SEEDS: u64 = 256;
 
