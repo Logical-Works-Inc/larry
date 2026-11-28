@@ -1,4 +1,4 @@
-//! What one paint of a full transcript costs (larry#523, ADR 0165): 512 entries of the largest
+//! What one paint of a full transcript costs (larry#523, ADR 0166): 512 entries of the largest
 //! task a person can send. The percentiles and the peak are printed, never judged; what is
 //! judged is the work, which is none for a repaint. Time is read on the estate clock.
 

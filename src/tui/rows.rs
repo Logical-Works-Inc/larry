@@ -1,4 +1,4 @@
-//! The transcript's entries and the rows each was last wrapped into (larry#523, ADR 0165). A
+//! The transcript's entries and the rows each was last wrapped into (larry#523, ADR 0166). A
 //! paint wraps only what it has not wrapped at this width: it walks from the newest entry back
 //! only as far as the rows it shows, and the rows kept off the screen are bounded.
 

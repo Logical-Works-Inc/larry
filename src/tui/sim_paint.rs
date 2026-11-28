@@ -1,4 +1,4 @@
-//! What a paint and a paste cost (larry#523, ADR 0165): a paint wraps only the entries it has
+//! What a paint and a paste cost (larry#523, ADR 0166): a paint wraps only the entries it has
 //! not wrapped for this width, and a paste is read and held only up to the composer's bound.
 //! One seed drives every text, width and scroll. Sources: CWE-770 (allocation without limits)
 //! and CWE-407 (inefficient algorithmic complexity). Requirement: the terminal stays quick
