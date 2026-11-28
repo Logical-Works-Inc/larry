@@ -11,6 +11,7 @@ use super::sim::scratch;
 use super::{AuthorFault, checked_target, file_text};
 use crate::executor::ExecError;
 use crate::executor::Task;
+use crate::executor::Watch;
 use crate::model::{Message, ModelError, Role};
 
 /// What every test returns.
@@ -151,7 +152,8 @@ fn a_brief_file_holding_a_token_is_refused_before_any_request() -> TestResult {
     let Some(step) = model_step(&task, &settings, &ledger, "run")? else {
         return Err("a brief task builds a model step".into());
     };
-    let written = step.write(&tree, "tenant", &settings.redactor(&ledger)?);
+    let redactor = settings.redactor(&ledger)?;
+    let written = step.write(&tree, "tenant", &redactor, Watch::unwatched());
     assert!(
         matches!(written, Err(ExecError::BriefSecret { ref part }) if part == "held.txt"),
         "refused by the file's name: {written:?}"

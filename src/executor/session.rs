@@ -293,15 +293,6 @@ fn session_system(route: &Route) -> String {
     }
 }
 
-/// The seal a session's report carries: the selected tenant's active key, so
-/// a remote caller verifies under the tenant that ran it (larry#211).
-fn session_seal(prepared: &super::prepared::Prepared) -> super::Seal<'_> {
-    super::Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    }
-}
-
 /// The confined copy an isolated session works in; `None` on the host.
 fn open_island(
     isolation: Isolation,
@@ -354,7 +345,7 @@ fn run_session_prepared(
         path: cwd,
         bytes: &document,
     };
-    let seal = session_seal(prepared);
+    let seal = prepared.seal();
     let report = gate::admit_and_run(
         subject,
         settings,
