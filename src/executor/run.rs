@@ -14,7 +14,6 @@ use std::thread::ScopedJoinHandle;
 use std::time::{Duration, Instant};
 
 use lgwks_bot::kernel::clock::Clock;
-use lgwks_std::process::{ProcessIdentity, identify_process};
 
 use super::ExecError;
 use super::confine::{Confine, SETSID};
@@ -244,6 +243,7 @@ pub(crate) fn run_command(
             return Err(discard(&mut child, refusal));
         }
     };
+    // The command waits behind its gate until its group is in the ledger (larry#645).
     let identity = track(&clock, &mut child, pgid, program, (ledger, task_id))?;
 
     let (status_sender, status_receiver) = mpsc::sync_channel::<io::Result<ExitStatus>>(1);
@@ -319,8 +319,9 @@ pub(crate) fn run_command(
     })
 }
 
-/// The command that runs `argv` in `place`, and the program it starts, in a process group of its
-/// own (a session too where the host has `setsid`) with the environment cleared to PATH, HOME
+/// The command that runs `argv` in `place`, held behind `hold`'s start gate, and the program it
+/// starts, in a process group of its own (a session too where the host has `setsid`) with the
+/// environment cleared to PATH, HOME
 /// (the workspace) and LANG=C. A confined command is the platform's wrapper plus the model's argv,
 /// so the kernel confines it and everything it forks; the result still names the model's argv.
 ///
@@ -356,18 +357,18 @@ pub(super) fn command_for(
         None => argv.to_vec(),
     };
     let session = launch.first().is_some_and(|word| word == SETSID);
-    let Some((program, arguments)) = launch.split_first() else {
+    let Some(program) = launch.first() else {
         return Err(empty());
     };
-    let mut command = Command::new(program);
+    // The child is the gate and then, in the same process, the program: its pid, start and
+    // group are the command's.
+    let mut command = hold::held(&launch);
     command
-        .args(arguments)
         .current_dir(workspace)
         .env_clear()
         .env("PATH", path_env)
         .env("HOME", workspace)
-        .env("LANG", "C")
-        .stdin(Stdio::null());
+        .env("LANG", "C");
     if let Some(directory) = scratch {
         command.env("TMPDIR", directory);
     }
@@ -376,38 +377,6 @@ pub(super) fn command_for(
         command.process_group(0);
     }
     Ok((command, program.clone()))
-}
-
-/// Identifies the leader of `pgid` and records it in the ledger under `task_id`; a
-/// leader that cannot be tracked is killed with its group first.
-fn track(
-    clock: &Clock,
-    child: &mut Child,
-    pgid: i32,
-    program: &str,
-    (ledger, task_id): (&Ledger, &str),
-) -> Result<ProcessIdentity, ExecError> {
-    let identity = match identify_process(pgid) {
-        Ok(Some(identity)) => identity,
-        Ok(None) => {
-            return Err(abandon(
-                clock,
-                child,
-                pgid,
-                spawn_failure(
-                    program,
-                    io::Error::other("the child vanished before it was identified"),
-                ),
-            ));
-        }
-        Err(source) => {
-            return Err(abandon(clock, child, pgid, spawn_failure(program, source)));
-        }
-    };
-    match ledger.insert(task_id, &identity) {
-        Ok(()) => Ok(identity),
-        Err(error) => Err(abandon(clock, child, pgid, error)),
-    }
 }
 
 /// Waits for the command's status in slices of at most [`CANCEL_POLL`] until
@@ -699,6 +668,11 @@ mod cut;
 /// Settling a command's process group, bounded by one clock reading (larry#268, larry#427).
 #[path = "group.rs"]
 mod group;
+
+/// Holding a command until its group is recorded (larry#645).
+#[path = "hold.rs"]
+mod hold;
+use hold::track;
 
 /// Looking a command's program up before it is wrapped (larry#598).
 #[path = "program.rs"]

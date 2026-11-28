@@ -38,6 +38,8 @@ mod larry_guard;
 mod lock;
 #[path = "support/mock_model.rs"]
 mod mock_model;
+#[path = "executor_journey/record_window.rs"]
+mod record_window;
 #[path = "support/executor_residency_journey.rs"]
 mod residency;
 #[path = "support/tree_digest.rs"]
@@ -75,9 +77,8 @@ const BUSY_SEEDS: u64 = 8;
 /// group after the next start and no ledger row once it has reaped. The kill point is the
 /// fixture's own seam: `spawn_held_command` returns only once the command holds its group
 /// open on a fifo and the ledger names that group, so the kill lands inside the recorded
-/// run with no count of yields. Honest limit (ADR 0042): the window between spawn and the
-/// row is not closed and cannot be stopped from outside the process, so this proves the
-/// reap after the row, not a hit inside that window.
+/// run with no count of yields. A kill before the row is the other half (larry#645), driven
+/// by `record_window::a_kill_before_the_record_leaves_no_command_running`.
 #[test]
 fn a_kill_after_the_recorded_group_leaves_no_group_after_restart() -> TestResult {
     let (state, origin) = fixture()?;

@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0167: the model sees the head and the tail"
+title: "ADR 0168: the model sees the head and the tail"
 description: "A session shows its model the first 2 KiB and the last 6 KiB of each command stream, with the count cut between them."
-resource: /docs/adr/0167-the-model-sees-the-head-and-the-tail.md
+resource: /docs/adr/0168-the-model-sees-the-head-and-the-tail.md
 tags: [larry, adr, executor, session]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -13,8 +13,8 @@ sources: [larry#512, larry#475, larry#206, larry#93, /docs/adr/0151-no-egress-no
 
 ## Status
 
-Accepted. Number 0167: `main` holds up to 0162, and open pull requests hold
-0163 and 0164, three of them 0164.
+Accepted. Number 0168: `main` holds 0167 (larry#645), and open pull requests
+hold up to 0165.
 
 ## Context
 

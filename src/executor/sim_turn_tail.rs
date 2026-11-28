@@ -14,7 +14,8 @@ use super::{drive_with, message};
 /// A command that prints past the capture bound, or well under it, and then its error shows the
 /// model that error and the count of the bytes cut, and the report counts the same bytes. Even
 /// seeds stay inside the capture's 1 MiB and odd seeds go past it, so both of the capture's
-/// shapes are cut; the later half print on standard error, where a compiler does.
+/// shapes are cut; the later half print on standard error, where a compiler does. The first seed
+/// exits zero and passes; a long output changes neither the status nor the verdict.
 #[test]
 fn sim_a_command_printing_a_mebibyte_then_an_error_shows_the_error_to_the_model() -> TestResult<()>
 {
@@ -29,8 +30,9 @@ fn sim_a_command_printing_a_mebibyte_then_an_error_shows_the_error_to_the_model(
         let error = format!("error[E{:04}]: the build failed here", rng.below(10_000)?);
         let on_error = seed >= 2;
         let to = if on_error { " >&2" } else { "" };
+        let exit = u8::from(seed > 0);
         let command = format!(
-            "{{ head -c {filler} /dev/zero | tr '\\000' x; echo; echo '{error}'; }}{to}; exit 1"
+            "{{ head -c {filler} /dev/zero | tr '\\000' x; echo; echo '{error}'; }}{to}; exit {exit}"
         );
         let reply = json!({ "command": command }).to_string();
         let driven = drive_with(
@@ -55,14 +57,20 @@ fn sim_a_command_printing_a_mebibyte_then_an_error_shows_the_error_to_the_model(
             (stream.as_str(), "")
         };
         let shown = format!(
-            "exit status 1 (a stream over 8192 bytes was cut in the middle)\nstdout:\n{out}\nstderr:\n{err}"
+            "exit status {exit} (a stream over 8192 bytes was cut in the middle)\nstdout:\n{out}\nstderr:\n{err}"
         );
         assert_eq!(
             message(&driven.requests, 1, 3)?,
             shown,
             "seed {seed}: the model is shown the head, the count and the tail"
         );
+        assert_eq!(
+            driven.observer.passed,
+            vec![exit == 0],
+            "seed {seed}: only exit zero passes"
+        );
         let steps = driven.steps?;
+        assert_eq!(steps.tally.interrupted, 0, "seed {seed}: no interrupt");
         let record = steps.tally.results.first().ok_or("the command's record")?;
         let name = if on_error { "stderr" } else { "stdout" };
         assert_eq!(
@@ -78,5 +86,32 @@ fn sim_a_command_printing_a_mebibyte_then_an_error_shows_the_error_to_the_model(
             "seed {seed}: the report states the stream's own length"
         );
     }
+    Ok(())
+}
+
+/// A session shown the error at the end of a long output answers it with a patch, and the patch
+/// runs: the cut leaves the session's next step as it was.
+#[test]
+fn sim_a_patch_after_a_long_failure_runs_with_the_error_shown() -> TestResult<()> {
+    let command =
+        "head -c 20000 /dev/zero | tr '\\000' x; echo; echo 'error: missing notes.txt'; exit 1";
+    let patch = "*** Begin Patch\n*** Add File: notes.txt\n+fixed\n*** End Patch\n";
+    let driven = drive_with(
+        "sim-turn-tail-patch",
+        vec![
+            Reply::from(json!({ "command": command }).to_string()),
+            Reply::from(json!({ "patch": { "text": patch, "expect_digests": {} } }).to_string()),
+            Reply::from("{\"done\":\"patched\"}"),
+        ],
+        Scripted::new(vec![Approval::Run, Approval::Run]),
+        &[],
+        |_| Ok(()),
+    )?;
+    assert!(
+        message(&driven.requests, 1, 3)?.contains("\nerror: missing notes.txt\n"),
+        "the model is shown the error at the end of the output"
+    );
+    let steps = driven.steps?;
+    assert_eq!(steps.tally.edits, 1, "the patch ran after the long failure");
     Ok(())
 }

@@ -227,6 +227,9 @@ fn sim_an_approved_edit_records_both_digests() -> TestResult<()> {
     Ok(())
 }
 
+#[path = "sim_turn_patch.rs"]
+mod patches;
+
 /// An approved read records the file's digest, which the model is shown; a read
 /// of a path outside the tree is a typed refusal, and a declined read runs not
 /// at all. A long file is cut for the model but digested whole.
@@ -300,11 +303,11 @@ fn sim_a_refused_reply_tells_the_model_its_exact_fault() -> TestResult<()> {
         ("[\"ls\"]", "the reply is not a JSON object"),
         (
             "{\"command\":\"a\",\"done\":\"b\"}",
-            "the object must hold exactly one key, command, done, read or edit",
+            "the object must hold exactly one key, command, done, read, edit or patch",
         ),
         (
             "{\"run\":\"ls\"}",
-            "the object must hold exactly one key, command, done, read or edit",
+            "the object must hold exactly one key, command, done, read, edit or patch",
         ),
         ("{\"command\":7}", "the value must be a string"),
         ("{\"command\":\"  \"}", "the command is empty"),
@@ -314,7 +317,7 @@ fn sim_a_refused_reply_tells_the_model_its_exact_fault() -> TestResult<()> {
         ),
         (
             "{\"command\":\"a\\u0000b\"}",
-            "the command, path or edit text holds a NUL byte",
+            "the command, path, edit or patch text holds a NUL byte",
         ),
         (
             "{\"edit\":{\"path\":\"a\"}}",
@@ -581,14 +584,9 @@ fn sim_a_cancel_during_a_command_records_it_interrupted() -> TestResult<()> {
 }
 
 /// Every way a command can end shows the model its exact status line and both
-/// streams, a long one by both its ends, and only exit zero passes (larry#93, larry#512).
+/// streams, and only exit zero passes (larry#93); [`tail`] holds a long stream.
 #[test]
 fn sim_each_command_ending_shows_the_model_its_exact_status() -> TestResult<()> {
-    let cut = format!(
-        "exit status 0 (a stream over 8192 bytes was cut in the middle)\nstdout:\n{}\n… 808 bytes cut …\n{}\nstderr:\n",
-        "x".repeat(2_048),
-        "x".repeat(6_144)
-    );
     let cases = [
         (
             "printf out; printf err >&2",
@@ -601,7 +599,6 @@ fn sim_each_command_ending_shows_the_model_its_exact_status() -> TestResult<()> 
             "ended by a signal\nstdout:\n\nstderr:\n",
             false,
         ),
-        ("head -c 9000 /dev/zero | tr '\\000' x", cut.as_str(), true),
     ];
     for (command, shown, passed) in cases {
         let reply = lgwks_std::json::json!({ "command": command }).to_string();
