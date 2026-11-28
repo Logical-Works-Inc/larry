@@ -221,9 +221,11 @@ fn sim_confine_linux_needs_setsid_and_starts_its_own_session() -> TestResult {
     );
     let (built, program) = command_for(&command, Place::Confined(&linux), "/usr/bin:/bin")?;
     assert_eq!(program, SETSID, "the session tool is the program");
-    assert_eq!(built.get_program(), OsStr::new(SETSID));
+    // The first three words are the start gate's own (larry#645); the launch follows them.
+    let mut launched = built.get_args().skip(3);
+    assert_eq!(launched.next(), Some(OsStr::new(SETSID)));
     assert!(
-        built.get_args().all(|word| word != SETSID),
+        launched.all(|word| word != SETSID),
         "the command runs through exactly one setsid"
     );
     let mac = confined(Platform::Macos, &state, &tree, &tmp)?;
