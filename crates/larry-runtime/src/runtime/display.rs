@@ -2,14 +2,15 @@
 
 use std::time::SystemTime;
 
-use larry_contracts::authority::{Grant, SecurityEpoch};
+use larry_contracts::authority::{Budget, EffectClaim, Grant, SecurityEpoch};
 use larry_contracts::binding::{BindingError, BindingField, EffectBinding, MAX_BOUND_FIELD_BYTES};
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::ids::{ContentDigest, WorkerId};
-use larry_contracts::replay::{CapabilitySnapshot, PinnedInputs};
+use larry_contracts::replay::{CapabilitySnapshot, EffectRequest, PinnedInputs};
 use lgwks_std::json::serde::Serialize;
 
 use super::Runtime;
+use super::boundary::Boundary;
 use crate::error::RuntimeError;
 use crate::owner::EffectOwner;
 use crate::payload::WorkProposal;
@@ -28,6 +29,10 @@ pub struct DisplayedEffect {
     pub(super) epoch: SecurityEpoch,
     /// Exact resolved display committed to the intent at admission.
     binding: EffectBinding,
+    /// Who presents the grant: the holder the display was made for, or the
+    /// authenticated principal that submitted it (larry#477). Not rendered.
+    #[serde(skip)]
+    presenter: WorkerId,
 }
 
 impl DisplayedEffect {
@@ -49,6 +54,20 @@ impl DisplayedEffect {
         );
         pinned.budget.remaining = pinned.budget.remaining.min(self.grant.budget().limit());
         pinned.validity.valid_until = pinned.validity.valid_until.min(self.grant.expiry());
+    }
+
+    /// Names the host-authenticated principal as the presenter; with none, the
+    /// holder the display was made for presents it.
+    pub(super) fn presented_by(mut self, principal: Option<WorkerId>) -> Self {
+        if let Some(principal) = principal {
+            self.presenter = principal;
+        }
+        self
+    }
+
+    /// What the effect boundary judges for the request this display authorized.
+    pub(super) fn boundary(&self, request: EffectRequest) -> Boundary {
+        Boundary::new(self.grant.clone(), self.presenter, request)
     }
 }
 
@@ -94,9 +113,12 @@ where
             .into());
         }
         let at = super::sample(&self.clock)?;
+        // Each candidate stands alone: no scopes, budgets or expiries are
+        // stitched.
+        let claim = claim_of(command, holder, &proposal);
         let grant = grants
             .iter()
-            .find(|grant| covers(grant, command, holder, &proposal, at))
+            .find(|grant| grant.covers(&claim, at).is_ok())
             .ok_or(BindingError::NoCoveringGrant)?;
         let epoch = self.fence.epoch()?;
         let intent = proposal.intent(command.tenant(), epoch);
@@ -120,6 +142,7 @@ where
                 self.settings.policy.revision(),
                 grant.expiry().min(self.settings.validity.valid_until),
             ),
+            presenter: holder,
         })
     }
 
@@ -176,6 +199,11 @@ where
                 .resolve(&intent)?
                 .ok_or(BindingError::UnsupportedOwner)?;
             shown.binding.resolved().verify(&current)?;
+            // The one grant on the display must cover this command for the
+            // worker presenting it, before anything is journaled (larry#477).
+            shown
+                .grant
+                .covers(&claim_of(command, shown.presenter, proposal), at)?;
         } else if self.owner.resolve(&intent)?.is_some() {
             return Err(BindingError::MissingDisplay.into());
         }
@@ -207,20 +235,18 @@ where
     }
 }
 
-/// Each candidate stands alone: no scopes, budgets or expiries are stitched.
-fn covers(
-    grant: &Grant,
+/// What `holder` claims for the work `command` declares.
+fn claim_of<'a>(
     command: &Command,
     holder: WorkerId,
-    proposal: &WorkProposal,
-    at: SystemTime,
-) -> bool {
-    grant.tenant() == command.tenant()
-        && grant.holder() == holder
-        && proposal.required_scopes().is_subset(grant.scopes())
-        && grant.budget().unit() == proposal.unit()
-        && proposal.cost() <= grant.budget().limit()
-        && at < grant.expiry()
+    proposal: &'a WorkProposal,
+) -> EffectClaim<'a> {
+    EffectClaim::new(
+        command.tenant(),
+        holder,
+        proposal.required_scopes(),
+        Budget::new(proposal.cost(), proposal.unit()),
+    )
 }
 
 /// Recomputes identity from bytes rather than trusting deserialized digest fields.

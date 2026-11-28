@@ -4,9 +4,10 @@
 //! The authority equation is a design obligation (P1):
 //! `child grants = parent grants ∩ resource policy ∩ budget ∩ expiry`,
 //! validated again at the effect boundary. [`attenuate`] implements the
-//! intersection over scopes, budget and expiry; [`validate_at_effect_boundary`]
-//! re-checks a grant against the *current* resource policy, the required
-//! scope, the cost, and authority-supplied time.
+//! intersection over scopes, budget and expiry; [`Grant::covers`] judges one
+//! [`EffectClaim`] against one grant (tenant, holder, scopes, typed cost and
+//! authority-supplied time) and [`validate_at_effect_boundary`] adds the
+//! *current* resource policy.
 //!
 //! P1 is a proof obligation, not a claim: this module provides the typed
 //! design surface only. Nothing here proves revocation propagation,
@@ -333,6 +334,89 @@ impl Grant {
     pub const fn delegation_depth(&self) -> u8 {
         self.delegation_depth
     }
+
+    /// Whether this grant alone covers `claim` at the authority-supplied time
+    /// `now`: its tenant and holder, an unexpired lease, every scope, and the
+    /// cost in the grant's own unit within its ceiling. The current resource
+    /// policy is judged apart, by [`validate_at_effect_boundary`].
+    ///
+    /// # Errors
+    ///
+    /// Returns, in that order, [`AuthorityError::ForeignTenant`],
+    /// [`AuthorityError::ForeignHolder`], [`AuthorityError::GrantExpired`],
+    /// [`AuthorityError::ScopeNotGranted`],
+    /// [`AuthorityError::BudgetUnitMismatch`] or
+    /// [`AuthorityError::BudgetExhausted`].
+    pub fn covers(&self, claim: &EffectClaim<'_>, now: SystemTime) -> Result<(), AuthorityError> {
+        if claim.tenant != self.tenant {
+            return Err(AuthorityError::ForeignTenant {
+                grant: self.tenant,
+                effect: claim.tenant,
+            });
+        }
+        if claim.holder != self.holder {
+            return Err(AuthorityError::ForeignHolder {
+                holder: self.holder,
+                presenter: claim.holder,
+            });
+        }
+        if now >= self.expiry {
+            return Err(AuthorityError::GrantExpired {
+                expiry: self.expiry,
+                now,
+            });
+        }
+        if let Some(&scope) = claim.scopes.difference(&self.scopes).next() {
+            return Err(AuthorityError::ScopeNotGranted { scope });
+        }
+        // Units are never coerced: a token cost is not a currency cost.
+        if claim.cost.unit != self.budget.unit {
+            return Err(AuthorityError::BudgetUnitMismatch {
+                parent: self.budget.unit,
+                requested: claim.cost.unit,
+            });
+        }
+        if claim.cost.limit > self.budget.limit {
+            return Err(AuthorityError::BudgetExhausted {
+                required: claim.cost.limit,
+                available: self.budget.limit,
+                unit: self.budget.unit,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// What one worker presents for one effect: the effect's tenant, the worker,
+/// the scopes the effect requires and its declared cost in its unit.
+#[derive(Debug, Clone, Copy)]
+pub struct EffectClaim<'a> {
+    /// The tenant the effect belongs to.
+    tenant: TenantId,
+    /// The worker presenting the grant.
+    holder: WorkerId,
+    /// Every scope the effect requires.
+    scopes: &'a BTreeSet<Scope>,
+    /// The declared cost, an amount in one unit.
+    cost: Budget,
+}
+
+impl<'a> EffectClaim<'a> {
+    /// Describes one effect's claim; constructing it grants nothing.
+    #[must_use]
+    pub const fn new(
+        tenant: TenantId,
+        holder: WorkerId,
+        scopes: &'a BTreeSet<Scope>,
+        cost: Budget,
+    ) -> Self {
+        Self {
+            tenant,
+            holder,
+            scopes,
+            cost,
+        }
+    }
 }
 
 /// The requested shape of a child grant, before intersection.
@@ -455,6 +539,9 @@ pub fn attenuate(
 /// otherwise pass. The observation instant `now` is supplied by the
 /// authority layer — a worker's own timestamp can never extend a lease.
 ///
+/// The runtime calls this before every mutating reach of a displayed effect,
+/// retries after a restart included (larry#477).
+///
 /// This function enforces only that a *single* effect's cost fits inside
 /// the grant ceiling. It never enforces cumulative spend: this crate is
 /// stateless and owns no ledger (D39 places the budget ledger with the
@@ -465,36 +552,20 @@ pub fn attenuate(
 ///
 /// # Errors
 ///
-/// Returns [`AuthorityError::GrantExpired`] when the grant's validity has
-/// ended, [`AuthorityError::ScopeNotGranted`] when the scope was never
-/// granted, [`AuthorityError::ScopeOutsidePolicy`] when the current policy
-/// refuses the scope, and [`AuthorityError::BudgetExhausted`] when the
-/// cost exceeds the granted ceiling.
+/// Returns the first refusal of [`Grant::covers`], else
+/// [`AuthorityError::ScopeOutsidePolicy`] for the first required scope the
+/// current policy refuses.
 pub fn validate_at_effect_boundary(
     grant: &Grant,
-    required: Scope,
-    cost: u64,
+    claim: &EffectClaim<'_>,
     policy: &ResourcePolicy,
     now: SystemTime,
 ) -> Result<(), AuthorityError> {
-    if now >= grant.expiry {
-        return Err(AuthorityError::GrantExpired {
-            expiry: grant.expiry,
-            now,
-        });
-    }
-    if !grant.scopes.contains(&required) {
-        return Err(AuthorityError::ScopeNotGranted { scope: required });
-    }
-    if !policy.allows(required) {
-        return Err(AuthorityError::ScopeOutsidePolicy { scope: required });
-    }
-    if cost > grant.budget.limit {
-        return Err(AuthorityError::BudgetExhausted {
-            required: cost,
-            available: grant.budget.limit,
-            unit: grant.budget.unit,
-        });
+    grant.covers(claim, now)?;
+    for &scope in claim.scopes {
+        if !policy.allows(scope) {
+            return Err(AuthorityError::ScopeOutsidePolicy { scope });
+        }
     }
     Ok(())
 }

@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0173: a model budget is kept in the store"
+title: "ADR 0174: a model budget is kept in the store"
 description: Why the tenant model budget lives in executor.db, so every door of a state directory spends from one budget.
-resource: /docs/adr/0173-a-model-budget-is-kept-in-the-store.md
+resource: /docs/adr/0174-a-model-budget-is-kept-in-the-store.md
 tags: [larry, adr, model, budget, storage]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: a_token_budget_spent_by_exec_refuses_the_terminal_session red then green; budget tests on the build box, 2026-11-28}
@@ -11,7 +11,7 @@ stale_after: 2027-05-28
 sources: [larry#672, larry#204, ADR 0118]
 ---
 
-# 0173: a model budget is kept in the store
+# 0174: a model budget is kept in the store
 
 Status: accepted, 2026-11-28 (larry#672). Replaces the process-local limiter of ADR 0118.
 
