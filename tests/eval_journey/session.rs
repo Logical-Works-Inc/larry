@@ -174,11 +174,13 @@ fn sim_git_alone_takes_the_first_git_that_finds_its_helpers() -> TestResult {
         let mut rng = crate::rng::Rng(seed);
         let host = TempDir::new()?;
         let mut path: Vec<PathBuf> = Vec::new();
+        let mut ahead = Vec::new();
         for place in 0..=rng.index(4)? {
             let unfit = *UNFIT.get(rng.index(6)?).ok_or("an unfit git")?;
             let directory = host.join(format!("ahead-{place}"));
             unfit.put(&directory)?;
-            path.push(directory);
+            path.push(directory.clone());
+            ahead.push((unfit, directory));
             met.push(unfit);
         }
 
@@ -190,6 +192,16 @@ fn sim_git_alone_takes_the_first_git_that_finds_its_helpers() -> TestResult {
             refused.starts_with("no git on PATH finds its helpers from a link"),
             "seed {seed}: {refused}"
         );
+        for &(unfit, ref directory) in &ahead {
+            let tried = !matches!(unfit, Unfit::Absent | Unfit::Dangling);
+            let named = format!("{}:", directory.join("git").display());
+            assert_eq!(
+                refused.contains(&named),
+                tried,
+                "seed {seed}: the refusal says why each git it tried was passed over, \
+                 {unfit:?}: {refused}"
+            );
+        }
 
         let behind = host.join("behind");
         std::fs::create_dir(&behind)?;
