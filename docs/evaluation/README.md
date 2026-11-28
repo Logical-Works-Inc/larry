@@ -27,7 +27,7 @@ human study is NOT RUN; nothing here is a score.
 agent drives. Each `session/prompt` runs the task instruction as a terminal
 session in the task's working directory. Harbor's agent installs agents from the
 ACP Registry and passes settings with `--agent-env`, so a run sets
-`LARRY_POLICY=file.read,file.write,process.spawn,model.invoke,model.command`,
+`LARRY_POLICY=file.read,file.write,process.spawn,model.invoke,model.command,net.egress`,
 `LARRY_STATE_DIR`, `LARRY_MODEL_URL` and `LARRY_MODEL_KEY`. Larry asks Harbor's
 runner before every step, and it takes the first allow, `allow-once`. Commands
 run in the task directory only where Larry reads a container (`/.dockerenv`,

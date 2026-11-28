@@ -17,6 +17,7 @@ mod ledger;
 mod prepared;
 mod receipt;
 mod recovery;
+mod redact;
 mod route_select;
 pub mod routes;
 mod run;
@@ -27,6 +28,8 @@ mod session_turn;
 mod sim_destination;
 #[cfg(test)]
 mod sim_env;
+#[cfg(test)]
+pub(crate) mod sim_gateway;
 #[cfg(test)]
 pub(crate) mod sim_tree;
 mod task;
@@ -47,8 +50,6 @@ pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
 use seal::{SealedRun, seal_run};
-#[cfg(test)]
-pub(crate) use session_turn::sim::{StubGateway, remote_settings};
 use workspace::{Workspace, sweep};
 pub(crate) use workspace::{hold_origin, origin_lock_path};
 
@@ -59,6 +60,7 @@ pub use confine::ConfineError;
 pub(crate) use confine::Platform;
 pub(crate) use container::{ContainerProof, container_proof};
 pub use error::ExecError;
+pub use gate::admit_egress;
 pub(crate) use island::Isolation;
 pub(crate) use keys::state_ledger;
 pub use keys::{
@@ -556,27 +558,13 @@ fn run_task(
         task_id,
         &settings.path,
     )?;
-    let mut authored = match step {
-        None => None,
-        Some(author::ModelStep {
-            route,
-            selection,
-            brief,
-            client,
-        }) => {
-            // The tenant's digest, the same text a route row is keyed by, names the
-            // cache partition so no two tenants share a prompt prefix (larry#230).
-            let partition = digest_hex(tenant_text.as_bytes());
-            let mut records = author::author(brief, workspace.path(), &client, &route, &partition)?;
-            for record in &mut records {
-                if let Some(object) = record.as_object_mut() {
-                    object.insert(String::from("route"), route.seal());
-                    object.insert(String::from("route_selection"), selection.seal());
-                }
-            }
-            Some(records)
-        }
-    };
+    // The tenant's digest, the same text a route row is keyed by, names the
+    // cache partition so no two tenants share a prompt prefix (larry#230).
+    let partition = digest_hex(tenant_text.as_bytes());
+    let redactor = settings.redactor(ledger)?;
+    let mut authored = step
+        .map(|step| step.write(workspace.path(), &partition, &redactor))
+        .transpose()?;
     let confine = if confined {
         // The scratch directory sits beside the tree and outside it, so a command's scratch
         // files never enter the diff (larry#243).

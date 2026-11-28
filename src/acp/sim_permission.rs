@@ -22,19 +22,18 @@ use super::permission::{DEFAULT_WAIT, Waiting, wait};
 use super::sim::live;
 use super::updates::{Updates, title};
 use super::{Book, Host, abandon_all, locked, mark, prove, serve_bounded};
+use crate::executor::sim_gateway::{Reply, StubGateway, TestResult, remote_settings};
 use crate::executor::sim_tree::scratch;
-use crate::executor::{
-    Approval, ExecError, Isolation, Observer, Settings, StubGateway, remote_settings,
-};
+use crate::executor::{Approval, ExecError, Isolation, Observer, Settings};
 use crate::json_at::At;
 use crate::mcp::wire;
 use crate::sim_error::SimError;
 
 /// The policy a Harbor operator sets inside a task container.
-const FULL: &str = "file.read,file.write,process.spawn,model.invoke,model.command";
+const FULL: &str = "file.read,file.write,process.spawn,model.invoke,model.command,net.egress";
 
 /// The same without leave for the model to choose commands on the host.
-const NO_COMMANDS: &str = "file.read,file.write,process.spawn,model.invoke";
+const NO_COMMANDS: &str = "file.read,file.write,process.spawn,model.invoke,net.egress";
 
 /// What one served session came to.
 struct Served {
@@ -106,7 +105,7 @@ const MAKE: &str = r#"{"command":"touch made.txt"}"#;
 
 /// Serves one prompt whose model takes `steps` and then says done, on `host`,
 /// under `policy`, the client answering `option`. The last step is [`MAKE`].
-fn served(host: Host, policy: &str, option: &str, steps: &[&str]) -> Result<Served, SimError> {
+fn served(host: Host, policy: &str, option: &str, steps: &[&str]) -> TestResult<Served> {
     let root = scratch("acp-permission")?;
     let (state, work) = (root.join("state"), root.join("work"));
     std::fs::create_dir_all(&work)?;
@@ -115,16 +114,16 @@ fn served(host: Host, policy: &str, option: &str, steps: &[&str]) -> Result<Serv
         state
             .to_str()
             .ok_or(SimError::Missing("a UTF-8 state directory"))?,
-        &gateway.url,
+        gateway.url(),
         policy,
         &work,
     )?);
     let replies = steps
         .iter()
         .chain([&r#"{"done":"made"}"#])
-        .map(|&reply| String::from(reply))
+        .map(|&reply| Reply::from(reply))
         .collect();
-    let ((asked, reply), _) = gateway.serve_while(replies, || -> Result<_, SimError> {
+    let ((asked, reply), _) = gateway.serve_while(replies, || -> TestResult<_> {
         let (near, far) = UnixStream::pair()?;
         let reader = BufReader::new(far.try_clone()?);
         std::thread::scope(|scope| {
@@ -141,9 +140,9 @@ fn served(host: Host, policy: &str, option: &str, steps: &[&str]) -> Result<Serv
             let heard = client(near, &work, option);
             match agent.join() {
                 Ok(ended) => ended?,
-                Err(_panic) => return Err(SimError::Missing("an agent that did not panic")),
+                Err(_panic) => return Err("the agent panicked".into()),
             }
-            heard
+            Ok(heard?)
         })
     })?;
     Ok(Served {
@@ -190,7 +189,7 @@ fn sim_acp_permission_only_a_proven_container_opens_the_host() -> Result<(), Sim
 /// session's directory; a rejected one never runs; and without `model.command`
 /// nothing is asked and nothing runs.
 #[test]
-fn sim_acp_permission_in_a_container_asks_then_runs_on_the_host() -> Result<(), SimError> {
+fn sim_acp_permission_in_a_container_asks_then_runs_on_the_host() -> TestResult {
     let docker = scratch("acp-container")?;
     std::fs::write(docker.join(".dockerenv"), "")?;
     let host = Host {
@@ -225,7 +224,7 @@ fn sim_acp_permission_in_a_container_asks_then_runs_on_the_host() -> Result<(), 
 /// `allow-once` is asked again for the next step; `allow-always` is not, for the
 /// rest of this prompt.
 #[test]
-fn sim_acp_permission_allow_always_asks_once_for_the_prompt() -> Result<(), SimError> {
+fn sim_acp_permission_allow_always_asks_once_for_the_prompt() -> TestResult {
     let docker = scratch("acp-always")?;
     std::fs::write(docker.join(".dockerenv"), "")?;
     let host = Host {

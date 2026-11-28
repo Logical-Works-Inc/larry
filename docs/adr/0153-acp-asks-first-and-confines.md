@@ -36,8 +36,8 @@ the isolation to whoever set `model.command`. Nothing checked it.
 - With no proof the session runs in the confined copy of ADR 0046. The change
   reaches the folder only after a second ask that shows the whole diff, with no
   "always". A host that cannot confine ends the prompt as a refusal.
-- `model.command` is needed only on the host. A confined session needs the four
-  other executor scopes.
+- `model.command` is needed only on the host. A confined session needs the five
+  other executor scopes, `net.egress` among them (ADR 0151).
 
 ## Rejected
 

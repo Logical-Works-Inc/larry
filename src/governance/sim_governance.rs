@@ -21,6 +21,8 @@ use super::sim_support::{
 };
 use super::{ANCHORS, execution_section, receipts, tracker};
 
+mod sim_refusals;
+
 /// Seeds each control runs; each seed validates the whole tree once.
 const SEEDS: u64 = 16;
 
@@ -33,7 +35,8 @@ fn occurrences(text: &str, needle: &str) -> Vec<usize> {
         .collect()
 }
 
-/// `text` with the `len` bytes at each offset replaced by `apply` of the original slice.
+/// `text` with the `len` bytes at each offset replaced by `apply` of the original slice. The
+/// offsets rise and never overlap; a span that does not, or cuts a character, is refused.
 fn rewrite_at(
     text: &str,
     offsets: &[usize],
@@ -41,29 +44,32 @@ fn rewrite_at(
     apply: &mut dyn FnMut(&str) -> String,
 ) -> Result<String, SimError> {
     let mut out = String::with_capacity(text.len());
-    let mut cursor = 0;
+    let mut rest = text;
+    let mut consumed = 0_usize;
     for &offset in offsets {
-        let end = offset.saturating_add(len);
-        let (Some(before), Some(found)) = (text.get(cursor..offset), text.get(offset..end)) else {
+        let split = offset
+            .checked_sub(consumed)
+            .and_then(|skip| rest.split_at_checked(skip))
+            .and_then(|(before, tail)| Some((before, tail.split_at_checked(len)?)));
+        let Some((before, (found, after))) = split else {
             return Err(SimError::Absent(String::from("a character boundary")));
         };
         out.push_str(before);
         out.push_str(&apply(found));
-        cursor = end;
+        rest = after;
+        consumed = offset.saturating_add(len);
     }
-    out.push_str(
-        text.get(cursor..)
-            .ok_or_else(|| SimError::Absent(String::from("a tail")))?,
-    );
+    out.push_str(rest);
     Ok(out)
 }
 
-/// The marker text that starts a row of inventory `prefix` for `id`.
+/// The marker text that starts a row of inventory `prefix` for `id`, from the line break before
+/// it: the same cell further along a line is a reference to the row, never the row.
 fn row_marker(prefix: &str, id: &str) -> String {
     match prefix {
-        "D" => format!("### {id} "),
-        "A" => format!("| {id} "),
-        _ => format!("| {id} |"),
+        "D" => format!("\n### {id} "),
+        "A" => format!("\n| {id} "),
+        _ => format!("\n| {id} |"),
     }
 }
 
@@ -79,10 +85,8 @@ fn renamed_row(
     choose: &RowChoice,
 ) -> Result<(&'static Inventory, String, Vec<String>), SimError> {
     let spec = whole_of(base, "specification.md")?;
-    let index = rng.index(INVENTORIES.len())?;
-    let (Some(inventory), Some(row)) = (INVENTORIES.get(index), patterns.rows.get(index)) else {
-        return Err(SimError::Absent(String::from("an inventory")));
-    };
+    let rows: Vec<_> = INVENTORIES.iter().zip(&patterns.rows).collect();
+    let &(inventory, row) = pick(rng, &rows)?;
     let ids: Vec<String> = patterns
         .groups(row, &spec, 1)
         .into_iter()
@@ -450,9 +454,7 @@ fn sim_insufficient_crash_cases_are_refused() -> SimResult {
     let log = whole_of(&base, "log.md")?;
     let (line, _cases) = crash_line(&log)?;
     let falsifiers = count_of(&base, "falsifiers")?;
-    let ceiling = falsifiers
-        .checked_div(10)
-        .ok_or_else(|| SimError::Absent(String::from("falsifiers")))?;
+    let ceiling = falsifiers.saturating_div(10);
     each_seed(SEEDS, |seed| {
         let mut rng = Seeded::from_seed(seed);
         let count = rng.index(ceiling.max(1))?.max(1);
@@ -492,8 +494,8 @@ fn sim_duplicate_or_unknown_crash_case_is_refused() -> SimResult {
                 falsifiers.saturating_add(1).saturating_add(rng.index(50)?)
             );
             let slot = rng.index(changed.len())?;
-            if let Some(case) = changed.get_mut(slot) {
-                *case = unknown;
+            for case in changed.iter_mut().skip(slot).take(1) {
+                case.clone_from(&unknown);
             }
         }
         let mut documents = base.clone();
@@ -661,19 +663,12 @@ fn sim_a_fifo_is_refused_by_name() -> SimResult {
         .arg(scratch.path().join(FIFO_DATA))
         .status()?;
     assert!(status.success(), "mkfifo refused: {status}");
-    match tracker::render(scratch.path()) {
-        Err(tracker::TrackerError::NotRegular { path }) => assert!(
-            path.ends_with(FIFO_DATA),
-            "the FIFO is named: {}",
-            path.display()
-        ),
-        Ok(_) => {
-            return Err(SimError::Absent(String::from("a FIFO refusal, got a render")).into());
-        }
-        Err(other) => {
-            return Err(SimError::Absent(format!("a FIFO refusal, got {other:?}")).into());
-        }
-    }
+    let rendered = tracker::render(scratch.path());
+    assert!(
+        matches!(&rendered, Err(tracker::TrackerError::NotRegular { path })
+            if path.ends_with(FIFO_DATA)),
+        "the FIFO is refused by name: {rendered:?}"
+    );
     Ok(())
 }
 
@@ -691,10 +686,11 @@ fn sim_a_swapped_symlink_between_the_check_and_the_open_is_refused_by_name() -> 
         fs::remove_file(at)?;
         std::os::unix::fs::symlink(&target, at)
     });
-    match result {
-        Err(ReadFault::Symlink) => Ok(()),
-        other => Err(SimError::Absent(format!("a symlink refusal, got {other:?}")).into()),
-    }
+    assert!(
+        matches!(&result, Err(ReadFault::Symlink)),
+        "a symlink refusal: {result:?}"
+    );
+    Ok(())
 }
 
 /// A FIFO swapped over the final file between the reader's check and its open is refused in
@@ -708,15 +704,14 @@ fn sim_a_swapped_fifo_between_the_check_and_the_open_is_refused_by_name() -> Sim
     let result = read::read_bounded_with(scratch.path(), Path::new(SWAPPED), 4096, |at| {
         fs::remove_file(at)?;
         let status = std::process::Command::new("mkfifo").arg(at).status()?;
-        if status.success() {
-            return Ok(());
-        }
-        Err(std::io::Error::other(format!("mkfifo refused: {status}")))
+        assert!(status.success(), "mkfifo refused: {status}");
+        Ok(())
     });
-    match result {
-        Err(ReadFault::NotRegular { directory: false }) => Ok(()),
-        other => Err(SimError::Absent(format!("a FIFO refusal, got {other:?}")).into()),
-    }
+    assert!(
+        matches!(&result, Err(ReadFault::NotRegular { directory: false })),
+        "a FIFO refusal: {result:?}"
+    );
+    Ok(())
 }
 
 /// A `docs` directory that is a link to a real directory is refused by name, not read through
@@ -727,18 +722,12 @@ fn sim_a_symlinked_docs_directory_is_refused_by_name() -> SimResult {
     let scratch = Scratch::new("read-docs-link")?;
     scratch.write("real/note.md", b"# Note\n")?;
     std::os::unix::fs::symlink(scratch.path().join("real"), scratch.path().join("docs"))?;
-    match documents::load(scratch.path()) {
-        Err(GovernanceError::Symlink { relative }) => assert!(
-            relative.starts_with("docs/"),
-            "the document under the linked directory is named: {relative}"
-        ),
-        Ok(_) => {
-            return Err(SimError::Absent(String::from(
-                "a refusal of the linked docs directory, got a load",
-            ))
-            .into());
-        }
-        Err(other) => return Err(SimError::Refused(other).into()),
-    }
+    let loaded = documents::load(scratch.path());
+    assert!(
+        matches!(&loaded, Err(GovernanceError::Symlink { relative })
+            if relative.starts_with("docs/")),
+        "the document under the linked directory is refused by name: {:?}",
+        loaded.as_ref().err()
+    );
     Ok(())
 }
