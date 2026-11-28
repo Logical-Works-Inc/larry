@@ -445,6 +445,7 @@ impl Workspace {
             root,
             state: state.to_path_buf(),
             path_env: path_env.to_owned(),
+            faults: crate::faults::Faults::operator(Some(state)),
         };
         let separate = flag("separate-git-dir", &workspace.git_dir);
         let init = workspace.git().output(

@@ -15,7 +15,6 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -32,6 +31,7 @@ use lgwks_bot::kernel::journal::JournalError;
 
 use super::ExecError;
 use super::gate::{lease_start, task_settings, with_expiry};
+use crate::faults::{Fault, Faults};
 
 /// The directory under the state directory that holds the task journals.
 pub(super) const JOURNALS_DIR: &str = "journals";
@@ -323,17 +323,13 @@ pub(super) struct KeptJournal {
 }
 
 impl KeptJournal {
-    /// Reports the journal as one typed JSON line on standard error, the operator's channel,
-    /// in the shape the workspace sweep reports a kept entry (larry#334).
-    fn report(&self) {
-        let event = lgwks_std::json::json!({
-            "recovery": "kept",
-            "entry": format!("{}", self.path.display()),
-            "refused": self.cause.to_string(),
+    /// Reports the journal as one typed event on the host's channel, in the shape the
+    /// workspace sweep reports a kept entry (larry#334, larry#515).
+    fn report(&self, faults: &Faults) {
+        faults.emit(Fault::RecoveryKept {
+            entry: self.path.clone(),
+            refused: self.cause.to_string(),
         });
-        let mut err = std::io::stderr().lock();
-        let written = writeln!(err, "{event}");
-        drop(written);
     }
 }
 
@@ -348,9 +344,9 @@ pub(super) struct Recovery {
 
 impl Recovery {
     /// Leaves `path` a journal and reports why, once.
-    fn keep(&mut self, path: PathBuf, cause: KeptCause) {
+    fn keep(&mut self, faults: &Faults, path: PathBuf, cause: KeptCause) {
         let kept = KeptJournal { path, cause };
-        kept.report();
+        kept.report(faults);
         self.kept.push(kept);
     }
 }
@@ -371,7 +367,11 @@ impl Recovery {
 ///
 /// [`ExecError::Journals`] when the directory cannot be listed or a journal
 /// cannot be renamed.
-pub(super) fn recover(state: &Path, policy: &BTreeSet<Scope>) -> Result<Recovery, ExecError> {
+pub(super) fn recover(
+    faults: &Faults,
+    state: &Path,
+    policy: &BTreeSet<Scope>,
+) -> Result<Recovery, ExecError> {
     let mut recovery = Recovery::default();
     let listing = match std::fs::read_dir(state.join(JOURNALS_DIR)) {
         Ok(listing) => listing,
@@ -395,7 +395,7 @@ pub(super) fn recover(state: &Path, policy: &BTreeSet<Scope>) -> Result<Recovery
             Ok(Probe::NoLock) => None,
             Ok(Probe::Free(guard)) => Some(guard),
             Err(fault) => {
-                recovery.keep(path, KeptCause::RunLock(fault));
+                recovery.keep(faults, path, KeptCause::RunLock(fault));
                 continue;
             }
         };
@@ -407,7 +407,7 @@ pub(super) fn recover(state: &Path, policy: &BTreeSet<Scope>) -> Result<Recovery
             Err(RuntimeError::Durable(JournalError::Locked { .. })) => continue,
             Err(refusal) if refusal.refuses_the_record() => REFUSED_EXT,
             Err(cause) => {
-                recovery.keep(path, KeptCause::Journal(cause));
+                recovery.keep(faults, path, KeptCause::Journal(cause));
                 continue;
             }
         };

@@ -19,6 +19,7 @@ use crate::executor::sim_tree::{
 };
 use crate::executor::workspace::{DiffSink, Workspace, sweep};
 use crate::executor::{AuthorFault, ExecError};
+use crate::faults::Faults;
 use crate::sim_error::SimError;
 
 /// Fault injection through the snapshot, its apply and its summary (larry#575).
@@ -354,7 +355,8 @@ fn sim_snapshot_workspace_is_swept_after_a_kill() -> TestResult {
         let dead = ManuallyDrop::new(Workspace::snapshot(&state, &made.dir, "dead", &path)?.0);
         let live = Workspace::snapshot(&state, &made.dir, "live", &path)?.0;
         assert!(dead.path().is_dir(), "seed {seed}");
-        sweep(&state, &[String::from("live")], |_| Ok(false))?;
+        let faults = Faults::operator(Some(&state));
+        sweep(&faults, &state, &[String::from("live")], |_| Ok(false))?;
         assert!(
             !state.join("ws").join("dead").exists(),
             "seed {seed}: dead copy swept"

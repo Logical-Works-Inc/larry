@@ -31,9 +31,15 @@ use super::super::ExecError;
 use super::super::gate::{finish, lease_start, policy, task_settings, with_expiry};
 use super::super::identity;
 use super::{
-    JOURNALS_DIR, KeptCause, Recovered, RunLock, journal_live, journal_path, live_between, recover,
-    recovered_evidence, run_held,
+    JOURNALS_DIR, KeptCause, Recovered, Recovery, RunLock, journal_live, journal_path,
+    live_between, recovered_evidence, run_held,
 };
+use crate::faults::Faults;
+
+/// [`super::recover`] on the operator's channel of `state`.
+fn recover(state: &std::path::Path, policy: &BTreeSet<Scope>) -> Result<Recovery, ExecError> {
+    super::recover(&Faults::operator(Some(state)), state, policy)
+}
 
 /// What every simulation here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -466,9 +472,10 @@ fn the_gate_keeps_a_leftover_journal_on_any_failed_retry() -> TestResult {
     let path = journal_path(&state, "018f0000-0000-7000-8000-000000000394");
     let injected = || ExecError::Journals(std::io::Error::other("injected"));
     std::fs::write(&path, b"evidence")?;
+    let faults = Faults::operator(Some(&state));
     for leftover in [true, false] {
         std::fs::write(&path, b"evidence")?;
-        let outcome = finish(&path, Err(injected()), leftover);
+        let outcome = finish(&faults, &path, Err(injected()), leftover);
         assert!(
             matches!(&outcome, Err(ExecError::Journals(cause)) if cause.to_string() == "injected"),
             "leftover={leftover}: the retry's own failure is the answer"
