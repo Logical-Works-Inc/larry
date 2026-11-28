@@ -260,6 +260,12 @@ fn the_refusal_set_is_closed_with_no_dead_variant() {
             },
             false,
         ),
+        (
+            RouteError::ResolvesPrivate {
+                host: String::from("closed.example"),
+            },
+            false,
+        ),
         (RouteError::NoRoute, false),
         (RouteError::TableFull { limit: 512 }, false),
         (
