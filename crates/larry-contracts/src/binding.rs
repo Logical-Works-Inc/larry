@@ -57,6 +57,14 @@ pub enum BindingError {
         /// Oversized field.
         field: BindingField,
     },
+    /// The owner could not resolve a name to the identity it would bind, so nothing was bound.
+    #[error("display field {field:?} could not be resolved ({kind}); nothing was bound")]
+    Unresolved {
+        /// The identity that has no value.
+        field: BindingField,
+        /// What refused the lookup; no path is carried.
+        kind: std::io::ErrorKind,
+    },
     /// No immutable display was supplied for an external effect.
     #[error("effect has no display binding; display it before submitting")]
     MissingDisplay,
