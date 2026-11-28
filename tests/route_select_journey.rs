@@ -5,9 +5,12 @@
 //! environment against the seeded mock model endpoint, so no test makes a
 //! paid model call. The ranked choice itself is proved in
 //! `src/model/sim_select.rs` against a seeded scorer; these journeys prove
-//! the run path around it on the default build (no `rerank` engine). The
-//! tenants, doors and sealed-report assertions live in the shared
-//! `route_journey` harness, so no journey copies them.
+//! the run path around it. Two eligible routes choose differently per build
+//! (ADR 0131), so each build has its own exact journey: the default build (no
+//! `rerank` engine) sends the default, and a `rerank` build, which needs the
+//! pinned snapshot in the hub cache, sends the route the pinned ranker scores
+//! highest (larry#669). The tenants, doors and sealed-report assertions live
+//! in the shared `route_journey` harness, so no journey copies them.
 //!
 //! Source: larry#202 (an explicit route always wins; residency and budget
 //! filter before the ranking, never after; the rank, the scores and the
@@ -172,9 +175,10 @@ fn selection_sends_the_sole_eligible_route_and_seals_sole() -> TestResult {
     })
 }
 
-/// The eligible default wins when nothing is filtered: with no tenant rule
-/// the German default serves the unnamed task, and the record says `default`
-/// (larry#202).
+/// The eligible default wins when nothing is filtered and the build has no
+/// ranker: with no tenant rule the German default serves the unnamed task, and
+/// the record says `default` (larry#202).
+#[cfg(not(feature = "rerank"))]
 #[test]
 fn selection_sends_the_eligible_default_and_seals_default() -> TestResult {
     let (state, origin) = fixture()?;
@@ -184,6 +188,46 @@ fn selection_sends_the_eligible_default_and_seals_default() -> TestResult {
         let output = de.exec(&de.briefed(None, None)?)?;
         assert_eq!(selection_method(&output, "de")?, "default");
         de.assert_sealed_under(&output, "de")?;
+        Ok(())
+    })
+}
+
+/// With the ranker built, the default does not decide between two eligible
+/// routes: the Canadian route, which describes the task, outranks the German
+/// default, which describes other work, and the record says `ranked` with the
+/// whole ranking and both scores (larry#202, larry#669, ADR 0131). Only the
+/// Canadian key is in the child's environment, so a run sent to the default
+/// fails here.
+#[cfg(feature = "rerank")]
+#[test]
+fn selection_ranks_the_eligible_routes_and_seals_the_winner() -> TestResult {
+    let (state, origin) = fixture()?;
+    run(Config::seeded(13), |mock| -> TestResult {
+        let (de, ca) = two_routes(&state, &origin, mock)?;
+        de.add_described("de", Some("migrates relational databases between hosts"))?;
+        ca.add_described("ca", Some("writes notes into text files"))?;
+        make_default(&state, "de")?;
+        let output = ca.exec(&de.briefed(None, None)?)?;
+        assert_eq!(selection_method(&output, "ca")?, "ranked");
+        let report = report_of(&output)?;
+        let selection = report.at("/authored/0/route_selection")?;
+        assert_eq!(
+            *selection.at("/ranking")?,
+            lgwks_std::json::json!(["ca", "de"]),
+            "the record ranks every eligible route, best first"
+        );
+        let score = |id: &str| -> Result<f64, Box<dyn Error>> {
+            selection
+                .at(&format!("/scores/{id}"))?
+                .as_f64()
+                .ok_or_else(|| format!("a numeric score for {id}").into())
+        };
+        let (winner, loser) = (score("ca")?, score("de")?);
+        assert!(
+            winner > loser,
+            "the record seals the scores that decided: ca {winner}, de {loser}"
+        );
+        ca.assert_sealed_under(&output, "ca")?;
         Ok(())
     })
 }

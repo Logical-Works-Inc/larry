@@ -180,6 +180,18 @@ impl Relay {
             self.cancel.store(true, Ordering::Release);
         }
     }
+
+    /// `settings` whose secondary faults reach this frame as messages, so none is written
+    /// over the screen; a frame that is full or gone leaves them on standard error
+    /// (larry#515). Never blocks: a fault can be told from a drop.
+    fn host(&self, settings: Settings) -> Settings {
+        let events = self.events.clone();
+        settings.hosted_by(move |event| {
+            events
+                .try_send(Event::Said(event.fault.to_string()))
+                .is_ok()
+        })
+    }
 }
 
 impl Observer for Relay {
@@ -319,6 +331,7 @@ impl Worker {
         always: bool,
     ) -> std::io::Result<Self> {
         Self::start(always, move |relay| {
+            let settings = relay.host(settings);
             match run_session(
                 &instruction,
                 &cwd,
@@ -469,6 +482,33 @@ mod tests {
     use lgwks_std::json::json;
 
     use super::{Decision, EVENTS, Event, Handoff, Observer, Receipt, Relay, receipt_from};
+    use crate::executor::Settings;
+    use crate::faults::Fault;
+
+    /// A secondary fault of the frame's session is a message in the frame; one the frame cannot
+    /// take is not lost to it silently, the channel answers it was not taken and writes it to
+    /// standard error (larry#515). Source: the TUI owns the terminal, so a stray write to it
+    /// corrupts the screen (ADR 0169).
+    #[test]
+    fn a_secondary_fault_reaches_the_frame_as_a_message() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let state = crate::executor::sim_tree::scratch("worker-fault")?;
+        let (text, path) = (state.to_string_lossy().into_owned(), std::env::var("PATH")?);
+        let settings = Settings::from_env(move |name| match name {
+            "LARRY_STATE_DIR" => Some(text.clone()),
+            "PATH" => Some(path.clone()),
+            _ => None,
+        })?;
+        let (relay, events) = relay(None, false, false);
+        let hosted = relay.host(settings);
+        hosted.faults().emit(Fault::TreeGone);
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::Said(Fault::TreeGone.to_string())),
+            "the frame is told"
+        );
+        Ok(())
+    }
 
     /// A relay whose person has `answer` waiting (`None`: the frame is gone), and its events.
     fn relay(answer: Option<Decision>, always: bool, cancelled: bool) -> (Relay, Receiver<Event>) {

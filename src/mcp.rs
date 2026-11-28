@@ -21,6 +21,7 @@ mod modern;
 mod tools;
 pub(crate) mod wire;
 
+use crate::faults::Faults;
 use lgwks_std::json::{Map, Value, json};
 use std::io::{self, BufRead, Write};
 
@@ -79,6 +80,11 @@ fn serve_bounded<R: BufRead, W: Write>(
         lifecycle: legacy::Lifecycle::default(),
         executor,
     };
+    // A server with no executor has no state directory to name (larry#515).
+    let faults = match *executor {
+        tools::Executor::Connected(ref settings) => settings.faults().clone(),
+        tools::Executor::Absent(_) => Faults::operator(None),
+    };
     loop {
         let reply = match wire::read_frame(&mut reader, max)? {
             wire::Frame::End => return Ok(()),
@@ -90,7 +96,7 @@ fn serve_bounded<R: BufRead, W: Write>(
             wire::Frame::Line(bytes) => session.handle(&bytes),
         };
         if let Some(value) = reply {
-            writer.write_all(&wire::encode(&value))?;
+            writer.write_all(&wire::encode(&value, &faults))?;
             writer.flush()?;
         }
     }

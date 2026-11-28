@@ -260,7 +260,7 @@ fn parse_peak_rss_status(status: &str) -> Option<u64> {
 
 /// Reads Linux's high-water resident set size for this eval process in KiB.
 /// Other targets do not expose the same process metric through the standard library.
-fn peak_rss_kib() -> Option<u64> {
+pub(crate) fn peak_rss_kib() -> Option<u64> {
     let status: Option<String> = {
         #[cfg(target_os = "linux")]
         {

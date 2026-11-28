@@ -27,10 +27,10 @@ use crate::executor::{
 use crate::executor::{hold_origin, origin_lock_path};
 use crate::model::RouteError;
 pub(crate) use score::parse_price;
-#[cfg(test)]
-pub(crate) use score::percentile;
 use score::{Ending, Outcome, Spent, card};
 pub use score::{PriceError, PriceFault, Prices, Scorecard};
+#[cfg(test)]
+pub(crate) use score::{peak_rss_kib, percentile};
 use set::{EvalPath, EvalTask, TaskSet};
 pub use set::{MAX_SET_BYTES, SetError};
 

@@ -8,7 +8,7 @@
 //! Source: POSIX `fchmodat(2)`, and Darwin's `AT_SYMLINK_NOFOLLOW`, which changes a link's own mode.
 
 use std::ffi::OsStr;
-use std::io::{self, Write};
+use std::io;
 #[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, OwnedFd};
 #[cfg(target_os = "linux")]
@@ -16,6 +16,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use lgwks_std::fs::capability::{Dir, FileKind};
+
+use crate::faults::{Fault, Faults};
 
 /// The mode every directory is reset to: owner rwx, in the type `Permissions::from_mode` takes.
 #[cfg(target_os = "linux")]
@@ -39,34 +41,20 @@ impl LinkKept {
     pub(super) fn entry(&self) -> &Path {
         self.entry.as_path()
     }
-
-    /// Writes the kept link as one typed JSON line to `out`, the operator's channel.
-    fn report(&self, out: &mut impl Write) -> io::Result<()> {
-        let event = lgwks_std::json::json!({
-            "workspace": "link",
-            "entry": format!("{}", self.entry().display()),
-        });
-        writeln!(out, "{event}")
-    }
-}
-
-/// Reports every kept link as one typed JSON line each, so an operator reading the channel sees one
-/// event per link and nothing else (larry#366).
-pub(super) fn report_all(links: &[LinkKept], out: &mut impl Write) -> io::Result<()> {
-    for link in links {
-        link.report(out)?;
-    }
-    Ok(())
 }
 
 /// Resets `root` and every directory beneath it to owner rwx through held descriptors, following
 /// no symlink: every name is resolved from the directory it was listed under, so a link swapped in
 /// after its check is reported and never followed (larry#334, larry#366, CWE-367, CWE-59). An
 /// explicit stack, never recursion: a command can nest directories past any stack.
-pub(super) fn reset(root: &Path) -> io::Result<()> {
-    let links = reset_with(root, &mut |_| Ok(()))?;
-    let mut err = io::stderr().lock();
-    report_all(&links, &mut err)
+pub(super) fn reset(root: &Path, faults: &Faults) -> io::Result<()> {
+    // One typed event per kept link, on the host's channel (larry#366, larry#515).
+    for link in reset_with(root, &mut |_| Ok(()))? {
+        faults.emit(Fault::LinkKept {
+            entry: link.entry().to_path_buf(),
+        });
+    }
+    Ok(())
 }
 
 /// [`reset`] with one seam after an entry is judged a directory and before its mode is reset, so a

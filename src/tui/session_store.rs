@@ -13,6 +13,7 @@ use super::app::{App, SessionCommand};
 use super::cells::{Entry, Header};
 use super::export::export;
 use super::pane::Pane;
+use super::rows::Log;
 use super::sessions::{self, Held, Owner, Snapshot};
 use super::style::Style;
 use super::worker::Receipt;
@@ -26,8 +27,8 @@ pub(crate) const LISTED: usize = 20;
 /// seen, oldest-first and bounded. The driver snapshots it after every turn.
 #[derive(Debug, Clone)]
 pub(crate) struct Transcript {
-    /// The transcript, oldest first.
-    entries: VecDeque<Entry>,
+    /// The transcript, oldest first, and what each entry was wrapped into.
+    log: Log,
     /// Every receipt digest seen, oldest first.
     receipts: VecDeque<Receipt>,
 }
@@ -36,40 +37,42 @@ impl Transcript {
     /// A fresh transcript showing `header`.
     pub(crate) fn new(header: Header) -> Self {
         Self {
-            entries: VecDeque::from([Entry::Header(header)]),
+            log: Log::from(VecDeque::from([Entry::Header(header)])),
             receipts: VecDeque::new(),
         }
     }
 
     /// Adds `entry`, dropping the oldest past the frame bound.
     pub(crate) fn push(&mut self, entry: Entry) {
-        if self.entries.len() >= super::app::MAX_ENTRIES {
-            self.entries.pop_front();
-        }
-        self.entries.push_back(entry);
+        self.log.push(entry, super::app::MAX_ENTRIES);
     }
 
     /// The transcript entries, oldest first.
     pub(crate) fn entries(&self) -> &VecDeque<Entry> {
-        &self.entries
+        self.log.entries()
+    }
+
+    /// The entries with their wrapped rows, as the paint reads them.
+    pub(crate) fn log(&self) -> &Log {
+        &self.log
     }
 
     /// Clears the chat keeping only the welcome box, the way `/clear` does.
     /// When no entry is a welcome box, the transcript ends up empty.
     pub(crate) fn clear_keeping_header(&mut self) {
         let header = self
-            .entries
+            .entries()
             .iter()
             .find(|entry| matches!(**entry, Entry::Header(_)))
             .cloned();
-        self.entries = header.into_iter().collect();
+        self.log = Log::from(header.into_iter().collect::<VecDeque<_>>());
     }
 
     /// The transcript as stored: the entries, `pane` and every receipt
     /// digest seen.
     pub(crate) fn snapshot(&self, pane: Pane) -> Snapshot {
         Snapshot {
-            entries: self.entries.iter().cloned().collect(),
+            entries: self.entries().iter().cloned().collect(),
             pane,
             receipts: self.receipts.iter().cloned().collect(),
         }
@@ -77,7 +80,7 @@ impl Transcript {
 
     /// Holds a stored session's `entries` and `receipts`.
     pub(crate) fn restore(&mut self, entries: Vec<Entry>, receipts: Vec<Receipt>) {
-        self.entries = entries.into();
+        self.log = Log::from(VecDeque::from(entries));
         self.receipts = receipts.into();
     }
 

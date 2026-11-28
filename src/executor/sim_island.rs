@@ -27,6 +27,8 @@ use crate::executor::sim_tree::{
 };
 use crate::executor::workspace::{ApplyFault, Diff, DiffSink};
 use crate::executor::{Approval, ExecError, Handoff, Ledger, Observer, Settings};
+use crate::faults::Fault;
+use crate::faults::tests::collected;
 use crate::json_at::At;
 use crate::sim_error::SimError;
 
@@ -402,9 +404,10 @@ fn sim_island_handoff_names_and_notices_match_each_outcome() -> TestResult {
         island.hand_off(&rig.origin.dir, Some(&empty), &mut quiet),
         Outcome::None
     );
+    // No diff at all is a destroyed work tree, a failure the person is told (larry#515).
     assert_eq!(
         island.hand_off(&rig.origin.dir, None, &mut quiet),
-        Outcome::None
+        Outcome::Failed
     );
     let mut long = forged("diff --git a/x b/x\n")?;
     long.truncated = true;
@@ -418,10 +421,12 @@ fn sim_island_handoff_names_and_notices_match_each_outcome() -> TestResult {
     );
     assert!(quiet.handed.iter().all(|&(_, applied)| !applied));
     assert!(
-        quiet
-            .handed
-            .first()
-            .is_some_and(|entry| entry.0.contains("over 1 MiB"))
+        matches!(
+            quiet.handed.as_slice(),
+            [(gone, _), (cut, _)] if gone.contains("work tree") && cut.contains("over 1 MiB")
+        ),
+        "{:?}",
+        quiet.handed
     );
     // The folder changed since the copy: apply is refused, said, and the folder is untouched.
     let (stale, diff) = changed(&rig, "s", "printf r >> f0.txt")?;
@@ -593,6 +598,30 @@ fn sim_island_git_commit_in_workspace_still_shows_change() -> TestResult {
         "{}",
         diff.text
     );
+    Ok(())
+}
+
+/// larry#515: commands that destroyed the work tree are told to the person and to the host,
+/// never reported as a session with nothing to hand over.
+#[test]
+fn sim_a_destroyed_work_tree_is_told_to_the_person_and_the_host() -> TestResult {
+    let mut rig = Rig::new("gone", 9, Shape::Git)?;
+    let (channel, seen) = collected(Some(&rig.state));
+    rig.settings.faults = channel;
+    let island = rig.open("g")?;
+    std::fs::remove_dir_all(island.workspace.path())?;
+    let diff = island.diff()?;
+    assert!(diff.is_none(), "a destroyed tree has no diff");
+    let mut observer = Scripted::new(Handoff::Apply);
+    let outcome = island.hand_off(&rig.origin.dir, diff.as_ref(), &mut observer);
+    assert_eq!(outcome, Outcome::Failed, "never nothing to hand over");
+    assert!(observer.reviewed.is_empty(), "nothing is asked about");
+    assert!(
+        matches!(observer.handed.as_slice(), [(line, false)] if line.contains("work tree")),
+        "the person is told once: {:?}",
+        observer.handed
+    );
+    assert_eq!(seen.faults()?, [Fault::TreeGone], "and the host once");
     Ok(())
 }
 
