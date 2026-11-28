@@ -232,23 +232,74 @@ pub(crate) fn sanitize_shown(text: &str) -> String {
     filtered(text, true, true)
 }
 
+/// What one character of a text becomes in a cell.
+enum Shown {
+    /// The character itself.
+    Kept(char),
+    /// A tab's four spaces.
+    Tab,
+    /// Nothing: a control or invisible character (default-ignorable, `Cf`, `Zl`, `Zp`).
+    Dropped,
+}
+
+/// What `character` becomes; a newline stays when `keep_newlines`.
+fn shown(character: char, keep_newlines: bool) -> Shown {
+    match character {
+        '\n' if keep_newlines => Shown::Kept('\n'),
+        '\t' => Shown::Tab,
+        _ if character.is_control() || is_invisible(character) => Shown::Dropped,
+        _ => Shown::Kept(character),
+    }
+}
+
 /// `text` filtered for a cell: tabs become spaces, and every control or invisible character
-/// (default-ignorable, `Cf`, `Zl`, `Zp`) is dropped, or shown as a marker when `mark`.
+/// is dropped, or shown as a marker when `mark`.
 fn filtered(text: &str, keep_newlines: bool, mark: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
-        match character {
-            '\n' if keep_newlines => out.push('\n'),
-            '\t' => out.push_str("    "),
-            _ if character.is_control() || is_invisible(character) => {
+        match shown(character, keep_newlines) {
+            Shown::Kept(kept) => out.push(kept),
+            Shown::Tab => out.push_str("    "),
+            Shown::Dropped => {
                 if mark {
                     push_marker(&mut out, character);
                 }
             }
-            _ => out.push(character),
         }
     }
     out
+}
+
+/// A paste as the composer keeps it: [`sanitize`] with newlines, a CR LF or a lone CR first
+/// read as one newline (larry#605). It holds at most `room` bytes and reads no character that
+/// starts at byte `reach` of `text` or later, so a paste of any size costs a bounded copy and
+/// a bounded walk (larry#523). The flag is false when part of the paste was left out.
+pub(crate) fn sanitize_paste(text: &str, room: usize, reach: usize) -> (String, bool) {
+    let mut out = String::with_capacity(room.min(text.len().saturating_mul(4)));
+    let mut characters = text.char_indices().peekable();
+    while let Some((at, read)) = characters.next() {
+        if at >= reach {
+            return (out, false);
+        }
+        let character = if read == '\r' {
+            characters.next_if(|&(_, next)| next == '\n');
+            '\n'
+        } else {
+            read
+        };
+        let (kept, times) = match shown(character, true) {
+            Shown::Kept(kept) => (kept, 1),
+            Shown::Tab => (' ', 4),
+            Shown::Dropped => continue,
+        };
+        for _ in 0..times {
+            if out.len().saturating_add(kept.len_utf8()) > room {
+                return (out, false);
+            }
+            out.push(kept);
+        }
+    }
+    (out, true)
 }
 
 /// One word or one run of spaces, with its style.
