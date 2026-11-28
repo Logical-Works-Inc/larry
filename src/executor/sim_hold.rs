@@ -1,0 +1,139 @@
+//! Seeded simulations of the start gate (larry#645): a held command runs only once
+//! released, whatever else reaches its standard input before that closes, and a released one
+//! gets its words, its environment and an empty standard input. Sources: POSIX `read`, which
+//! fails at end of file before a newline, and pipe(7) end of file once the last writer closes,
+//! which is all a kill -9 of the owner leaves behind.
+
+use std::io::{self, Write as _};
+use std::process::{Command, Output, Stdio};
+
+use lgwks_std::seeded::Seeded;
+
+use super::release;
+use crate::executor::run::{Place, command_for};
+use crate::executor::sim_tree::{path_env, scratch};
+
+/// What every simulation returns.
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Seeds each sweep runs; each seed starts one process.
+const SEEDS: u64 = 128;
+
+/// What an owner may leave on the gate without releasing it: nothing, a torn word, another
+/// word, the release word with its newline lost or with anything around it.
+const UNRELEASED: [&[u8]; 7] = [b"", b"g", b"go", b"stop\n", b" go\n", b"go go\n", b"\ngo\n"];
+
+/// Pieces a hostile word is built from: everything a shell would act on.
+const PIECES: [&str; 14] = [
+    " ", "'", "\"", "$HOME", ";", "&&", "*", "\n", "\\", "é", "-n", "--", "`id`", "$(id)",
+];
+
+/// Starts the held `command`, releases it and returns what it printed.
+fn released((mut command, _): (Command, String)) -> io::Result<Output> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    release(&mut child)?;
+    child.wait_with_output()
+}
+
+#[test]
+fn sim_a_held_command_runs_only_once_released() -> TestResult {
+    let directory = scratch("larry-hold")?;
+    let path = path_env()?;
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let ran = directory.join(format!("ran-{seed}"));
+        let argv = [String::from("touch"), ran.display().to_string()];
+        let (mut command, _) = command_for(&argv, Place::Open(&directory), &path)?;
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        let mut child = command.spawn()?;
+        if rng.below(3)? == 0 {
+            release(&mut child)?;
+            assert_eq!(child.wait()?.code(), Some(0), "seed {seed}: released");
+            assert!(ran.exists(), "seed {seed}: a released command runs");
+            continue;
+        }
+        let left = *UNRELEASED
+            .get(rng.index(UNRELEASED.len())?)
+            .ok_or("a word")?;
+        let mut gate = child.stdin.take().ok_or("the gate")?;
+        gate.write_all(left)?;
+        drop(gate);
+        assert_eq!(child.wait()?.code(), Some(99), "seed {seed}: {left:?}");
+        assert!(!ran.exists(), "seed {seed}: ran on {left:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn sim_a_released_command_keeps_its_words_and_environment() -> TestResult {
+    let directory = scratch("larry-hold-words")?;
+    let path = path_env()?;
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let mut argv = vec![String::from("printf"), String::from("<%s>")];
+        for _ in 0..=rng.index(4)? {
+            let mut word = String::new();
+            for _ in 0..rng.index(5)? {
+                word.push_str(PIECES.get(rng.index(PIECES.len())?).ok_or("a piece")?);
+            }
+            argv.push(word);
+        }
+        let want: String = argv
+            .iter()
+            .skip(2)
+            .map(|word| format!("<{word}>"))
+            .collect();
+        let said = released(command_for(&argv, Place::Open(&directory), &path)?)?;
+        assert_eq!(
+            String::from_utf8(said.stdout)?,
+            want,
+            "seed {seed}: {argv:?}"
+        );
+    }
+    let run = |program: &str| -> Result<(Command, String), crate::executor::ExecError> {
+        command_for(&[String::from(program)], Place::Open(&directory), &path)
+    };
+    let environment = released(run("env")?)?;
+    let listed = String::from_utf8(environment.stdout)?;
+    let mut names: Vec<&str> = listed.lines().collect();
+    names.sort_unstable();
+    let home = format!("HOME={}", directory.display());
+    let search = format!("PATH={path}");
+    assert_eq!(
+        names,
+        [home.as_str(), "LANG=C", search.as_str()],
+        "the gate adds no name to the command's environment"
+    );
+    let read = released(run("cat")?)?;
+    assert_eq!(read.status.code(), Some(0), "cat ends at once");
+    assert!(read.stdout.is_empty(), "the command's own input is empty");
+    Ok(())
+}
+
+#[test]
+fn a_gate_that_is_gone_refuses_the_release() -> TestResult {
+    let directory = scratch("larry-hold-gone")?;
+    let (mut command, _) = command_for(
+        &[String::from("true")],
+        Place::Open(&directory),
+        &path_env()?,
+    )?;
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut child = command.spawn()?;
+    child.kill()?;
+    // `try_wait` reaps without closing the gate, so the write below meets a closed reader.
+    while child.try_wait()?.is_none() {
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        release(&mut child).err().map(|error| error.kind()),
+        Some(io::ErrorKind::BrokenPipe),
+        "a gate nobody reads is a typed refusal"
+    );
+    assert!(
+        release(&mut child).is_err(),
+        "a command is released at most once"
+    );
+    Ok(())
+}
