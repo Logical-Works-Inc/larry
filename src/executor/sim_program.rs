@@ -243,6 +243,13 @@ fn sim_an_elf_image_is_judged_by_its_headers() -> TestResult {
         Some(io::ErrorKind::PermissionDenied),
         "a loader without execute permission"
     );
+    // The same loader with the bit set is taken, so the mode alone refused it.
+    std::fs::set_permissions(room.join("loader"), std::fs::Permissions::from_mode(0o755))?;
+    let runnable = judged(&image)?;
+    assert!(
+        runnable.is_ok(),
+        "the same loader made runnable: {runnable:?}"
+    );
     let script = judged(b"exit 0\n")?;
     assert_eq!(
         script.err().and_then(|error| error.raw_os_error()),
