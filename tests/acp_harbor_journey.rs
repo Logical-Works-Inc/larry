@@ -30,6 +30,8 @@ mod acp_agent;
 #[path = "support/acp_session.rs"]
 mod acp_session;
 use acp_session::{SESSION_POLICY, agent, operator, scripted};
+#[path = "acp_harbor_journey/approval.rs"]
+mod approval;
 #[path = "support/http_wire.rs"]
 mod http_wire;
 #[path = "support/larry_child.rs"]
@@ -45,7 +47,7 @@ use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{BufRead, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
@@ -159,9 +161,15 @@ fn a_harbor_task_runs_through_larry_acp_and_its_verifier_rewards_it() -> TestRes
             assert_eq!(*reply.at("/result/stopReason")?, "end_turn", "{reply}");
             assert_eq!(
                 kinds(&notes),
-                ["tool_call", "tool_call_update", "agent_message_chunk"],
-                "one command, its result, the summary"
+                [
+                    "tool_call",
+                    "tool_call_update",
+                    "agent_message_chunk",
+                    "agent_message_chunk"
+                ],
+                "one command, its result, the summary, the applied change"
             );
+            assert_eq!(acp.asked.len(), 2, "the command, then the change");
             let call = notes.first().ok_or("a first update")?.at("/params")?;
             assert_eq!(
                 *call.at("/sessionId")?,
@@ -194,10 +202,11 @@ fn a_harbor_task_runs_through_larry_acp_and_its_verifier_rewards_it() -> TestRes
                 0,
                 "the command's record"
             );
+            assert_eq!(*report.at("/session/handoff")?, "applied", "{report}");
             let (code, verdict) = verify(state.path(), report)?;
-            // A session has no diff for Larry to accept: the seal verifies, and the
-            // task's own verifier decides the reward.
-            assert_eq!(code, Some(2), "a verified, unaccepted report: {verdict}");
+            // A confined session seals the whole change it made; the task's own
+            // verifier still decides the reward.
+            assert_eq!(code, Some(0), "a verified, accepted report: {verdict}");
             assert_eq!(
                 *verdict.at("/task_id")?,
                 report["task_id"],
@@ -314,13 +323,10 @@ fn three_refused_replies_in_a_row_end_the_session() -> TestResult {
     })
 }
 
-/// Makes `gate.fifo` in `work`: a command that reads it waits until the test writes.
-fn gate_fifo(work: &Path) -> TestResult<PathBuf> {
-    let fifo = work.join("gate.fifo");
-    let made = Command::new("mkfifo").arg(&fifo).status()?;
-    assert!(made.success(), "mkfifo");
-    Ok(fifo)
-}
+/// A command that runs until its process group is killed, in a copy or on the
+/// host. It reads its own output socket, which only `larry` writes to, so a
+/// `larry` killed before it recorded the group still leaves nothing running.
+const WAITS: &str = r#"{"command":"cat <&1"}"#;
 
 /// Sends the prompt `wait` and reads the update that says its command is running.
 fn start_waiting(acp: &mut Agent, session: &str) -> TestResult {
@@ -335,11 +341,7 @@ fn start_waiting(acp: &mut Agent, session: &str) -> TestResult {
 #[test]
 fn a_cancel_stops_the_session_before_its_next_command() -> TestResult {
     let (state, work) = fixture()?;
-    let fifo = gate_fifo(work.path())?;
-    let replies = [
-        r#"{"command":"cat gate.fifo"}"#,
-        r#"{"command":"touch after.txt"}"#,
-    ];
+    let replies = [WAITS, r#"{"command":"touch after.txt"}"#];
     mock_model::run(scripted(17, &replies), |mock| -> TestResult {
         let mut acp = agent(state.path(), mock, Some(SESSION_POLICY))?;
         let session = acp.open(work.path())?;
@@ -347,13 +349,7 @@ fn a_cancel_stops_the_session_before_its_next_command() -> TestResult {
         acp.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
             "params":{"sessionId":session}}))?;
         acp.logged("cancel requested")?;
-        // The write lets cat end. The cancel can kill cat before cat opens the fifo, and a
-        // write-only open then waits for a reader for good (larry#458): opened read-write, the
-        // fifo never waits, on Linux or on macOS, whichever came first.
-        let mut gate = fs::OpenOptions::new().read(true).write(true).open(&fifo)?;
-        gate.write_all(b"go\n")?;
         let (notes, reply) = acp.until(&json!(2))?;
-        drop(gate);
         assert_eq!(*reply.at("/result/stopReason")?, "cancelled", "{reply}");
         assert_eq!(
             kinds(&notes),
@@ -374,8 +370,7 @@ fn a_cancel_stops_the_session_before_its_next_command() -> TestResult {
 #[test]
 fn a_kill_9_mid_session_leaves_a_journal_the_next_start_recovers() -> TestResult {
     let (state, work) = fixture()?;
-    let fifo = gate_fifo(work.path())?;
-    let replies = [r#"{"command":"cat gate.fifo"}"#, r#"{"done":"recovered"}"#];
+    let replies = [WAITS, r#"{"done":"recovered"}"#];
     mock_model::run(scripted(19, &replies), |mock| -> TestResult {
         let mut killed = agent(state.path(), mock, Some(SESSION_POLICY))?;
         let session = killed.open(work.path())?;
@@ -391,12 +386,6 @@ fn a_kill_9_mid_session_leaves_a_journal_the_next_start_recovers() -> TestResult
             .filter(|entry| entry.path().extension() == Some(OsStr::new("recovered")))
             .count();
         assert_eq!(recovered, 1, "the killed session's journal was recovered");
-        // Opening read-write never blocks; the byte frees a cat the reap missed.
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(&fifo)?
-            .write_all(b"x")?;
         Ok(())
     })
 }
@@ -447,14 +436,15 @@ fn two_state_directories_run_sessions_at_once_and_keep_their_own_reports() -> Te
         *second.at("/task_id")?,
         "distinct runs"
     );
+    // A confined session's report carries its diff, so it is accepted (larry#507).
     assert_eq!(
         verify(first_state.path(), &first)?.0,
-        Some(2),
+        Some(0),
         "first under its key"
     );
     assert_eq!(
         verify(second_state.path(), &second)?.0,
-        Some(2),
+        Some(0),
         "second under its key"
     );
     assert_eq!(
@@ -615,13 +605,8 @@ fn recv_line(input: &mut impl BufRead) -> TestResult<Value> {
 #[test]
 fn a_client_that_dies_mid_prompt_stops_the_session() -> TestResult {
     let (state, work) = fixture()?;
-    let fifo = work.path().join("gate.fifo");
-    assert!(
-        Command::new("mkfifo").arg(&fifo).status()?.success(),
-        "mkfifo"
-    );
     let replies = [
-        r#"{"command":"head -c 1 gate.fifo"}"#,
+        WAITS,
         r#"{"command":"touch after.txt"}"#,
         r#"{"done":"finished"}"#,
     ];
@@ -656,6 +641,13 @@ fn a_client_that_dies_mid_prompt_stops_the_session() -> TestResult {
         send_line(&mut stdin, &prompt(2, &session, "wait"))?;
         loop {
             let update = recv_line(&mut out)?;
+            if update.get("method").and_then(Value::as_str) == Some("session/request_permission") {
+                send_line(
+                    &mut stdin,
+                    &json!({"jsonrpc":"2.0","id":update.at("/id")?,
+                    "result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}),
+                )?;
+            }
             if update
                 .member("/params/update/sessionUpdate")
                 .and_then(Value::as_str)
@@ -668,12 +660,6 @@ fn a_client_that_dies_mid_prompt_stops_the_session() -> TestResult {
         // fault, and its input ends here too.
         drop(out);
         drop(stdin);
-        // Release the gated command (one byte ends it) so a session that never saw
-        // the fault can end.
-        let mut open = fs::OpenOptions::new();
-        open.read(true).write(true);
-        let mut gate = open.open(&fifo)?;
-        gate.write_all(b"g")?;
         child.wait()?;
         assert_eq!(mock.served(), 1, "no model call after the client died");
         assert!(
@@ -689,13 +675,8 @@ fn a_client_that_dies_mid_prompt_stops_the_session() -> TestResult {
 #[test]
 fn a_queued_prompt_does_not_clear_the_running_prompts_cancel() -> TestResult {
     let (state, work) = fixture()?;
-    let fifo = work.path().join("gate.fifo");
-    assert!(
-        Command::new("mkfifo").arg(&fifo).status()?.success(),
-        "mkfifo"
-    );
     let replies = [
-        r#"{"command":"head -c 1 gate.fifo"}"#,
+        WAITS,
         r#"{"command":"touch after.txt"}"#,
         r#"{"done":"A done"}"#,
     ];
@@ -721,12 +702,6 @@ fn a_queued_prompt_does_not_clear_the_running_prompts_cancel() -> TestResult {
         console.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
             "params":{"sessionId":"sentinel"}}))?;
         console.logged("session sentinel cancel requested")?;
-        // The byte lets the gated command end; the running prompt must still have
-        // been cancelled.
-        let mut open = fs::OpenOptions::new();
-        open.read(true).write(true);
-        let mut gate = open.open(&fifo)?;
-        gate.write_all(b"g")?;
         let (seen, reply) = console.until(&json!(2))?;
         assert_eq!(mock.served(), 1, "the queued prompt made no model call");
         assert_eq!(*reply.at("/result/stopReason")?, "cancelled", "{reply}");
