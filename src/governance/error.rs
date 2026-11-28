@@ -34,7 +34,7 @@ pub(crate) enum GovernanceError {
         /// The document, relative to the root.
         relative: String,
     },
-    /// The documents together are past the bytes one load holds (larry#527, ADR 0171).
+    /// The documents together are past the bytes one load holds (larry#527, ADR 0178).
     #[error(
         "documents exceed the total byte limit of {limit} at {relative}: {count} documents of {held} bytes were admitted before it"
     )]

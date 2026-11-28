@@ -60,7 +60,7 @@ pub(crate) enum Fault {
         refused: String,
     },
     /// A `larry eval` origin could not be removed, so the next run's sweep owns it
-    /// (larry#527, ADR 0171).
+    /// (larry#527, ADR 0178).
     #[error("the eval origin {entry:?} was kept: {refused}")]
     OriginKept {
         /// The origin kept.
@@ -217,7 +217,7 @@ impl Faults {
 
     /// [`Self::emit`] with `operator` as the operator's channel. A line it refuses is counted
     /// as any lost line is, and the refusal is also answered, for a caller that has a second
-    /// place to say it (larry#527, ADR 0171). `None` when the host or the channel took it.
+    /// place to say it (larry#527, ADR 0178). `None` when the host or the channel took it.
     pub(crate) fn emit_to(&self, operator: &mut impl Write, fault: Fault) -> Option<io::Error> {
         let event = Event {
             state: self.state.clone(),

@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0171: a load has a total and a kept origin is named"
+title: "ADR 0178: a load has a total and a kept origin is named"
 description: "One governed load holds at most 16 MiB, and an origin eval cannot report on standard error is named on its card."
-resource: /docs/adr/0171-a-load-has-a-total-and-a-kept-origin-is-named.md
+resource: /docs/adr/0178-a-load-has-a-total-and-a-kept-origin-is-named.md
 tags: [larry, adr, governance, eval]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run on oracle, 2026-11-28}
@@ -13,8 +13,8 @@ sources: [larry#527, larry#475, larry#343, larry#399, /docs/adr/0010-governance-
 
 ## Status
 
-Accepted. Number 0171: `main` holds 0169 and an open pull request holds
-0170.
+Accepted. Number 0178: `main` holds numbers up to 0176 and an open pull
+request holds 0177.
 
 ## Context
 
