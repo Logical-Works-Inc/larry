@@ -40,7 +40,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 | `projection` | The fold, operation-to-run and receipt indexes, effect phases, each effect's recorded dispatch count and the replay report (larry#182, larry#216) |
 | `protocol` | E47 version and capability negotiation: the offer, its typed refusals |
 | `gate` | Admission and the `cap::Auth` proof every mutating reach presents (larry#77, ADR 0018) |
-| `fence` (private) | Dispatch-time freshness on one `lgwks_bot::broker` environment, and `effect_key`, the one key an intent derives (larry#76, ADR 0024) |
+| `fence` (private) | Dispatch-time freshness on one `lgwks_bot::broker` environment, and `effect_key`, the one key an intent derives (larry#76, ADR 0024); `fence::sim_broker` the seeded sims of a broker with no environment, a withdrawal racing the mint and the closing report (larry#664) |
 | `owner` | The effect-owner trait; each mutating call carries and re-reads the checked `cap::Auth` with its exact required capabilities; unbound support is explicit; test doubles under `fixture` only (ADR 0120) |
 | `consumer` | Bounded, tenant-scoped journal catch-up with explicit resync (E35), explicitly unshipped until `larry serve` owns a durable runtime journal route; the index extends on read, never on append (ADR 0121) |
 | `error` | Every refused runtime operation |
