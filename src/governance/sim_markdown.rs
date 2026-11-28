@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use lgwks_std::seeded::Seeded;
+use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::documents::{Documents, MAX_DOCUMENT_BYTES};
 use super::markdown::{self, FIELDS, MAX_LINES};
@@ -66,8 +66,8 @@ fn relinked(
     Ok((name, changed, errors_of(&documents)?))
 }
 
-/// The frontmatter key lines of `text`, those of the form `key: value`.
-fn key_lines(text: &str) -> Vec<String> {
+/// The frontmatter key lines of `text`, those of the form `key: value`, split at the colon.
+fn key_lines(text: &str) -> Vec<(String, String)> {
     let Some((body, _rest)) = text
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---\n"))
@@ -75,15 +75,14 @@ fn key_lines(text: &str) -> Vec<String> {
         return Vec::new();
     };
     body.split('\n')
-        .filter(|line| {
-            line.split_once(':').is_some_and(|(key, _)| {
-                !key.is_empty()
-                    && key
-                        .bytes()
-                        .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
-            })
+        .filter_map(|line| line.split_once(':'))
+        .filter(|&(key, _)| {
+            !key.is_empty()
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
         })
-        .map(String::from)
+        .map(|(key, value)| (String::from(key), String::from(value)))
         .collect()
 }
 
@@ -111,31 +110,48 @@ fn sim_missing_frontmatter_is_named() -> SimResult {
     Ok(())
 }
 
-/// One seeded key line, among those `keep` admits, of one seeded document of `names`, with its
-/// document.
+/// One seeded key line, among those whose key `keep` admits, of one seeded document of `names`:
+/// the document, the key and the value.
 fn seeded_key_line(
     rng: &mut Seeded,
     base: &Documents,
     names: &[String],
     keep: fn(&str) -> bool,
-) -> Result<(String, String), SimError> {
+) -> Result<(String, String, String), SimError> {
     let name = pick(rng, names)?.clone();
-    let lines: Vec<String> = key_lines(&text_of(base, &name)?)
+    let lines: Vec<(String, String)> = key_lines(&text_of(base, &name)?)
         .into_iter()
-        .filter(|line| keep(line))
+        .filter(|line| keep(&line.0))
         .collect();
-    Ok((name, pick(rng, &lines)?.clone()))
+    let (key, value) = pick(rng, &lines)?.clone();
+    Ok((name, key, value))
 }
 
 /// Every key line.
-fn any_key(_line: &str) -> bool {
+fn any_key(_key: &str) -> bool {
     true
 }
 
-/// A key line whose key is one the checker requires; renaming any other key misses nothing.
-fn required_key(line: &str) -> bool {
-    line.split_once(':')
-        .is_some_and(|(key, _)| FIELDS.contains(&key))
+/// A key the checker requires; renaming any other key misses nothing.
+fn required_key(key: &str) -> bool {
+    FIELDS.contains(&key)
+}
+
+/// A document with no closed frontmatter envelope offers no key line, so a control that draws one
+/// is refused for its empty range instead of passing on a document it never changed (CWE-754).
+#[test]
+fn sim_a_document_without_an_envelope_offers_no_key_line() -> SimResult {
+    let mut documents = loaded()?;
+    let names = [String::from("README.md")];
+    for broken in ["", "# Title\n", "---\ntitle: x\n", "--- \ntitle: x\n---\n"] {
+        documents.set("README.md", String::from(broken));
+        let drawn = seeded_key_line(&mut Seeded::from_seed(1), &documents, &names, any_key);
+        assert!(
+            matches!(drawn, Err(SimError::Draw(DrawError::EmptyRange))),
+            "{broken:?}: {drawn:?}"
+        );
+    }
+    Ok(())
 }
 
 /// Ports `test_duplicate_frontmatter`: any key written twice is refused.
@@ -145,7 +161,8 @@ fn sim_duplicate_frontmatter_key_is_refused() -> SimResult {
     let names = names_of(&base);
     each_seed(SEEDS, |seed| {
         let mut rng = Seeded::from_seed(seed);
-        let (name, line) = seeded_key_line(&mut rng, &base, &names, any_key)?;
+        let (name, key, value) = seeded_key_line(&mut rng, &base, &names, any_key)?;
+        let line = format!("{key}:{value}");
         let mut documents = base.clone();
         replace_once(
             &mut documents,
@@ -172,15 +189,12 @@ fn sim_docs_tree_frontmatter_is_enforced() -> SimResult {
     let tree = docs_tree(&base);
     each_seed(SEEDS, |seed| {
         let mut rng = Seeded::from_seed(seed);
-        let (name, line) = seeded_key_line(&mut rng, &base, &tree, required_key)?;
-        let Some((key, value)) = line.split_once(':') else {
-            return Err(SimError::Absent(String::from("a key line")));
-        };
+        let (name, key, value) = seeded_key_line(&mut rng, &base, &tree, required_key)?;
         let mut documents = base.clone();
         replace_once(
             &mut documents,
             &name,
-            &format!("\n{line}\n"),
+            &format!("\n{key}:{value}\n"),
             &format!("\n{key}z:{value}\n"),
         )?;
         let errors = errors_of(&documents)?;
@@ -457,9 +471,7 @@ fn percent_encode_some(rng: &mut Seeded, text: &str) -> Result<String, SimError>
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
         if character.is_ascii() && rng.below(3)? == 0 {
-            if write!(out, "%{:02X}", u32::from(character)).is_err() {
-                return Err(SimError::Absent(String::from("room to encode")));
-            }
+            write!(out, "%{:02X}", u32::from(character))?;
         } else {
             out.push(character);
         }

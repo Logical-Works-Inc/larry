@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStringExt as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use lgwks_std::seeded::Seeded;
@@ -204,6 +205,83 @@ fn sim_eval_a_verifier_missing_from_path_is_never_a_rejection() -> TestResult {
         !session_acceptance_passed(&origin, &configured, &wanted)?,
         "a verifier that ran and failed is a rejection"
     );
+    Ok(())
+}
+
+/// An `sh` the kernel would not execute: its task's name, bytes and mode, and the refusal, an
+/// error kind or a raw errno.
+type Unrunnable<'bytes> = (&'static str, &'bytes [u8], u32, Result<io::ErrorKind, i32>);
+
+/// broken-machine (larry#631): an `sh` on the PATH that the kernel would not execute (its
+/// interpreter missing, no execute bit, random bytes, another CPU's) is never a rejection, while
+/// a verifier that itself exits 126 or 127 is one.
+#[test]
+fn sim_eval_an_unrunnable_verifier_is_never_a_rejection() -> TestResult {
+    let host = std::env::var("PATH")?;
+    let state = crate::executor::sim_tree::scratch("larry-eval-unrunnable")?;
+    let work = state.join("work");
+    fs::create_dir_all(&work)?;
+    let origin = unowned(&state, work)?;
+    let noexec = rustix::io::Errno::NOEXEC.raw_os_error();
+    // A `PowerPC` Mach-O head: EBADARCH (86) to XNU, no format Linux knows.
+    let other_cpu: &[u8] = b"\xcf\xfa\xed\xfe\x12\x00\x00\x01\x00\x00\x00\x00\x02\x00\x00\x00";
+    let broken: [Unrunnable<'_>; 4] = [
+        (
+            "interpreter",
+            b"#!/larry-no-such-interpreter\n",
+            0o755,
+            Ok(io::ErrorKind::NotFound),
+        ),
+        (
+            "mode",
+            b"#!/bin/sh\n",
+            0o644,
+            Ok(io::ErrorKind::PermissionDenied),
+        ),
+        ("bytes", b"\x00\x01\x02\x03", 0o755, Err(noexec)),
+        (
+            "arch",
+            other_cpu,
+            0o755,
+            Err(if cfg!(target_os = "macos") {
+                86
+            } else {
+                noexec
+            }),
+        ),
+    ];
+    for (name, body, mode, wanted_error) in broken {
+        let tools = state.join(name);
+        fs::create_dir_all(&tools)?;
+        fs::write(tools.join("sh"), body)?;
+        fs::set_permissions(tools.join("sh"), fs::Permissions::from_mode(mode))?;
+        let lacking = settings(&state, &tools.to_string_lossy(), &[])?;
+        let wanted = task(name);
+        let (named, cause) = exec_failure(session_acceptance_passed(&origin, &lacking, &wanted))?;
+        assert_eq!(named, name, "the refusal names its task");
+        let ExecError::Spawn {
+            ref argv0,
+            ref source,
+        } = cause
+        else {
+            return Err(format!("{name}: not a spawn refusal: {cause}").into());
+        };
+        assert_eq!(argv0, "sh", "{name}: the program is named");
+        match wanted_error {
+            Ok(kind) => assert_eq!(source.kind(), kind, "{name}: {source}"),
+            Err(raw) => assert_eq!(source.raw_os_error(), Some(raw), "{name}: {source}"),
+        }
+    }
+
+    let configured = settings(&state, &host, &[])?;
+    for code in ["exit 126", "exit 127"] {
+        let mut wanted = task("own-exit");
+        wanted.acceptance = vec![String::from(code)];
+        assert!(
+            !session_acceptance_passed(&origin, &configured, &wanted)?,
+            "{code}: a verifier's own exit is its judgement"
+        );
+    }
     Ok(())
 }
 
