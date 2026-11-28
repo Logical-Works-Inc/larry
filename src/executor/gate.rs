@@ -46,6 +46,7 @@ use super::Settings;
 use super::Task;
 use super::identity;
 use super::recovery::{JOURNALS_DIR, RunLock, journal_path, recovered_evidence};
+use crate::faults::{Fault, Faults};
 
 /// The owner boundary: the task body as the runtime's one external effect.
 /// `super` admits the run and seals the report; this module is the owner the
@@ -287,13 +288,14 @@ pub(super) fn lease_start(clock: &Clock) -> Result<SystemTime, RuntimeError> {
         .ok_or(RuntimeError::ClockOutOfRange { elapsed })
 }
 
-/// `now + lease` as an instant, or the typed refusal when the platform cannot
-/// hold the reading.
+/// `now + lease` as an instant, or the typed refusal: [`RuntimeError::ClockBeforeEpoch`] for
+/// a reading before the epoch, which read as zero once and denied the run as
+/// `authority_expired` (larry#515), and [`RuntimeError::ClockOutOfRange`] when the platform
+/// cannot hold the sum.
 pub(super) fn lease_end(now: SystemTime, lease: Duration) -> Result<SystemTime, RuntimeError> {
-    let elapsed = match now.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(elapsed) => elapsed,
-        Err(_) => Duration::ZERO,
-    };
+    let elapsed = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(RuntimeError::ClockBeforeEpoch)?;
     let total = elapsed.saturating_add(lease);
     SystemTime::UNIX_EPOCH
         .checked_add(total)
@@ -348,6 +350,14 @@ pub(super) fn admit_and_run(
     // the security generation the fence starts at, so the executor keeps no
     // copy of any of them (larry#212).
     let run_settings = with_expiry(task_settings(policy), now).map_err(ExecError::Gate)?;
+    #[cfg(test)]
+    let run_settings = {
+        let mut bounded = run_settings;
+        if let Some(capacity) = settings.journal_capacity {
+            bounded.journal_capacity = capacity;
+        }
+        bounded
+    };
     let expiry = run_settings.validity.valid_until;
     let holder = identity::worker_of(&tenant);
     let (run_id, operation, command_id) = identity::ids_of(task_id);
@@ -413,15 +423,23 @@ pub(super) fn admit_and_run(
                 task_digest,
                 seal,
                 fence_control: settings.fence_control,
+                faults: settings.faults(),
             };
             drive(&mut runtime, admission, policy, &slot)
         }
         Err(error) => Err(ExecError::Gate(error)),
     };
-    let finished = finish(&path, outcome, leftover);
-    // A release fault never hides the task's own outcome, only a success.
+    let finished = finish(settings.faults(), &path, outcome, leftover);
+    // A release fault never hides the task's own outcome: it fails a success, and beside a
+    // failure it is an event of its own (larry#515).
     match (lock.map(RunLock::release), finished) {
         (Some(Err(fault)), Ok(_)) => Err(fault),
+        (Some(Err(fault)), failed) => {
+            settings.faults().emit(Fault::LockKept {
+                refused: fault.to_string(),
+            });
+            failed
+        }
         (_, finished) => finished,
     }
 }
@@ -450,6 +468,8 @@ struct Admission<'a> {
     seal: super::Seal<'a>,
     /// The operator's one host fence action, applied after durable admission.
     fence_control: Option<super::fence_control::FenceControl>,
+    /// Where a fault beside the run's outcome goes.
+    faults: &'a Faults,
 }
 
 /// Removes a returned task's journal: its record is now the sealed report the
@@ -457,8 +477,9 @@ struct Admission<'a> {
 /// holds is the only evidence of how far the task got, and the next start
 /// recovers it. A journal that was `leftover` before this run opened it is a dead run's
 /// evidence, and a failed retry keeps it whatever the failure (larry#394). A removal
-/// fault never hides the task's own failure.
+/// fault never hides the task's own failure: it is an event of its own (larry#515).
 pub(super) fn finish(
+    faults: &Faults,
     path: &Path,
     outcome: Result<Report, ExecError>,
     leftover: bool,
@@ -481,7 +502,13 @@ pub(super) fn finish(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => outcome,
         Err(error) => match outcome {
             Ok(_) => Err(ExecError::Journals(error)),
-            Err(failure) => Err(failure),
+            Err(failure) => {
+                faults.emit(Fault::JournalKept {
+                    entry: path.to_path_buf(),
+                    refused: error.to_string(),
+                });
+                Err(failure)
+            }
         },
     }
 }
@@ -506,6 +533,7 @@ fn drive<O: EffectOwner>(
         task_digest,
         seal,
         fence_control,
+        faults,
     } = admission;
     let shown = match runtime.display(&command, holder, &[grant]) {
         Ok(shown) => shown,
@@ -571,11 +599,17 @@ fn drive<O: EffectOwner>(
             // whose sync refuses would otherwise throw that report away, so the
             // caller is told the run finished and its record could not be made
             // durable (larry#182). A body that failed keeps its own failure,
-            // which is the more specific one.
+            // which is the more specific one, and the refused record is an event
+            // beside it (larry#515).
             if let Some(finished) = slot.borrow_mut().take() {
                 return match finished {
                     Ok(_) => Err(ExecError::Unsealed(error)),
-                    Err(failure) => Err(failure),
+                    Err(failure) => {
+                        faults.emit(Fault::RecordUnsealed {
+                            refused: error.to_string(),
+                        });
+                        Err(failure)
+                    }
                 };
             }
             return Err(ExecError::Gate(error));

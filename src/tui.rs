@@ -22,6 +22,7 @@ mod layout;
 mod paint;
 mod pane;
 mod pending;
+mod rows;
 mod session_store;
 mod sessions;
 #[cfg(test)]

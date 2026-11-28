@@ -8,6 +8,7 @@ use lgwks_std::json::{Value, json};
 
 use super::{Book, abandon_all, locked, send};
 use crate::executor::{Approval, Handoff, Observer};
+use crate::faults::Faults;
 use crate::mcp::wire;
 
 /// Longest tool-call title, in characters: the command's first line, cut.
@@ -35,6 +36,8 @@ pub(super) struct Updates<'a, W: Write> {
     pub(super) rejected: usize,
     /// The diff a confined session offers to apply.
     pub(super) change: String,
+    /// Where a frame that cannot be encoded is told (larry#515).
+    faults: Faults,
 }
 
 /// The title of a tool call: the command's first line, cut at its bound and
@@ -58,6 +61,7 @@ impl<'a, W: Write> Updates<'a, W> {
         prompt_no: u64,
         wait: Duration,
         requests: &'a mut u64,
+        faults: Faults,
     ) -> Self {
         Self {
             out,
@@ -70,6 +74,7 @@ impl<'a, W: Write> Updates<'a, W> {
             always: false,
             rejected: 0,
             change: String::new(),
+            faults,
         }
     }
 
@@ -91,7 +96,7 @@ impl<'a, W: Write> Updates<'a, W> {
         if self.failed.is_some() {
             return;
         }
-        if let Err(cause) = send(&mut *self.out, frame) {
+        if let Err(cause) = send(&mut *self.out, frame, &self.faults) {
             self.failed = Some(cause);
             // The client can no longer read a reply: it is gone, so every live
             // session stops rather than running to its bound (larry#338).

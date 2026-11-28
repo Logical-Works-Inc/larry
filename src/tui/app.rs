@@ -256,7 +256,7 @@ impl App {
     /// and the render stay two jobs.
     pub(crate) fn view(&self) -> paint::View<'_> {
         paint::View {
-            entries: self.transcript.entries(),
+            log: self.transcript.log(),
             phase: &self.phase,
             composer: &self.composer,
             pane: &self.pane,
@@ -482,9 +482,8 @@ impl App {
         }
         match key {
             Key::PageUp => {
-                let step = self.view().page();
-                let end = self.view().max_scroll();
-                self.scroll = self.scroll.saturating_add(step).min(end);
+                let want = self.scroll.saturating_add(self.view().page());
+                self.scroll = self.view().reach(want);
                 return Vec::new();
             }
             Key::PageDown => {

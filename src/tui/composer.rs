@@ -6,9 +6,12 @@
 
 use std::collections::VecDeque;
 
-use super::style::{Line, Span, Style, char_width, sanitize};
+use super::style::{Line, Span, Style, char_width, sanitize_paste};
 use crate::executor::MAX_INSTRUCTION_BYTES;
 
+/// Most bytes of a paste that are read. Twice the bound, so a paste of CR LF lines, or
+/// with characters the sanitizer drops, still fills the composer.
+const PASTE_READ: usize = 2 * MAX_INSTRUCTION_BYTES;
 /// Earlier submissions Up and Down recall.
 pub(crate) const HISTORY: usize = 64;
 /// Most rows the composer grows to; the cursor's row stays in view.
@@ -62,23 +65,17 @@ impl Composer {
         self.selected = 0;
     }
 
-    /// Inserts `text` at the cursor, sanitized; returns false when it was cut
-    /// to keep the bound. A terminal sends a pasted newline as CR, so CR LF and
-    /// a lone CR are one LF before the sanitizer drops the rest (larry#605).
+    /// Inserts `text` at the cursor, sanitized; returns false when part of it was
+    /// left out: past the bound, or past the [`PASTE_READ`] bytes a paste is read
+    /// to (larry#523). A terminal sends a pasted newline as CR, so CR LF and a
+    /// lone CR are one LF before the sanitizer drops the rest (larry#605).
     pub(crate) fn insert(&mut self, text: &str) -> bool {
-        let clean = sanitize(&text.replace("\r\n", "\n").replace('\r', "\n"), true);
         let room = MAX_INSTRUCTION_BYTES.saturating_sub(self.text.len());
-        let mut end = clean.len().min(room);
-        while !clean.is_char_boundary(end) {
-            end = end.saturating_sub(1);
-        }
-        let Some(kept) = clean.get(..end) else {
-            return false;
-        };
-        self.text.insert_str(self.cursor, kept);
+        let (kept, whole) = sanitize_paste(text, room, PASTE_READ);
+        self.text.insert_str(self.cursor, &kept);
         self.cursor = self.cursor.saturating_add(kept.len());
         self.edited();
-        end == clean.len()
+        whole
     }
 
     /// The byte offset of the character before the cursor.

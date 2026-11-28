@@ -9,8 +9,10 @@ use crate::json_at::At;
 use crate::mock_model::{Config, Handle};
 use crate::temp_dir::TempDir;
 use lgwks_std::json::json;
-use std::ffi::OsString;
-use std::os::unix::fs::PermissionsExt as _;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::path::{Path, PathBuf};
 
 /// A one-task session set named `name` whose acceptance is `acceptance`.
 fn session_set(name: &str, acceptance: &str) -> String {
@@ -70,14 +72,21 @@ fn check_session_result(ran: &Ran, outcome: &str) -> TestResult {
 /// PATH, and Apple's `git` linked from there looks for its helpers in an Xcode that may not be
 /// installed, so the one taken is the first that finds them from the link.
 fn git_alone() -> TestResult<TempDir> {
-    let ambient = std::env::var_os("PATH").ok_or("PATH is unset")?;
+    git_alone_on(&std::env::var_os("PATH").ok_or("PATH is unset")?)
+}
+
+/// `git_alone` over `path`. A `git` that cannot be started, that fails or that finds no helpers
+/// from the link is passed over, as a lookup passes over what it cannot run, and the refusal says
+/// why for each.
+fn git_alone_on(path: &OsStr) -> TestResult<TempDir> {
     let tools = TempDir::new()?;
     let link = tools.join("git");
-    for git in std::env::split_paths(&ambient).map(|directory| directory.join("git")) {
+    let mut passed_over = Vec::new();
+    for git in std::env::split_paths(path).map(|directory| directory.join("git")) {
         if !git.is_file() {
             continue;
         }
-        std::os::unix::fs::symlink(git, &link)?;
+        symlink(&git, &link)?;
         // The environment the executor gives git: nothing but PATH, so no GIT_EXEC_PATH.
         let mut asked = std::process::Command::new(&link);
         asked
@@ -85,18 +94,132 @@ fn git_alone() -> TestResult<TempDir> {
             .env_clear()
             .env("PATH", tools.as_os_str());
         crate::coverage::forward(&mut asked);
-        let ran = asked.output()?;
-        let helpers = String::from_utf8(ran.stdout)?;
-        if ran.status.success()
-            && std::path::Path::new(helpers.trim_end())
-                .join("git-upload-pack")
-                .is_file()
-        {
-            return Ok(tools);
+        match asked.output() {
+            Ok(ran) if ran.status.success() && holds_upload_pack(&ran.stdout) => {
+                return Ok(tools);
+            }
+            Ok(ran) => passed_over.push(format!("{}: {}", git.display(), ran.status)),
+            Err(cause) => passed_over.push(format!("{}: {cause}", git.display())),
         }
         std::fs::remove_file(&link)?;
     }
-    Err("no git on PATH finds its helpers from a link".into())
+    Err(format!("no git on PATH finds its helpers from a link: {passed_over:?}").into())
+}
+
+/// Whether the directory `git --exec-path` printed holds the helper a clone starts.
+fn holds_upload_pack(printed: &[u8]) -> bool {
+    Path::new(OsStr::from_bytes(printed.trim_ascii_end()))
+        .join("git-upload-pack")
+        .is_file()
+}
+
+/// A `git` that `git_alone` must pass over, each one a thing a hook's or an operator's PATH can
+/// put in front of the real one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unfit {
+    /// The directory holds no `git`.
+    Absent,
+    /// It exits 0 and names no helpers.
+    Silent,
+    /// It fails.
+    Failing,
+    /// It names a directory with no helpers in it, as a lone `git` built for a missing Xcode does.
+    NoHelpers,
+    /// Its link leads nowhere.
+    Dangling,
+    /// Nobody may execute it, so it cannot be started.
+    Unstartable,
+}
+
+const UNFIT: [Unfit; 6] = [
+    Unfit::Absent,
+    Unfit::Silent,
+    Unfit::Failing,
+    Unfit::NoHelpers,
+    Unfit::Dangling,
+    Unfit::Unstartable,
+];
+
+impl Unfit {
+    /// Makes `directory` hold this `git`. The ones that run are links to system programs, so no
+    /// test executes a file it has just written.
+    fn put(self, directory: &Path) -> TestResult {
+        std::fs::create_dir(directory)?;
+        let git = directory.join("git");
+        match self {
+            Self::Absent => {}
+            Self::Silent => symlink("/usr/bin/true", git)?,
+            Self::Failing => symlink("/usr/bin/false", git)?,
+            Self::NoHelpers => symlink("/bin/echo", git)?,
+            Self::Dangling => symlink(directory.join("nothing"), git)?,
+            Self::Unstartable => {
+                std::fs::write(&git, "#!/bin/sh\nexit 0\n")?;
+                std::fs::set_permissions(git, std::fs::Permissions::from_mode(0o644))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The PATHs the sim builds.
+const PATHS: u64 = 64;
+
+/// larry#642: whatever sits ahead of it, the `git` linked alone is the first one that finds its
+/// helpers from the link, and a PATH with none is refused.
+#[test]
+fn sim_git_alone_takes_the_first_git_that_finds_its_helpers() -> TestResult {
+    let fit = git_alone()?;
+    let mut met = Vec::new();
+    for seed in 0..PATHS {
+        let mut rng = crate::rng::Rng(seed);
+        let host = TempDir::new()?;
+        let mut path: Vec<PathBuf> = Vec::new();
+        let mut ahead = Vec::new();
+        for place in 0..=rng.index(4)? {
+            let unfit = *UNFIT.get(rng.index(6)?).ok_or("an unfit git")?;
+            let directory = host.join(format!("ahead-{place}"));
+            unfit.put(&directory)?;
+            path.push(directory.clone());
+            ahead.push((unfit, directory));
+            met.push(unfit);
+        }
+
+        let refused = match git_alone_on(&std::env::join_paths(&path)?) {
+            Ok(_) => return Err(format!("seed {seed}: an unfit git was taken").into()),
+            Err(refused) => refused.to_string(),
+        };
+        assert!(
+            refused.starts_with("no git on PATH finds its helpers from a link"),
+            "seed {seed}: {refused}"
+        );
+        for &(unfit, ref directory) in &ahead {
+            let tried = !matches!(unfit, Unfit::Absent | Unfit::Dangling);
+            let named = format!("{}:", directory.join("git").display());
+            assert_eq!(
+                refused.contains(&named),
+                tried,
+                "seed {seed}: the refusal says why each git it tried was passed over, \
+                 {unfit:?}: {refused}"
+            );
+        }
+
+        let behind = host.join("behind");
+        std::fs::create_dir(&behind)?;
+        symlink(fit.join("git"), behind.join("git"))?;
+        path.push(fit.to_path_buf());
+        path.push(behind);
+        let tools = git_alone_on(&std::env::join_paths(&path)?)
+            .map_err(|cause| format!("seed {seed}: {cause}"))?;
+        assert_eq!(
+            std::fs::read_link(tools.join("git"))?,
+            fit.join("git"),
+            "seed {seed}: the first fit git on PATH is the one linked"
+        );
+    }
+    for unfit in UNFIT {
+        assert!(met.contains(&unfit), "no seed built {unfit:?}");
+    }
+    Ok(())
 }
 
 /// Runs `set` on a PATH with no `sh` and checks the arm stopped at `id` naming the missing

@@ -14,6 +14,8 @@
 
 #[path = "support/coverage.rs"]
 mod coverage;
+#[path = "support/rng.rs"]
+mod rng;
 #[path = "eval_journey/session.rs"]
 mod session;
 
