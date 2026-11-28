@@ -205,9 +205,7 @@ impl Island {
         })
     }
 
-    /// Shows the person `diff` and applies exactly it to `origin` only on their yes.
-    /// A change that is empty is not offered; one cut at its bound is not asked about,
-    /// since a person cannot read it whole and a part is not the change.
+    /// [`offer`]s the change the commands made; `None` when there is none to offer.
     pub(crate) fn hand_off(
         &self,
         origin: &Path,
@@ -224,36 +222,49 @@ impl Island {
             );
             return Outcome::Failed;
         };
-        if diff.truncated {
-            observer.handed(
-                "the change is over 1 MiB and cannot be applied whole; your folder is unchanged",
-                false,
-            );
-            return Outcome::Failed;
+        offer(&self.workspace, origin, diff, observer)
+    }
+}
+
+/// Shows the person `diff`, made in `workspace`, and applies exactly it to `origin` only on
+/// their yes: the one way a change crosses into their folder. A change that is empty is not
+/// offered; one cut at its bound is not asked about, since a person cannot read it whole and
+/// a part is not the change.
+pub(super) fn offer(
+    workspace: &Workspace,
+    origin: &Path,
+    diff: &Diff,
+    observer: &mut dyn Observer,
+) -> Outcome {
+    if diff.truncated {
+        observer.handed(
+            "the change is over 1 MiB and cannot be applied whole; your folder is unchanged",
+            false,
+        );
+        return Outcome::Failed;
+    }
+    if diff.text.trim().is_empty() {
+        return Outcome::None;
+    }
+    observer.diff(&diff.text);
+    match observer.review(&summary(diff)) {
+        Handoff::Discard => {
+            observer.handed("discarded; your folder is unchanged", false);
+            Outcome::Discarded
         }
-        if diff.text.trim().is_empty() {
-            return Outcome::None;
-        }
-        observer.diff(&diff.text);
-        match observer.review(&summary(diff)) {
-            Handoff::Discard => {
-                observer.handed("discarded; your folder is unchanged", false);
-                Outcome::Discarded
+        Handoff::Apply => match workspace.apply(origin, diff) {
+            Ok(()) => {
+                observer.handed("applied to your folder", true);
+                Outcome::Applied
             }
-            Handoff::Apply => match self.workspace.apply(origin, diff) {
-                Ok(()) => {
-                    observer.handed("applied to your folder", true);
-                    Outcome::Applied
-                }
-                Err(fault) => {
-                    observer.handed(
-                        &format!("not applied: {fault}; your folder is unchanged"),
-                        false,
-                    );
-                    Outcome::Failed
-                }
-            },
-        }
+            Err(fault) => {
+                observer.handed(
+                    &format!("not applied: {fault}; your folder is unchanged"),
+                    false,
+                );
+                Outcome::Failed
+            }
+        },
     }
 }
 
