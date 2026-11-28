@@ -89,7 +89,8 @@ and 163.3 ms, peak RSS 9.6 and 11.1 MB. The after run also holds the ledger open
   `sim_a_file_changed_after_the_kill_is_kept_and_named`,
   `sim_a_link_swapped_in_after_the_kill_receives_nothing`,
   `sim_a_live_run_keeps_its_patch`, `sim_starts_at_once_undo_a_cut_patch_once`,
-  `sim_a_held_file_keeps_the_record_for_the_next_start`.
+  `sim_a_held_file_keeps_the_record_for_the_next_start`,
+  `sim_a_patch_of_a_folder_that_is_gone_drops_its_record`.
 - The ledger: `sim_a_ledger_that_refuses_leaves_the_tree_as_it_was`,
   `sim_a_patch_failing_after_its_last_write_is_given_back`.
 - The shipped binary: `a_binary_killed_mid_patch_is_undone_by_the_next_start`, a

@@ -431,6 +431,19 @@ fn sim_a_live_run_keeps_its_patch() -> TestResult {
     Ok(())
 }
 
+/// A patch whose folder is gone, as a swept session copy is, drops its record.
+#[test]
+fn sim_a_patch_of_a_folder_that_is_gone_drops_its_record() -> TestResult {
+    let cut = cut_at(3)?;
+    std::fs::remove_dir_all(&*cut.root)?;
+    let ledger = Ledger::open(&cut.state)?;
+    let undone = recover(&ledger, &cut.state)?;
+    assert_eq!((undone.patches, undone.left.len()), (1, 0));
+    assert!(ledger.patch_records()?.is_empty());
+    assert!(!cut.root.exists(), "nothing is made again");
+    Ok(())
+}
+
 /// A file another process holds at recovery stays, and so does the record: the
 /// next start finishes the undo.
 #[test]
