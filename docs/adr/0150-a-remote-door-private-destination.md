@@ -40,10 +40,9 @@ local door and the operator's `env` route are not judged.
 
 ## What this does not do
 
-The rule reads the host as written. A public name that resolves to an inward
-address passes, and so does DNS rebinding. That needs a check on the connected
-address, and `lgwks_std::http` has no connect or resolver hook
-(logicalworks-crates#1170). larry#510 stays open for it.
+The rule here reads the host as written. A public name that resolves to an inward
+address, and DNS rebinding, are refused at the dial by ADR 0165, which reads the
+same address rule for every answer (larry#510).
 
 ## Rejected
 
@@ -63,6 +62,4 @@ route.
 
 ## Reverse when
 
-logicalworks-crates#1170 gives a hook on the connected address, so the rule moves
-there and covers names as well. Or the Director names a private gateway that a
-remote door must reach.
+The Director names a private gateway that a remote door must reach.

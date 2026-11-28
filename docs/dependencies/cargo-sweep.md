@@ -19,7 +19,7 @@ sources:
 # Cargo sweep
 
 Read 2026-11-26. Rule (Director 2026-10-24, 2026-11-03): estate first (`std`, `lgwks_std`, `lgwks_bot`,
-`lgwks_ast`, `lgwks_deps`, all at their newest release: 5.0.0, 10.0.3, 6.1.1, 8.0.0 on 2026-11-24); Loco.rs where the estate
+`lgwks_ast`, `lgwks_deps`, all at their newest release: 5.1.0, 10.0.3, 6.1.1, 8.0.0 on 2026-11-28); Loco.rs where the estate
 owns nothing; any other crate only with a `gap` issue on its manifest line. Labels: MEASURED, READ, DOC.
 
 ## Measured with cargo (MEASURED, stable toolchain, load average 4 to 6)
@@ -33,6 +33,7 @@ owns nothing; any other crate only with a `gap` issue on its manifest line. Labe
 | Historical larry#88 branch on `lgwks_bot =8.0.1` (`edge`, `signal`), `cargo build --bins`, load 10.4, 2026-11-09 | 225 | 45.97 s | 998 MB | historical, not the shipped pin set |
 | Larry's branch for larry#293 on `lgwks_ast =6.0.3` (`lang-rust`), `env -u CARGO_BUILD_BUILD_DIR cargo build --bins --locked --target-dir <fresh>`, 2026-11-17; the tree without the edge measured 230.8 s on 214 crates the same day | 228 (214 without) | 406.7 s, load 5.75 to 10.55 on 4 cores (73% CPU) | 598 MB | resolves; `larry governance`'s temp-path rule p50 279.5 ms, p95 282.8 ms, p99 356.1 ms per check over the root's `src` and `tests` (ADR 0061) |
 | Larry shipped pins 5.0.0 / 10.0.3 / 6.1.1 / 8.0.0, fresh target on Toronto, 2026-11-26 | 217 | 124.94 s | 666.4 MiB (682,440 KiB) | resolves; `lgwks-box` cache enabled |
+| Larry shipped pins 5.1.0 / 10.0.3 / 6.1.1 / 8.0.0 (larry#510, ADR 0165), fresh target on Toronto, 2026-11-28 | 217 | 515.95 s at load 27 on 8 cores, not comparable with the row above | 1,322 MiB (1,353,936 KiB) | resolves; the lock moves `lgwks_std` and `ureq` (3.5.2) and adds no crate |
 
 Method: `lgwks-box cargo tree --workspace --locked -e normal --prefix none | sort -u | wc -l` printed 217.
 `lgwks-box sh -lc 'fresh=$(mktemp -d /tmp/larry-217-after.XXXXXX); /usr/bin/time -f "elapsed_seconds=%e peak_rss_kib=%M" cargo build --bins --locked --target-dir "$fresh"'`
