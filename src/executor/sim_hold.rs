@@ -71,7 +71,11 @@ fn sim_a_released_command_keeps_its_words_and_environment() -> TestResult {
     let path = path_env()?;
     for seed in 0..SEEDS {
         let mut rng = Seeded::from_seed(seed);
-        let mut argv = vec![String::from("printf"), String::from("<%s>")];
+        // The witness is a shell's own `printf` over its positional words: a host `printf`
+        // may take a leading `--` as its own (ubuntu 26.04 did).
+        let mut argv = ["sh", "-c", "printf '<%s>' \"$@\"", "sh"]
+            .map(String::from)
+            .to_vec();
         for _ in 0..=rng.index(4)? {
             let mut word = String::new();
             for _ in 0..rng.index(5)? {
@@ -81,7 +85,7 @@ fn sim_a_released_command_keeps_its_words_and_environment() -> TestResult {
         }
         let want: String = argv
             .iter()
-            .skip(2)
+            .skip(4)
             .map(|word| format!("<{word}>"))
             .collect();
         let said = released(command_for(&argv, Place::Open(&directory), &path)?)?;
