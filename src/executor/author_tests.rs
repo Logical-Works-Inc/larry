@@ -101,7 +101,7 @@ fn a_brief_task_is_refused_once_its_tenant_spends_its_budget() -> TestResult {
         )
         .as_bytes(),
     )?;
-    let Some(step) = model_step(&task, &settings, &ledger)? else {
+    let Some(step) = model_step(&task, &settings, &ledger, "run")? else {
         return Err("a brief task builds a model step".into());
     };
     let brief = || Message::new(Role::User, "over budget");
@@ -148,7 +148,7 @@ fn a_brief_file_holding_a_token_is_refused_before_any_request() -> TestResult {
     let task = Task::parse(
         br#"{"repo":"/","base":"HEAD","goal":"tidy","files":["new.txt","held.txt"],"acceptance":[["true"]]}"#,
     )?;
-    let Some(step) = model_step(&task, &settings, &ledger)? else {
+    let Some(step) = model_step(&task, &settings, &ledger, "run")? else {
         return Err("a brief task builds a model step".into());
     };
     let written = step.write(&tree, "tenant", &settings.redactor(&ledger)?);

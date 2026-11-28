@@ -139,6 +139,18 @@ fn every_adr_since_the_ticking_rule_is_named_on_its_line() -> TestResult {
     Ok(())
 }
 
+/// The retry pacing decision is ticked with its own pull request (larry#509): the number was
+/// written before the pull request existed, and the one predicted belongs to another change.
+#[test]
+fn the_retry_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0158): PR #666,"),
+        "the ADR 0158 entry names PR #666"
+    );
+    Ok(())
+}
+
 #[test]
 fn an_adr_past_the_floor_with_no_line_is_named_and_an_older_one_is_not() {
     let sample = "- [x] #1 a fix (ADR 0092): PR #2. #3 another (ADR 0094).";
