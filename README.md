@@ -37,7 +37,7 @@ expiry is never consent.
   - `larry acp`: an Agent Client Protocol agent, the way Harbor runs Terminal-Bench 2.0. Each prompt is a terminal
     session that asks the client before every step, under a `LARRY_POLICY` naming `net.egress` (ADR 0151). Its
     commands run in a confined copy of the folder unless the host proves a container; only there do they run in
-    the folder, under `model.command` (ADR 0035, ADR 0153).
+    the folder, under `model.command` (ADR 0035, ADR 0158).
   - `larry exec`: runs one task document in a fresh clone. `acceptance` is a list of argv lists. First run:
     1. Set `LARRY_STATE_DIR` to a directory you own.
     2. Pipe a task to `larry exec > report.json`, where the task is

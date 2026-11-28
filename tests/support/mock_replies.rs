@@ -96,6 +96,19 @@ pub(crate) fn without_usage(good: &[u8]) -> Result<Vec<u8>, Failure> {
     Ok(json::to_vec(&reply)?)
 }
 
+/// `good` (a chat reply) with its first choice's `finish_reason` removed (larry#513). Another
+/// shape has no choices and is a mock failure: those readers already require their markers.
+pub(crate) fn without_finish(good: &[u8]) -> Result<Vec<u8>, Failure> {
+    let mut reply = json::from_slice::<Value>(good)?;
+    reply
+        .get_mut("choices")
+        .and_then(|choices| choices.get_mut(0_usize))
+        .and_then(Value::as_object_mut)
+        .and_then(|choice| choice.remove("finish_reason"))
+        .ok_or(Failure::Table)?;
+    Ok(json::to_vec(&reply)?)
+}
+
 /// `good` (a chat reply) whose `usage` also says `cached` prompt tokens were read from the
 /// cache and `written` written to it (larry#230), the OpenAI `prompt_tokens_details` shape.
 pub(crate) fn with_cache_usage(good: &[u8], cached: u64, written: u64) -> Result<Vec<u8>, Failure> {

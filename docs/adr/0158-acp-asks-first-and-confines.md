@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0153: larry acp asks first and confines unless a container is proven"
+title: "ADR 0158: larry acp asks first and confines unless a container is proven"
 description: "Every ACP step is put to the client; commands run on the host only where the host shows it is a container."
-resource: /docs/adr/0153-acp-asks-first-and-confines.md
+resource: /docs/adr/0158-acp-asks-first-and-confines.md
 tags: [larry, adr, executor, acp, confinement, approval]
 generated: {by: claude, at: 2026-11-28}
 verified: {by: claude, method: lgwks-box cargo nextest run --locked on the Linux build box, 2026-11-28}

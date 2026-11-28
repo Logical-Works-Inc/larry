@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-11-24}
 verified: {by: claude-code, method: cargo nextest run --workspace --locked on toronto, 1320 of 1320 passed, 2026-11-24}
 status: accepted
 stale_after: 2027-05-24
-sources: [larry#436, larry#74, larry#182, larry#268]
+sources: [larry#436, larry#74, larry#182, larry#268, larry#516]
 ---
 
 # 0106: The executor's timeout, retry budget and admission lease read the injected clock
@@ -27,6 +27,10 @@ Status: accepted, 2026-11-24 (larry#436). Extends ADR 0105 and the larry#74 one-
 
 - `run_command` takes its deadline as a reading of the clock it already builds, and
   `wait_for_status` compares against that clock.
+- 2026-11-28 (larry#516): both output readers read `DRAIN_GRACE` on that same clock
+  (`capture_on_clock`). They counted from their own `Instant`, so the verdict that a stream
+  was held open could not be replayed. `sim_drain_grace_on_one_seed_gives_one_open_flag`
+  drives the shipped drain one tick short of the grace, at it and past it.
 - `ModelClient` holds a `Clock`; `ModelClient::new(config, clock, pause)`. Live callers pass
   `larry_runtime::live_clock()`, sims pass `Clock::virtual_at`.
 - `admit_and_run` and `recover_one` build one live clock, start the lease at its reading

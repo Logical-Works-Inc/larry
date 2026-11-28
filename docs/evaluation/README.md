@@ -31,7 +31,7 @@ ACP Registry and passes settings with `--agent-env`, so a run sets
 `LARRY_STATE_DIR`, `LARRY_MODEL_URL` and `LARRY_MODEL_KEY`. Larry asks Harbor's
 runner before every step, and it takes the first allow, `allow-once`. Commands
 run in the task directory only where Larry reads a container (`/.dockerenv`,
-`/run/.containerenv` or a cgroup v2 container name, ADR 0153); elsewhere they run
+`/run/.containerenv` or a cgroup v2 container name, ADR 0158); elsewhere they run
 in a confined copy. `model.command` is needed only for the first. A remote door
 needs `larry serve provision <root>` first: with no provisioned root row the
 session is refused deny-by-default. Local doors stay open until that first
