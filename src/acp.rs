@@ -30,7 +30,6 @@
 //! closed session holds none (larry#411).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SendError, SyncSender, sync_channel};
@@ -43,6 +42,7 @@ use lgwks_std::json::{Map, Value, json};
 use crate::executor::{
     ExecError, Isolation, Observer, SessionDoor, Settings, container_proof, run_session,
 };
+use crate::faults::Faults;
 use crate::mcp::wire::{self, Envelope, Frame};
 
 /// The `session/request_permission` ask (larry#507).
@@ -229,6 +229,7 @@ where
                         wire::INVALID_REQUEST,
                         "frame exceeds the size limit and was discarded",
                     ),
+                    &channel_of(settings),
                 ),
                 Frame::Line(bytes) => agent.handle(&bytes, &mut writer),
             };
@@ -430,10 +431,20 @@ fn clear_finished(book: &Book, session: &str, through: u64) {
     }
 }
 
-/// Writes one message as its line and flushes.
-fn send<W: Write>(out: &mut W, value: &Value) -> io::Result<()> {
-    out.write_all(&wire::encode(value))?;
+/// Writes one message as its line and flushes; a reply that cannot be encoded is one event
+/// on `faults` (larry#515).
+fn send<W: Write>(out: &mut W, value: &Value, faults: &Faults) -> io::Result<()> {
+    out.write_all(&wire::encode(value, faults))?;
     out.flush()
+}
+
+/// The channel of this connection's secondary faults: its state directory's, or one that
+/// names none when the settings were refused (larry#515).
+fn channel_of(settings: &Result<Settings, ExecError>) -> Faults {
+    match *settings {
+        Ok(ref settings) => settings.faults().clone(),
+        Err(_) => Faults::operator(None),
+    }
 }
 
 /// The agent's side of one connection.
@@ -456,16 +467,17 @@ impl Agent<'_> {
     /// Answers one frame: a request gets one reply, written after any notifications
     /// its prompt sent; a notification or a response gets none.
     fn handle<W: Write>(&mut self, bytes: &[u8], out: &mut W) -> io::Result<()> {
+        let faults = channel_of(self.settings);
         let frame = match wire::object(bytes) {
             Ok(frame) => frame,
-            Err(reply) => return send(out, &reply),
+            Err(reply) => return send(out, &reply, &faults),
         };
         match wire::envelope(&frame) {
-            Err(Some(reply)) => send(out, &reply),
+            Err(Some(reply)) => send(out, &reply, &faults),
             Err(None) | Ok(Envelope::Notification { .. } | Envelope::Response) => Ok(()),
             Ok(Envelope::Request { id, method, params }) => {
                 let reply = self.request(id, method, params, out)?;
-                send(out, &reply)
+                send(out, &reply, &faults)
             }
         }
     }
@@ -634,6 +646,7 @@ impl Agent<'_> {
             prompt_no,
             self.host.wait,
             &mut self.requests,
+            channel_of(self.settings),
         );
         let mut settings = match *self.settings {
             Ok(ref settings) => settings.clone(),
@@ -692,27 +705,20 @@ fn stopped(id: &Value, reason: &str, report: Option<&Value>) -> Value {
 }
 
 /// Why a prompt's content blocks carry no instruction; its text is the -32602 message.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 enum PromptFault {
     /// `prompt` is missing or not an array.
+    #[error("prompt must be an array of content blocks")]
     NotAnArray,
     /// `prompt` is an empty array.
+    #[error("prompt must not be empty")]
     Empty,
     /// A block of a type Larry does not declare (image, audio), named.
+    #[error("unsupported content block: {0}")]
     Unsupported(String),
     /// A block lacks its text, or a resource link its name or URI.
+    #[error("a content block is missing its text")]
     MissingText,
-}
-
-impl fmt::Display for PromptFault {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Self::NotAnArray => out.write_str("prompt must be an array of content blocks"),
-            Self::Empty => out.write_str("prompt must not be empty"),
-            Self::Unsupported(ref kind) => write!(out, "unsupported content block: {kind}"),
-            Self::MissingText => out.write_str("a content block is missing its text"),
-        }
-    }
 }
 
 /// The instruction a prompt's content blocks carry: text, an embedded resource's
