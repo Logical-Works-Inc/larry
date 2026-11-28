@@ -63,6 +63,11 @@ impl<'tenant> Tenant<'tenant> {
 
     /// Stores the route `id` pointing at this tenant's gateway, as the default.
     pub(crate) fn add_route(&self, id: &str) -> TestResult {
+        self.add_described(id, None)
+    }
+
+    /// [`Tenant::add_route`] with what the route says it does, when `describe` is given.
+    pub(crate) fn add_described(&self, id: &str, describe: Option<&str>) -> TestResult {
         let url = format!("http://{}/v1", host_of(self.mock));
         let variable = key_env(self.state.path(), self.suffix)?;
         add_route(
@@ -76,6 +81,7 @@ impl<'tenant> Tenant<'tenant> {
                 kind: None,
                 prompt: None,
                 temperature: None,
+                describe,
             },
         )
     }
