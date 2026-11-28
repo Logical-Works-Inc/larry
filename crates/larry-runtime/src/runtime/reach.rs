@@ -105,6 +105,9 @@ where
                     }
                 };
                 self.validate_bound_reach(&intent, at)?;
+                // The grant, its presenter and the typed cost, judged against
+                // the current policy (Cell 04, larry#477).
+                self.check_boundary(&intent, at)?;
                 // Group commit (larry#75): every fact recorded so far, the
                 // intent among them, is on disk before the owner can act on
                 // it. A file that refuses means the owner is never called.

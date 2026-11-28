@@ -350,6 +350,40 @@ fn run_scripted<Out>(
     })
 }
 
+/// A brief over many files calls its route once a file and keeps one connection
+/// for all of them (larry#692). Before this every completion dialled the gateway
+/// again. Source: RFC 9112 section 9.3, a connection persists unless closed.
+#[test]
+fn a_brief_over_many_files_uses_one_connection() -> TestResult {
+    let (state, origin) = fixture()?;
+    let config = Config {
+        keep_alive: true,
+        ..Config::seeded(71)
+    };
+    let accepted = std::sync::Arc::clone(&config.accepted);
+    run(config, |mock| -> TestResult {
+        add_main_route(&state, mock, Some("openai-chat"), None, None)?;
+        let files: Vec<String> = ('a'..='h').map(|name| format!("{name}.txt")).collect();
+        let task = lgwks_std::json::json!({
+            "repo": origin.path().display().to_string(),
+            "base": "HEAD",
+            "goal": "write the notes",
+            "files": files,
+            "acceptance": [["true"]],
+        });
+        let output = exec(&state, &task.to_string())?;
+        let report = report_of(&output)?;
+        assert!(flag_of(&report, "accepted")?, "{}", stderr_of(&output));
+        assert_eq!(mock.served(), 8, "one completion a file");
+        assert_eq!(
+            accepted.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "one route, one connection"
+        );
+        Ok(())
+    })
+}
+
 /// A delayed reply on a new kind is released and accepted, and the same seed
 /// over the same tenant replays the same trace: the gate, the credential and
 /// the shape are deterministic.

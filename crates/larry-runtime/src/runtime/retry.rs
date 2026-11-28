@@ -343,6 +343,7 @@ mod sim {
             };
             let live = LiveEffect {
                 proof: crate::gate::Proof::lapsed(),
+                boundary: None,
                 intent,
                 sent,
                 // The key a reach sent: attempt zero never left, so an effect

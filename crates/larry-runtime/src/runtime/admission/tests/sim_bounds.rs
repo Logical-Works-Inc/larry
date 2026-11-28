@@ -255,7 +255,7 @@ fn sim_zero_identity_key_is_refused_before_the_live_check() -> Outcome {
         );
         let record = crate::gate::authorize(&authorized_pinned(intent.operation)?)?;
         runtime.track_run(intent.run, TenantId::from_bytes(tenant))?;
-        runtime.record_intent(intent.run, intent, record)?;
+        runtime.record_intent(intent.run, intent, record, None)?;
         let mut report = TickReport::default();
         let refused = runtime.dispatch(intent.run, intent, SystemTime::UNIX_EPOCH, &mut report);
         assert!(
@@ -293,7 +293,7 @@ fn sim_reach_without_live_entry_is_denied() -> Outcome {
     );
     let record = crate::gate::authorize(&authorized_pinned(operation)?)?;
     runtime.track_run(run, TenantId::from_bytes([0xD4; 16]))?;
-    runtime.record_intent(run, intent, record)?;
+    runtime.record_intent(run, intent, record, None)?;
     let mut report = TickReport::default();
     runtime.dispatch(run, intent, SystemTime::UNIX_EPOCH, &mut report)?;
     assert_eq!(report.denied().len(), 1, "exactly the denial is recorded");
