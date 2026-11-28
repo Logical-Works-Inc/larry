@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0155: the export kill lands at a byte"
+title: "ADR 0156: the export kill lands at a byte"
 description: "The kill-mid-export journey is killed by the kernel on the write that crosses a fixed byte, never on a clock."
-resource: /docs/adr/0155-the-export-kill-lands-at-a-byte.md
+resource: /docs/adr/0156-the-export-kill-lands-at-a-byte.md
 tags: [larry, adr, tui, tests, export]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -13,7 +13,8 @@ sources: [larry#639, larry#609, larry#613, INVARIANTS.md]
 
 ## Status
 
-Accepted. Number 0155: open PR #629 holds 0153 and `main` holds 0154.
+Accepted. Number 0156: `main` holds 0154, and open PRs #629 and #653 hold 0153
+and 0155.
 
 ## Context
 
