@@ -534,9 +534,10 @@ fn a_noisy_command_is_truncated_not_blocked() -> TestResult {
         yielded, 3_145_728,
         "the command wrote 3145728 bytes and the report says how many it read"
     );
-    let marker = format!(
-        "\n[larry: {} bytes dropped]\n",
-        number_of(result, "stdout_dropped")?
+    let marker = format!("\n… {} bytes cut …\n", number_of(result, "stdout_dropped")?);
+    assert!(
+        text_of(result, "stdout")?.contains(&marker),
+        "the one mark names the dropped count"
     );
     assert_eq!(
         number_of(result, "stdout_dropped")? + i64::try_from(kept.saturating_sub(marker.len()))?,

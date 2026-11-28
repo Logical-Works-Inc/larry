@@ -679,6 +679,26 @@ fn nearest_rank(sorted: &[Duration], rank: usize) -> Journey<f64> {
         .map(|sample| sample.as_secs_f64() * 1000.0)?)
 }
 
+/// How long the screen takes to show `token` once it is typed; the composer is then cleared.
+fn echo(pty: &mut Pty<'_>, token: &str) -> Journey<Duration> {
+    let sent = Instant::now();
+    pty.send(token)?;
+    pty.wait_for(token)?;
+    let taken = sent.elapsed();
+    pty.send(CLEAR)?;
+    pty.wait_for(READY)?;
+    Ok(taken)
+}
+
+/// The echo time of `rounds` tokens typed one at a time, quickest first.
+fn echo_latencies(pty: &mut Pty<'_>, rounds: usize) -> Journey<Vec<Duration>> {
+    let mut latencies = (0..rounds)
+        .map(|round| echo(pty, &format!("zq{round}x")))
+        .collect::<Journey<Vec<_>>>()?;
+    latencies.sort();
+    Ok(latencies)
+}
+
 /// First paint, key-to-paint p50/p95/p99 over typed text, an idle window that writes nothing,
 /// peak RSS, and Ctrl+C to exit.
 #[test]
@@ -691,17 +711,7 @@ fn tui_journey_probe_reports_p50_p95_p99_and_rss() -> Journey {
         pty.wait_for(READY)?;
         let first_paint = started.elapsed().as_secs_f64() * 1000.0;
         pty.drain(Duration::from_millis(100))?;
-        let mut latencies = Vec::with_capacity(ROUND_TRIPS);
-        for round in 0..ROUND_TRIPS {
-            let sent = Instant::now();
-            let token = format!("zq{round}x");
-            pty.send(&token)?;
-            pty.wait_for(&token)?;
-            latencies.push(sent.elapsed());
-            pty.send(CLEAR)?;
-            pty.wait_for(READY)?;
-        }
-        latencies.sort();
+        let latencies = echo_latencies(&mut pty, ROUND_TRIPS)?;
         let pid = pty.pid()?;
         let (cpu_before, rss_before) = sample(&pid)?;
         let idle_started = Instant::now();

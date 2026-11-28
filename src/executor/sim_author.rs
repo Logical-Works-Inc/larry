@@ -622,17 +622,53 @@ fn sim_a_context_past_the_request_bound_falls_back_to_one_file() -> TestResult {
             "seed {seed}: no context stays no context"
         );
         let context = format!("context {seed}");
-        let refused = Message::new(Role::User, user_turn(Some(&context), "", paths[1], None));
-        assert!(
-            fitting_context(Some(context.clone()), &system, &paths, |sent| !sent
-                .contains(&refused))
-            .is_none(),
-            "seed {seed}: one file whose request does not fit keeps every file on its own prompt"
-        );
+        // The largest request is the one a size bound refuses first.
+        let refused = Message::new(Role::User, user_turn(Some(&context), "", paths[0], None));
+        for order in [paths, [paths[1], paths[0]]] {
+            assert!(
+                fitting_context(Some(context.clone()), &system, &order, |sent| !sent
+                    .contains(&refused))
+                .is_none(),
+                "seed {seed}: one file whose request does not fit keeps every file on its own prompt"
+            );
+        }
         assert_eq!(prefix_label(Some(context.as_str())), "shared");
         assert_eq!(prefix_label(None), "own");
     }
     Ok(())
+}
+
+/// The shared context is encoded once per brief however many files it names,
+/// and the one request checked is the largest: a control byte encodes sixfold,
+/// so the longest raw path is not always it (larry#517, CWE-400).
+#[test]
+fn a_brief_of_the_most_files_calls_fits_once() {
+    let escaped = "\u{1}".repeat(20);
+    let mut names: Vec<String> = (1..MAX_FILES)
+        .map(|index| format!("src/a_file_with_a_long_name_{index}.rs"))
+        .collect();
+    names.push(escaped.clone());
+    let paths: Vec<&str> = names.iter().map(String::as_str).collect();
+    let largest = Message::new(
+        Role::User,
+        user_turn(Some("context"), "", escaped.as_str(), None),
+    );
+    let calls = std::cell::Cell::new(0_usize);
+    let counted = fitting_context(Some(String::from("context")), "system", &paths, |_sent| {
+        calls.set(calls.get().saturating_add(1));
+        true
+    });
+    assert_eq!(paths.len(), MAX_FILES, "a brief of the most files");
+    assert_eq!(counted.as_deref(), Some("context"), "it fits");
+    assert_eq!(calls.get(), 1, "one encode for the whole brief");
+    let shared = fitting_context(Some(String::from("context")), "system", &paths, |sent| {
+        sent.contains(&largest)
+    });
+    assert_eq!(
+        shared.as_deref(),
+        Some("context"),
+        "the request checked carries the path that encodes longest"
+    );
 }
 
 /// giant-and-empty (larry#396): for 64 seeds an empty reply, one of only whitespace and an

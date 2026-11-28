@@ -101,6 +101,8 @@ pub(crate) struct NewRoute<'a> {
     pub prompt: Option<&'a str>,
     /// The pinned temperature, when set.
     pub temperature: Option<&'a str>,
+    /// What the route says it does, the text the ranker scores, when set.
+    pub describe: Option<&'a str>,
 }
 
 /// Stores the route `id` of [`NewRoute`], as the default. A route without a
@@ -126,6 +128,9 @@ pub(crate) fn add_route(state: &TempDir, route: &NewRoute<'_>) -> TestResult {
     }
     if let Some(degrees) = route.temperature {
         args.extend(["--temperature", degrees]);
+    }
+    if let Some(text) = route.describe {
+        args.extend(["--describe", text]);
     }
     args.push("--default");
     let output = larry_route(state.path(), &[], &args)?;

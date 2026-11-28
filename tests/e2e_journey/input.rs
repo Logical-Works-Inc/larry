@@ -6,6 +6,7 @@
 
 use std::ffi::OsString;
 use std::fs::File;
+use std::io::Write as _;
 use std::os::unix::ffi::OsStringExt as _;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
@@ -14,6 +15,7 @@ use super::journey::{QUIT, READY, frame, operator, scripted};
 use super::mock_model;
 use super::origin::fixture;
 use super::pty::{Journey, Pty};
+use super::{echo_latencies, nearest_rank, sample};
 
 /// fat-finger and hostile-paste (CWE-150): a pasted block that holds a carriage return and an
 /// OSC title sequence waits in the composer. Nothing is submitted, the paste's escape never
@@ -80,6 +82,68 @@ fn tui_journey_a_pasted_task_keeps_its_lines() -> Journey {
             "the model gets the lines the person saw"
         );
         Ok(())
+    })?;
+    assert!(ran.status.success(), "exits 0: {}", ran.status);
+    Ok(())
+}
+
+/// Turns the long-transcript journey takes.
+const TURNS: usize = 12;
+/// Keys it times over that transcript.
+const ECHOES: usize = 30;
+
+/// Peak resident KiB of `pid`: `VmHWM` where `/proc` holds it, else the resident size now.
+fn peak_kib(pid: &str) -> Journey<u64> {
+    match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+        Ok(status) => status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .and_then(|rest| rest.trim().trim_end_matches(" kB").parse().ok())
+            .ok_or_else(|| "no VmHWM".into()),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(sample(pid)?.1),
+        Err(cause) => Err(cause.into()),
+    }
+}
+
+/// long session (CWE-407, CWE-770, larry#523): twelve pasted tasks of 60 KiB each make a
+/// transcript of thousands of rows. Keys typed over it still reach the screen, their
+/// percentiles and the peak resident size are printed, never judged, and a paste past 64 KiB
+/// says it was cut. Catches a transcript or a paste that wedges the frame.
+#[test]
+fn tui_journey_a_long_transcript_takes_keys_and_cuts_a_long_paste() -> Journey {
+    let replies: Vec<String> = (0..TURNS)
+        .map(|turn| format!(r#"{{"done":"done-{turn}-9c"}}"#))
+        .collect();
+    let replies: Vec<&str> = replies.iter().map(String::as_str).collect();
+    let ran = frame(scripted(83, &replies), |pty, mock, _| {
+        pty.wait_for(READY)?;
+        let body = "retry boundary ".repeat(4_000);
+        for turn in 0..TURNS {
+            pty.send(&format!("\x1b[200~{body}tail-{turn}-9c\x1b[201~"))?;
+            pty.wait_for(&format!("tail-{turn}-9c"))?;
+            pty.send("\r")?;
+            pty.wait_for(&format!("done-{turn}-9c"))?;
+        }
+        assert_eq!(
+            mock.served(),
+            u64::try_from(TURNS)?,
+            "each task reached the model once"
+        );
+        let latencies = echo_latencies(pty, ECHOES)?;
+        let peak = peak_kib(&pty.pid()?)?;
+        let mut report = std::io::stderr().lock();
+        writeln!(
+            report,
+            "long transcript: {ECHOES} keys, echo p50 {:.1} ms, p95 {:.1} ms, p99 {:.1} ms, \
+             peak RSS {peak} KiB",
+            nearest_rank(&latencies, 50)?,
+            nearest_rank(&latencies, 95)?,
+            nearest_rank(&latencies, 99)?,
+        )?;
+        pty.send(&format!("\x1b[200~{}\x1b[201~", "w ".repeat(40_000)))?;
+        pty.wait_for("The paste was cut")?;
+        pty.send(QUIT)?;
+        pty.wait_for(READY)
     })?;
     assert!(ran.status.success(), "exits 0: {}", ran.status);
     Ok(())

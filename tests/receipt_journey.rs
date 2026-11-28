@@ -587,7 +587,7 @@ fn a_failing_command_that_prints_two_mib_keeps_its_last_line() -> TestResult {
         "the dropped count is exact: 2097163 bytes less the 1048576 kept"
     );
     assert!(
-        stdout.contains("bytes dropped"),
+        stdout.contains("\n… 1048587 bytes cut …\n"),
         "a marker line says what was dropped"
     );
     assert!(
