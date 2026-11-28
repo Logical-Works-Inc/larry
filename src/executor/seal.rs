@@ -22,6 +22,10 @@ pub(super) struct SealedRun<'a> {
     pub(super) base: &'a str,
     /// The spent whole-task deadline, when one ended the run.
     pub(super) deadline_ms: Option<u64>,
+    /// Whether the commands ran confined.
+    pub(super) confined: bool,
+    /// Whether the commands could reach the network.
+    pub(super) network: bool,
 }
 
 /// Seals `seal` under the tenant's key: the results, the diff as it stands and, when the deadline spent the
@@ -40,6 +44,12 @@ pub(super) fn seal_run(
         "task_digest": seal.task_digest,
         "results": seal.results,
         "denied": [],
+        // Where the commands ran is part of what was run, so an opt-out is on the record
+        // (larry#498).
+        "confinement": {
+            "mode": if seal.confined { "confined" } else { "open" },
+            "network": seal.network,
+        },
     });
     if let Some(deadline_ms) = seal.deadline_ms
         && let Some(object) = body.as_object_mut()

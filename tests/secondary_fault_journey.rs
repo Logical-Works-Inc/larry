@@ -75,7 +75,12 @@ fn sim_a_failed_run_reports_each_secondary_cleanup_fault() -> Result<(), Box<dyn
             "acceptance": [["sh", "-c", sabotage(mask)]],
         })
         .to_string();
-        let env: [(&str, &OsStr); 1] = [("LARRY_STATE_DIR", state.path().as_os_str())];
+        // The sabotage writes into the state directory, which a confined command never does,
+        // so the operator's opt-out runs it (larry#498).
+        let env: [(&str, &OsStr); 2] = [
+            ("LARRY_STATE_DIR", state.path().as_os_str()),
+            ("LARRY_EXEC_OPEN", OsStr::new("1")),
+        ];
         let output = spawn_larry_args(&["exec"], &env, task.as_bytes())?.wait_with_output()?;
         let stderr = stderr_of(&output);
 

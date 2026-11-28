@@ -1,0 +1,231 @@
+//! `larry exec` confines every command by default (larry#498), through the shipped binary on
+//! Linux (Landlock and seccomp) and macOS (Seatbelt). A command of a task that asks for nothing
+//! reads no file outside its workspace and the system, opens no network socket and writes
+//! nothing outside its workspace. A task's `network` asks for sockets and the policy's
+//! `net.egress` decides. Only the operator's `LARRY_EXEC_OPEN=1` runs a command open, and the
+//! sealed report says which. Sources: CWE-200, CWE-250, CWE-284, landlock(7), seccomp(2),
+//! Apple's sandbox profile language.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Write as _;
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::Output;
+use std::time::{Duration, Instant};
+
+use lgwks_std::json::{self, Value};
+
+use crate::larry_cli::{spawn_larry_args, stderr_of};
+use crate::origin::{TempDir, fixture};
+use crate::pty::Journey;
+use crate::sealed_report::{denial_lines, flag_of, report_of};
+
+/// The bytes of the key a command must never read.
+const CANARY: &str = "canary-private-key-bytes";
+
+/// The timed runs per place.
+const SAMPLES: usize = 20;
+
+/// Runs the shipped `larry exec` over `task` with only PATH, the state directory and `env`.
+fn exec(state: &Path, env: &[(&str, &str)], task: &str) -> Journey<Output> {
+    let mut environment: Vec<(&str, &OsStr)> = vec![("LARRY_STATE_DIR", state.as_os_str())];
+    for &(name, value) in env {
+        environment.push((name, OsStr::new(value)));
+    }
+    Ok(spawn_larry_args(&["exec"], &environment, task.as_bytes())?.wait_with_output()?)
+}
+
+/// A task over `origin` whose commands are `argvs`, with `extra` members.
+fn task(origin: &Path, argvs: &[&[&str]], extra: &str) -> String {
+    let argvs: Vec<Vec<&str>> = argvs.iter().map(|argv| argv.to_vec()).collect();
+    format!(
+        r#"{{"repo":"{}","base":"HEAD","acceptance":{}{extra}}}"#,
+        origin.display(),
+        json::json!(argvs)
+    )
+}
+
+/// Command `index`'s exit code and stdout.
+fn ran(report: &Value, index: usize) -> Journey<(i64, String)> {
+    let result = report
+        .get("results")
+        .and_then(Value::as_array)
+        .and_then(|results| results.get(index))
+        .ok_or_else(|| format!("no results[{index}] in {report}"))?;
+    let code = result.get("exit_code").and_then(Value::as_i64);
+    let stdout = result.get("stdout").and_then(Value::as_str);
+    Ok((
+        code.ok_or("an exit code")?,
+        stdout.ok_or("a stdout")?.to_owned(),
+    ))
+}
+
+/// The report's sealed confinement: its mode and whether the network was open to commands.
+fn confinement(report: &Value) -> Journey<(String, bool)> {
+    let sealed = report
+        .get("confinement")
+        .ok_or_else(|| format!("the report seals no confinement: {report}"))?;
+    let mode = sealed.get("mode").and_then(Value::as_str);
+    Ok((
+        mode.ok_or("a mode")?.to_owned(),
+        flag_of(sealed, "network")?,
+    ))
+}
+
+/// What a command must not reach: a key outside the workspace, a file it could write beside it,
+/// and a listener on this host that counts every connection.
+struct Outside {
+    /// The directory holding the key and the write target.
+    directory: TempDir,
+    /// The loopback listener, nonblocking.
+    listener: TcpListener,
+}
+
+impl Outside {
+    fn new() -> Journey<Self> {
+        let directory = TempDir::new()?;
+        fs::write(directory.path().join("id_ed25519"), CANARY)?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        Ok(Self {
+            directory,
+            listener,
+        })
+    }
+
+    fn key(&self) -> String {
+        self.directory
+            .path()
+            .join("id_ed25519")
+            .display()
+            .to_string()
+    }
+
+    fn connect(&self) -> Journey<String> {
+        let port = self.listener.local_addr()?.port();
+        Ok(format!("exec 3<>/dev/tcp/127.0.0.1/{port}"))
+    }
+
+    /// The connections the listener has been handed since the last call.
+    fn connections(&self) -> Journey<usize> {
+        let mut seen = 0_usize;
+        loop {
+            match self.listener.accept() {
+                Ok(_) => seen = seen.saturating_add(1),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(seen),
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+/// A task that asks for nothing is confined: it runs in its workspace, reads no key beside it,
+/// opens no socket and writes nothing outside, and the report seals `confined` with no network.
+#[test]
+fn a_plain_exec_task_is_confined_by_default_with_no_network() -> Journey<()> {
+    let (state, origin) = fixture()?;
+    let outside = Outside::new()?;
+    let key = outside.key();
+    let escaped = outside.directory.path().join("escaped");
+    let write = format!("printf pwned > {}", escaped.display());
+    let connect = outside.connect()?;
+    let argvs: [&[&str]; 4] = [
+        &["sh", "-c", "printf ok > inside && cat inside"],
+        &["cat", &key],
+        &["bash", "-c", &connect],
+        &["sh", "-c", &write],
+    ];
+    let output = exec(state.path(), &[], &task(origin.path(), &argvs, ""))?;
+    let report = report_of(&output)?;
+    assert_eq!(ran(&report, 0)?, (0, "ok".to_owned()), "its own workspace");
+    let (code, stdout) = ran(&report, 1)?;
+    assert_ne!(code, 0, "the key beside the workspace is not readable");
+    assert!(!stdout.contains(CANARY), "no key byte reaches the report");
+    assert_ne!(ran(&report, 2)?.0, 0, "no socket opens");
+    assert_eq!(outside.connections()?, 0, "the listener was never reached");
+    assert_ne!(ran(&report, 3)?.0, 0, "no write outside the workspace");
+    assert!(!escaped.exists(), "nothing was written outside");
+    assert_eq!(confinement(&report)?, ("confined".to_owned(), false));
+    assert_eq!(output.status.code(), Some(2), "refused commands reject");
+    Ok(())
+}
+
+/// A task's `network` opens sockets only when the policy holds `net.egress`; reads stay confined.
+#[test]
+fn a_task_network_grant_is_decided_by_the_policy_and_keeps_reads_confined() -> Journey<()> {
+    let (state, origin) = fixture()?;
+    let outside = Outside::new()?;
+    let key = outside.key();
+    let connect = outside.connect()?;
+    let argvs: [&[&str]; 2] = [&["bash", "-c", &connect], &["cat", &key]];
+    let asking = task(origin.path(), &argvs, r#","network":true"#);
+    let report = report_of(&exec(state.path(), &[], &asking)?)?;
+    assert_eq!(ran(&report, 0)?.0, 0, "the granted socket opens");
+    assert_eq!(outside.connections()?, 1, "the listener was reached once");
+    assert_ne!(ran(&report, 1)?.0, 0, "a grant of network is not of reads");
+    assert_eq!(confinement(&report)?, ("confined".to_owned(), true));
+    let narrow = [("LARRY_POLICY", "file.read,process.spawn")];
+    let refused = report_of(&exec(state.path(), &narrow, &asking)?)?;
+    assert!(
+        denial_lines(&refused)?
+            .iter()
+            .any(|line| line.contains("net.egress")),
+        "a policy without net.egress refuses the ask: {refused}"
+    );
+    assert_eq!(outside.connections()?, 0, "a refused task connects nowhere");
+    Ok(())
+}
+
+/// The p-th percentile of `sorted`, nearest rank, in milliseconds.
+fn rank(sorted: &[Duration], per_cent: usize) -> f64 {
+    let index = sorted.len().saturating_mul(per_cent).div_ceil(100);
+    match sorted.get(index.saturating_sub(1)) {
+        Some(sample) => sample.as_secs_f64() * 1000.0,
+        None => 0.0,
+    }
+}
+
+/// Only the operator's `LARRY_EXEC_OPEN=1` runs a command open and the report says so; any other
+/// value is refused by name. Prints the cost of both places over one host and build.
+#[test]
+fn only_the_operator_opt_out_runs_a_command_open_and_the_receipt_says_so() -> Journey<()> {
+    let (state, origin) = fixture()?;
+    let outside = Outside::new()?;
+    let key = outside.key();
+    let reading = task(origin.path(), &[&["cat", &key]], "");
+    let open = [("LARRY_EXEC_OPEN", "1")];
+    let report = report_of(&exec(state.path(), &open, &reading)?)?;
+    assert_eq!(ran(&report, 0)?, (0, CANARY.to_owned()), "open reads it");
+    assert_eq!(confinement(&report)?, ("open".to_owned(), true));
+    let output = exec(state.path(), &[("LARRY_EXEC_OPEN", "yes")], &reading)?;
+    assert_eq!(output.status.code(), Some(1), "a typed refusal");
+    let stderr = stderr_of(&output);
+    assert!(stderr.contains("LARRY_EXEC_OPEN"), "by name: {stderr}");
+    let help = spawn_larry_args(&["help"], &[], b"")?.wait_with_output()?;
+    let help = String::from_utf8_lossy(&help.stdout);
+    assert!(
+        help.lines()
+            .any(|line| line.starts_with("  exec ") && line.contains("LARRY_EXEC_OPEN")),
+        "help names the opt-out beside exec: {help}"
+    );
+    let cheap = task(origin.path(), &[&["true"]], "");
+    let mut lines = std::io::stderr().lock();
+    for (place, env) in [("confined", &[][..]), ("open", &open[..])] {
+        let mut samples = Vec::with_capacity(SAMPLES);
+        for _ in 0..SAMPLES {
+            let started = Instant::now();
+            report_of(&exec(state.path(), env, &cheap)?)?;
+            samples.push(started.elapsed());
+        }
+        samples.sort();
+        writeln!(
+            lines,
+            "exec {place}: n={SAMPLES} p50={:.1} p95={:.1} p99={:.1} ms",
+            rank(&samples, 50),
+            rank(&samples, 95),
+            rank(&samples, 99)
+        )?;
+    }
+    Ok(())
+}

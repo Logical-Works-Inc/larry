@@ -1,14 +1,21 @@
-//! Whether a task's acceptance commands run confined (larry#324, ADR 0088): a brief means the
-//! model wrote the tree the command executes, and `larry_submit_task` marks its own task because
-//! a remote peer drove the run and no person watches the command. A task with no brief through
-//! `larry exec` stays open, where the caller's own command is the only one in the loop.
+//! What a task says about where its acceptance commands run. Every task's commands run
+//! confined (larry#498). The operator's opt-out never opens a task with a brief,
+//! whose tree the model wrote, or one from `larry_submit_task`, which a remote peer drove and
+//! no person watches (larry#324, ADR 0088). A task's `network` asks for sockets.
 
 use super::Task;
 
 impl Task {
-    /// Whether acceptance commands run confined: a brief, or the MCP door's flag (larry#324).
-    pub(crate) fn confines_acceptance(&self) -> bool {
+    /// Whether this task stays confined under the operator's opt-out: a brief, or the MCP
+    /// door's flag (larry#324).
+    pub(crate) fn refuses_opt_out(&self) -> bool {
         self.brief.is_some() || self.confine_acceptance
+    }
+
+    /// Whether the document asks for network access for its commands; the policy's
+    /// `net.egress` decides.
+    pub(crate) const fn network(&self) -> bool {
+        self.network
     }
 
     /// This task with acceptance confined even without a brief (larry#324).
@@ -23,26 +30,41 @@ mod tests {
     use super::super::Knobs;
     use super::Task;
 
-    /// larry#324: a brief, or the MCP door's flag, confines the acceptance commands; a plain
-    /// `larry exec` task stays open, and `larry eval`'s briefed task is confined by its brief.
+    /// larry#324: a brief, or the MCP door's flag, keeps a task confined under the operator's
+    /// opt-out; only a plain `larry exec` task takes it. Only the document asks for network.
     #[test]
-    fn a_brief_or_an_mcp_task_is_confined_and_a_plain_task_is_not()
+    fn a_brief_or_an_mcp_task_refuses_the_opt_out_and_only_a_document_asks_for_network()
     -> Result<(), Box<dyn std::error::Error>> {
         let plain = Task::parse(br#"{"repo":"/tmp/repo","base":"HEAD","acceptance":[["true"]]}"#)?;
-        assert!(!plain.confines_acceptance(), "a plain exec task stays open");
+        assert!(
+            !plain.refuses_opt_out(),
+            "a plain exec task takes the opt-out"
+        );
+        assert!(!plain.network(), "no network unless the document asks");
+        let asking = Task::parse(
+            br#"{"repo":"/tmp/repo","base":"HEAD","network":true,"acceptance":[["true"]]}"#,
+        )?;
+        assert!(asking.network());
+        assert!(matches!(
+            Task::parse(
+                br#"{"repo":"/tmp/repo","base":"HEAD","network":"yes","acceptance":[["true"]]}"#
+            ),
+            Err(super::super::TaskError::WrongType { key: "network" })
+        ));
         let briefed = Task::parse(
             br#"{"repo":"/tmp/repo","base":"HEAD","goal":"g","files":["f"],"acceptance":[["true"]]}"#,
         )?;
         assert!(
-            briefed.confines_acceptance(),
+            briefed.refuses_opt_out(),
             "a brief means the model wrote the tree"
         );
         let mcp = Task::shell_via("/tmp/repo", "g", &["f"], &["true"], None, Knobs::default())?
             .confining_acceptance();
         assert!(
-            mcp.confines_acceptance(),
-            "larry_submit_task confines its task"
+            mcp.refuses_opt_out(),
+            "larry_submit_task stays confined under the opt-out"
         );
+        assert!(!mcp.network(), "a remote peer cannot ask for network");
         Ok(())
     }
 }
