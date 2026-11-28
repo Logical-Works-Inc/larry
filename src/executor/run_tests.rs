@@ -7,7 +7,7 @@
 
 use std::cell::Cell;
 use std::ffi::OsStr;
-use std::io::{self, Read};
+use std::io::{self, Read, Write as _};
 use std::num::TryFromIntError;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -23,7 +23,7 @@ use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::{
     CAPTURE_CHUNK, Captured, ExecError, HEAD_BYTES, Place, TAIL_BYTES, capture, command_for,
-    wait_for_status,
+    program, wait_for_status,
 };
 
 /// What every test here returns.
@@ -114,6 +114,30 @@ fn sim_a_command_starts_in_a_session_of_its_own() -> TestResult {
         assert_eq!(program, "/bin/sh", "the command is the program");
         assert_eq!(built.get_program(), OsStr::new("/bin/sh"));
     }
+    Ok(())
+}
+
+/// The cost of looking a program up (larry#631, ADR 0154): `sh`, found last of ten PATH
+/// entries, 4,000 times, printed as percentiles. No time is a pass condition.
+#[test]
+fn bench_the_program_lookup_prints_its_percentiles() -> TestResult {
+    let mut entries = vec![String::from("/larry-no-such-directory"); 9];
+    entries.push(String::from("/bin"));
+    let path_env = entries.join(":");
+    let mut taken = Vec::with_capacity(4_000);
+    for _ in 0..4_000 {
+        let started = std::time::Instant::now();
+        program::startable("sh", None, Path::new("/"), &path_env)?;
+        taken.push(started.elapsed().as_nanos());
+    }
+    taken.sort_unstable();
+    let at = |index: usize| taken.get(index).ok_or("a sample");
+    let (p50, p95, p99) = (at(2_000)?, at(3_800)?, at(3_960)?);
+    let mut errors = io::stderr().lock();
+    writeln!(
+        errors,
+        "{{\"metric\":\"program_lookup_ns\",\"samples\":4000,\"p50\":{p50},\"p95\":{p95},\"p99\":{p99}}}"
+    )?;
     Ok(())
 }
 
