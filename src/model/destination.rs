@@ -1,5 +1,5 @@
 //! Which addresses a model call may dial, and who answers its route's name (larry#510, ADR
-//! 0165). `lgwks_std::http` resolves once for each request and dials only that answer, so the
+//! 0169). `lgwks_std::http` resolves once for each request and dials only that answer, so the
 //! answer judged here is the one connected to: no second lookup exists for a rebinding name to
 //! change. A judged or answered call takes no proxy, because a proxy resolves the name itself.
 

@@ -40,6 +40,8 @@ mod larry_guard;
 mod mock_model;
 #[path = "support/origin.rs"]
 mod origin;
+#[path = "support/acp_tail.rs"]
+mod tail;
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};

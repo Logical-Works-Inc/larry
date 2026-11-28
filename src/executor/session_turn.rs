@@ -18,14 +18,16 @@ use super::compact::{Answer, Conversation};
 use super::edit::{Edit, EditError, FileView, apply_edit, read_file};
 use super::patch::{FileReceipt, Patch, apply_patch};
 use super::redact::Redactor;
-use super::run::{CommandResult, Place, RunHooks, clip, run_command};
+use super::run::{
+    CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip, run_command,
+};
 use super::session::reply::{Reply, parse_reply};
 use super::session::{Approval, MAX_REPLY_BYTES, OBSERVED_BYTES, Observer, Stop};
 use crate::model::{Completion, ModelClient, ModelError, Usage};
 
 /// Most steps one session takes before it stops with `MaxTurnRequests`. The
 /// conversation is bounded by compaction, not by this; it bounds the report, whose
-/// records are at most 256 times 12 KiB (a record holds no file, edit or patch
+/// records are at most 256 times 21 KiB (a record holds no file, edit or patch
 /// text, and a patch names at most 16 files).
 const MAX_STEPS: usize = 256;
 
@@ -117,7 +119,8 @@ fn status(result: &CommandResult) -> String {
         (_, true, _) => String::from("interrupted by the person; its process group was killed"),
     };
     if result.truncated() {
-        format!("{ended} (output past {OBSERVED_BYTES} bytes of a stream was cut)")
+        let shown = SHOWN_HEAD_BYTES.saturating_add(SHOWN_TAIL_BYTES);
+        format!("{ended} (a stream over {shown} bytes was cut in the middle)")
     } else {
         ended
     }
@@ -344,12 +347,12 @@ impl Turn<'_> {
         self.observer.stream_dropped();
         let result = result?;
         // The model's view is redacted from the whole capture and cut after, so
-        // a cut never leaves the head of a key; the report keeps the real bytes.
+        // a cut never leaves part of a key; the report keeps the real bytes.
         let shown = result
             .clone()
             .rewritten(|stream| self.redactor.observed(stream))
-            .clipped(OBSERVED_BYTES);
-        let result = result.clipped(OBSERVED_BYTES);
+            .clipped()?;
+        let result = result.clipped()?;
         let answer = Answer::Observed {
             step,
             command,

@@ -71,6 +71,7 @@ fn add_main_route(
             kind,
             prompt,
             temperature,
+            describe: None,
         },
     )
 }
