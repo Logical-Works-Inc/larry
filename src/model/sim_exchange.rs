@@ -24,6 +24,14 @@ const PATIENCE: Duration = Duration::from_secs(120);
 /// What a sim returns.
 type Sim = Result<(), Box<dyn Error>>;
 
+/// One route keeps one connection (larry#692).
+#[path = "sim_pool.rs"]
+mod pool;
+
+/// What one call on one route costs (larry#692).
+#[path = "pool_latency.rs"]
+mod latency;
+
 /// Reads one request off `stream`: its head and the body the head declares.
 fn read_request(stream: &TcpStream) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream);

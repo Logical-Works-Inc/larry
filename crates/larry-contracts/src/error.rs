@@ -16,7 +16,7 @@ use lgwks_std::id::ParseError as UuidParseError;
 use lgwks_std::random::EntropyError;
 
 use crate::authority::{BudgetUnit, Scope};
-use crate::ids::{CommandId, ContentDigest, TenantId};
+use crate::ids::{CommandId, ContentDigest, OperationId, TenantId, WorkerId};
 use crate::state::{RunState, TransitionEvent};
 
 /// Why an identifier could not be produced or rehydrated.
@@ -204,6 +204,29 @@ pub enum AuthorityError {
         expiry: SystemTime,
         /// The observation instant.
         now: SystemTime,
+    },
+    /// The effect belongs to another tenant than the grant presented for it.
+    #[error("grant is tenant {grant}'s; the effect is tenant {effect}'s")]
+    ForeignTenant {
+        /// The grant's tenant.
+        grant: TenantId,
+        /// The effect's tenant.
+        effect: TenantId,
+    },
+    /// A worker presented a grant another worker holds.
+    #[error("grant holder is {holder}; presented by {presenter}")]
+    ForeignHolder {
+        /// The worker the grant names.
+        holder: WorkerId,
+        /// The worker that presented it.
+        presenter: WorkerId,
+    },
+    /// A bound effect carries no grant to judge at the effect boundary, so it
+    /// is not sent.
+    #[error("operation {operation} has no recorded grant to judge it against")]
+    GrantNotRecorded {
+        /// The effect that was not sent.
+        operation: OperationId,
     },
     /// The effect cost exceeds the granted budget.
     #[error("budget exhausted: required {required} {unit:?}, available {available}")]

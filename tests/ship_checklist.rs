@@ -151,6 +151,18 @@ fn the_retry_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The one-connection decision is ticked with its own pull request (larry#692): the number
+/// predicted before the pull request existed went to another change.
+#[test]
+fn the_connection_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0172): PR #699,"),
+        "the ADR 0172 entry names PR #699"
+    );
+    Ok(())
+}
+
 /// The `/init` decision is ticked with its own pull request (larry#684): the number is written
 /// only once the pull request exists.
 #[test]
