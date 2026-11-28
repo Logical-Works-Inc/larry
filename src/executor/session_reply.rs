@@ -1,15 +1,20 @@
-//! A terminal session's reply protocol: one JSON object per turn, parsed and
-//! refused with an exact reason the model can retry from. This is the wire
-//! half of a session — `super` runs the turn and seals the report, while this
-//! module decides what a reply says (larry#93).
+//! A terminal session's reply protocol: one step per turn, said as one JSON
+//! object or as one call of a function tool (ADR 0178), parsed into the one
+//! [`Reply`] and refused with an exact reason the model can retry from. This is
+//! the wire half of a session — `super` runs the turn and seals the report,
+//! while this module decides what a reply says (larry#93).
 
 use std::fmt;
 
-use lgwks_std::json::{self, Value};
+use lgwks_std::json::{self, Value, json};
 
 use super::super::author::unfenced;
 use super::super::edit::Edit;
 use super::super::patch::Patch;
+use crate::model::{Called, Tool, ToolCall};
+
+/// Longest call id a session echoes back to the gateway, in bytes.
+const MAX_CALL_ID_BYTES: usize = 128;
 
 /// One reply, parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +59,15 @@ pub(crate) enum ReplyFault {
     EditShape,
     /// The patch is not an object of `text` and the `expect_digests` object.
     PatchShape,
+    /// The reply made more than one call.
+    ManyCalls,
+    /// The call lacks an id, a name or its arguments text, or its id is over
+    /// [`MAX_CALL_ID_BYTES`].
+    TornCall,
+    /// The call named a tool the session does not offer.
+    UnknownTool,
+    /// The arguments are not an object holding the tool's one string member.
+    Arguments,
 }
 
 impl fmt::Display for ReplyFault {
@@ -78,6 +92,14 @@ impl fmt::Display for ReplyFault {
             }
             Self::PatchShape => {
                 out.write_str("the patch must hold exactly text and the expect_digests object")
+            }
+            Self::ManyCalls => out.write_str("the reply made more than one call; none ran"),
+            Self::TornCall => out.write_str("the call lacks an id, a name or its arguments text"),
+            Self::UnknownTool => {
+                out.write_str("the tool is not shell, read, edit, apply_patch or done")
+            }
+            Self::Arguments => {
+                out.write_str("the arguments must be an object holding exactly the tool's member")
             }
         }
     }
@@ -156,7 +178,11 @@ pub(crate) fn parse_reply(text: &str) -> Result<Reply, ReplyFault> {
     let (Some((key, field)), None) = (entries.next(), entries.next()) else {
         return Err(ReplyFault::Keys);
     };
-    let name: &str = key;
+    step_of(key, field)
+}
+
+/// The step a reply's key and value, or a tool call's arguments, say.
+fn step_of(name: &str, field: &Value) -> Result<Reply, ReplyFault> {
     if name == "edit" {
         return parse_edit(field);
     }
@@ -174,6 +200,113 @@ pub(crate) fn parse_reply(text: &str) -> Result<Reply, ReplyFault> {
         }),
         _ => Err(ReplyFault::Keys),
     }
+}
+
+/// The step a completion says: the call it made, else the JSON object in its
+/// text, which a gateway that drops tools unread still answers with.
+pub(crate) fn parse_heard(content: &str, called: &Called) -> Result<Reply, ReplyFault> {
+    match *called {
+        Called::One(ref call) => parse_call(call),
+        Called::Several(_) => Err(ReplyFault::ManyCalls),
+        Called::Torn => Err(ReplyFault::TornCall),
+        Called::Nothing => parse_reply(content),
+    }
+}
+
+/// Parses one call into the step the JSON protocol would say: `shell`, `read`
+/// and `done` carry the value of their key as one member, `edit` and
+/// `apply_patch` carry it as the arguments themselves.
+fn parse_call(call: &ToolCall) -> Result<Reply, ReplyFault> {
+    if call.id.len() > MAX_CALL_ID_BYTES {
+        return Err(ReplyFault::TornCall);
+    }
+    if call.arguments.len() > super::MAX_REPLY_BYTES {
+        return Err(ReplyFault::TooLong);
+    }
+    let (key, member) = match call.name.as_str() {
+        "shell" => ("command", Some("command")),
+        "read" => ("read", Some("path")),
+        "edit" => ("edit", None),
+        "apply_patch" => ("patch", None),
+        "done" => ("done", Some("summary")),
+        _ => return Err(ReplyFault::UnknownTool),
+    };
+    let arguments: Value =
+        json::from_str(&call.arguments).map_err(|cause| ReplyFault::NotJson(cause.to_string()))?;
+    let field = match member {
+        None => &arguments,
+        Some(member) => arguments
+            .as_object()
+            .filter(|object| object.len() == 1)
+            .and_then(|object| object.get(member))
+            .ok_or(ReplyFault::Arguments)?,
+    };
+    step_of(key, field)
+}
+
+/// The function tools a session offers, one for each [`Reply`].
+pub(crate) fn tools() -> Vec<Tool> {
+    let text = |about: &str| json!({"type": "string", "description": about});
+    let tool = |name, description, properties: Value| {
+        let required: Vec<Value> = properties
+            .as_object()
+            .into_iter()
+            .flat_map(|members| members.iter())
+            .map(|(member, _)| {
+                let member: &str = member;
+                json!(member)
+            })
+            .collect();
+        Tool {
+            name,
+            description,
+            parameters: json!({
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": false,
+            }),
+        }
+    };
+    vec![
+        tool(
+            "shell",
+            "Run one command with sh -c in the working directory and see its exit status and output.",
+            json!({"command": text("The command, at most 4096 bytes.")}),
+        ),
+        tool(
+            "read",
+            "See one file of the working directory and its digest.",
+            json!({"path": text("The repo-relative path.")}),
+        ),
+        tool(
+            "edit",
+            "Replace the one place old matches in a file. Refused when the digest is stale or the match is missing or ambiguous.",
+            json!({
+                "path": text("The repo-relative path."),
+                "old": text("Text in the file."),
+                "new": text("Its replacement."),
+                "expect_digest": text("The digest your last read or edit of the file showed."),
+            }),
+        ),
+        tool(
+            "apply_patch",
+            "Change up to 16 files, all or none.",
+            json!({
+                "text": text("A patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections."),
+                "expect_digests": {
+                    "type": "object",
+                    "description": "The digest of each file you update or delete, by path.",
+                    "additionalProperties": {"type": "string"},
+                },
+            }),
+        ),
+        tool(
+            "done",
+            "End the task.",
+            json!({"summary": text("One line for the person.")}),
+        ),
+    ]
 }
 
 #[cfg(test)]

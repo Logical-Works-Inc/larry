@@ -25,6 +25,7 @@ use std::num::{ParseFloatError, ParseIntError};
 use std::str::Utf8Error;
 
 use lgwks_macros::Error;
+use lgwks_std::json::Value;
 
 pub use client::ModelClient;
 pub(crate) use client::Request;
@@ -309,6 +310,17 @@ impl ModelError {
         }
     }
 
+    /// Whether the gateway refused a request because it offered tools: a 400,
+    /// 404 or 422 whose code or reason says `tool`, as OpenRouter, vLLM and
+    /// Ollama word it. A terminal session then keeps the JSON protocol (ADR 0178).
+    pub(crate) fn is_tools_refused(&self) -> bool {
+        matches!(
+            *self,
+            Self::Client { status: 400 | 404 | 422, ref detail }
+                if detail.to_ascii_lowercase().contains("tool")
+        )
+    }
+
     /// The model's window as this refusal names it, in tokens; read it only after
     /// [`ModelError::is_context_overflow`] says the refusal is one (larry#236).
     /// The reason it reads is bounded to the 512 characters a refusal carries,
@@ -424,6 +436,19 @@ pub struct Message {
     role: Role,
     /// The turn's text.
     content: String,
+    /// Whether the turn is plain text, a tool call or a tool's result.
+    link: Link,
+}
+
+/// What ties one turn to a tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Link {
+    /// Plain text.
+    Plain,
+    /// The model's call of a tool.
+    Called(ToolCall),
+    /// The result of the call with this id.
+    Answered(String),
 }
 
 impl Message {
@@ -433,8 +458,62 @@ impl Message {
         Self {
             role,
             content: content.into(),
+            link: Link::Plain,
         }
     }
+
+    /// The assistant turn that made `call`.
+    pub(crate) fn called(call: ToolCall) -> Self {
+        Self {
+            role: Role::Assistant,
+            content: String::new(),
+            link: Link::Called(call),
+        }
+    }
+
+    /// The turn that answers the call `id` with `content`.
+    pub(crate) fn answered(id: &str, content: impl Into<String>) -> Self {
+        Self {
+            role: Role::User,
+            content: content.into(),
+            link: Link::Answered(id.to_owned()),
+        }
+    }
+}
+
+/// One function tool a request offers the model (ADR 0178).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Tool {
+    /// The name the model calls it by.
+    pub(crate) name: &'static str,
+    /// What it does, as the model reads it.
+    pub(crate) description: &'static str,
+    /// The JSON Schema of its arguments.
+    pub(crate) parameters: Value,
+}
+
+/// One call the model made of an offered tool, as the gateway spelled it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToolCall {
+    /// The id its result is sent back under.
+    pub(crate) id: String,
+    /// The tool it named.
+    pub(crate) name: String,
+    /// The text of its arguments, unparsed.
+    pub(crate) arguments: String,
+}
+
+/// What one reply called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Called {
+    /// No tool: the reply is its text.
+    Nothing,
+    /// One call.
+    One(ToolCall),
+    /// This many calls in one reply.
+    Several(usize),
+    /// A `tool_calls` member that names no readable call.
+    Torn,
 }
 
 /// The tokens one completion spent, as the gateway reported them (larry#87).
@@ -458,6 +537,8 @@ pub struct Completion {
     content: String,
     /// The tokens spent, when the gateway reported both counts; never invented.
     usage: Option<Usage>,
+    /// What it called; `Nothing` for every request that offered no tool.
+    called: Called,
 }
 
 impl Completion {
@@ -470,5 +551,10 @@ impl Completion {
     /// The tokens the gateway reported for this exchange, `None` when it did not.
     pub(crate) const fn usage(&self) -> Option<Usage> {
         self.usage
+    }
+
+    /// What the reply called.
+    pub(crate) const fn called(&self) -> &Called {
+        &self.called
     }
 }

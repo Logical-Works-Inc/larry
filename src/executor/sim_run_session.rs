@@ -10,7 +10,7 @@ use std::path::Path;
 
 use lgwks_std::json::{Value, json};
 
-use super::super::session_turn::SYSTEM;
+use super::super::session_turn::SYSTEM_TOOLS;
 use super::super::sim_gateway::{Cancel, Reply, Scripted, StubGateway, TestResult};
 use super::super::sim_tree::scratch;
 use super::super::{ExecError, Ledger, Platform, Settings};
@@ -20,6 +20,10 @@ use super::{
 };
 use crate::json_at::At;
 use crate::model::{Draft, Kind, Route, Usage, tenant_namespace};
+
+/// Native tool calls through the same whole sessions (ADR 0178).
+#[path = "sim_session_tools.rs"]
+mod tools;
 
 /// Every scope a terminal session on the host needs.
 const HOST_POLICY: &str =
@@ -66,14 +70,21 @@ struct Ran {
 
 /// Runs one host session of `replies`, the person answering as `observer`,
 /// under `policy`, in a fresh state and work directory.
-fn session(
+fn session(label: &str, replies: Vec<Reply>, observer: Scripted, policy: &str) -> TestResult<Ran> {
+    session_in(label, replies, observer, policy, |_| Ok(()))
+}
+
+/// [`session`] over a work directory `setup` fills first.
+fn session_in(
     label: &str,
     replies: Vec<Reply>,
     mut observer: Scripted,
     policy: &str,
+    setup: impl FnOnce(&Path) -> TestResult,
 ) -> TestResult<Ran> {
     let state = scratch(label)?;
     let work = scratch(label)?;
+    setup(&work)?;
     let gateway = StubGateway::bind()?;
     let settings = settings(&state, gateway.url(), policy)?;
     let (ended, requests) = gateway.serve_while(replies, || {
@@ -415,7 +426,7 @@ fn sim_a_route_template_leads_the_system_turn() -> TestResult {
     assert_eq!(request.at("/model")?, &json!("sim-templated"));
     assert_eq!(
         request.at("/messages/0/content")?,
-        &json!(format!("{template}\n{SYSTEM}"))
+        &json!(format!("{template}\n{SYSTEM_TOOLS}"))
     );
     assert_eq!(
         ended.report.json().at("/session/route/id")?,
