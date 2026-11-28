@@ -11,6 +11,7 @@ use larry_contracts::authority::{Scope, SecurityEpoch};
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::ids::ContentDigest;
 use larry_contracts::state::RunState;
+use larry_runtime::FenceError;
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
 
@@ -482,6 +483,50 @@ fn sim_fence_epoch_exhaustion_refused() -> Outcome {
         assert!(drive()?, "seed {seed}: exhaustion replay");
     }
     Ok(())
+}
+
+/// The one report with no broker generation: it closes the fence (E71).
+const PAST_THE_LAST_EPOCH: u64 = u64::MAX;
+
+/// E71 (larry#664): a report past the last epoch closes the fence once and says why. Every later
+/// advance and report on that closed fence answers `Closed`, a second report past the end
+/// included, so a source that keeps saturating is not told the epoch space ran out again and
+/// again. The seed draws their order.
+#[test]
+fn sim_fence_closed_by_a_saturated_epoch_answers_closed_to_every_later_change() -> Outcome {
+    replay(176_u64..240, |seed| -> Sim<Vec<String>> {
+        let mut runtime = mk_fence(ScriptedOwner::new())?;
+        let top = SecurityEpoch::new(PAST_THE_LAST_EPOCH);
+        assert_eq!(
+            runtime.fence_mut().authenticate(top),
+            Err(FenceError::EpochExhausted),
+            "seed {seed}: the closing report names why"
+        );
+        let mut random = seed;
+        let mut answers = Vec::new();
+        for change in 0..8_u8 {
+            let answer = match ratchet(&mut random) % 3 {
+                0 => runtime.fence_mut().authenticate(top),
+                1 => {
+                    let older = SecurityEpoch::new(ratchet(&mut random) % 8);
+                    runtime.fence_mut().authenticate(older)
+                }
+                _ => runtime.fence_mut().advance_epoch(),
+            };
+            assert_eq!(
+                answer,
+                Err(FenceError::Closed),
+                "seed {seed}: change {change} on a closed fence"
+            );
+            answers.push(format!("{answer:?}"));
+        }
+        assert_eq!(
+            runtime.fence().epoch()?,
+            SecurityEpoch::INITIAL,
+            "seed {seed}: a closed fence does not move"
+        );
+        Ok(answers)
+    })
 }
 
 /// E71: the fenced report carries the exact refused operation identity.
