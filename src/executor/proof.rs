@@ -1,4 +1,4 @@
-//! What a receipt's run tried beside its acceptance commands (larry#701, ADR 0175).
+//! What a receipt's run tried beside its acceptance commands (larry#701, ADR 0179).
 //!
 //! The report seals the evidence (each journey's result, each number measured before and
 //! after, each speed or cost claim) and the strength derived from it. [`derive`] is the one

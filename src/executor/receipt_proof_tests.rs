@@ -1,4 +1,4 @@
-//! Seeded simulations of the proof strength a receipt seals (larry#701, ADR 0175).
+//! Seeded simulations of the proof strength a receipt seals (larry#701, ADR 0179).
 //!
 //! Source: RFC 8032 (a holder of the key can sign any bytes, so a verifier must derive the
 //! claim, not read it) and the estate PRs #285 to #291, whose receipts named no journey and no
