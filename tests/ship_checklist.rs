@@ -169,8 +169,8 @@ fn the_connection_line_names_the_pull_request_that_shipped_it() -> TestResult {
 fn the_no_scope_line_names_the_pull_request_that_shipped_it() -> TestResult {
     let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
     assert!(
-        checklist.contains("(ADR 0174): PR #702,"),
-        "the ADR 0174 entry names PR #702"
+        checklist.contains("(ADR 0175): PR #702,"),
+        "the ADR 0175 entry names PR #702"
     );
     Ok(())
 }

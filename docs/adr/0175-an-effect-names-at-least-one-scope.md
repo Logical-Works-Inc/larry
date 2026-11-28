@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0174: an effect names at least one scope"
+title: "ADR 0175: an effect names at least one scope"
 description: "Larry refuses an effect with no scope at construction, decode and admission, and never reads a capability deficit as covered."
-resource: /docs/adr/0174-an-effect-names-at-least-one-scope.md
+resource: /docs/adr/0175-an-effect-names-at-least-one-scope.md
 tags: [larry, adr, runtime, authority]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -13,7 +13,7 @@ sources: [larry#476, larry#475, /docs/adr/0018-gate-on-lgwks-bot-grants.md]
 
 ## Status
 
-Accepted. Number 0174: `main` holds 0172 and open pull requests name up to 0173.
+Accepted. Number 0175: `main` holds 0174 and open pull requests name up to 0174.
 
 ## Context
 
