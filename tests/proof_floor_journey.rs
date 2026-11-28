@@ -1,11 +1,12 @@
-//! Journeys of a receipt's proof through the shipped binary (larry#701, ADR 0175): a delegated
-//! task runs through `larry exec` with the journeys and numbers it names, and `larry verify`
+//! Journeys of a receipt's proof through the shipped binary (larry#701, larry#710, ADR 0175): a
+//! delegated task runs through `larry exec` with the proof commands it names, and `larry verify`
 //! derives the sealed strength again.
 //!
-//! Source: the estate PRs #285 to #291, whose receipts said "accepted" and nothing of what had
-//! been tried.
-//! Requirement proved: a claim with no before and after receipt is sealed as bare, only a
-//! passing journey counts, and a proof member Larry does not run yet is refused by name.
+//! Source: cargo-mutants' `outcomes.json` and the estate PRs #285 to #291, whose receipts said
+//! "accepted" and nothing of what had been tried.
+//! Requirement proved: mutants on added lines are counted from the file the run's own command
+//! wrote, a claim with no before and after receipt is sealed as bare, only a passing journey
+//! counts, and a proof member Larry does not run is refused by name.
 
 #[path = "support/coverage.rs"]
 mod coverage;
@@ -27,7 +28,7 @@ use json_at::At;
 use larry_cli::{spawn_larry_args, stderr_of};
 use lgwks_std::json::{self, Value, json};
 use lgwks_std::seeded::Seeded;
-use origin::fixture;
+use origin::{commit_all, fixture};
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -119,12 +120,75 @@ fn sim_only_a_passing_journey_is_counted() -> TestResult {
     Ok(())
 }
 
-/// larry#701: the mutation run is not run by this version, so a task naming it is refused
-/// before anything runs, never sealed as if it had been tried.
+/// A cargo-mutants outcomes file that caught `caught` mutants on the first lines of `file` and
+/// missed one on the line after them.
+fn outcomes(file: &str, caught: u64) -> String {
+    let entry = |line: u64, summary: &str| {
+        json!({
+            "scenario": {"Mutant": {
+                "file": file,
+                "span": {"start": {"line": line, "column": 1}},
+                "replacement": "()",
+                "name": format!("{file}:{line}: replace part with ()"),
+            }},
+            "summary": summary,
+        })
+    };
+    let mut entries = vec![json!({"scenario": "Baseline", "summary": "Success"})];
+    entries.extend((1..=caught).map(|line| entry(line, "CaughtMutant")));
+    entries.push(entry(caught.saturating_add(1), "MissedMutant"));
+    json!({"outcomes": entries}).to_string()
+}
+
+/// larry#710: Larry runs the mutation command, seals what its outcomes file says about the added
+/// lines, and `larry verify` counts them again. A file already in the tree is no receipt.
 #[test]
-fn a_task_naming_a_mutation_run_is_refused_by_name() -> TestResult {
+fn a_task_with_a_mutation_run_seals_the_mutants_it_caught() -> TestResult {
     let (state, repo) = fixture()?;
-    let proof = json!({"mutants": {"command": ["true"], "outcomes": "out.json"}});
+    std::fs::write(repo.path().join("ran.json"), outcomes("big.txt", 3))?;
+    commit_all(repo.path(), "outcomes")?;
+    let command = json!(["cp", "ran.json", "out.json"]);
+    let proof = json!({"mutants": {"command": command, "outcomes": "out.json"}});
+    let output = larry(
+        state.path(),
+        &["exec"],
+        task(repo.path(), 12, &proof).as_bytes(),
+    )?;
+    let report = printed(&output)?;
+    assert_eq!(output.status.code(), Some(0), "{report}");
+    let sealed = report.at("/proof/strength")?;
+    assert_eq!(sealed.get("changed_lines"), Some(&json!(12)), "{sealed}");
+    assert_eq!(sealed.get("mutants_sampled"), Some(&json!(4)), "{sealed}");
+    assert_eq!(sealed.get("mutants_killed"), Some(&json!(3)), "{sealed}");
+    let verified = larry(state.path(), &["verify"], report.to_string().as_bytes())?;
+    assert_eq!(verified.status.code(), Some(0), "{}", stderr_of(&verified));
+    assert_eq!(printed(&verified)?.get("proof"), Some(sealed));
+
+    let stale = json!({"mutants": {"command": ["true"], "outcomes": "ran.json"}});
+    let output = larry(
+        state.path(),
+        &["exec"],
+        task(repo.path(), 12, &stale).as_bytes(),
+    )?;
+    let report = printed(&output)?;
+    assert_eq!(
+        report.at("/proof/strength/mutants_sampled")?,
+        &json!(0),
+        "{report}"
+    );
+    assert_eq!(
+        report.at("/proof/mutants/fault")?,
+        &json!("the outcomes file was there before the mutation command ran")
+    );
+    Ok(())
+}
+
+/// larry#701: a member this version does not run is refused before anything runs, never sealed
+/// as if it had been tried.
+#[test]
+fn a_proof_member_larry_does_not_run_is_refused_by_name() -> TestResult {
+    let (state, repo) = fixture()?;
+    let proof = json!({"fuzz": {"command": ["true"]}});
     let output = larry(
         state.path(),
         &["exec"],

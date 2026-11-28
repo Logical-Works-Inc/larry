@@ -11,6 +11,7 @@ use lgwks_macros::Error;
 use lgwks_std::json::{self, Serialize};
 
 pub mod acp;
+mod diff_lines;
 pub mod eval;
 pub mod executor;
 mod faults;

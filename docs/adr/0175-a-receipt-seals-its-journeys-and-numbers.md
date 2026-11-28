@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
 status: accepted
 stale_after: 2027-05-28
-sources: [larry#701, larry#301]
+sources: [larry#701, larry#710, larry#301]
 ---
 # ADR 0175: a receipt seals its journeys and numbers
 
@@ -39,12 +39,23 @@ lane to judge (larry#558). This is the first part: the evidence and its seal.
 - A claim with no number measured before and after is listed in `bare_claims`. It is recorded,
   not refused.
 - A member of `proof` this version does not run is refused by name, never ignored.
+- Mutants (larry#710): `proof.mutants` names a command and the cargo-mutants `outcomes.json`
+  it writes. A file there before the command is not its receipt. The file is read once, at most
+  4 MiB, never through a link, by the reader the mutation verdict uses.
+- Only a caught or missed mutant on a line the diff adds counts, each once. One listed with both
+  outcomes was not killed. A diff that was cut counts none.
+- The strength adds the changed lines, mutants sampled and killed, and mutants per 100 changed
+  lines in thousandths. The terminal pane and the strength read a diff with one reader.
+- A mutation run that proves nothing is sealed with its `fault` and counts no mutant. Its exit
+  status is not a gate, because a surviving mutant exits non-zero.
 
 ## Consequences
 
 - A proof command's result keeps the last 4 KiB of each stream.
-- Mutants and the repository floor are not in this part. larry#301 stays open for them, and
-  `accepted` is unchanged.
+- The repository floor is not in this part. larry#301 stays open for it, and `accepted` is
+  unchanged.
+- Larry cannot prove the command ran the mutants. A command that writes a false file is the
+  delegator's declaration, and the sealed command shows what it was.
 - Limits. That a journey drives the built program is the delegator's declaration. Terminal and
   ACP sessions seal no proof; their gate is `finish` (larry#271, open pull request #472).
 - Rejected: counts the agent reports about itself. A forger and a mistake both pass.

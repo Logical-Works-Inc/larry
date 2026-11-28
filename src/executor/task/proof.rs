@@ -1,10 +1,11 @@
 //! The `proof` member of a task document: the commands whose results the receipt seals as the
-//! run's proof strength (larry#701, ADR 0175). Each command is bounded as an acceptance
-//! command is, and runs the same way.
+//! run's proof strength (larry#701, larry#710, ADR 0175). Each command is bounded as an
+//! acceptance command is, and runs the same way.
 
 use lgwks_std::json::Value;
 
 use super::{Task, TaskError, check_acceptance, owned_argvs};
+use crate::executor::author::is_writable_path;
 
 /// Most numbers one task may have measured.
 const MAX_NUMBERS: usize = 8;
@@ -14,6 +15,15 @@ const MAX_NAME_BYTES: usize = 64;
 
 /// The two kinds of claim a number can back.
 const CLAIMS: [&str; 2] = ["speed", "cost"];
+
+/// The mutation run a task names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::executor) struct Mutation {
+    /// The command that mutates the change and writes the outcomes file.
+    pub(in crate::executor) command: Vec<String>,
+    /// The repo-relative path of the cargo-mutants `outcomes.json` it writes.
+    pub(in crate::executor) outcomes: String,
+}
 
 /// One number measured before and after the change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +39,8 @@ pub(in crate::executor) struct Number {
 /// What a task asks the receipt to prove.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::executor) struct ProofPlan {
+    /// The mutation run, when the task names one.
+    pub(in crate::executor) mutants: Option<Mutation>,
     /// Journeys through the built program.
     pub(in crate::executor) journeys: Vec<Vec<String>>,
     /// Numbers to measure before and after.
@@ -97,6 +109,20 @@ fn list<'value>(
     }
 }
 
+/// The mutation run `value` names.
+fn mutation(value: &Value) -> Result<Mutation, TaskError> {
+    only(value, &["command", "outcomes"], "mutants")?;
+    let outcomes = value
+        .get("outcomes")
+        .and_then(Value::as_str)
+        .filter(|path| is_writable_path(path))
+        .ok_or_else(|| bad("mutants"))?;
+    Ok(Mutation {
+        command: argv(value.get("command"), "mutants")?,
+        outcomes: outcomes.to_owned(),
+    })
+}
+
 /// The number `value` names.
 fn number(value: &Value) -> Result<Number, TaskError> {
     only(value, &["claim", "name", "command"], "numbers")?;
@@ -119,7 +145,11 @@ pub(super) fn plan_of(value: Option<&Value>) -> Result<ProofPlan, TaskError> {
     let Some(proof) = value else {
         return Ok(ProofPlan::default());
     };
-    only(proof, &["journeys", "numbers", "claims"], "proof")?;
+    only(
+        proof,
+        &["mutants", "journeys", "numbers", "claims"],
+        "proof",
+    )?;
     let journeys = list(proof, "journeys", super::MAX_COMMANDS)?;
     let journeys = if journeys.is_empty() {
         Vec::new()
@@ -127,6 +157,7 @@ pub(super) fn plan_of(value: Option<&Value>) -> Result<ProofPlan, TaskError> {
         argvs(journeys, "journeys")?
     };
     Ok(ProofPlan {
+        mutants: proof.get("mutants").map(mutation).transpose()?,
         journeys,
         numbers: list(proof, "numbers", MAX_NUMBERS)?
             .iter()
@@ -166,8 +197,16 @@ mod tests {
             (named("n".repeat(65)), "numbers"),
             (json!(1), "proof"),
             (json!({"extra": 1}), "proof"),
-            // Not run by this version, so refused rather than ignored.
-            (json!({"mutants": {"command": ["true"]}}), "proof"),
+            (json!({"mutants": {"command": ["true"]}}), "mutants"),
+            (json!({"mutants": {"outcomes": "o.json"}}), "mutants"),
+            (
+                json!({"mutants": {"command": ["true"], "outcomes": "../o.json"}}),
+                "mutants",
+            ),
+            (
+                json!({"mutants": {"command": ["true"], "outcomes": "/o.json"}}),
+                "mutants",
+            ),
             (json!({"journeys": "true"}), "journeys"),
             (json!({"journeys": ["true"]}), "journeys"),
             (json!({"journeys": journeys}), "journeys"),
@@ -215,10 +254,15 @@ mod tests {
     #[test]
     fn a_proof_plan_reads_back() -> Result<(), TaskError> {
         let plan = plan_of(Some(&json!({
+            "mutants": {"command": ["cargo", "mutants"], "outcomes": "out/outcomes.json"},
             "journeys": [["./run"]],
             "numbers": [{"claim": "cost", "name": "rss", "command": ["./rss"]}],
             "claims": ["cost"],
         })))?;
+        assert_eq!(
+            plan.mutants.map(|mutants| mutants.outcomes),
+            Some(String::from("out/outcomes.json"))
+        );
         assert_eq!(plan.journeys, [vec![String::from("./run")]]);
         assert_eq!(plan.numbers.len(), 1);
         assert_eq!(plan.claims, ["cost"]);

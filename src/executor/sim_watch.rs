@@ -136,6 +136,8 @@ enum Proof {
     Before,
     /// A journey, cancelled while it runs.
     Journey,
+    /// The mutation run.
+    Mutation,
     /// A journey, cancelled once the last acceptance command finished and before it starts.
     Unstarted,
 }
@@ -145,7 +147,12 @@ enum Proof {
 /// (larry#701, larry#506).
 #[test]
 fn sim_a_cancel_at_a_proof_command_seals_nothing_and_leaves_nothing() -> Result<(), SimError> {
-    for (seed, at) in (0_u64..).zip([Proof::Before, Proof::Journey, Proof::Unstarted]) {
+    for (seed, at) in (0_u64..).zip([
+        Proof::Before,
+        Proof::Journey,
+        Proof::Mutation,
+        Proof::Unstarted,
+    ]) {
         let state = scratch("watch-proof-state")?;
         let root = scratch("watch-proof-origin")?;
         let marks = scratch("watch-proof-marks")?;
@@ -165,6 +172,7 @@ fn sim_a_cancel_at_a_proof_command_seals_nothing_and_leaves_nothing() -> Result<
                 json!({"numbers": [{"claim": "speed", "name": "n", "command": held}]})
             }
             Proof::Journey | Proof::Unstarted => json!({"journeys": [held]}),
+            Proof::Mutation => json!({"mutants": {"command": held, "outcomes": "out.json"}}),
         };
         let document = json!({
             "repo": repository.to_string_lossy(),
@@ -177,7 +185,7 @@ fn sim_a_cancel_at_a_proof_command_seals_nothing_and_leaves_nothing() -> Result<
         let finished = Cell::new(false);
         let cancelled = || match at {
             Proof::Unstarted => finished.get(),
-            Proof::Before | Proof::Journey => started.exists(),
+            Proof::Before | Proof::Journey | Proof::Mutation => started.exists(),
         };
         let ran = |_finished: usize, _total: usize| finished.set(true);
         let outcome = execute_watched(
