@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0155: quit never freezes the screen"
+title: "ADR 0157: quit never freezes the screen"
 description: "A quit gives the screen back first, cancels the running command and the model call, waits at most five seconds for the session and then leaves it to the process exit."
-resource: /docs/adr/0155-quit-never-freezes-the-screen.md
+resource: /docs/adr/0157-quit-never-freezes-the-screen.md
 tags: [larry, adr, tui, cancellation, model]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}

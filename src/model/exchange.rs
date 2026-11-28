@@ -1,4 +1,4 @@
-//! One HTTP exchange a person's cancel can leave (larry#522, ADR 0155). `lgwks_std::http` is
+//! One HTTP exchange a person's cancel can leave (larry#522, ADR 0157). `lgwks_std::http` is
 //! blocking and takes no cancel, so an exchange with a cancel to hear runs on its own named
 //! thread while the caller waits beside it and polls the cancel. A caller that leaves is
 //! answered at once; the thread is held by the client that started it, ends at the route's

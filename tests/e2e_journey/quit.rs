@@ -1,4 +1,4 @@
-//! A quit never waits on the work it stops (larry#522, ADR 0155): the shipped binary on a real
+//! A quit never waits on the work it stops (larry#522, ADR 0157): the shipped binary on a real
 //! terminal is quit with Ctrl+D while a command sleeps for ten minutes, and again while the
 //! gateway holds its reply and never answers. Each time the process leaves inside the bound
 //! with exit 0, and nothing of the command's process group is left.
@@ -14,7 +14,7 @@ use super::origin::fixture;
 use super::pty::deadline::await_event;
 use super::pty::{Journey, Pty, alive};
 
-/// The bound of ADR 0155: past it a session still running is left to process exit.
+/// The bound of ADR 0157: past it a session still running is left to process exit.
 const QUIT_BOUND: Duration = Duration::from_secs(5);
 /// Ctrl+D: quits from an empty composer, a running session included.
 const END_OF_INPUT: &str = "\x04";

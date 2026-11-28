@@ -261,10 +261,12 @@ fn sim_a_drain_read_that_lies_about_its_length_is_refused() -> TestResult {
 fn sim_a_grace_past_the_clock_ends_the_drain_at_once() -> TestResult {
     let settled = AtomicBool::new(true);
     let reads = std::cell::Cell::new(0_u32);
+    // The stream would end on its first read, so a drain that read at all reports it whole
+    // and fails here instead of reading a silent stream for ever.
     let drained = drain(
         |_chunk| {
             reads.set(reads.get().saturating_add(1));
-            Err(io::Error::from(io::ErrorKind::WouldBlock))
+            Ok(0)
         },
         || Duration::MAX,
         &settled,

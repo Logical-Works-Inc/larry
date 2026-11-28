@@ -1,4 +1,4 @@
-//! A cancel ends a model call the gateway holds (larry#522, ADR 0155). Before this a quit waited
+//! A cancel ends a model call the gateway holds (larry#522, ADR 0157). Before this a quit waited
 //! for the reply or the route's timeout. The gateway here reads a request and holds its reply
 //! until the test lets it go, and the cancel turns true only once the gateway has the request,
 //! so every run meets the same state: no sleep and no clock decides a result.

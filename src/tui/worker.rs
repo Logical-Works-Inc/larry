@@ -289,7 +289,7 @@ fn ended(outcome: Result<Stop, ExecError>) -> Ended {
 }
 
 /// How long a quit waits for the session to end before it leaves it to the process exit
-/// (larry#522, ADR 0155). A cancel reaches a running command and a model call within one 25 ms
+/// (larry#522, ADR 0157). A cancel reaches a running command and a model call within one 25 ms
 /// poll, so a session still running past this is held in a call no cancel reaches.
 const QUIT_BOUND: Duration = Duration::from_secs(5);
 
@@ -405,7 +405,7 @@ impl Worker {
     /// Cancels the session and joins it if it ends within `bound`, once: the thread is taken
     /// first, so a later stop (`drop` after `finish`) waits for nothing. A session still running
     /// at the bound is let go: the process is leaving, its exit ends the thread, and the next
-    /// start recovers the run's journal (larry#75, ADR 0155).
+    /// start recovers the run's journal (larry#75, ADR 0157).
     pub(super) fn stop_within(&mut self, bound: Duration) -> Option<String> {
         self.halt();
         let thread = self.thread.take()?;
