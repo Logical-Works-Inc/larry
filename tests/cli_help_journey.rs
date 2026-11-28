@@ -39,7 +39,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// Every subcommand the binary dispatches, as its arms name them (larry#228).
 /// A new arm that help forgets fails `help_lists_every_subcommand_with_its_env`.
-const SUBCOMMANDS: [&str; 13] = [
+const SUBCOMMANDS: [&str; 14] = [
     "help",
     "mcp",
     "acp",
@@ -52,6 +52,7 @@ const SUBCOMMANDS: [&str; 13] = [
     "governance",
     "tracker",
     "mascot",
+    "floor",
     "serve",
 ];
 

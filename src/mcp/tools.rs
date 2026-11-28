@@ -19,7 +19,7 @@ use std::path::{Component, Path};
 /// Name of the only tool.
 const SUBMIT_TASK: &str = "larry_submit_task";
 /// Arguments the tool accepts; anything else is refused.
-const ARGUMENTS: [&str; 9] = [
+const ARGUMENTS: [&str; 10] = [
     "goal",
     "repo",
     "files",
@@ -29,6 +29,7 @@ const ARGUMENTS: [&str; 9] = [
     "base",
     "timeout_ms",
     "deadline_ms",
+    "proof",
 ];
 /// Longest shell or base in bytes: the task document's bounds.
 const MAX_WORD_BYTES: usize = 256;
@@ -99,7 +100,7 @@ fn declared() -> Vec<Value> {
     vec![json!({
         "name": SUBMIT_TASK,
         "title": "Submit a task to Larry",
-        "description": "Hand Larry a typed task: a goal, the repository (a local path or git URL, cloned fresh at HEAD), the files the model may write and the shell acceptance commands that prove it. Larry has its model write each file, runs every command in the clone, and returns the diff, the command output and an ed25519 receipt that `larry verify` checks. An optional shell (default sh), base (default HEAD), per-command timeout_ms and whole-task deadline_ms are each bounded by the tenant's ceilings; past one is task_refused with nothing cloned. Only an accepted run is a success; a rejected run is task_rejected, a refusal task_refused, a missing executor executor_not_connected.",
+        "description": "Hand Larry a typed task: a goal, the repository (a local path or git URL, cloned fresh at HEAD), the files the model may write and the shell acceptance commands that prove it. Larry has its model write each file, runs every command in the clone, and returns the diff, the command output and an ed25519 receipt that `larry verify` checks. An optional shell (default sh), base (default HEAD), per-command timeout_ms and whole-task deadline_ms are each bounded by the tenant's ceilings; past one is task_refused with nothing cloned. An optional proof (mutants {command, outcomes}, journeys, numbers {claim, name, command}, claims) is run and sealed as the receipt's proof strength; a run under the repo's proof floor is task_rejected. Only an accepted run is a success; a rejected run is task_rejected, a refusal task_refused, a missing executor executor_not_connected.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -121,7 +122,17 @@ fn declared() -> Vec<Value> {
                 "shell": { "type": "string", "minLength": 1, "maxLength": MAX_WORD_BYTES },
                 "base": { "type": "string", "minLength": 1, "maxLength": MAX_WORD_BYTES },
                 "timeout_ms": { "type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_MS },
-                "deadline_ms": { "type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_MS }
+                "deadline_ms": { "type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_MS },
+                "proof": {
+                    "type": "object",
+                    "properties": {
+                        "mutants": { "type": "object" },
+                        "journeys": { "type": "array" },
+                        "numbers": { "type": "array" },
+                        "claims": { "type": "array" }
+                    },
+                    "additionalProperties": false
+                }
             },
             "required": ["goal", "repo", "files", "acceptance"],
             "additionalProperties": false
@@ -178,7 +189,7 @@ fn finished(report: &Report) -> Value {
     if !accepted {
         structured.insert(
             String::from("error"),
-            json!({ "code": "task_rejected", "message": "the run was sealed as rejected: a command failed or timed out, or the run was denied" }),
+            json!({ "code": "task_rejected", "message": "the run was sealed as rejected: a command failed or timed out, the run was denied, or its proof is under the repo's floor" }),
         );
     }
     let structured = Value::Object(structured);
@@ -203,7 +214,7 @@ fn tool_error(code: &str, message: &str) -> Value {
 enum TaskError {
     /// An argument outside the schema.
     #[error(
-        "unknown argument; allowed: goal, repo, files, acceptance, route, shell, base, timeout_ms, deadline_ms"
+        "unknown argument; allowed: goal, repo, files, acceptance, route, shell, base, timeout_ms, deadline_ms, proof"
     )]
     UnknownArgument,
     /// A required argument is absent.
@@ -301,6 +312,8 @@ fn validate_task(arguments: &Map) -> Result<Checked<'_>, TaskError> {
         base: optional_text(arguments, "base")?,
         timeout_ms: optional_millis(arguments, "timeout_ms")?,
         deadline_ms: optional_millis(arguments, "deadline_ms")?,
+        // The task parser holds it to the proof's shape and bounds (larry#301).
+        proof: arguments.get("proof"),
     };
     Ok(Checked {
         goal,

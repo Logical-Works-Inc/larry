@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use larry_runtime::error::RuntimeError;
 use lgwks_macros::Error;
 
-use super::{AuthorFault, ConfineError, ReceiptError, SessionError, SessionStoreError, TaskError};
+use super::{
+    AuthorFault, ConfineError, FloorError, ReceiptError, SessionError, SessionStoreError, TaskError,
+};
 use crate::model::{ModelError, RouteError};
 
 /// Why `larry exec` failed; each variant keeps its cause.
@@ -150,6 +152,15 @@ pub enum ExecError {
     #[error("exec tenant repository allowlist is full ({limit} roots)")]
     RepoRootLimit {
         /// The maximum roots per tenant.
+        limit: usize,
+    },
+    /// A proof floor, set or stored, is outside its bounds (larry#301).
+    #[error("exec {0}")]
+    Floor(#[source] FloorError),
+    /// The tenant already holds as many proof floors as one may (larry#301).
+    #[error("exec tenant proof floors are full ({limit} roots)")]
+    FloorLimit {
+        /// The maximum floors per tenant.
         limit: usize,
     },
     /// The repository could not be cloned.

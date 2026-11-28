@@ -13,15 +13,15 @@ use crate::governance::read::read_bounded;
 
 /// One mutant, named as cargo-mutants names it in the plan and in every outcome.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Mutant {
+pub(crate) struct Mutant {
     /// The source file.
-    pub(super) file: String,
+    pub(crate) file: String,
     /// The line the mutation starts on.
-    pub(super) line: u64,
+    pub(crate) line: u64,
     /// The replacement text.
-    pub(super) replacement: String,
+    pub(crate) replacement: String,
     /// cargo-mutants' full name for it.
-    name: String,
+    pub(crate) name: String,
 }
 
 impl Mutant {
@@ -38,7 +38,7 @@ impl Mutant {
 
 /// What cargo-mutants concluded about one mutant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Outcome {
+pub(crate) enum Outcome {
     /// A test failed with the mutant in place.
     Caught,
     /// Every test passed with the mutant in place.
@@ -51,7 +51,7 @@ pub(super) enum Outcome {
 
 impl Outcome {
     /// The outcome a summary names, or `None` for one this verdict does not know.
-    fn parse(summary: &str) -> Option<Self> {
+    pub(crate) fn parse(summary: &str) -> Option<Self> {
         match summary {
             "CaughtMutant" => Some(Self::Caught),
             "MissedMutant" => Some(Self::Missed),
@@ -62,7 +62,7 @@ impl Outcome {
     }
 
     /// The summary cargo-mutants writes for it.
-    pub(super) const fn label(self) -> &'static str {
+    pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Caught => "CaughtMutant",
             Self::Missed => "MissedMutant",
@@ -276,14 +276,64 @@ pub(super) fn shard_outcomes(
     let relative = Path::new(&format!("mutants-outcomes-{arch}-{shard}")).join("outcomes.json");
     let path = root.join(&relative);
     let value = parse(&path, &read(root, &relative)?)?;
-    let shape = |what| Fault::Shape {
-        path: path.clone(),
-        what,
-    };
+    judged(&value).map_err(|fault| match fault {
+        EntryFault::ForeignSummary { written } => Fault::UnknownOutcome {
+            arch,
+            summary: written,
+        },
+        other => Fault::Shape {
+            path,
+            what: other.what(),
+        },
+    })
+}
+
+/// Why a `outcomes.json` document was not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum EntryFault {
+    /// It holds no `outcomes` array.
+    NotOutcomes,
+    /// A scenario is neither the baseline nor a mutant.
+    Scenario,
+    /// A mutant has no summary.
+    NoSummary,
+    /// A mutant's summary is not one of cargo-mutants' four.
+    ForeignSummary {
+        /// The summary as the document holds it.
+        written: String,
+    },
+}
+
+impl std::fmt::Display for EntryFault {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(self.what())
+    }
+}
+
+impl EntryFault {
+    /// What the document lacks, in words.
+    pub(crate) const fn what(&self) -> &'static str {
+        match *self {
+            Self::NotOutcomes => "is not a cargo-mutants outcomes file",
+            Self::Scenario => "holds a scenario that is neither the baseline nor a mutant",
+            Self::NoSummary => "holds a mutant with no summary",
+            Self::ForeignSummary { .. } => "holds a mutant with an unknown summary",
+        }
+    }
+}
+
+/// Every mutant one cargo-mutants `outcomes.json` document judged, with its outcome; the
+/// baseline entry is skipped. The one reader of the format: the verdict lane reads its shards
+/// through it, and a delegated task's proof its mutation run (larry#301).
+///
+/// # Errors
+///
+/// An [`EntryFault`] for any shape this reader does not know.
+pub(crate) fn judged(value: &Value) -> Result<Vec<(Mutant, Outcome)>, EntryFault> {
     let entries = value
         .get("outcomes")
         .and_then(Value::as_array)
-        .ok_or_else(|| shape("is not a cargo-mutants outcomes file"))?;
+        .ok_or(EntryFault::NotOutcomes)?;
     let mut judged = Vec::new();
     for entry in entries {
         let scenario = entry.get("scenario");
@@ -293,14 +343,13 @@ pub(super) fn shard_outcomes(
         let mutant = scenario
             .and_then(|scenario| scenario.get("Mutant"))
             .and_then(Mutant::from_json)
-            .ok_or_else(|| shape("holds a scenario that is neither the baseline nor a mutant"))?;
+            .ok_or(EntryFault::Scenario)?;
         let summary = entry
             .get("summary")
             .and_then(Value::as_str)
-            .ok_or_else(|| shape("holds a mutant with no summary"))?;
-        let outcome = Outcome::parse(summary).ok_or_else(|| Fault::UnknownOutcome {
-            arch,
-            summary: summary.to_owned(),
+            .ok_or(EntryFault::NoSummary)?;
+        let outcome = Outcome::parse(summary).ok_or_else(|| EntryFault::ForeignSummary {
+            written: summary.to_owned(),
         })?;
         judged.push((mutant, outcome));
     }

@@ -85,11 +85,12 @@ impl Ledger {
         // step claimed 8 first (larry#204) and its route-prompts step 9
         // (larry#205, #534); the tenant key step appends as 10
         // (larry#211 part B) and the residency step as 11 (larry#203). The TUI
-        // session table appends as 12 (larry#256). Reports and live groups keep
-        // their shape here; their tenant columns land in part C.
+        // session table appends as 12 (larry#256) and the proof floors as 13
+        // (larry#301). Reports and live groups keep their shape here; their tenant
+        // columns land in part C.
         lgwks_deps::sqlite::migrate(
             &conn,
-            12,
+            13,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -103,6 +104,7 @@ impl Ledger {
                 tenant::STEP_TEN,
                 routes::RESIDENCY_SCHEMA,
                 sessions::SESSIONS_SCHEMA,
+                floor::FLOOR_SCHEMA,
             ],
         )
         .map_err(ExecError::Ledger)?;
@@ -380,6 +382,10 @@ mod routes;
 /// The tenant policy and repository-root records, kept apart from process rows.
 #[path = "ledger_policy.rs"]
 mod policy;
+
+/// The per-tenant proof floors a delegated run is sealed against (larry#301).
+#[path = "ledger_floor.rs"]
+mod floor;
 
 /// The stored default tenant, the tenant selection and the per-tenant receipt
 /// keys (larry#211 part B), a child module so the connection stays private.
