@@ -85,11 +85,12 @@ impl Ledger {
         // step claimed 8 first (larry#204) and its route-prompts step 9
         // (larry#205, #534); the tenant key step appends as 10
         // (larry#211 part B) and the residency step as 11 (larry#203). The TUI
-        // session table appends as 12 (larry#256). Reports and live groups keep
-        // their shape here; their tenant columns land in part C.
+        // session table appends as 12 (larry#256) and the model budgets as 13
+        // (larry#672). Reports and live groups keep their shape here; their
+        // tenant columns land in part C.
         lgwks_deps::sqlite::migrate(
             &conn,
-            12,
+            13,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -103,6 +104,7 @@ impl Ledger {
                 tenant::STEP_TEN,
                 routes::RESIDENCY_SCHEMA,
                 sessions::SESSIONS_SCHEMA,
+                budgets::BUDGET_SCHEMA,
             ],
         )
         .map_err(ExecError::Ledger)?;
@@ -367,6 +369,10 @@ impl Ledger {
         Ok(())
     }
 }
+
+/// The model budgets every door of the state directory spends from (larry#672).
+#[path = "ledger_budgets.rs"]
+mod budgets;
 
 /// The TUI session rows, kept apart from the process rows.
 #[path = "ledger_sessions.rs"]
