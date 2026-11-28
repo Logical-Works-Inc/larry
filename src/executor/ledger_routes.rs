@@ -89,6 +89,8 @@ struct Stored {
     price_output: i64,
     /// 1 for the tenant's default route, else 0.
     is_default: i64,
+    /// The rows the tenant holds in all, counted by the same statement.
+    held: i64,
 }
 
 impl Stored {
@@ -255,42 +257,24 @@ impl Ledger {
     ///
     /// # Errors
     ///
-    /// [`RouteError::Damaged`] (as [`ExecError::Route`]) naming a stored row
-    /// that fails validation (a key variable outside `LARRY_KEY_*` included) or
-    /// a second default; [`ExecError::Sql`] otherwise.
+    /// [`RouteError::Overfull`] (as [`ExecError::Route`]) when the store holds
+    /// more rows for the tenant than it may, before any row or prompt is judged
+    /// (larry#518); [`RouteError::Damaged`] naming a stored row that fails
+    /// validation (a key variable outside `LARRY_KEY_*` included) or a second
+    /// default; [`ExecError::Sql`] otherwise.
     pub(crate) fn routes(&self, tenant: &str) -> Result<Table, ExecError> {
+        let stored_rows = self.stored(tenant)?;
+        if let Some(extra) = stored_rows.get(usize::from(MAX_ROUTES)) {
+            return Err(ExecError::Route(RouteError::Overfull {
+                stored: extra.held.unsigned_abs(),
+                limit: usize::from(MAX_ROUTES),
+                id: extra.id.clone(),
+            }));
+        }
         let prompts = self.prompts(tenant)?;
-        let mut statement = self
-            .conn
-            .prepare(
-                "SELECT id, kind, base_url, key_env, model, temperature, request_bytes, \
-                 residency, describe, price_version, price_input, price_output, is_default \
-                 FROM routes WHERE tenant = ?1 ORDER BY id LIMIT ?2",
-            )
-            .map_err(ExecError::Sql)?;
-        let rows = statement
-            .query_map(rusqlite::params![tenant, i64::from(MAX_ROUTES)], |row| {
-                Ok(Stored {
-                    id: row.get(0)?,
-                    kind: row.get(1)?,
-                    base_url: row.get(2)?,
-                    key_env: row.get(3)?,
-                    model: row.get(4)?,
-                    temperature: row.get(5)?,
-                    request_bytes: row.get(6)?,
-                    residency: row.get(7)?,
-                    describe: row.get(8)?,
-                    price_version: row.get(9)?,
-                    price_input: row.get(10)?,
-                    price_output: row.get(11)?,
-                    is_default: row.get(12)?,
-                })
-            })
-            .map_err(ExecError::Sql)?;
         let mut routes = Vec::new();
         let mut default: Option<String> = None;
-        for row in rows {
-            let stored = row.map_err(ExecError::Sql)?;
+        for stored in stored_rows {
             let route = stored
                 .route(prompts.get(&stored.id).map(String::as_str))
                 .map_err(ExecError::Route)?;
@@ -307,6 +291,41 @@ impl Ledger {
             routes.push(route);
         }
         Ok(Table::new(routes, default))
+    }
+
+    /// `tenant`'s rows as stored, ordered by id: at most one past the bound, so a
+    /// store holding more is seen and never read as the whole table.
+    fn stored(&self, tenant: &str) -> Result<Vec<Stored>, ExecError> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT id, kind, base_url, key_env, model, temperature, request_bytes, \
+                 residency, describe, price_version, price_input, price_output, is_default, \
+                 COUNT(*) OVER () FROM routes WHERE tenant = ?1 ORDER BY id LIMIT ?2",
+            )
+            .map_err(ExecError::Sql)?;
+        let most = i64::from(MAX_ROUTES).saturating_add(1);
+        let rows = statement
+            .query_map(rusqlite::params![tenant, most], |row| {
+                Ok(Stored {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    base_url: row.get(2)?,
+                    key_env: row.get(3)?,
+                    model: row.get(4)?,
+                    temperature: row.get(5)?,
+                    request_bytes: row.get(6)?,
+                    residency: row.get(7)?,
+                    describe: row.get(8)?,
+                    price_version: row.get(9)?,
+                    price_input: row.get(10)?,
+                    price_output: row.get(11)?,
+                    is_default: row.get(12)?,
+                    held: row.get(13)?,
+                })
+            })
+            .map_err(ExecError::Sql)?;
+        rows.collect::<Result<_, _>>().map_err(ExecError::Sql)
     }
 
     /// Every prompt template `tenant` holds, keyed by route id.
@@ -551,6 +570,73 @@ mod tests {
         );
         // A cleanup that fails is a test failure, never a dropped error.
         std::fs::remove_dir_all(&directory)?;
+        Ok(())
+    }
+
+    /// Gives `tenant` exactly `rows` routes under `r00000` upward, written straight into
+    /// the store past the one the ledger puts, as an edit or a damaged file leaves them.
+    fn fill(ledger: &Ledger, tenant: &str, rows: u32) -> Result<(), Box<dyn std::error::Error>> {
+        if rows == 0 {
+            return Ok(());
+        }
+        ledger.put_route(tenant, &route("r00000", "model-a")?, false)?;
+        ledger.conn.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?2) \
+             INSERT INTO routes (tenant, id, kind, base_url, key_env, model, temperature, \
+             request_bytes, residency, describe, is_default, price_version, price_input, \
+             price_output) SELECT tenant, printf('r%05d', i), kind, base_url, key_env, model, \
+             temperature, request_bytes, residency, describe, 0, price_version, price_input, \
+             price_output FROM routes, n WHERE tenant = ?1 AND id = 'r00000' AND i < ?2",
+            lgwks_deps::storefront::rusqlite::params![tenant, rows],
+        )?;
+        Ok(())
+    }
+
+    /// Tables of 0, 255, 256, 257 and 10,000 rows, the default drawn anywhere among them:
+    /// up to the bound every row and the default are read; past it the read is refused with
+    /// the count, the bound and the first id past it, even with a row damaged, and another
+    /// tenant reads its own table. Bug caught: rows past 256 cut with no word, the default
+    /// among them (larry#518).
+    #[test]
+    fn sim_a_store_past_the_bound_is_refused_and_never_cut()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for seed in 0..4_u64 {
+            let mut draws = lgwks_std::seeded::Seeded::from_seed(seed);
+            for rows in [0_u32, 255, 256, 257, 10_000] {
+                let (ledger, _directory) = open()?;
+                fill(&ledger, "tenant-a", rows)?;
+                fill(&ledger, "tenant-b", 3)?;
+                let mut chosen = None;
+                if rows > 0 {
+                    let id = format!("r{:05}", draws.below(u64::from(rows))?);
+                    ledger.set_default_route("tenant-a", &id)?;
+                    if rows > 256 {
+                        ledger.conn.execute(
+                            "UPDATE routes SET kind = 'bogus' WHERE tenant = 'tenant-a' AND id = ?1",
+                            [&id],
+                        )?;
+                    }
+                    chosen = Some(id);
+                }
+                match ledger.routes("tenant-a") {
+                    Ok(table) => {
+                        assert!(rows <= 256, "seed {seed}: {rows} rows were read");
+                        assert_eq!(table.routes().len(), usize::try_from(rows)?, "seed {seed}");
+                        assert_eq!(table.default_id(), chosen.as_deref(), "seed {seed}");
+                    }
+                    Err(ExecError::Route(RouteError::Overfull { stored, limit, id })) => {
+                        assert_eq!(
+                            (stored, limit, id.as_str()),
+                            (u64::from(rows), 256, "r00256"),
+                            "seed {seed}"
+                        );
+                        assert!(rows > 256, "seed {seed}: {rows} rows are within the bound");
+                    }
+                    Err(other) => return Err(other.into()),
+                }
+                assert_eq!(ledger.routes("tenant-b")?.routes().len(), 3, "seed {seed}");
+            }
+        }
         Ok(())
     }
 
