@@ -547,7 +547,7 @@ fn run_task(
     if confined {
         confine::supported(confine::Platform::host()).map_err(ExecError::Confine)?;
     }
-    let step = author::model_step(task, settings, ledger)?;
+    let step = author::model_step(task, settings, ledger, task_id)?;
     deadline.cap(limits.timeout)?;
     let workspace = Workspace::create(
         &settings.state_dir,
