@@ -1,4 +1,4 @@
-//! Seeded simulations of the retry pacing (larry#509, ADR 0157, SD-4).
+//! Seeded simulations of the retry pacing (larry#509, ADR 0158, SD-4).
 //!
 //! Source: RFC 9110 10.2.3 (`Retry-After`) and 5.6.7 (the three `HTTP-date` forms, whose
 //! example instant the date cases use), and full jitter over `lgwks_std::retry::RetryPolicy`.
@@ -380,6 +380,23 @@ fn sim_the_client_waits_a_hint_that_just_fits_the_deadline() -> TestResult {
         })?;
     }
     Ok(())
+}
+
+/// The module header names the decision that records this retry rule: main took the number
+/// it first had, and a stale number sends a reader to another issue's decision (SD-7).
+#[test]
+fn the_module_header_cites_the_decision_that_owns_it() {
+    let header = include_str!("pacing.rs").lines().next();
+    let decision =
+        include_str!("../../docs/adr/0158-a-retry-is-spread-and-a-dated-hint-is-kept.md");
+    assert!(
+        header.is_some_and(|line| line.contains("larry#509, ADR 0158")),
+        "the header cites its issue and decision: {header:?}"
+    );
+    assert!(
+        decision.contains("larry#509"),
+        "the decision names the issue"
+    );
 }
 
 /// The grammar of `Retry-After`: every accepted form, the bound, a past date, the part of a

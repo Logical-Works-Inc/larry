@@ -1,4 +1,4 @@
-//! When a refused call is sent again (larry#509, ADR 0157): the wait between two attempts,
+//! When a refused call is sent again (larry#509, ADR 0158): the wait between two attempts,
 //! and the gateway's `Retry-After` read as RFC 9110 10.2.3 defines it. What may be sent
 //! again at all is `client::is_retryable`, never this module.
 

@@ -53,5 +53,6 @@ its waits. Rejected: `jiff` through `lgwks_deps` for three fixed date forms.
   `sim_a_seeded_wait_stays_between_the_hint_and_the_cap`,
   `sim_a_date_is_read_on_the_injected_clock`, `every_retry_after_form_is_read_or_refused`,
   `sim_the_client_waits_a_hint_that_just_fits_the_deadline`,
+  `the_module_header_cites_the_decision_that_owns_it`,
   `a_two_digit_year_is_placed_within_fifty_years`) and `tests/model_cli_journey.rs`
   (`a_date_form_retry_after_is_honoured`).
