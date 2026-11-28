@@ -1,10 +1,10 @@
 //! E65 deterministic simulation families, driven through the public runtime.
 
 use super::{
-    AtomicOwner, BindingError, EffectIntent, ProjectionBackend, ReconciliationStrategy, Result,
-    Runtime, RuntimeError, SEEDS, Scope, TestRuntime, assert_refused, clock_at, command, grant,
-    holder, replay_authorizations, restore, runtime, settings, success_journey, swap_journey,
-    swapped_field, trace,
+    AtomicOwner, BindingError, Client, EffectIntent, ProjectionBackend, ReconciliationStrategy,
+    Result, Runtime, RuntimeError, SEEDS, Scope, TestRuntime, assert_refused, clock_at, command,
+    grant, holder, replay_authorizations, restore, runtime, settings, success_journey,
+    swap_journey, swapped_field, trace,
 };
 
 /// Resource/link/destination/body/adapter/schema/epoch swaps before admission.
@@ -77,7 +77,7 @@ fn sim_e65_retry_after_restore_keeps_binding() -> Result {
             holder(),
             &[grant(1, &[Scope::FileRead], 3, seed)?],
         )?;
-        runtime.submit_displayed(command, display)?;
+        runtime.submit_shown(command, Some(display))?;
         assert!(
             runtime.tick()?.receipts().is_empty(),
             "lost reply stays unknown"
@@ -151,7 +151,7 @@ fn sim_e65_overlapping_grants_never_union() -> Result {
             holder(),
             &[split[0].clone(), covering, split[1].clone()],
         )?;
-        runtime.submit_displayed(command, display)?;
+        runtime.submit_shown(command, Some(display))?;
         assert_eq!(
             runtime.tick()?.receipts().len(),
             1,
@@ -190,7 +190,7 @@ fn sim_e65_full_journal_restore_preserves_display() -> Result {
             &[grant(1, &[Scope::FileRead], 3, seed)?],
         )?;
         let expected = *display.binding();
-        runtime.submit_displayed(command, display)?;
+        runtime.submit_shown(command, Some(display))?;
         assert!(
             matches!(
                 runtime.tick(),

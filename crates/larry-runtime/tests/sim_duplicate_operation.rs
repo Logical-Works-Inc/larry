@@ -21,7 +21,7 @@ use larry_runtime::runtime::TickItem;
 
 use seed::step;
 use sim_kit::{reader, reopen};
-use support::{command_id, operation, proposal, run, submit, succeeded, tenant};
+use support::{Client, command_id, operation, proposal, run, submit, succeeded, tenant};
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
 type Outcome = Result<(), Box<dyn std::error::Error>>;

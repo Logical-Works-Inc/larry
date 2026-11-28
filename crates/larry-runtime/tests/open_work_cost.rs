@@ -21,7 +21,7 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::{CommandAcceptedPayload, ReceiptPayload};
 use larry_runtime::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
 
-use support::{TestRuntime, clock, proposal, settings, submit, tenant};
+use support::{Client, TestRuntime, clock, proposal, settings, submit, tenant};
 
 const SAMPLES: usize = 64;
 const BATCH: usize = 128;

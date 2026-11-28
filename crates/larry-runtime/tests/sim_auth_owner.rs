@@ -26,7 +26,7 @@ use lgwks_bot::kernel::clock::Clock;
 
 use seed::step;
 use sim_kit::read_work;
-use support::{clock, command_id, settings, submit};
+use support::{Client, clock, command_id, settings, submit};
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

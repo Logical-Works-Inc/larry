@@ -27,7 +27,8 @@ use larry_runtime::protocol::{
 };
 use larry_runtime::runtime::{Answer, Decision, Question, QuestionError, Subject, restore};
 use support::{
-    TestRuntime, command_id, epoch, operation, proposal, run, runtime, settings, submit, tenant,
+    Client, TestRuntime, command_id, epoch, operation, proposal, run, runtime, settings, submit,
+    tenant,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -468,9 +469,20 @@ fn sim_rejected_question_denies_its_submit() -> Outcome {
 
 // Source: E30 (expiry and cancellation are never consent) and larry#371 (a
 // refusal beside a durable acceptance outlives the process). A submit that
-// waited on a question while its run closed is denied, and nothing runs.
+// waited on a question while its run closed is denied, and nothing runs,
+// whether the cancellation is acknowledged after the submit was held or
+// beside it before any tick.
 #[test]
 fn sim_closing_run_with_a_question_denies_its_submit() -> Outcome {
+    for held_first in [true, false] {
+        closing_run_denies_its_submit(held_first)?;
+    }
+    Ok(())
+}
+
+/// One run of the closing: `held_first` ticks the submit into its hold before
+/// the cancellation is acknowledged.
+fn closing_run_denies_its_submit(held_first: bool) -> Outcome {
     let tenant = tenant(2);
     let requester = WorkerId::from_bytes([0xC3; 16]);
     let respondent = WorkerId::from_bytes([0xD4; 16]);
@@ -505,18 +517,20 @@ fn sim_closing_run_with_a_question_denies_its_submit() -> Outcome {
     )?;
     // The submit waits on the open question; the cancellation closes the run.
     runtime.submit(submit(command_id(22), &body)?)?;
+    if held_first {
+        let held = runtime.tick()?;
+        assert!(
+            held.admitted().contains(&command_id(21)),
+            "the question is admitted: {:?}",
+            held.admitted()
+        );
+        assert!(
+            !held.admitted().contains(&command_id(22)),
+            "the submit waits on its question: {:?}",
+            held.admitted()
+        );
+    }
     runtime.submit(support::cancel(command_id(23), &body)?)?;
-    let held = runtime.tick()?;
-    assert!(
-        held.admitted().contains(&command_id(21)),
-        "the question is admitted: {:?}",
-        held.admitted()
-    );
-    assert!(
-        !held.admitted().contains(&command_id(22)),
-        "the submit waits on its question: {:?}",
-        held.admitted()
-    );
     let denied = runtime.tick()?;
     assert!(
         denied

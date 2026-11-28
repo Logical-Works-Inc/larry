@@ -15,7 +15,8 @@ use larry_runtime::projection::{EffectPhase, ProjectionBackend};
 use larry_runtime::runtime::{Runtime, RuntimeSettings};
 
 use crate::support::{
-    TestRuntime, clock, command_id, epoch, operation, proposal, run, settings, submit, tenant,
+    Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, settings, submit,
+    tenant,
 };
 
 /// Settings whose fence permits `bound` mutating reaches between
