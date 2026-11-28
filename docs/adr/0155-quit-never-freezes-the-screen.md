@@ -37,7 +37,8 @@ the route timed out.
   hear stays on the caller's thread.
 - A call in flight polls `Observer::interrupts_call`, which is `cancelled` unless an
   observer says otherwise. The poll repeats for as long as the gateway takes, so it answers
-  from state alone.
+  from state alone. `sim_a_call_is_interrupted_exactly_when_the_session_is_cancelled`
+  holds that default.
 - A cancelled call settles its budget hold as spent: the gateway may still bill it.
 
 ## Recovery
