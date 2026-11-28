@@ -37,6 +37,7 @@ use lgwks_std::json::{Map, Value, json};
 use crate::executor::{
     Approval, ExecError, Isolation, Observer, SessionDoor, Settings, run_session,
 };
+use crate::faults::Faults;
 use crate::mcp::wire::{self, Envelope, Frame};
 
 /// The one protocol version Larry speaks; any other request is answered with it.
@@ -156,6 +157,7 @@ where
                         wire::INVALID_REQUEST,
                         "frame exceeds the size limit and was discarded",
                     ),
+                    &channel_of(settings),
                 ),
                 Frame::Line(bytes) => agent.handle(&bytes, &mut writer),
             };
@@ -312,10 +314,20 @@ fn clear_finished(book: &Book, session: &str, through: u64) {
     }
 }
 
-/// Writes one message as its line and flushes.
-fn send<W: Write>(out: &mut W, value: &Value) -> io::Result<()> {
-    out.write_all(&wire::encode(value))?;
+/// Writes one message as its line and flushes; a reply that cannot be encoded is one event
+/// on `faults` (larry#515).
+fn send<W: Write>(out: &mut W, value: &Value, faults: &Faults) -> io::Result<()> {
+    out.write_all(&wire::encode(value, faults))?;
     out.flush()
+}
+
+/// The channel of this connection's secondary faults: its state directory's, or one that
+/// names none when the settings were refused (larry#515).
+fn channel_of(settings: &Result<Settings, ExecError>) -> Faults {
+    match *settings {
+        Ok(ref settings) => settings.faults().clone(),
+        Err(_) => Faults::operator(None),
+    }
 }
 
 /// The agent's side of one connection.
@@ -334,16 +346,17 @@ impl Agent<'_> {
     /// Answers one frame: a request gets one reply, written after any notifications
     /// its prompt sent; a notification or a response gets none.
     fn handle<W: Write>(&mut self, bytes: &[u8], out: &mut W) -> io::Result<()> {
+        let faults = channel_of(self.settings);
         let frame = match wire::object(bytes) {
             Ok(frame) => frame,
-            Err(reply) => return send(out, &reply),
+            Err(reply) => return send(out, &reply, &faults),
         };
         match wire::envelope(&frame) {
-            Err(Some(reply)) => send(out, &reply),
+            Err(Some(reply)) => send(out, &reply, &faults),
             Err(None) | Ok(Envelope::Notification { .. } | Envelope::Response) => Ok(()),
             Ok(Envelope::Request { id, method, params }) => {
                 let reply = self.request(id, method, params, out)?;
-                send(out, &reply)
+                send(out, &reply, &faults)
             }
         }
     }
@@ -510,6 +523,7 @@ impl Agent<'_> {
             book: self.book,
             prompt_no,
             failed: None,
+            faults: channel_of(self.settings),
         };
         let mut settings = match *self.settings {
             Ok(ref settings) => settings.clone(),
@@ -632,6 +646,8 @@ struct Updates<'a, W: Write> {
     prompt_no: u64,
     /// The first write fault; nothing more is written after it.
     failed: Option<io::Error>,
+    /// Where an update that cannot be encoded is told.
+    faults: Faults,
 }
 
 impl<W: Write> Updates<'_, W> {
@@ -644,7 +660,7 @@ impl<W: Write> Updates<'_, W> {
             "session/update",
             json!({ "sessionId": self.session, "update": update }),
         );
-        if let Err(cause) = send(&mut *self.out, &frame) {
+        if let Err(cause) = send(&mut *self.out, &frame, &self.faults) {
             self.failed = Some(cause);
             // The client can no longer read a reply: it is gone, so every live
             // session stops rather than running to its bound (larry#338).

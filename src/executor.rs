@@ -30,6 +30,8 @@ mod sim_env;
 #[cfg(test)]
 mod sim_gateway;
 #[cfg(test)]
+mod sim_secondary;
+#[cfg(test)]
 pub(crate) mod sim_tree;
 mod task;
 mod workspace;
@@ -52,6 +54,7 @@ use seal::{SealedRun, seal_run};
 use workspace::{Workspace, sweep};
 pub(crate) use workspace::{hold_origin, origin_lock_path};
 
+use crate::faults::{Event as FaultEvent, Faults};
 use crate::model::{ModelConfig, Route, is_proxy_variable};
 pub use author::AuthorFault;
 pub use confine::ConfineError;
@@ -249,6 +252,11 @@ pub struct Settings {
     limiter: Arc<crate::model::Limiter>,
     /// Optional host authority action for the next admitted task.
     pub(crate) fence_control: Option<fence_control::FenceControl>,
+    /// Where this state directory's secondary faults go (larry#515).
+    faults: Faults,
+    /// The journal capacity a simulation gives a run, to make its record fail.
+    #[cfg(test)]
+    journal_capacity: Option<usize>,
 }
 
 impl fmt::Debug for Settings {
@@ -313,6 +321,9 @@ impl Settings {
         };
         let fence_control = fence_control::read(&read)?;
         Ok(Settings {
+            faults: Faults::operator(Some(&state_dir)),
+            #[cfg(test)]
+            journal_capacity: None,
             state_dir,
             tenant,
             tenant_text,
@@ -335,6 +346,21 @@ impl Settings {
     /// The directory holding the ledger, the workspaces and `larry eval`'s origins.
     pub(crate) fn state_dir(&self) -> &std::path::Path {
         self.state_dir.as_path()
+    }
+
+    /// The channel of this state directory's secondary faults.
+    pub(crate) fn faults(&self) -> &Faults {
+        &self.faults
+    }
+
+    /// These settings with the secondary faults of their state directory claimed by `sink`,
+    /// which answers whether it took the event.
+    pub(crate) fn hosted_by(
+        mut self,
+        sink: impl Fn(&FaultEvent) -> bool + Send + Sync + 'static,
+    ) -> Settings {
+        self.faults = self.faults.hosted_by(sink);
+        self
     }
 
     /// The tenant this run executes as.
@@ -400,8 +426,8 @@ impl Settings {
     /// Removes the origins a dead `larry eval` left under the state directory. An origin
     /// that cannot be settled is reported and kept, never a refusal of the eval (larry#334).
     pub(crate) fn sweep_origins(&self) -> Result<(), ExecError> {
-        for fault in workspace::sweep_origins(&self.state_dir)? {
-            fault.report();
+        for fault in workspace::sweep_origins(&self.faults, &self.state_dir)? {
+            fault.report(&self.faults);
         }
         Ok(())
     }
@@ -549,13 +575,14 @@ fn run_task(
     }
     let step = author::model_step(task, settings, ledger, task_id)?;
     deadline.cap(limits.timeout)?;
-    let workspace = Workspace::create(
+    let mut workspace = Workspace::create(
         &settings.state_dir,
         repository,
         task.base(),
         task_id,
         &settings.path,
     )?;
+    workspace.faults = settings.faults().clone();
     // The tenant's digest, the same text a route row is keyed by, names the
     // cache partition so no two tenants share a prompt prefix (larry#230).
     let partition = digest_hex(tenant_text.as_bytes());

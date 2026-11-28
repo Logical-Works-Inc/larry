@@ -19,6 +19,7 @@ use lgwks_std::seeded::Seeded;
 
 use super::{Agent, Book, Entry, PromptFault, Updates, instruction, serve_bounded};
 use crate::executor::{ExecError, Observer};
+use crate::faults::Faults;
 use crate::json_at::At;
 use crate::mcp::wire;
 use crate::sim_error::SimError;
@@ -582,6 +583,7 @@ fn stops(book: &Book, session: &str, prompt_no: u64) -> bool {
         book,
         prompt_no,
         failed: None,
+        faults: Faults::operator(None),
     }
     .cancelled()
 }
@@ -622,6 +624,7 @@ fn sim_acp_a_write_fault_abandons_every_live_session() -> SimResult {
             book: &book,
             prompt_no: 1,
             failed: None,
+            faults: Faults::operator(None),
         };
         updates.update(&json!({"sessionUpdate": "agent_message_chunk"}));
         assert!(updates.failed.is_some(), "the fault is recorded");

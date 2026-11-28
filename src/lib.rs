@@ -13,6 +13,7 @@ use lgwks_std::json::{self, Serialize};
 pub mod acp;
 pub mod eval;
 pub mod executor;
+mod faults;
 pub mod governance;
 /// The one checked JSON pointer read, shared with the integration tests (larry#341).
 #[cfg(test)]
