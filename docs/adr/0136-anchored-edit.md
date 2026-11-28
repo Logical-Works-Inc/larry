@@ -61,9 +61,8 @@ every change is planned before the first write. A write that fails puts the
 written files back and names any it could not. The record holds a receipt per
 file, never the patch.
 
-A kill between two writes leaves the files already written: each file is whole,
-the set may not be. A terminal session writes in its copy, so the person's folder
-is untouched until they accept the review.
+A kill between two writes no longer leaves half a patch: the next start undoes it
+from the record kept before the first byte (larry#640, ADR 0163).
 
 Rejected for the patch: digests inside the patch headers, which breaks the shape
 the model already writes. Rejected: applying file by file as it parses, which

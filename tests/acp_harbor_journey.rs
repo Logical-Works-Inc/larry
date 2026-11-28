@@ -38,6 +38,8 @@ mod larry_guard;
 mod mock_model;
 #[path = "support/origin.rs"]
 mod origin;
+#[path = "support/acp_patch_kill.rs"]
+mod patch_kill;
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};

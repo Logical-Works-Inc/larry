@@ -12,13 +12,42 @@ use std::path::Path;
 
 use lgwks_std::seeded::Seeded;
 
+use crate::executor::Ledger;
 use crate::executor::edit::{Edit, EditError, apply_edit, read_file};
-use crate::executor::patch::{FileReceipt, Patch, apply_patch, apply_patch_with};
+use crate::executor::patch::{FileReceipt, Patch, Undo, apply_patch_with as logged_with};
 use crate::executor::sim_tree::{Scratch, files_beneath, scratch, tree_digest};
 use crate::sim_error::SimError;
 
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// A patch cut off by a kill (larry#640).
+#[path = "sim_patch_undo.rs"]
+mod undo;
+
+/// [`logged_with`] under a fresh ledger of its own.
+fn apply_patch_with(
+    root: &Path,
+    sent: &Patch,
+    seam: &mut dyn FnMut(usize) -> io::Result<()>,
+) -> Result<Vec<FileReceipt>, EditError> {
+    let broken = |cause: io::Error| EditError::Io {
+        path: String::from("executor.db"),
+        cause,
+    };
+    let state = scratch("sim-patch-log").map_err(|cause| broken(io::Error::other(cause)))?;
+    let ledger = Ledger::open(&state).map_err(|cause| broken(io::Error::other(cause)))?;
+    let log = Undo {
+        ledger: &ledger,
+        task_id: "sim-patch",
+    };
+    logged_with(root, sent, &log, seam)
+}
+
+/// [`apply_patch_with`] with no failure injected.
+fn apply_patch(root: &Path, sent: &Patch) -> Result<Vec<FileReceipt>, EditError> {
+    apply_patch_with(root, sent, &mut |_| Ok(()))
+}
 
 /// Seeds each generated simulation runs.
 const SEEDS: u64 = 256;

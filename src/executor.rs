@@ -14,6 +14,7 @@ mod island;
 mod keys;
 mod ledger;
 mod patch;
+mod patch_undo;
 mod prepared;
 mod receipt;
 mod recovery;
