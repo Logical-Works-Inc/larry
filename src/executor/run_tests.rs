@@ -103,16 +103,20 @@ fn sim_a_command_starts_in_a_session_of_its_own() -> TestResult {
         String::from("true"),
     ];
     let (built, program) = command_for(&command, Place::Open(Path::new(".")), "/usr/bin:/bin")?;
-    let args: Vec<&OsStr> = built.get_args().collect();
+    // The first three words are the start gate's own (larry#645); the launch follows them.
+    let launched: Vec<&OsStr> = built.get_args().skip(3).collect();
+    let words = command.iter().map(String::as_str).map(OsStr::new);
     let tool = "/usr/bin/setsid";
     if Path::new(tool).is_file() {
         assert_eq!(program, tool, "the session tool is the program");
-        assert_eq!(built.get_program(), OsStr::new(tool));
-        let expected: Vec<&OsStr> = command.iter().map(String::as_str).map(OsStr::new).collect();
-        assert_eq!(args, expected, "the command follows the session tool whole");
+        let expected: Vec<&OsStr> = std::iter::once(OsStr::new(tool)).chain(words).collect();
+        assert_eq!(
+            launched, expected,
+            "the command follows the session tool whole"
+        );
     } else {
         assert_eq!(program, "/bin/sh", "the command is the program");
-        assert_eq!(built.get_program(), OsStr::new("/bin/sh"));
+        assert_eq!(launched, words.collect::<Vec<_>>(), "the command is whole");
     }
     Ok(())
 }

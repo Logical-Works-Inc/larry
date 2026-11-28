@@ -491,7 +491,9 @@ fn sim_a_group_the_ledger_cannot_record_is_killed() -> TestResult {
         "CREATE TRIGGER refuse AFTER INSERT ON live_groups \
          BEGIN SELECT RAISE(FAIL, 'ledger refused'); END;",
     )?;
-    let words: Vec<String> = ["tail", "-f", "/dev/null"].map(String::from).into();
+    let words: Vec<String> = ["sh", "-c", "echo ran > ran; exec tail -f /dev/null"]
+        .map(String::from)
+        .into();
     let never = || false;
     let outcome = run_command(
         &words,
@@ -515,6 +517,10 @@ fn sim_a_group_the_ledger_cannot_record_is_killed() -> TestResult {
     assert!(
         !process_group_exists(pid)?,
         "group {pid} outlived the refusal"
+    );
+    assert!(
+        !dir.join("ran").exists(),
+        "a command the ledger refused never ran (larry#645)"
     );
     Ok(())
 }
