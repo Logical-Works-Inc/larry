@@ -28,6 +28,8 @@ mod pane;
 mod ps;
 #[path = "support/pty.rs"]
 mod pty;
+#[path = "e2e_journey/quit.rs"]
+mod quit;
 #[path = "e2e_journey/read.rs"]
 mod read;
 #[path = "e2e_journey/sessions.rs"]

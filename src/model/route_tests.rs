@@ -263,6 +263,14 @@ fn the_refusal_set_is_closed_with_no_dead_variant() {
         (RouteError::NoRoute, false),
         (RouteError::TableFull { limit: 512 }, false),
         (
+            RouteError::Overfull {
+                stored: 513,
+                limit: 512,
+                id: String::from("closed-3"),
+            },
+            false,
+        ),
+        (
             RouteError::Damaged {
                 id: String::from("closed-1"),
                 cause: None,

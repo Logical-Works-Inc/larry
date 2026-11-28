@@ -288,6 +288,11 @@ fn ended(outcome: Result<Stop, ExecError>) -> Ended {
     }
 }
 
+/// How long a quit waits for the session to end before it leaves it to the process exit
+/// (larry#522, ADR 0157). A cancel reaches a running command and a model call within one 25 ms
+/// poll, so a session still running past this is held in a call no cancel reaches.
+const QUIT_BOUND: Duration = Duration::from_secs(5);
+
 /// One running task: its events, its answer channel, its cancel flag and its thread.
 #[derive(Debug)]
 pub(crate) struct Worker {
@@ -295,9 +300,11 @@ pub(crate) struct Worker {
     events: Option<Receiver<Event>>,
     /// Answers to the session; `None` once dropped.
     decisions: Option<SyncSender<Decision>>,
-    /// Stops the session before its next model call or command.
+    /// Stops the session's running command and model call, and every later one.
     cancel: Arc<AtomicBool>,
-    /// The thread, joined on drop.
+    /// Closed once the thread returns or unwinds: what a bounded wait hears.
+    ending: Receiver<()>,
+    /// The thread, joined on drop once it ended.
     thread: Option<JoinHandle<()>>,
 }
 
@@ -345,17 +352,22 @@ impl Worker {
             stream_dropped: Arc::new(AtomicUsize::new(0)),
             always,
         };
+        let (running, ending) = sync_channel::<()>(0);
         let thread = std::thread::Builder::new()
             .name(String::from("larry-session"))
             .spawn(move || {
+                // Declared first, so an unwind drops it last.
+                let held = running;
                 let mut relay = relay;
                 let outcome = job(&mut relay);
                 relay.send(Event::Ended(ended(outcome)));
+                drop(held);
             })?;
         Ok(Self {
             events: Some(events),
             decisions: Some(decisions),
             cancel,
+            ending,
             thread: Some(thread),
         })
     }
@@ -376,16 +388,34 @@ impl Worker {
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => {
                 self.events = None;
-                self.join().map(|why| Event::Ended(Ended::Failed(why)))
+                self.thread
+                    .take()
+                    .and_then(panic_of)
+                    .map(|why| Event::Ended(Ended::Failed(why)))
             }
         }
     }
 
-    /// Stops and reaps the session at quit: the panic it stopped on, if it panicked, so the
-    /// caller reports it once the screen is restored (larry#412).
+    /// Stops and reaps the session at quit, waiting at most [`QUIT_BOUND`]: what went wrong, the
+    /// panic it stopped on (larry#412) or that it was left still running (larry#522).
     pub(crate) fn finish(mut self) -> Option<String> {
+        self.stop_within(QUIT_BOUND)
+    }
+
+    /// Cancels the session and joins it if it ends within `bound`, once: the thread is taken
+    /// first, so a later stop (`drop` after `finish`) waits for nothing. A session still running
+    /// at the bound is let go: the process is leaving, its exit ends the thread, and the next
+    /// start recovers the run's journal (larry#75, ADR 0157).
+    pub(super) fn stop_within(&mut self, bound: Duration) -> Option<String> {
         self.halt();
-        self.join()
+        let thread = self.thread.take()?;
+        if self.ending.recv_timeout(bound) == Err(RecvTimeoutError::Timeout) {
+            return Some(format!(
+                "the session did not stop within {} s of quit; the next start recovers its journal",
+                bound.as_secs()
+            ));
+        }
+        panic_of(thread)
     }
 
     /// Cancels, then drops both channels so a session blocked on a send or on an answer
@@ -394,15 +424,6 @@ impl Worker {
         self.cancel.store(true, Ordering::Release);
         self.decisions = None;
         self.events = None;
-    }
-
-    /// Joins the thread, once: the text its panic carried, if it panicked.
-    fn join(&mut self) -> Option<String> {
-        let payload = self.thread.take()?.join().err()?;
-        Some(format!(
-            "the session stopped on a panic: {}",
-            crate::panic_text(&*payload)
-        ))
     }
 
     /// Answers the command the session asked about; a session that already
@@ -421,17 +442,21 @@ impl Worker {
     }
 }
 
+/// Joins an ended session's thread: the text its panic carried, if it panicked.
+fn panic_of(thread: JoinHandle<()>) -> Option<String> {
+    let payload = thread.join().err()?;
+    Some(format!(
+        "the session stopped on a panic: {}",
+        crate::panic_text(&*payload)
+    ))
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.halt();
-        // `tui::run` finishes its worker on every return, so a thread still held here is the
-        // frame's own unwind: that panic is the failure the process reports, and std's panic
-        // hook named this session's panic as it happened. The join reaps the thread.
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            self.cancel.store(true, Ordering::Release);
-        }
+        // `tui::run` finishes its worker on every return, so a thread still held here ended its
+        // task or the frame is unwinding: that panic is the failure the process reports, and
+        // std's panic hook named this session's panic as it happened. The wait is bounded too.
+        self.stop_within(QUIT_BOUND);
     }
 }
 

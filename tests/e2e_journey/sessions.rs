@@ -98,6 +98,87 @@ fn tui_journey_a_killed_terminal_keeps_its_session_row() -> Journey {
     })
 }
 
+/// A first terminal makes the one row and quits; the row is then enlarged to `answers` of
+/// `body` ([`enlarge`]) and its transcript returned.
+fn big_row<'scope, 'env>(
+    owner: &'scope std::thread::Scope<'scope, 'env>,
+    work: &Path,
+    env: &[(&'static str, std::ffi::OsString)],
+    state: &Path,
+    answers: u32,
+    body: &str,
+) -> Journey<String> {
+    let mut first = Pty::open(owner, work, env)?;
+    first.wait_for(READY)?;
+    first.send(QUIT)?;
+    assert_exited(&first.finish()?.0, "Ctrl+C exits 0");
+    enlarge(state, answers, body)
+}
+
+/// Keys timed one at a time while a long session is on screen.
+const TYPED: u32 = 20;
+/// Answers of the long session typed into: with 60,000 bytes each the row is 3.8 MB, near its
+/// 4 MiB bound.
+const LONG_ANSWERS: u32 = 64;
+
+/// The stamp of the row named `big`: every write of the row moves it.
+fn big_stamp(state: &Path) -> Journey<i64> {
+    let store = Connection::open(state.join("executor.db"))?;
+    Ok(store.query_row(
+        "SELECT updated FROM tui_sessions WHERE name = 'big'",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// Typing into a long session writes nothing to its row (larry#656): the composer is not part
+/// of what the row stores, so the stamp is the one the resume left. Each key's echo, which
+/// waits for the turn before it, is timed, and the writes seen between keys are counted; both
+/// are printed. Source: `SQLite` atomic commit rewrites every changed page.
+#[test]
+fn tui_journey_typing_into_a_long_session_writes_nothing() -> Journey {
+    let (state, work) = fixture()?;
+    against(state.path(), scripted(656, &[]), |env| -> Journey {
+        std::thread::scope(|owner| -> Journey {
+            let body = format!("{}\n", "x".repeat(59)).repeat(1_000);
+            let big = big_row(owner, work.path(), env, state.path(), LONG_ANSWERS, &body)?;
+            let mut pty = resumed_big(owner, work.path(), env, state.path(), &big, &Launch::Bare)?;
+            // This echo proves the resume turn was saved: the next turn read the key.
+            let mut typed = String::from("zq");
+            pty.send(&typed)?;
+            pty.wait_for(&typed)?;
+            let resumed = big_stamp(state.path())?;
+            let mut seen = resumed;
+            let mut writes = 0_u32;
+            let mut spent = Vec::new();
+            for _ in 0..TYPED {
+                typed.push('z');
+                let from = Instant::now();
+                pty.send("z")?;
+                pty.wait_for(&typed)?;
+                spent.push(from.elapsed());
+                let stamp = big_stamp(state.path())?;
+                writes = writes.saturating_add(u32::from(stamp != seen));
+                seen = stamp;
+            }
+            pty.send(CLEAR)?;
+            pty.send(QUIT)?;
+            assert_exited(&pty.finish()?.0, "Ctrl+C exits 0");
+            spent.sort_unstable();
+            let figure = format!(
+                "{{\"keys\":{TYPED},\"row_writes\":{writes},\"row_bytes\":{},\
+                 \"key_echo_p50_ms\":{:.1},\"key_echo_p99_ms\":{:.1}}}\n",
+                big.len(),
+                nearest_rank(&spent, 50)?,
+                nearest_rank(&spent, 99)?,
+            );
+            std::io::stderr().lock().write_all(figure.as_bytes())?;
+            assert_eq!(big_stamp(state.path())?, resumed, "typing wrote the row");
+            Ok(())
+        })
+    })
+}
+
 /// Adds `held` rows beside the one row under `state`, same tenant and folder, 2 KiB each.
 fn fill(state: &Path, held: u32) -> Journey {
     let added = Connection::open(state.join("executor.db"))?.execute(
@@ -281,15 +362,14 @@ const ANSWER_DELS: usize = 12_000;
 /// before the export, and below the export.
 const EXPORT_BLOCKS: u64 = 1_600;
 
-/// Names the one row under `state` `big`, gives it [`BIG_ANSWERS`] answers of [`ANSWER_DELS`]
-/// and returns that transcript.
-fn enlarge(state: &Path) -> Journey<String> {
+/// Names the one row under `state` `big`, gives it `count` answers of `body` and returns that
+/// transcript.
+fn enlarge(state: &Path, count: u32, body: &str) -> Journey<String> {
     use lgwks_std::json::{Value, from_str, json, to_string};
     let (_, _, transcript) = rows(state)?.into_iter().next().ok_or("the row")?;
     let mut held: Value = from_str(&transcript)?;
-    let lines = "\u{7f}".repeat(ANSWER_DELS);
-    let answers = (0..BIG_ANSWERS)
-        .map(|at| json!({ "Said": format!("answer {at:04} \n{lines}") }))
+    let answers = (0..count)
+        .map(|at| json!({ "Said": format!("answer {at:04} \n{body}") }))
         .collect();
     *held.get_mut("entries").ok_or("the row holds no entries")? = Value::Array(answers);
     let big = to_string(&held)?;
@@ -355,17 +435,14 @@ fn tui_journey_a_kill_mid_export_leaves_no_part_file_and_the_next_export_succeed
     let (state, work) = fixture()?;
     against(state.path(), scripted(613, &[]), |env| -> Journey {
         std::thread::scope(|owner| -> Journey {
-            let mut first = Pty::open(owner, work.path(), env)?;
-            first.wait_for(READY)?;
-            first.send(QUIT)?;
-            assert_exited(&first.finish()?.0, "Ctrl+C exits 0");
-            let big = enlarge(state.path())?;
+            let dels = "\u{7f}".repeat(ANSWER_DELS);
+            let big = big_row(owner, work.path(), env, state.path(), BIG_ANSWERS, &dels)?;
             let before = names(work.path())?;
             let target = work.path().join("big.md");
 
             let limited = Launch::FileLimit(EXPORT_BLOCKS);
             let mut pty = resumed_big(owner, work.path(), env, state.path(), &big, &limited)?;
-            // Pasted, so the line is one turn: a key a turn saves the whole session each time.
+            // Pasted, so the whole line arrives as one turn.
             pty.send("\x1b[200~/export big.md\x1b[201~")?;
             pty.wait_for("/export big.md")?;
             pty.send("\r")?;

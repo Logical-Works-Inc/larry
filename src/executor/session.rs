@@ -166,6 +166,11 @@ pub(crate) trait Observer {
     fn cancelled(&self) -> bool {
         false
     }
+    /// Whether a cancel must end the model call in flight (larry#522). It is polled for as
+    /// long as the call waits, so it answers from state alone and counts nothing.
+    fn interrupts_call(&self) -> bool {
+        self.cancelled()
+    }
 }
 
 /// Checks a session's instruction and directory before anything runs.
@@ -359,7 +364,7 @@ fn run_session_prepared(
             let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
             // Opened inside the gate: a denied session copies nothing.
             let island = open_island(isolation, settings, &task_id, cwd)?;
-            let client = ModelClient::new(config, clock, backoff);
+            let client = ModelClient::new(config, clock, backoff).seeded(&task_id);
             let system = session_system(&route);
             let redactor = session_redactor(settings, ledger, cwd, island.as_ref())?;
             let mut turn = Turn {
