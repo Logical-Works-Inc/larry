@@ -131,6 +131,11 @@ pub(crate) struct Config {
     /// When set, a request must carry exactly one `User-Agent` header with this
     /// value or it is refused with a 400 (larry#230).
     pub(crate) user_agent: Option<String>,
+    /// When set, a connection stays open after a whole reply and serves the next
+    /// request, as a real gateway does (larry#692).
+    pub(crate) keep_alive: bool,
+    /// Counts the connections accepted; a test keeps a clone to read it.
+    pub(crate) accepted: Arc<AtomicUsize>,
 }
 
 impl Config {
@@ -147,6 +152,8 @@ impl Config {
             omit_usage: false,
             cache_usage: None,
             user_agent: None,
+            keep_alive: false,
+            accepted: Arc::default(),
         }
     }
 }
@@ -509,7 +516,7 @@ fn apply(fault: Option<Fault>, path: &str, good: Vec<u8>) -> Result<Planned, Fai
 /// Write a transport-level refusal.
 fn reply(stream: &mut TcpStream, status: u16, message: &str) {
     if let Ok(body) = error_body(message, "invalid_request_error") {
-        settle(stream.write_all(&render(status, &[], &body, body.len())));
+        settle(stream.write_all(&render(status, &[], &body, body.len(), true)));
     }
 }
 
@@ -518,7 +525,7 @@ fn reply(stream: &mut TcpStream, status: u16, message: &str) {
 fn turn_away(stream: &mut TcpStream) {
     if let Ok(body) = error_body("too many connections", "server_error") {
         let headers = [("Retry-After", String::from("1"))];
-        settle(stream.write_all(&render(503, &headers, &body, body.len())));
+        settle(stream.write_all(&render(503, &headers, &body, body.len(), true)));
     }
 }
 
@@ -526,52 +533,53 @@ fn turn_away(stream: &mut TcpStream) {
 fn handle(state: &State, mut stream: TcpStream, admitted: bool) {
     settle(stream.set_read_timeout(Some(IO_TIMEOUT)));
     settle(stream.set_write_timeout(Some(IO_TIMEOUT)));
-    match read_request(&mut stream, state.config.max_body_bytes) {
-        Ok(_) if !admitted => turn_away(&mut stream),
+    while answer_one(state, &mut stream, admitted) {}
+    settle(stream.shutdown(Shutdown::Both));
+}
+
+/// Answer the next request on `stream`; true while the connection stays open.
+fn answer_one(state: &State, stream: &mut TcpStream, admitted: bool) -> bool {
+    match read_request(stream, state.config.max_body_bytes) {
+        Ok(_) if !admitted => turn_away(stream),
         Ok(request) => match state.record(&request) {
             Ok(planned) => {
                 if planned.delayed {
                     state.wait_gate();
                 }
+                // A cut body can only end with its connection.
+                let close = !state.config.keep_alive || planned.body.len() != planned.declared_len;
                 let bytes = render(
                     planned.status,
                     &planned.headers,
                     &planned.body,
                     planned.declared_len,
+                    close,
                 );
-                settle(stream.write_all(&bytes));
+                return stream.write_all(&bytes).is_ok() && !close;
             }
-            Err(cause) => reply(&mut stream, 500, &cause.to_string()),
+            Err(cause) => reply(stream, 500, &cause.to_string()),
         },
         Err(Refusal::TooLarge { declared }) => {
-            reply(&mut stream, 413, "request body too large");
+            reply(stream, 413, "request body too large");
             settle(stream.shutdown(Shutdown::Write));
             if let (true, Ok(limit)) = (declared <= DRAIN_LIMIT, u64::try_from(declared)) {
                 settle(io::copy(
-                    &mut io::Read::take(&mut stream, limit),
+                    &mut io::Read::take(stream, limit),
                     &mut io::sink(),
                 ));
             }
         }
-        Err(Refusal::Head) => reply(&mut stream, 400, "malformed request head"),
+        Err(Refusal::Head) => reply(stream, 400, "malformed request head"),
         Err(Refusal::Text(ref cause)) => {
-            reply(
-                &mut stream,
-                400,
-                &format!("malformed request head: {cause}"),
-            );
+            reply(stream, 400, &format!("malformed request head: {cause}"));
         }
         Err(Refusal::Length(ref cause)) => {
-            reply(
-                &mut stream,
-                400,
-                &format!("malformed request head: {cause}"),
-            );
+            reply(stream, 400, &format!("malformed request head: {cause}"));
         }
-        Err(Refusal::LengthRequired) => reply(&mut stream, 411, "Content-Length is required"),
+        Err(Refusal::LengthRequired) => reply(stream, 411, "Content-Length is required"),
         Err(Refusal::Closed | Refusal::Io(..)) => {}
     }
-    settle(stream.shutdown(Shutdown::Both));
+    false
 }
 
 /// Accept until shutdown, handling each admitted connection on its own scoped
@@ -593,6 +601,7 @@ fn accept_loop<'scope, 'env>(
             state.active.fetch_sub(1, Ordering::SeqCst);
             continue;
         }
+        state.config.accepted.fetch_add(1, Ordering::SeqCst);
         let worker = Arc::clone(state);
         scope.spawn(move || {
             handle(&worker, stream, held < cap);

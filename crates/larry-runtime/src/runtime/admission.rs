@@ -203,6 +203,9 @@ where
             return Err(RuntimeError::PayloadTooLarge { bytes, ceiling });
         }
         let run = target(&command)?;
+        // A displayed submission is presented by the authenticated principal,
+        // so another worker's display is refused below (larry#477).
+        let display = display.map(|shown| shown.presented_by(principal));
         if display.is_some() && command.content().kind() != CommandKind::Submit {
             // A display is only ever made for a submission (E65).
             return Err(RuntimeError::UnsupportedCommand(command.content().kind()));
@@ -701,7 +704,8 @@ where
             None => intent,
         };
         let proof = crate::gate::Proof::issue(&pinned, &self.clock);
-        self.record_intent(run, intent, authorization)?;
+        let boundary = display.map(|shown| shown.boundary(pinned.request.clone()));
+        self.record_intent(run, intent, authorization, boundary.as_ref())?;
         // One budget per tenant (larry#208): the cost comes out of this run's
         // own tenant's counter, never a pool the other tenants share.
         let remaining = self
@@ -715,6 +719,7 @@ where
             LiveEffect {
                 intent,
                 proof,
+                boundary,
                 // Nothing has reached the owner yet: the reservation is
                 // durable, and the reach that follows is what sets this.
                 sent: false,

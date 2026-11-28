@@ -1,6 +1,6 @@
-//! Minimal HTTP/1.1 framing for the mock model endpoint: one request per
-//! connection, length-delimited bodies only, every read bounded. Test support,
-//! never linked into a shipped binary (INVARIANTS: test doubles never ship).
+//! Minimal HTTP/1.1 framing for the mock model endpoint: length-delimited
+//! bodies only, every read bounded. Test support, never linked into a shipped
+//! binary (INVARIANTS: test doubles never ship).
 
 use std::io::Read;
 
@@ -144,17 +144,20 @@ fn reason(status: u16) -> &'static str {
 
 /// Render a response whose head declares `declared_len` body bytes and whose
 /// body carries `body`: a `body` shorter than `declared_len` is a truncation.
-/// Every response closes its connection.
+/// `close` says the connection ends with this response.
 pub(crate) fn render(
     status: u16,
     headers: &[(&'static str, String)],
     body: &[u8],
     declared_len: usize,
+    close: bool,
 ) -> Vec<u8> {
     let mut lines = vec![format!("HTTP/1.1 {status} {}", reason(status))];
     lines.push(String::from("Content-Type: application/json"));
     lines.push(format!("Content-Length: {declared_len}"));
-    lines.push(String::from("Connection: close"));
+    if close {
+        lines.push(String::from("Connection: close"));
+    }
     lines.extend(
         headers
             .iter()

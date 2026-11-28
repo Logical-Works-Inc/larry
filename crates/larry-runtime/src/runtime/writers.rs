@@ -15,8 +15,8 @@ use crate::error::RuntimeError;
 use crate::journal::JournalEntry;
 use crate::owner::EffectOwner;
 use crate::payload::{
-    CommandAcceptedPayload, CommandRefusal, CommandRefusedPayload, IntentPayload, OutcomePayload,
-    ReceiptPayload, TransitionPayload, WorkProposal,
+    CommandAcceptedPayload, CommandRefusal, CommandRefusedPayload, IntentPayload, JournaledIntent,
+    OutcomePayload, ReceiptPayload, TransitionPayload, WorkProposal,
 };
 use crate::projection::ProjectionBackend;
 
@@ -242,15 +242,20 @@ where
         self.record_event(tenant, run, EventKind::StateTransition, bytes)
     }
 
-    /// Persists a reservation together with its pinned authorization.
+    /// Persists a reservation together with its pinned authorization and,
+    /// for a displayed effect, the grant its boundary check judges.
     pub(super) fn record_intent(
         &mut self,
         run: RunId,
         intent: EffectIntent,
         authorization: larry_contracts::replay::ReplayRecord,
+        boundary: Option<&super::boundary::Boundary>,
     ) -> Result<(), RuntimeError> {
         let tenant = self.tenant_of(run)?;
-        let payload = IntentPayload::new(intent, authorization);
+        let payload = JournaledIntent {
+            body: IntentPayload::new(intent, authorization),
+            presentation: boundary.map(super::boundary::Boundary::presentation),
+        };
         let bytes = lgwks_std::json::to_vec(&payload)?;
         self.record_event(tenant, run, EventKind::EffectIntentRecorded, bytes)
     }
