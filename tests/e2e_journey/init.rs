@@ -142,6 +142,9 @@ fn tui_journey_init_keeps_an_existing_file_and_refuses_a_link() -> Journey {
             pty.send("/init\r")?;
             pty.wait_for("package.json is a symbolic link")?;
             assert_eq!(tree_hash(folder)?, before, "a refusal changed the folder");
+            // The copy's removal tells of the link too (larry#515); the refusal is the last word.
+            let screen = pty.screen_text();
+            assert!(!screen.contains("\"workspace\""), "{screen}");
             Ok(())
         }),
     )?;

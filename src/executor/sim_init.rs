@@ -13,6 +13,8 @@ use super::super::session::{Approval, Ended, Handoff, Observer, Stop};
 use super::super::sim_tree::{Scratch, scratch, settings, tree_digest};
 use super::super::{ExecError, Ledger, SessionError, Settings};
 use super::run_init;
+use crate::faults::Fault;
+use crate::faults::tests::collected;
 use crate::sim_error::SimError;
 
 /// Seeds the folder simulation runs.
@@ -420,6 +422,34 @@ fn sim_init_refuses_a_link_before_anything_is_written() -> Result<(), SimError> 
         "AGENTS.md is a symbolic link; /init follows no link.",
         "an ignored link",
     )?;
+    Ok(())
+}
+
+/// A link in the folder is a link in the copy, which the copy's removal leaves as it is and
+/// tells (larry#515): that one event reaches the host's channel, not the operator's standard
+/// error over the person's screen, whether `/init` proposed or refused.
+#[cfg(unix)]
+#[test]
+fn sim_init_tells_a_secondary_fault_on_the_hosts_channel() -> Result<(), SimError> {
+    for name in ["notes", "package.json"] {
+        let mut world = World::new(&[("a.rs", "\n")], None)?;
+        std::os::unix::fs::symlink("a.rs", world.work.join(name))?;
+        let (channel, seen) = collected(Some(world.settings.state_dir()));
+        world.settings.faults = channel;
+        world.init(&mut Person::new(&world.work, Handoff::Discard))?;
+        let told = seen.faults().map(|faults| {
+            faults
+                .iter()
+                .map(|fault| match *fault {
+                    Fault::LinkKept { ref entry } => {
+                        entry.file_name().map(|link| link.display().to_string())
+                    }
+                    ref other => Some(format!("{other:?}")),
+                })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(told, Ok(vec![Some(String::from(name))]), "{name}");
+    }
     Ok(())
 }
 

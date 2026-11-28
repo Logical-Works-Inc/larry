@@ -36,6 +36,9 @@ struct Proposed {
     outcome: Outcome,
     /// The change, when one was made.
     diff: Option<Diff>,
+    /// What the person is told once the copy is gone, so no fault of its removal (larry#515)
+    /// follows it: a frame keeps the last line it is told.
+    say: Option<String>,
 }
 
 impl Proposed {
@@ -46,16 +49,17 @@ impl Proposed {
             denied: Vec::new(),
             outcome: Outcome::None,
             diff: None,
+            say: None,
         }
     }
 }
 
-/// The refusal `cause`, told to the person and carried to the report.
-fn refused(cause: &ScaffoldError, observer: &mut dyn Observer) -> Proposed {
+/// The refusal `cause`, for the person and for the report.
+fn refused(cause: &ScaffoldError) -> Proposed {
     let line = cause.to_string();
-    observer.message(&line);
     Proposed {
         denied: vec![format!("init: {line}")],
+        say: Some(line.clone()),
         stop: Stop::Refusal(line),
         ..Proposed::unchanged()
     }
@@ -69,19 +73,24 @@ fn propose(
     task_id: &str,
     observer: &mut dyn Observer,
 ) -> Result<Proposed, ExecError> {
-    let (workspace, _) = Workspace::snapshot(&settings.state_dir, origin, task_id, &settings.path)?;
+    let (mut workspace, _) =
+        Workspace::snapshot(&settings.state_dir, origin, task_id, &settings.path)?;
+    workspace.faults = settings.faults().clone();
     let base = workspace.head()?;
     let seen = workspace.seen(origin)?;
     let tracked = workspace.tracked(origin)?;
     let proposed = match scaffold(origin, workspace.path(), &seen, &tracked) {
         Ok(proposed) => proposed,
-        Err(cause) => return Ok(refused(&cause, observer)),
+        Err(cause) => return Ok(refused(&cause)),
     };
     let notes = proposed.notes.join(" ");
     let Some(text) = proposed.proposal else {
-        // One message: the frame keeps the last one it is told.
-        observer.message(format!("{NOTHING_TO_ADD} {notes}").trim_end());
-        return Ok(Proposed::unchanged());
+        // One line: the frame keeps the last one it is told.
+        let line = format!("{NOTHING_TO_ADD} {notes}").trim_end().to_owned();
+        return Ok(Proposed {
+            say: Some(line),
+            ..Proposed::unchanged()
+        });
     };
     // `scaffold` refused a link at this name, so the write stays in the copy.
     std::fs::write(workspace.path().join(FILE), text).map_err(ExecError::Workspace)?;
@@ -90,14 +99,8 @@ fn propose(
         .diff(&base)?
         .filter(|diff| !diff.text.trim().is_empty())
     else {
-        return Ok(refused(
-            &ScaffoldError::Ignored(String::from(FILE)),
-            observer,
-        ));
+        return Ok(refused(&ScaffoldError::Ignored(String::from(FILE))));
     };
-    if !notes.is_empty() {
-        observer.message(&notes);
-    }
     let outcome = offer(&workspace, origin, &diff, observer);
     Ok(Proposed {
         stop: if observer.cancelled() {
@@ -107,6 +110,7 @@ fn propose(
         },
         outcome,
         diff: Some(diff),
+        say: (!notes.is_empty()).then_some(notes),
         ..Proposed::unchanged()
     })
 }
@@ -154,6 +158,9 @@ pub(crate) fn run_init(
         seal,
         || {
             let done = propose(&repository, settings, &task_id, &mut *observer)?;
+            if let Some(line) = done.say.as_deref() {
+                observer.message(line);
+            }
             let mut body = json!({
                 "task_id": task_id,
                 "task_digest": task_digest,

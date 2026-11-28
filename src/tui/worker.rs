@@ -352,6 +352,7 @@ impl Worker {
     /// Starts `/init` in `cwd` (larry#684): its one question is the review of its diff.
     pub(crate) fn init(cwd: PathBuf, settings: Settings) -> std::io::Result<Self> {
         Self::start(false, move |relay| {
+            let settings = relay.host(settings);
             run_init(&cwd, &settings, relay).map(|done| {
                 relay.send(Event::Receipt(receipt_of(&done.report)));
                 done.stop
