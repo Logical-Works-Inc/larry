@@ -18,6 +18,10 @@ use crate::executor::{ExecError, Observer, Stop};
 /// session that never answers into a named failure.
 const PATIENCE: Duration = Duration::from_secs(120);
 
+/// The bound on a stop of a session that cannot end: three times the quit bound. A stop that
+/// waits on the job instead fails here and the test lets the job go, so it never hangs.
+const ANSWERED: Duration = Duration::from_secs(15);
+
 /// What a test job returns once it did not break.
 type Outcome = Result<Stop, ExecError>;
 
@@ -104,6 +108,92 @@ fn sim_tui_worker_drop_joins_the_session_before_it_returns() -> Result<(), Strin
         Err(std::sync::mpsc::TryRecvError::Disconnected),
         "the thread had ended when the drop returned"
     );
+    Ok(())
+}
+
+/// A quit never waits on a session that cannot end (larry#522): the job blocks on a gate the
+/// test holds shut until `finish` has answered, as a hung git or a held store would, and
+/// `finish` answers anyway, naming the session it left. Catches an unbounded join, which froze
+/// the screen until the call in flight returned.
+#[test]
+fn finish_returns_before_blocked_job_is_released() -> Result<(), String> {
+    let (gate, blocked) = sync_channel::<()>(1);
+    let worker = Worker::start(false, move |_relay: &mut Relay| -> Outcome {
+        // Returns when the test drops the gate, after `finish` has answered.
+        match blocked.recv() {
+            Ok(()) | Err(_) => Ok(Stop::EndTurn),
+        }
+    })
+    .map_err(|cause| cause.to_string())?;
+    let (answered_tx, answered) = sync_channel(1);
+    let got = std::thread::scope(|owner| {
+        let finisher = owner.spawn(move || answered_tx.send(worker.finish()));
+        let got = answered.recv_timeout(ANSWERED);
+        drop(gate);
+        finisher
+            .join()
+            .map_err(|panic| crate::panic_text(&*panic))?
+            .map_err(|cause| cause.to_string())?;
+        Ok::<_, String>(got)
+    })?;
+    let why = got
+        .map_err(|cause| format!("finish waited for the blocked job: {cause}"))?
+        .ok_or("finish named nothing for a session it left behind")?;
+    assert!(why.contains("did not stop"), "{why}");
+    Ok(())
+}
+
+/// A session left at the bound is waited for once (larry#522): `finish` consumes the worker, so
+/// its `drop` stops it again, and that second stop answers with the longest bound there is while
+/// the job is still blocked. Catches a quit that waited the whole bound twice.
+#[test]
+fn sim_a_session_left_behind_is_never_waited_for_twice() -> Result<(), String> {
+    let (gate, blocked) = sync_channel::<()>(1);
+    let mut worker = Worker::start(false, move |_relay: &mut Relay| -> Outcome {
+        // Returns when the test drops the gate, after the second stop has answered.
+        match blocked.recv() {
+            Ok(()) | Err(_) => Ok(Stop::EndTurn),
+        }
+    })
+    .map_err(|cause| cause.to_string())?;
+    let (answered_tx, answered) = sync_channel(2);
+    let (first, second) = std::thread::scope(|owner| {
+        let stopper = owner.spawn(move || {
+            answered_tx.send(worker.stop_within(Duration::ZERO))?;
+            answered_tx.send(worker.stop_within(Duration::MAX))
+        });
+        let first = answered.recv_timeout(ANSWERED);
+        let second = answered.recv_timeout(ANSWERED);
+        drop(gate);
+        stopper
+            .join()
+            .map_err(|panic| crate::panic_text(&*panic))?
+            .map_err(|cause| cause.to_string())?;
+        Ok::<_, String>((first, second))
+    })?;
+    let why = first
+        .map_err(|cause| format!("the first stop never answered: {cause}"))?
+        .ok_or("the first stop named nothing for a session it left behind")?;
+    assert!(why.contains("did not stop"), "{why}");
+    assert_eq!(second, Ok(None), "the second stop waits for nothing");
+    Ok(())
+}
+
+/// Quit gives the screen back before it waits on the session (larry#522): the job ends only once
+/// the screen is restored, so a wait that came first would leave it behind and name it.
+#[test]
+fn sim_quit_restores_the_screen_before_it_waits_on_the_session() -> Result<(), String> {
+    let (restored, screen) = sync_channel::<()>(1);
+    let worker = Worker::start(false, move |_relay: &mut Relay| -> Outcome {
+        match screen.recv() {
+            Ok(()) => Ok(Stop::EndTurn),
+            Err(_closed) => Ok(Stop::Cancelled),
+        }
+    })
+    .map_err(|cause| cause.to_string())?;
+    let (left, why) = super::super::close(|| restored.send(()), Some(worker));
+    left.map_err(|cause| cause.to_string())?;
+    assert_eq!(why, None, "the session ended once the screen was back");
     Ok(())
 }
 

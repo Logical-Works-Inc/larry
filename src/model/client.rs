@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lgwks_bot::kernel::clock::Clock;
-use lgwks_std::http::{self, BodyPolicy, Error as HttpError, FailureKind, Options, RedirectPolicy};
+use lgwks_std::http::{BodyPolicy, Error as HttpError, FailureKind, Options, RedirectPolicy};
 use lgwks_std::seeded::Seeded;
 
 use super::config::ModelConfig;
+use super::exchange::{Cancel, Exchanges};
 use super::route::Kind;
 use super::wire;
 use super::{Completion, Limiter, MAX_MESSAGES, MAX_REPLY_BYTES, Message, ModelError};
@@ -83,6 +84,8 @@ pub struct ModelClient {
     route: String,
     /// Seeded per tenant-route so replay gives the same retry sequence.
     jitter: Mutex<Seeded>,
+    /// The exchanges a cancel can leave.
+    exchanges: Exchanges,
 }
 
 impl std::fmt::Debug for ModelClient {
@@ -111,6 +114,7 @@ impl ModelClient {
             tenant: String::new(),
             route: String::new(),
             jitter: Mutex::new(Seeded::from_seed(0)),
+            exchanges: Exchanges::default(),
         }
     }
 
@@ -134,6 +138,7 @@ impl ModelClient {
             tenant,
             route,
             jitter: Mutex::new(Seeded::from_seed(seed)),
+            exchanges: Exchanges::default(),
         }
     }
 
@@ -177,8 +182,25 @@ impl ModelClient {
     /// As [`ModelClient::complete`]: [`ModelError::BodyTooLarge`] before any send
     /// past the message count or the route's request bound.
     pub(crate) fn send(&self, request: &Request) -> Result<Completion, ModelError> {
+        self.send_unless(request, None)
+    }
+
+    /// [`ModelClient::send`] that a person's cancel can end: once `cancel` turns true the call
+    /// returns [`ModelError::Cancelled`] within one poll, whatever the gateway does (larry#522).
+    ///
+    /// # Errors
+    ///
+    /// As [`ModelClient::send`], and [`ModelError::Cancelled`].
+    pub(crate) fn send_unless(
+        &self,
+        request: &Request,
+        cancel: Option<Cancel<'_>>,
+    ) -> Result<Completion, ModelError> {
         if !self.within_bounds(request) {
             return Err(ModelError::BodyTooLarge);
+        }
+        if cancel.is_some_and(|cancelled| cancelled()) {
+            return Err(ModelError::Cancelled);
         }
         // The pending hold the budgets check: the request's own size as
         // tokens and its price at the dearer route rate, settled to the
@@ -204,17 +226,17 @@ impl ModelClient {
             reserve_tokens,
             reserve_micros,
         )?;
-        let completion = match self.with_retry(&request.body) {
+        let completion = match self.with_retry(&request.body, cancel) {
             Ok(completion) => completion,
             Err(refusal) => {
-                self.limiter.record(
-                    &self.tenant,
-                    &self.route,
-                    reserve_tokens,
-                    reserve_micros,
-                    0,
-                    0,
-                )?;
+                // A cancelled call may already be billed upstream, so it settles at its hold,
+                // never at zero (CWE-770); any other failure releases the hold.
+                let spent = if refusal == ModelError::Cancelled {
+                    (reserve_tokens, reserve_micros)
+                } else {
+                    (0, 0)
+                };
+                self.settle((reserve_tokens, reserve_micros), spent)?;
                 return Err(refusal);
             }
         };
@@ -222,7 +244,7 @@ impl ModelClient {
         // micro-dollars, so the tokens-times-price product is picodollars
         // until it is scaled back down (larry#204): recording the product
         // itself would spend a million budgets on one call.
-        let (tokens, micros) = match completion.usage() {
+        let spent = match completion.usage() {
             Some(usage) => {
                 let prompt = u128::from(usage.prompt_tokens);
                 let produced = u128::from(usage.completion_tokens);
@@ -238,14 +260,7 @@ impl ModelClient {
                         value,
                     ),
                     Err(_overflow) => {
-                        self.limiter.record(
-                            &self.tenant,
-                            &self.route,
-                            reserve_tokens,
-                            reserve_micros,
-                            0,
-                            0,
-                        )?;
+                        self.settle((reserve_tokens, reserve_micros), (0, 0))?;
                         return Err(ModelError::MoneyCostOverflow);
                     }
                 }
@@ -259,15 +274,14 @@ impl ModelClient {
                 (reserve_tokens, reserve_micros)
             }
         };
-        self.limiter.record(
-            &self.tenant,
-            &self.route,
-            reserve_tokens,
-            reserve_micros,
-            tokens,
-            micros,
-        )?;
+        self.settle((reserve_tokens, reserve_micros), spent)?;
         Ok(completion)
+    }
+
+    /// Replaces one call's `held` tokens and micro-dollars with what it `spent`.
+    fn settle(&self, held: (u64, u64), spent: (u64, u64)) -> Result<(), ModelError> {
+        self.limiter
+            .record(&self.tenant, &self.route, held.0, held.1, spent.0, spent.1)
     }
 
     /// The route's request body bound, in bytes.
@@ -284,12 +298,16 @@ impl ModelClient {
     /// budget and deadline run out. `max_attempts` counts the first try, so a
     /// policy of three sends at most three requests. The deadline is the time
     /// spent on the injected clock since the first try (larry#436).
-    fn with_retry(&self, body: &[u8]) -> Result<Completion, ModelError> {
+    fn with_retry(
+        &self,
+        body: &[u8],
+        cancel: Option<Cancel<'_>>,
+    ) -> Result<Completion, ModelError> {
         let policy = self.config.retry();
         let started = self.clock.now();
         let mut failures: u32 = 0;
         loop {
-            let refusal = match self.attempt(body) {
+            let refusal = match self.attempt(body, cancel) {
                 Ok(completion) => return Ok(completion),
                 Err(refusal) => refusal,
             };
@@ -335,7 +353,7 @@ impl ModelClient {
     }
 
     /// One exchange: post the body, read the reply, and map the outcome.
-    fn attempt(&self, body: &[u8]) -> Result<Completion, ModelError> {
+    fn attempt(&self, body: &[u8], cancel: Option<Cancel<'_>>) -> Result<Completion, ModelError> {
         // `timeout` bounds each phase; `deadline` bounds the whole exchange, so a
         // gateway trickling bytes cannot hold one attempt past the configured bound.
         let kind = self.config.kind();
@@ -361,8 +379,7 @@ impl ModelClient {
             }
         }
         let url = format!("{}{}", self.config.base_url(), kind.path());
-        let response =
-            http::post_with(&url, "application/json", body, &options).map_err(map_transport)?;
+        let response = self.exchanges.post(url, body, options, cancel)?;
         if !(200..300).contains(&response.status()) {
             let retry_after = response
                 .headers()
@@ -414,7 +431,7 @@ fn retry_after_wait(refusal: &ModelError) -> Option<Duration> {
 /// Fold an `lgwks_std::http` failure into this module's typed error. A timeout and a body past
 /// its bound have their own variants; every other failure keeps the estate error whole, its
 /// stage and kind included (larry#434).
-fn map_transport(error: HttpError) -> ModelError {
+pub(super) fn map_transport(error: HttpError) -> ModelError {
     match error {
         HttpError::BodyTooLarge { .. } => ModelError::BodyTooLarge,
         HttpError::Failure {
