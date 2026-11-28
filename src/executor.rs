@@ -410,14 +410,15 @@ impl Settings {
 
     /// The model configuration for calls over `route`: its key is read now, from
     /// the variable the route names. A remote door is refused a stored route that
-    /// points inside this host's network before the key is read (larry#627).
+    /// points inside this host's network before the key is read (larry#627), and its
+    /// calls over a stored route judge every address they dial (larry#510).
     pub(crate) fn model_config(&self, route: &Route) -> Result<ModelConfig, ExecError> {
-        if !self.local
-            && let Some(refusal) = route.destination_refusal()
-        {
+        let judged = !self.local && route.is_stored();
+        if judged && let Some(refusal) = route.destination_refusal() {
             return Err(ExecError::Route(refusal));
         }
         ModelConfig::for_route(route, &|name: &str| (self.read)(name))
+            .map(|config| config.public_only(judged))
             .map_err(ExecError::ModelConfig)
     }
 

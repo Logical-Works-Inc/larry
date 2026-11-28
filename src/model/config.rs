@@ -12,6 +12,9 @@ use std::time::Duration;
 use lgwks_std::retry::RetryPolicy;
 
 use super::ModelError;
+#[cfg(test)]
+use super::destination::Lookup;
+use super::destination::{self, Dialling, RESOLVE_VARIABLE};
 use super::route::{Draft, ENV_ROUTE, Kind, Route};
 use super::route_transport::plaintext_proxy;
 
@@ -73,6 +76,8 @@ pub struct ModelConfig {
     price_input: u64,
     /// Route output price, in micro-dollars per million tokens.
     price_output: u64,
+    /// Which addresses a call may dial and who answers the route's name (larry#510).
+    dialling: Dialling,
 }
 
 /// A whole number read from `variable`, or `default` when it is unset.
@@ -220,6 +225,9 @@ impl ModelConfig {
         let api_key = present(read, route.key_env()).ok_or_else(|| ModelError::KeyUnset {
             variable: route.key_env().to_owned(),
         })?;
+        let lookup = present(read, RESOLVE_VARIABLE)
+            .map(|text| destination::table(&text))
+            .transpose()?;
         let timeout = whole(read, "LARRY_MODEL_TIMEOUT_MS", DEFAULT_TIMEOUT_MS)?;
         let attempts: u32 = whole(read, "LARRY_MODEL_ATTEMPTS", DEFAULT_ATTEMPTS)?;
         if !(1..=MAX_ATTEMPTS).contains(&attempts) {
@@ -260,7 +268,34 @@ impl ModelConfig {
             micro_budget,
             price_input,
             price_output,
+            dialling: Dialling::answered_by(lookup),
         })
+    }
+
+    /// This configuration, dialling only public addresses when `public_only`: every
+    /// answer of the route's host is then judged before a socket opens (larry#510).
+    #[must_use]
+    pub(crate) fn public_only(mut self, public_only: bool) -> Self {
+        self.dialling.require_public(public_only);
+        self
+    }
+
+    /// Which addresses a call may dial and who answers the route's name.
+    pub(super) const fn dialling(&self) -> &Dialling {
+        &self.dialling
+    }
+
+    /// Whether this client judges every address it dials.
+    #[cfg(test)]
+    pub(crate) const fn is_public_only(&self) -> bool {
+        self.dialling.is_public_only()
+    }
+
+    /// This configuration with its names answered by a simulation's `lookup`.
+    #[cfg(test)]
+    pub(super) fn answering(mut self, lookup: Lookup) -> Self {
+        self.dialling = Dialling::answered_by(Some(lookup));
+        self
     }
 
     /// Which provider wire the client speaks.
@@ -341,6 +376,7 @@ impl fmt::Debug for ModelConfig {
             .field("micro_budget", &self.micro_budget)
             .field("price_input", &self.price_input)
             .field("price_output", &self.price_output)
+            .field("dialling", &self.dialling)
             .finish()
     }
 }
@@ -349,21 +385,33 @@ impl fmt::Debug for ModelConfig {
 /// `bound` bytes (the default when `None`) and its key is read from `LARRY_KEY_SIM`.
 #[cfg(test)]
 pub(crate) fn sim_config(bound: Option<usize>) -> Result<ModelConfig, ModelError> {
+    sim_route_config("http://127.0.0.1:9", bound, |_| None)
+}
+
+/// The config of a simulated stored route to `base_url`, its key read from
+/// `LARRY_KEY_SIM` and every other variable through `read`.
+#[cfg(test)]
+pub(crate) fn sim_route_config(
+    base_url: &str,
+    bound: Option<usize>,
+    read: impl Fn(&str) -> Option<String>,
+) -> Result<ModelConfig, ModelError> {
     let route = Route::new(&Draft {
         id: "sim",
         kind: Kind::OpenAiChat,
-        base_url: "http://127.0.0.1:9",
+        base_url,
         model: "sim-model",
         key_env: "LARRY_KEY_SIM",
         temperature: None,
         request_bytes: bound,
         residency: None,
         prompt: None,
-        describe: "a route the simulation never sends on",
+        describe: "a route the simulation drives",
     })
     .map_err(ModelError::BadRoute)?;
-    ModelConfig::for_route(&route, &|name: &str| {
-        (name == "LARRY_KEY_SIM").then(|| String::from("sim-key"))
+    ModelConfig::for_route(&route, &|name: &str| match name {
+        "LARRY_KEY_SIM" => Some(String::from("sim-key")),
+        _ => read(name),
     })
 }
 
