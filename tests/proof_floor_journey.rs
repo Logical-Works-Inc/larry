@@ -1,4 +1,4 @@
-//! Journeys of a receipt's proof through the shipped binary (larry#701, larry#710, ADR 0175): a
+//! Journeys of a receipt's proof through the shipped binary (larry#701, larry#710, ADR 0179): a
 //! delegated task runs through `larry exec` with the proof commands it names, and `larry verify`
 //! derives the sealed strength again.
 //!

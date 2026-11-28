@@ -177,20 +177,21 @@ where
         tenant: TenantId,
         proposal: &WorkProposal,
         at: SystemTime,
-    ) -> PinnedInputs {
-        PinnedInputs::new(
-            EffectRequest::new(
-                proposal.operation(),
-                proposal.required_scopes().clone(),
-                proposal.cost(),
-                proposal.unit(),
-                at,
-            ),
+    ) -> Result<PinnedInputs, RuntimeError> {
+        let request = EffectRequest::new(
+            proposal.operation(),
+            proposal.required_scopes().clone(),
+            proposal.cost(),
+            proposal.unit(),
+            at,
+        )?;
+        Ok(PinnedInputs::new(
+            request,
             self.settings.policy.clone(),
             BudgetSnapshot::new(self.remaining_budget(tenant), self.settings.unit),
             self.settings.capabilities.clone(),
             self.settings.validity,
-        )
+        ))
     }
 
     /// Records the accepted command's target run and kind.

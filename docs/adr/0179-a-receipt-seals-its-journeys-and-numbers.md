@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0175: a receipt seals the journeys it ran and the numbers measured before and after"
+title: "ADR 0179: a receipt seals the journeys it ran and the numbers measured before and after"
 description: The task report seals what the run tried beside its acceptance commands and the strength derived from it, and larry verify derives it again.
-resource: /docs/adr/0175-a-receipt-seals-its-journeys-and-numbers.md
+resource: /docs/adr/0179-a-receipt-seals-its-journeys-and-numbers.md
 tags: [larry, adr, executor, receipt, verification]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -10,11 +10,11 @@ status: accepted
 stale_after: 2027-05-28
 sources: [larry#701, larry#710, larry#301]
 ---
-# ADR 0175: a receipt seals its journeys and numbers
+# ADR 0179: a receipt seals its journeys and numbers
 
 ## Status
 
-Accepted. 0174 is the highest number on main when this lands.
+Accepted. Main holds 0175 and 0176, and open pull requests name 0177, 0178 and 0181.
 
 ## Context
 

@@ -185,6 +185,41 @@ fn every_adr_number_names_one_document() -> TestResult {
     Ok(())
 }
 
+/// The parts of a receipt's proof (larry#701, larry#710) cite the receipt decision by the
+/// number its file holds now. The check above passes a renumbered citation, because `main`
+/// holds the old number for another decision.
+#[test]
+fn a_proof_comment_cites_the_receipt_decision_by_its_held_number() -> TestResult {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let receipt = adrs(root)?
+        .iter()
+        .find(|adr| {
+            adr.0
+                .ends_with("-a-receipt-seals-its-journeys-and-numbers.md")
+        })
+        .and_then(|adr| adr_number(&adr.0).map(str::to_owned))
+        .ok_or("no receipt decision")?;
+    let mut documents = sources(root)?;
+    documents.push(root.join("CODEBOOK.md"));
+    documents.push(root.join("INVARIANTS.md"));
+    let mut stale = Vec::new();
+    for document in documents {
+        let text = fs::read_to_string(&document)?;
+        for issue in ["larry#701, ADR ", "larry#710, ADR "] {
+            for after in text.split(issue).skip(1) {
+                if !after.starts_with(receipt.as_str()) {
+                    stale.push(format!("{} after {issue}", document.display()));
+                }
+            }
+        }
+    }
+    assert!(
+        stale.is_empty(),
+        "the receipt decision is ADR {receipt}; another number is cited in: {stale:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_shared_number_is_named_with_both_files_and_other_names_are_not_adrs() {
     let collided = shared_numbers(["0067-fenced.md", "0068-next.md", "0067-short-read.md"]);

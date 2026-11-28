@@ -1,4 +1,4 @@
-//! What a receipt's run tried beside its acceptance commands (larry#701, larry#710, ADR 0175).
+//! What a receipt's run tried beside its acceptance commands (larry#701, larry#710, ADR 0179).
 //!
 //! The report seals the evidence (the diff, each mutant's outcome, each journey's result, each
 //! number measured before and after) and the strength derived from it. [`derive`] is the one

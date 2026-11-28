@@ -324,7 +324,7 @@ impl EntryFault {
 
 /// Every mutant one cargo-mutants `outcomes.json` document judged, with its outcome; the
 /// baseline entry is skipped. The one reader of the format: the verdict lane reads its shards
-/// through it, and a delegated task's proof its mutation run (larry#710, ADR 0175).
+/// through it, and a delegated task's proof its mutation run (larry#710, ADR 0179).
 ///
 /// # Errors
 ///

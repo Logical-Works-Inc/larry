@@ -1,5 +1,5 @@
 //! The one reading of git's unified diff, line by line: the terminal pane colours with it and a
-//! receipt's proof strength counts changed lines with it (larry#710, ADR 0175).
+//! receipt's proof strength counts changed lines with it (larry#710, ADR 0179).
 //!
 //! Source: the unified format as `git diff` writes it (git-diff, "Generating patch text").
 
