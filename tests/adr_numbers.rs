@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -19,6 +19,8 @@ const ADR_DIR: &str = "docs/adr";
 const MAX_ADRS: usize = 10_000;
 /// More bytes than this in one ADR is refused before it is read.
 const MAX_ADR_BYTES: u64 = 2 * 1024 * 1024;
+/// More directory entries than this under the sources is a tree the walk refuses.
+const MAX_SOURCE_ENTRIES: usize = 20_000;
 
 /// The four-digit number of an ADR file name `NNNN-slug.md`, or `None` for any other name.
 fn adr_number(file: &str) -> Option<&str> {
@@ -79,6 +81,34 @@ fn adrs(root: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
     Ok(out)
 }
 
+/// Every `.rs` file under the root crate's `src` and under `crates`, refused past the bound.
+fn sources(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut out = Vec::new();
+    let mut open = vec![root.join("src"), root.join("crates")];
+    let mut seen = 0_usize;
+    while let Some(directory) = open.pop() {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            seen = seen.saturating_add(1);
+            if seen > MAX_SOURCE_ENTRIES {
+                return Err(format!("more than {MAX_SOURCE_ENTRIES} source entries").into());
+            }
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() && entry.file_name() != "target" {
+                open.push(path);
+            } else if !kind.is_dir()
+                && !kind.is_symlink()
+                && path.extension().is_some_and(|ext| ext == "rs")
+            {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 /// The four-digit numbers `text` cites after `ADR `.
 fn citations(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -132,6 +162,25 @@ fn every_adr_number_names_one_document() -> TestResult {
     assert!(
         missing.is_empty(),
         "documents cite numbers no ADR holds: {missing:?}"
+    );
+    // A source comment cites decisions too: larry#507 took 0158 beside larry#645, and the
+    // renumber has to reach the module that names it.
+    let mut dangling = Vec::new();
+    for source in sources(root)? {
+        let comments: String = fs::read_to_string(&source)?
+            .lines()
+            .filter(|line| line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for number in citations(&comments) {
+            if !held.contains(&number) {
+                dangling.push(format!("{} cites ADR {number}", source.display()));
+            }
+        }
+    }
+    assert!(
+        dangling.is_empty(),
+        "source comments cite numbers no ADR holds: {dangling:?}"
     );
     Ok(())
 }
