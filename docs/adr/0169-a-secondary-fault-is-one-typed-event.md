@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0168: Larry tells a secondary fault as one typed event on a channel the settings own"
+title: "ADR 0169: Larry tells a secondary fault as one typed event on a channel the settings own"
 description: A fault found beside a primary outcome is never dropped and never replaces it; the host that owns the run takes it, else it is one JSON line on standard error.
-resource: /docs/adr/0168-a-secondary-fault-is-one-typed-event.md
+resource: /docs/adr/0169-a-secondary-fault-is-one-typed-event.md
 tags: [larry, adr, executor, observability, multi-tenant, faults]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -10,11 +10,11 @@ status: accepted
 stale_after: 2027-05-28
 sources: [larry#515]
 ---
-# ADR 0168: a secondary fault is one typed event
+# ADR 0169: a secondary fault is one typed event
 
 ## Status
 
-Accepted. 0168 follows 0167 on main; open pull requests hold 0163, 0164 and 0165.
+Accepted. 0169 follows 0168 on main; open pull requests hold 0163 to 0166.
 
 ## Context
 

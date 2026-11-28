@@ -1,4 +1,4 @@
-//! Secondary faults (larry#515, ADR 0168): what goes wrong beside the outcome a caller already
+//! Secondary faults (larry#515, ADR 0169): what goes wrong beside the outcome a caller already
 //! gets back, or where there is no caller to hand it to, as in a drop or a sweep.
 //!
 //! Each is one typed event naming its state directory, sent on that directory's channel, a

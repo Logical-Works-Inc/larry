@@ -1,5 +1,5 @@
 //! larry#515: the secondary faults and edge errors of the executor, each one typed event on
-//! its state directory's channel beside the primary outcome (ADR 0168).
+//! its state directory's channel beside the primary outcome (ADR 0169).
 //!
 //! Requirement proved: a refused record of a failed run, a kept sweep entry and a kept journal
 //! are each told once with their state directory, and a clock before the epoch is a clock

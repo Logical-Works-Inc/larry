@@ -1,7 +1,7 @@
 //! larry#515: a failed run's secondary cleanup faults are told, one typed event each, beside
 //! the failure the run already returns.
 //!
-//! Requirement proved (ADR 0168): a fault in releasing the run lock or removing the run's
+//! Requirement proved (ADR 0169): a fault in releasing the run lock or removing the run's
 //! journal never replaces the task's own failure and is never dropped. Source: OWASP ASVS
 //! 4.0.3 section 7.4 (error handling), which asks that a failure is handled and logged rather
 //! than lost; POSIX `unlink(2)`, which refuses a directory, is the injected fault.

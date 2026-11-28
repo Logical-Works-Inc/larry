@@ -1,4 +1,4 @@
-//! The channel of secondary faults (larry#515, ADR 0168), and the collector the other
+//! The channel of secondary faults (larry#515, ADR 0169), and the collector the other
 //! simulations claim a channel with.
 //!
 //! Requirement proved: an event names its state directory; an operator line that cannot be
