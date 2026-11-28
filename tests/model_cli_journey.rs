@@ -189,7 +189,7 @@ fn limited_by(hint: &str) -> Result<(Output, u32), Box<dyn Error>> {
                 }
                 served = served.saturating_add(1);
                 let header = [("Retry-After", hint.to_owned())];
-                stream.write_all(&http_wire::render(429, &header, b"", 0))?;
+                stream.write_all(&http_wire::render(429, &header, b"", 0, true))?;
             }
         });
         let output = larry_model(&operator(addr), b"busy?");

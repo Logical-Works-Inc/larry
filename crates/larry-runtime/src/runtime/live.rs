@@ -21,6 +21,9 @@ pub(super) struct LiveEffect {
     pub(super) intent: EffectIntent,
     /// The authority lease a mutating reach presents (larry#77).
     pub(super) proof: crate::gate::Proof,
+    /// The grant the effect was displayed under, judged again before every
+    /// mutating reach (larry#477); `None` when nothing was displayed.
+    pub(super) boundary: Option<super::boundary::Boundary>,
     /// Whether this effect may have reached its owner. Set when a mutating
     /// reach is actually taken, and set by `restore` for every recorded
     /// reservation, because the journal proves the effect was reserved and

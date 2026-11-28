@@ -16,19 +16,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use larry_contracts::authority::Grant;
 use larry_contracts::effect::{
     EffectIntent, EffectOutcome, TerminalDisposition, TerminalReceipt, terminal_disposition,
 };
 use larry_contracts::event::{Event, EventKind};
-use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
-use larry_contracts::replay::ReplayRecord;
+use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
+use larry_contracts::replay::{EffectRequest, ReplayRecord};
 use larry_contracts::state::{RunState, transition};
 
 use crate::error::RuntimeError;
 use crate::journal::{Journal, JournalEntry};
 use crate::payload::{
-    CommandAcceptedPayload, CommandRefusal, CommandRefusedPayload, IntentPayload, OutcomePayload,
-    ReceiptPayload, TransitionPayload,
+    CommandAcceptedPayload, CommandRefusal, CommandRefusedPayload, JournaledIntent, OutcomePayload,
+    Presentation, ReceiptPayload, TransitionPayload,
 };
 
 /// Where one effect stands, as far as the journal records.
@@ -143,6 +144,12 @@ pub trait ProjectionBackend {
     /// channel beyond the journal.
     fn intents(&self) -> &[EffectIntent];
 
+    /// The grant a displayed effect was recorded under, who presented it and
+    /// the request it was authorized for; `None` for an effect recorded with
+    /// no grant. Restoration rebuilds the effect boundary check from this
+    /// (larry#477).
+    fn presented(&self, operation: OperationId) -> Option<(&Grant, WorkerId, &EffectRequest)>;
+
     /// Every tracked run. This allocates and is called on the recovery path,
     /// not per tick.
     fn run_ids(&self) -> Vec<RunId>;
@@ -234,6 +241,8 @@ pub struct FoldProjection {
     reserved: BTreeMap<TenantId, u64>,
     /// Reservations in recorded order.
     intents: Vec<EffectIntent>,
+    /// The grant, presenter and request of each displayed effect (larry#477).
+    presented: BTreeMap<OperationId, (Presentation, EffectRequest)>,
     /// Refusals of durably accepted commands, in recorded order (larry#371).
     refusals: Vec<(CommandId, CommandRefusal)>,
     /// Maximum number of tracked run views.
@@ -258,6 +267,7 @@ impl FoldProjection {
             authorizations: Vec::new(),
             reserved: BTreeMap::new(),
             intents: Vec::new(),
+            presented: BTreeMap::new(),
             refusals: Vec::new(),
             capacity,
         }
@@ -311,7 +321,8 @@ impl FoldProjection {
 
     /// Folds one effect-reservation record.
     fn fold_intent(&mut self, event: &Event) -> Result<(), RuntimeError> {
-        let payload: IntentPayload = lgwks_std::json::from_slice(event.payload())?;
+        let record: JournaledIntent = lgwks_std::json::from_slice(event.payload())?;
+        let payload = record.body;
         let operation = payload.intent.operation;
         if self.operation_runs.contains_key(&operation) {
             return Err(RuntimeError::DuplicateOperation { operation });
@@ -323,6 +334,10 @@ impl FoldProjection {
         // the tenant the intent declared (D42, larry#208).
         let spent = self.reserved.entry(event.tenant()).or_insert(0);
         *spent = spent.saturating_add(payload.authorization.pinned.request.cost());
+        if let Some(shown) = record.presentation {
+            let request = payload.authorization.pinned.request.clone();
+            self.presented.insert(operation, (shown, request));
+        }
         self.authorizations.push(payload.authorization);
         self.intents.push(payload.intent);
         Ok(())
@@ -418,6 +433,7 @@ impl ProjectionBackend for FoldProjection {
         self.authorizations.clear();
         self.reserved.clear();
         self.intents.clear();
+        self.presented.clear();
         self.refusals.clear();
         for entry in journal.entries() {
             if let JournalEntry::Event(ref event) = *entry {
@@ -501,6 +517,12 @@ impl ProjectionBackend for FoldProjection {
 
     fn intents(&self) -> &[EffectIntent] {
         &self.intents
+    }
+
+    fn presented(&self, operation: OperationId) -> Option<(&Grant, WorkerId, &EffectRequest)> {
+        self.presented
+            .get(&operation)
+            .map(|held| (&held.0.grant, held.0.holder, &held.1))
     }
 
     fn run_ids(&self) -> Vec<RunId> {

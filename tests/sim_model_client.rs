@@ -294,7 +294,7 @@ fn a_redirect_is_returned_and_never_followed() -> TestResult {
             let refused = (|| -> Result<(), Box<dyn Error + Send + Sync>> {
                 let (mut stream, _) = origin.accept()?;
                 http_wire::read_request(&mut stream, 65_536)?;
-                let reply = http_wire::render(302, &[("Location", target_url)], b"", 0);
+                let reply = http_wire::render(302, &[("Location", target_url)], b"", 0, true);
                 stream.write_all(&reply)?;
                 Ok(())
             })();
