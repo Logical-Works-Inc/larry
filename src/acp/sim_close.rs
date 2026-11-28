@@ -12,7 +12,9 @@ use lgwks_std::json::{Value, json};
 use lgwks_std::seeded::Seeded;
 
 use super::super::{Agent, Book, locked, mark};
-use super::{Reference, SEEDS, SimResult, id_and_code, live, request_line, serve, stops, tmp};
+use super::{
+    Reference, SEEDS, SimResult, host, id_and_code, live, request_line, serve, stops, tmp,
+};
 use crate::executor::ExecError;
 use crate::json_at::At;
 
@@ -161,9 +163,11 @@ fn sim_acp_a_close_stops_the_running_prompt_and_every_queued_one() -> SimResult 
     let settings = Err(ExecError::StateDirUnset);
     let agent = Agent {
         settings: &settings,
+        host: host(),
         book: &book,
         initialized: true,
         opened: 2,
+        requests: 0,
     };
     let params = json!({"sessionId": "closing"});
     let reply = agent.close_session(&json!(4), params.as_object());
@@ -189,9 +193,11 @@ fn sim_acp_an_abandoned_session_keeps_its_slot_in_stream_order() -> SimResult {
     let settings = Err(ExecError::StateDirUnset);
     let mut agent = Agent {
         settings: &settings,
+        host: host(),
         book: &book,
         initialized: true,
         opened: 16,
+        requests: 0,
     };
     let params = json!({"cwd": cwd, "mcpServers": []});
     let reply = agent.new_session(&json!(1), params.as_object());

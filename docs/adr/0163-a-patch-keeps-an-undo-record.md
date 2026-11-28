@@ -20,8 +20,9 @@ Accepted. It closes the gap ADR 0136 recorded for the patch.
 ## Context
 
 `apply_patch` replaced each file whole, but a `kill -9` between two files left
-half a patch: a tree no reply ever described. In an ACP session that tree is the
-person's folder.
+half a patch: a tree no reply ever described. A session that runs on the host
+(`larry eval`, and `larry acp` in a proven container, ADR 0159) patches the folder
+itself.
 
 ## Decision
 
@@ -74,4 +75,5 @@ and 10.6 MB; the after run also holds the ledger open.
 - `sim_a_held_file_keeps_the_record_for_the_next_start`.
 - `sim_a_ledger_that_refuses_leaves_the_tree_as_it_was`.
 - `sim_a_patch_failing_after_its_last_write_is_given_back`.
-- `a_binary_killed_mid_patch_is_undone_by_the_next_start`, the shipped `larry acp`.
+- `a_binary_killed_mid_patch_is_undone_by_the_next_start`, the shipped `larry eval`
+  session on the host, killed, then `larry exec` on the same state.
