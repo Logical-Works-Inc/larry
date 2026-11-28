@@ -61,9 +61,8 @@ every change is planned before the first write. A write that fails gives the
 written files back from the undo record (ADR 0163) and names any it kept. The
 report holds a receipt per file, never the patch.
 
-A kill between two writes leaves the files already written: each file is whole,
-the set may not be. A terminal session writes in its copy, so the person's folder
-is untouched until they accept the review.
+The record is kept in `executor.db` before the first write, so a patch that a
+kill cuts between two writes is undone by the next start (larry#640, ADR 0163).
 
 Rejected for the patch: digests inside the patch headers, which breaks the shape
 the model already writes. Rejected: applying file by file as it parses, which

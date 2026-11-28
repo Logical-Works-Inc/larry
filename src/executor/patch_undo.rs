@@ -1,50 +1,52 @@
-//! The undo of a patch that did not finish (larry#640). [`super`] builds a
-//! record of every file's text, mode and new digest before the first byte;
-//! [`restore`] gives the folder back from that record, by digest, and is the one
-//! rollback. A file someone else changed since is kept and named, never
+//! The undo of a patch that did not finish (larry#640): a write that failed, or
+//! a process killed between two writes. [`super`] records every file's text,
+//! mode and new digest in the ledger before the first byte; [`restore`] gives
+//! the folder back from that record, by digest, and is the one rollback both
+//! paths use. A file someone else changed since is kept and named, never
 //! overwritten, and every name is reached through held directory descriptors.
 
 use std::fs::File;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use lgwks_std::fs::capability::Dir;
 
 use super::land;
 use crate::executor::edit::{self, EditError, digest_of, held, read_file};
+use crate::executor::{ExecError, Ledger, recovery};
 
 /// A file as it was before a patch.
 #[derive(Debug)]
-pub(super) struct Before {
+pub(in crate::executor) struct Before {
     /// Its whole text.
-    pub(super) text: String,
+    pub(in crate::executor) text: String,
     /// Its permission bits.
-    pub(super) mode: u32,
+    pub(in crate::executor) mode: u32,
 }
 
 /// One file a patch changes.
 #[derive(Debug)]
-pub(super) struct PatchedFile {
+pub(in crate::executor) struct PatchedFile {
     /// The repo-relative path.
-    pub(super) path: String,
+    pub(in crate::executor) path: String,
     /// The file before the patch; none when the patch creates it.
-    pub(super) before: Option<Before>,
+    pub(in crate::executor) before: Option<Before>,
     /// The BLAKE3 hex of what the patch leaves; none when it removes the file.
-    pub(super) after: Option<String>,
+    pub(in crate::executor) after: Option<String>,
 }
 
 /// Everything needed to give a folder back as it was before one patch.
 #[derive(Debug)]
-pub(super) struct PatchRecord {
+pub(in crate::executor) struct PatchRecord {
     /// The record's id, a UUID version 7: it also names the patch's temporary
     /// files.
-    pub(super) id: String,
+    pub(in crate::executor) id: String,
     /// The folder the patch writes in, named whole.
-    pub(super) root: PathBuf,
+    pub(in crate::executor) root: PathBuf,
     /// The files it changes, in write order.
-    pub(super) files: Vec<PatchedFile>,
+    pub(in crate::executor) files: Vec<PatchedFile>,
     /// The folders it makes, a parent before its children.
-    pub(super) folders: Vec<String>,
+    pub(in crate::executor) folders: Vec<String>,
 }
 
 /// Puts `before` back at `name` of the held `directory`, under the mode it had.
@@ -132,12 +134,29 @@ pub(super) fn temporary(id: &str, seq: usize) -> String {
 pub(super) struct Rollback {
     /// The files and folders that stayed as they are.
     pub(super) left: Vec<String>,
+    /// Whether a failing device or mode, not another writer, kept one of them,
+    /// so a later start can try again and the record is kept.
+    pub(super) retry: bool,
 }
 
 impl Rollback {
-    /// Notes that `path` stayed.
-    fn stayed(&mut self, path: &str) {
+    /// Notes that `path` stayed, because `cause`.
+    fn stayed(&mut self, path: &str, cause: &EditError) {
+        self.retry |= passes(cause);
         self.left.push(path.to_owned());
+    }
+}
+
+/// Whether `cause` can pass by itself: a held file or a failing device or mode.
+/// A name that is gone, taken or no folder is another writer's, and stays so.
+fn passes(cause: &EditError) -> bool {
+    match *cause {
+        EditError::Busy { .. } => true,
+        EditError::Io { ref cause, .. } => !matches!(
+            cause.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists | io::ErrorKind::NotADirectory
+        ),
+        _ => false,
     }
 }
 
@@ -220,7 +239,7 @@ fn put_back(root: &Path, file: &PatchedFile, temporary: &str) -> Result<bool, Ed
     Ok(true)
 }
 
-/// Removes the temporary of write `seq`, when a failure left one.
+/// Removes the temporary of write `seq`, when a kill or a failure left one.
 fn sweep(root: &Path, path: &str, temporary: &str) -> io::Result<()> {
     if !reachable(root, path)? {
         return Ok(());
@@ -254,9 +273,10 @@ fn unmake(root: &Path, path: &str) -> io::Result<()> {
     }
 }
 
-/// Undoes `record`, whose first `landed` writes happened: those that cannot be
-/// given back are named. Write `landed` is the one that failed, so it is
-/// reverted only where its new text is on disk, and no later write ever began.
+/// Undoes `record`, whose first `landed` writes are known or taken to have
+/// happened: those that cannot be given back are named. Write `landed` is the one
+/// that failed, so it is reverted only where its new text is on disk, and no later
+/// write ever began.
 pub(super) fn restore(record: &PatchRecord, landed: usize) -> Rollback {
     let mut rollback = Rollback::default();
     let root = record.root.as_path();
@@ -266,8 +286,8 @@ pub(super) fn restore(record: &PatchRecord, landed: usize) -> Rollback {
     }
     for (seq, file) in record.files.iter().enumerate().rev() {
         let temporary = temporary(&record.id, seq);
-        if sweep(root, &file.path, &temporary).is_err() {
-            rollback.stayed(&temporary);
+        if let Err(cause) = sweep(root, &file.path, &temporary) {
+            rollback.stayed(&temporary, &edit::io_fault(&file.path, cause));
         }
         if seq > landed {
             continue;
@@ -275,16 +295,61 @@ pub(super) fn restore(record: &PatchRecord, landed: usize) -> Rollback {
         match put_back(root, file, &temporary) {
             Ok(given_back) => {
                 if !given_back && seq < landed {
-                    rollback.stayed(&file.path);
+                    rollback.left.push(file.path.clone());
                 }
             }
-            Err(_) => rollback.stayed(&file.path),
+            Err(cause) => rollback.stayed(&file.path, &cause),
         }
     }
     for folder in record.folders.iter().rev() {
-        if unmake(root, folder).is_err() {
-            rollback.stayed(folder);
+        if let Err(cause) = unmake(root, folder) {
+            rollback.stayed(folder, &edit::io_fault(folder, cause));
         }
     }
     rollback
+}
+
+/// What one start undid.
+#[derive(Debug, Default)]
+pub(in crate::executor) struct Undone {
+    /// Records undone and cleared.
+    pub(in crate::executor) patches: usize,
+    /// Files and folders that stayed.
+    pub(in crate::executor) left: Vec<String>,
+}
+
+/// Undoes every patch a dead run left half written, before anything new runs. A
+/// run that holds its lock keeps its record (larry#456), and two starts never
+/// work one record at once.
+pub(in crate::executor) fn recover(ledger: &Ledger, state: &Path) -> Result<Undone, ExecError> {
+    let mut undone = Undone::default();
+    for (id, task_id) in ledger.patch_records()? {
+        if recovery::run_held(state, &task_id) {
+            continue;
+        }
+        let settled = ledger.patch_settle(&id, |record| {
+            let rollback = restore(record, record.files.len());
+            (!rollback.retry, rollback)
+        })?;
+        let Some(rollback) = settled else { continue };
+        report(&task_id, &rollback);
+        undone.patches = undone.patches.saturating_add(usize::from(!rollback.retry));
+        undone.left.extend(rollback.left);
+    }
+    Ok(undone)
+}
+
+/// One typed JSON line on standard error, the operator's channel, for the patch
+/// of `task_id` that a start undid or could not.
+fn report(task_id: &str, rollback: &Rollback) {
+    let event = lgwks_std::json::json!({
+        "patch_recovery": if rollback.retry { "kept" } else { "undone" },
+        "task_id": task_id,
+        "left": rollback.left,
+    });
+    let mut operator = io::stderr().lock();
+    if let Err(cause) = writeln!(operator, "{event}") {
+        // The operator's channel is closed: there is no one left to tell.
+        drop(cause);
+    }
 }

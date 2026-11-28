@@ -6,7 +6,8 @@ use std::io::Write as _;
 use std::time::Instant;
 
 use crate::eval::percentile;
-use crate::executor::patch::{Patch, apply_patch};
+use crate::executor::Ledger;
+use crate::executor::patch::{Patch, Undo, apply_patch};
 use crate::executor::sim_tree::scratch;
 
 /// What the measurement returns.
@@ -58,6 +59,12 @@ fn peak_rss() -> Result<Option<String>, std::io::Error> {
 fn a_patch_prints_its_latency_and_peak_rss() -> TestResult {
     for files in [2, 16] {
         let root = scratch("patch-latency")?;
+        let state = scratch("patch-latency-state")?;
+        let ledger = Ledger::open(&state)?;
+        let log = Undo {
+            ledger: &ledger,
+            task_id: "patch-latency",
+        };
         let (before, sent) = wide(files);
         let mut taken = Vec::new();
         for _ in 0..SAMPLES {
@@ -65,7 +72,7 @@ fn a_patch_prints_its_latency_and_peak_rss() -> TestResult {
                 std::fs::write(root.join(path), text)?;
             }
             let began = Instant::now();
-            apply_patch(&root, &sent)?;
+            apply_patch(&root, &sent, &log)?;
             taken.push(u64::try_from(began.elapsed().as_micros())?);
         }
         taken.sort_unstable();
