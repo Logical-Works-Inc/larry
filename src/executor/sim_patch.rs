@@ -20,6 +20,10 @@ use crate::sim_error::SimError;
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+/// The rollback of a patch that did not finish (larry#695).
+#[path = "sim_patch_undo.rs"]
+mod undo;
+
 /// Seeds each generated simulation runs.
 const SEEDS: u64 = 256;
 
