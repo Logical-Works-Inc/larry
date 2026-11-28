@@ -581,12 +581,13 @@ fn sim_a_cancel_during_a_command_records_it_interrupted() -> TestResult<()> {
 }
 
 /// Every way a command can end shows the model its exact status line and both
-/// streams, and only exit zero passes (larry#93).
+/// streams, a long one by both its ends, and only exit zero passes (larry#93, larry#512).
 #[test]
 fn sim_each_command_ending_shows_the_model_its_exact_status() -> TestResult<()> {
     let cut = format!(
-        "exit status 0 (output past 4096 bytes of a stream was cut)\nstdout:\n{}\nstderr:\n",
-        "x".repeat(4096)
+        "exit status 0 (a stream over 8192 bytes was cut in the middle)\nstdout:\n{}\n… 808 bytes cut …\n{}\nstderr:\n",
+        "x".repeat(2_048),
+        "x".repeat(6_144)
     );
     let cases = [
         (
@@ -634,6 +635,9 @@ fn sim_each_command_ending_shows_the_model_its_exact_status() -> TestResult<()> 
     );
     Ok(())
 }
+
+#[path = "sim_turn_tail.rs"]
+mod tail;
 
 /// A declined read or edit is answered as not run, records nothing and touches
 /// nothing (larry#586).

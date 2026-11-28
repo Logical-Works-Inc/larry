@@ -15,9 +15,10 @@
 //! `{"read": "<path>"}`, `{"edit": {"path", "old", "new", "expect_digest"}}` or
 //! `{"done": "<summary>"}`. Each command runs in its own process group under the
 //! executor's timeout, tracked in the ledger so a kill -9 is reaped by the next
-//! start; the model sees the exit status and the first 4 KiB of each stream. A
-//! read shows the file's BLAKE3 digest and its first 4 KiB (larry#586). An edit
-//! applies only to the file that still has that digest (larry#606).
+//! start; the model sees the exit status and, of each stream, the first 2 KiB
+//! and the last 6 KiB with the count cut between them (larry#512). A read shows
+//! the file's BLAKE3 digest and its first 4 KiB (larry#586). An edit applies
+//! only to the file that still has that digest (larry#606).
 //! Auto-compaction (`super::compact`, larry#235) keeps every request inside the
 //! model's window, so the length of the conversation never stops a session. The
 //! loop (`super::session_turn`) stops at the model's `done`, at 256 steps, at
@@ -57,7 +58,7 @@ pub(crate) const MAX_INSTRUCTION_BYTES: usize = 65_536;
 pub(super) const MAX_REPLY_BYTES: usize = 8192;
 /// Largest command or summary one reply may carry, in bytes.
 const MAX_COMMAND_BYTES: usize = 4096;
-/// Bytes of each output stream the model sees and the report keeps.
+/// Bytes of a file the model is shown when it reads one (larry#586).
 pub(crate) const OBSERVED_BYTES: usize = 4096;
 
 /// Why a session was refused before anything ran.
