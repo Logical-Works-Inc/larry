@@ -84,6 +84,13 @@ pub enum RouteError {
         /// The host the route names.
         host: String,
     },
+    /// A remote door's route host answered an address that is not public, so the call
+    /// opened no socket to that answer (larry#510). The address is not carried: a remote
+    /// caller is not told what the name resolves to here.
+    ResolvesPrivate {
+        /// The host the route names.
+        host: String,
+    },
     /// The route is outside the tenant's stored residency policy.
     ResidencyNotAllowed {
         /// The route id.
@@ -209,6 +216,7 @@ impl RouteError {
             | Self::BadPrice { .. } => true,
             Self::InsecureTransport { .. }
             | Self::PrivateDestination { .. }
+            | Self::ResolvesPrivate { .. }
             | Self::NoSuchId { .. }
             | Self::NoRoute
             | Self::NoEligibleRoute
@@ -237,6 +245,10 @@ impl fmt::Display for RouteError {
             Self::PrivateDestination { ref host } => write!(
                 out,
                 "route host {host} is a private or local destination, which a remote caller may not use"
+            ),
+            Self::ResolvesPrivate { ref host } => write!(
+                out,
+                "route host {host} resolves to an address that is not public, which a remote caller may not use"
             ),
             Self::ResidencyNotAllowed {
                 ref route,
@@ -656,10 +668,15 @@ impl Route {
             }
         })
     }
+    /// Whether a tenant stored this route. The `env` route is the operator's own, so no
+    /// remote door judges where it points.
+    pub(crate) fn is_stored(&self) -> bool {
+        self.id != ENV_ROUTE
+    }
     /// The refusal a remote door gives this route when it points inside the host's own
-    /// network (larry#627). The `env` route is the operator's own and is never refused.
+    /// network (larry#627).
     pub(crate) fn destination_refusal(&self) -> Option<RouteError> {
-        (self.id != ENV_ROUTE && is_private_destination(&self.host)).then(|| {
+        (self.is_stored() && is_private_destination(&self.host)).then(|| {
             RouteError::PrivateDestination {
                 host: self.host.clone(),
             }

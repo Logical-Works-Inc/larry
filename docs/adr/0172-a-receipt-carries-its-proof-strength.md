@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0171: a receipt carries its proof strength, and a run under its repo's floor is rejected"
+title: "ADR 0172: a receipt carries its proof strength, and a run under its repo's floor is rejected"
 description: The task report seals the evidence of how hard a run was tested and the strength derived from it; the floor is a policy row per tenant and repo, and larry verify derives it again.
-resource: /docs/adr/0171-a-receipt-carries-its-proof-strength.md
+resource: /docs/adr/0172-a-receipt-carries-its-proof-strength.md
 tags: [larry, adr, executor, receipt, mutation-testing, policy]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -10,11 +10,11 @@ status: accepted
 stale_after: 2027-05-28
 sources: [larry#301]
 ---
-# ADR 0171: a receipt carries its proof strength
+# ADR 0172: a receipt carries its proof strength
 
 ## Status
 
-Accepted. 0170 is on main and no open pull request holds 0171.
+Accepted. 0170 is on main, and the open pull requests #691 and #693 both name 0171.
 
 ## Context
 
@@ -31,6 +31,8 @@ and a delegated task's receipt is sealed in one place, so the floor goes there.
 - Larry runs each proof command itself, under the task's confinement and deadline. "Before"
   numbers run on a second clone of the base. The diff is taken before journeys, "after" numbers
   and the mutation run, so what they write is not the change.
+- A proof command is cancelled as an acceptance command is (larry#506): a cancel before or during
+  it kills its group and seals nothing.
 - The report seals the evidence and `proof.strength` derived from it: changed lines, viable
   mutants sampled and killed, mutants per 100 lines, journeys passed, numbers measured, bare
   claims and every shortfall.

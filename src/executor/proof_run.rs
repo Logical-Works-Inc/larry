@@ -1,9 +1,10 @@
-//! Runs the commands a task's proof names and records what each did (larry#301, ADR 0171).
+//! Runs the commands a task's proof names and records what each did (larry#301, ADR 0172).
 //!
 //! "Before" numbers are measured on a second clone of the base, nested under the run's own
 //! workspace so the run's sweep covers it and nothing it leaves enters the diff. Journeys,
 //! "after" numbers and the mutation run happen once the diff is taken, so their artifacts are
-//! not the change either. Each runs as an acceptance command does, under the same deadline.
+//! not the change either. Each runs as an acceptance command does, under the same deadline and
+//! the same cancel.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -15,7 +16,7 @@ use lgwks_std::json::{self, Value, json};
 use super::ceiling::Deadline;
 use super::run::{Place, RunHooks, run_command};
 use super::task::{Mutation, Number, ProofPlan};
-use super::{ExecError, Ledger, Settings, Task};
+use super::{ExecError, Ledger, Settings, Task, Watch};
 use crate::governance::read::{ReadFault, read_bounded};
 use crate::mutants::{EntryFault, judged};
 
@@ -44,12 +45,15 @@ pub(super) struct Runner<'run> {
     pub(super) limit: Duration,
     /// Set once the deadline is spent: no later command starts.
     pub(super) spent: bool,
+    /// The run's owner, whose cancel ends a proof command and seals nothing (larry#506).
+    pub(super) watch: Watch<'run>,
 }
 
 impl Runner<'_> {
     /// Runs `argv` in `place` and returns its result, or `None` when the task's deadline was
-    /// spent before it could start.
+    /// spent before it could start. A cancelled run is [`ExecError::Cancelled`].
     fn run(&mut self, argv: &[String], place: Place<'_>) -> Result<Option<Value>, ExecError> {
+        self.watch.check()?;
         if self.spent {
             return Ok(None);
         }
@@ -68,8 +72,12 @@ impl Runner<'_> {
             timeout,
             self.ledger,
             self.task_id,
-            RunHooks::new(&|| false, None),
+            RunHooks::new(self.watch.cancelled, None),
         )?;
+        // A cancelled command's group is already reaped; a run cut short is never sealed.
+        if result.interrupted() {
+            return Err(ExecError::Cancelled);
+        }
         self.spent = self.deadline.after(capped, result.timed_out()).is_err();
         let mut result = result.into_json();
         keep_tail(&mut result, "stdout");

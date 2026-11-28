@@ -10,7 +10,9 @@
 //! success; a rejected run, a refusal and an unconfigured executor are typed
 //! tool errors, so no success is ever reported for work that did not pass.
 
-use crate::executor::{ExecError, Knobs, MAX_TIMEOUT_MS, Report, Settings, Task, execute};
+use crate::executor::{
+    ExecError, Knobs, MAX_TIMEOUT_MS, Report, Settings, Task, Watch, execute_watched,
+};
 use crate::model::{RouteError, is_route_id};
 use lgwks_macros::Error;
 use lgwks_std::json::{Map, Value, json};
@@ -140,25 +142,54 @@ fn declared() -> Vec<Value> {
     })]
 }
 
-/// Runs tool `name`; `None` means no such tool (a protocol error, not a tool error).
-pub(super) fn call(name: &str, arguments: &Map, executor: &Executor) -> Option<Value> {
+/// What a call of a known tool needs next.
+pub(super) enum Call<'run> {
+    /// Answered at once: the arguments or the missing executor refused it.
+    Answered(Value),
+    /// A task to run off the reader.
+    Run {
+        /// The validated task, boxed: it is far larger than a refusal.
+        task: Box<Task>,
+        /// The executor it runs on.
+        settings: &'run Settings,
+    },
+}
+
+#[cfg(test)]
+impl Call<'_> {
+    /// The result answered at once, if this call was not a task to run.
+    fn answered(self) -> Option<Value> {
+        match self {
+            Self::Answered(body) => Some(body),
+            Self::Run { .. } => None,
+        }
+    }
+}
+
+/// Checks a call of tool `name`; `None` means no such tool (a protocol error, not a tool error).
+pub(super) fn call<'run>(
+    name: &str,
+    arguments: &Map,
+    executor: &'run Executor,
+) -> Option<Call<'run>> {
     match name {
         SUBMIT_TASK => Some(submit_task(arguments, executor)),
         _ => None,
     }
 }
 
-/// Validates the task, runs it through the executor and answers with its sealed report.
-fn submit_task(arguments: &Map, executor: &Executor) -> Value {
+/// Validates the task and builds it for the executor.
+fn submit_task<'run>(arguments: &Map, executor: &'run Executor) -> Call<'run> {
+    let refused = |code: &str, message: &str| Call::Answered(tool_error(code, message));
     let checked = match validate_task(arguments) {
         Ok(checked) => checked,
-        Err(error) => return tool_error("invalid_arguments", &error.to_string()),
+        Err(error) => return refused("invalid_arguments", &error.to_string()),
     };
     let settings = match *executor {
-        Executor::Absent(ref reason) => return tool_error(NOT_CONNECTED, &reason.to_string()),
+        Executor::Absent(ref reason) => return refused(NOT_CONNECTED, &reason.to_string()),
         Executor::Connected(ref settings) => settings,
     };
-    let task: Task = match Task::shell_via(
+    match Task::shell_via(
         checked.repo,
         checked.goal,
         &checked.files,
@@ -166,11 +197,22 @@ fn submit_task(arguments: &Map, executor: &Executor) -> Value {
         checked.route,
         checked.knobs,
     ) {
-        Ok(task) => task.confining_acceptance(),
-        Err(error) => return tool_error("invalid_arguments", &error.to_string()),
-    };
-    let report: Report = match execute(&task, settings) {
+        Ok(task) => Call::Run {
+            task: Box::new(task.confining_acceptance()),
+            settings,
+        },
+        Err(error) => refused("invalid_arguments", &error.to_string()),
+    }
+}
+
+/// Runs a checked task through the executor under its owner's `watch` and
+/// answers with its sealed report.
+pub(super) fn run(task: &Task, settings: &Settings, watch: Watch<'_>) -> Value {
+    let report: Report = match execute_watched(task, settings, watch) {
         Ok(report) => report,
+        Err(error @ ExecError::Cancelled) => {
+            return tool_error("task_cancelled", &error.to_string());
+        }
         Err(error @ (ExecError::StateDirUnset | ExecError::Route(RouteError::NoRoute))) => {
             return tool_error(NOT_CONNECTED, &error.to_string());
         }
@@ -201,7 +243,7 @@ fn finished(report: &Report) -> Value {
 }
 
 /// A tool execution error: `isError` true with the typed code in structured content.
-fn tool_error(code: &str, message: &str) -> Value {
+pub(super) fn tool_error(code: &str, message: &str) -> Value {
     json!({
         "content": [{ "type": "text", "text": format!("{code}: {message}") }],
         "structuredContent": { "error": { "code": code, "message": message } },
@@ -417,7 +459,7 @@ fn is_repo_relative(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Executor, call, list, sorted_by_name};
+    use super::{Call, Executor, call, list, sorted_by_name};
     use crate::executor::ExecError;
     use crate::json_at::At;
     use lgwks_std::json::{Value, json};
@@ -437,7 +479,9 @@ mod tests {
         });
         let task = json!({"goal": "g", "repo": "r", "files": ["f"], "acceptance": ["c"]});
         let arguments = task.as_object().ok_or("the task is an object")?;
-        let reply = call("larry_submit_task", arguments, &executor).ok_or("the tool is listed")?;
+        let reply = call("larry_submit_task", arguments, &executor)
+            .and_then(Call::answered)
+            .ok_or("the tool answers at once")?;
         assert_eq!(
             reply.get("isError").and_then(Value::as_bool),
             Some(true),
@@ -477,7 +521,8 @@ mod tests {
     /// Calls the tool with `arguments` and returns the structured error code.
     fn code_of(arguments: &Value) -> Option<String> {
         let map = arguments.as_object()?;
-        let reply = call("larry_submit_task", map, &absent())?;
+        let executor = absent();
+        let reply = call("larry_submit_task", map, &executor).and_then(Call::answered)?;
         Some(
             reply
                 .get("structuredContent")?

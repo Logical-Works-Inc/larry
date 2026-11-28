@@ -8,7 +8,8 @@
 //! no cache hints); `ping` is still a legacy method.
 
 use super::{
-    INSTRUCTIONS, LATEST_LEGACY, LEGACY_VERSIONS, capabilities, identity, tools::Executor, wire,
+    INSTRUCTIONS, LATEST_LEGACY, LEGACY_VERSIONS, Step, capabilities, identity, tasks::Era,
+    tools::Executor, wire,
 };
 use lgwks_std::json::{Map, Value, json};
 
@@ -61,17 +62,17 @@ impl Lifecycle {
     }
 }
 
-/// Answers one request of an open legacy session (and a pre-initialize `ping`).
-pub(super) fn request(
+/// Takes one request of an open legacy session (and a pre-initialize `ping`).
+pub(super) fn request<'run>(
     id: &Value,
     method: &str,
     params: Option<&Map>,
-    executor: &Executor,
-) -> Value {
+    executor: &'run Executor,
+) -> Step<'run> {
     match method {
-        "ping" => wire::result(id, json!({})),
-        "tools/list" => super::list_tools(id, params, &|body| body),
-        "tools/call" => super::call_tool(id, params, executor, &|body| body),
-        _ => wire::error(id, wire::METHOD_NOT_FOUND, "method not found"),
+        "ping" => Step::Reply(wire::result(id, json!({}))),
+        "tools/list" => Step::Reply(super::list_tools(id, params, &|body| body)),
+        "tools/call" => super::call_tool(id, params, executor, Era::Initialized),
+        _ => Step::Reply(wire::error(id, wire::METHOD_NOT_FOUND, "method not found")),
     }
 }

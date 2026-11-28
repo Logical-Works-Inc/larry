@@ -1,4 +1,4 @@
-//! Seeded simulations of the proof strength a receipt seals (larry#301, ADR 0171).
+//! Seeded simulations of the proof strength a receipt seals (larry#301, ADR 0172).
 //!
 //! Source: cargo-mutants' four summaries, git's unified diff format, RFC 8032 (a holder of the
 //! key can sign any bytes, so a verifier must derive the claim, not read it) and PR #291's

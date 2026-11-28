@@ -1,4 +1,4 @@
-//! Journeys of the proof floor through the shipped binary (larry#301, ADR 0171): an operator
+//! Journeys of the proof floor through the shipped binary (larry#301, ADR 0172): an operator
 //! sets a repo's floor with `larry floor`, a delegated task runs through `larry exec` with the
 //! proof commands it names, and `larry verify` derives the sealed strength again.
 //!

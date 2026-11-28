@@ -256,6 +256,10 @@ pub enum ExecError {
         #[source]
         fault: AuthorFault,
     },
+    /// The run's owner cancelled it: a running command's group is killed and
+    /// nothing is sealed (larry#506).
+    #[error("exec: the task was cancelled, so nothing was sealed")]
+    Cancelled,
     /// The admission gate refused to run the task.
     #[error("exec gate: {0}")]
     Gate(#[from] RuntimeError),

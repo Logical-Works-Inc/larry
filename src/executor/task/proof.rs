@@ -1,5 +1,5 @@
 //! The `proof` member of a task document: the commands whose results the receipt seals as the
-//! run's proof strength (larry#301, ADR 0171). Each command is bounded as an acceptance
+//! run's proof strength (larry#301, ADR 0172). Each command is bounded as an acceptance
 //! command is, and runs the same way.
 
 use lgwks_std::json::Value;

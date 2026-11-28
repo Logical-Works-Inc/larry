@@ -8,8 +8,8 @@ use lgwks_std::json::Value;
 use super::proof_run::Runner;
 use super::seal::{SealedRun, seal_run};
 use super::workspace::Workspace;
-use super::{ExecError, Place, Prepared, Report, RunHooks, Seal, Settings, Task};
-use super::{author, ceiling, confine, digest_hex, run_command};
+use super::{ExecError, Place, Prepared, Report, RunHooks, Settings, Task, Watch};
+use super::{author, ceiling, confine, digest_hex, island, run_command};
 
 /// Runs `task` over `repository`: clones it at the base, has
 /// the model write the brief's files when the task carries one, runs each
@@ -18,6 +18,7 @@ use super::{author, ceiling, confine, digest_hex, run_command};
 /// gate's bound owner reach. A deadline spent before the clone refuses typed;
 /// after it seals a rejected report keeping every result, the cut command's
 /// with `timed_out: true`, and the spent deadline beside the results (larry#439).
+/// A run its `watch` cancels is [`ExecError::Cancelled`] with nothing sealed (larry#506).
 pub(super) fn run_task(
     task: &Task,
     repository: &Path,
@@ -25,13 +26,11 @@ pub(super) fn run_task(
     task_id: &str,
     limits: ceiling::Limits,
     prepared: &Prepared,
+    watch: Watch<'_>,
 ) -> Result<Report, ExecError> {
     let ledger = &prepared.ledger;
     let tenant_text = prepared.tenant_text.as_str();
-    let tenant_seal = Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    };
+    let tenant_seal = prepared.seal();
     // The digest names the same bytes admission checked, recomputed where the report seals them.
     let task_digest = digest_hex(task.bytes());
     // The one clock the deadline reads, anchored like every executor clock (larry#268).
@@ -66,6 +65,7 @@ pub(super) fn run_task(
         deadline: &deadline,
         limit: limits.timeout,
         spent: false,
+        watch,
     };
     let plan = task.proof_plan();
     // The "before" numbers are measured on their own clone of the base, nested under this
@@ -77,14 +77,17 @@ pub(super) fn run_task(
         let confine = confinement(settings, &base, confined)?;
         runner.measure(&plan.numbers, place(confine.as_ref(), base.path()))?
     };
+    // A clone in progress finishes first; a cancel then stops the run before the model.
+    watch.check()?;
     let authored = step
-        .map(|step| step.write(workspace.path(), &partition, &redactor))
+        .map(|step| step.write(workspace.path(), &partition, &redactor, watch))
         .transpose()?;
     let confine = confinement(settings, &workspace, confined)?;
     let mut results = Vec::with_capacity(task.acceptance().len());
     for argv in task.acceptance() {
-        // An acceptance command has no person watching it who could cancel it, so only its
-        // timeout or the task's deadline ends it (larry#242, larry#439).
+        // A command ends at its timeout, at the task's deadline, or when the run's owner
+        // cancels (larry#242, larry#439, larry#506).
+        watch.check()?;
         // A deadline spent before the next command starts seals what the run leaves: nothing
         // later starts, and the report keeps every result so far.
         let (timeout, capped) = match deadline.cap(limits.timeout) {
@@ -102,12 +105,17 @@ pub(super) fn run_task(
             timeout,
             ledger,
             task_id,
-            RunHooks::new(&|| false, None),
+            RunHooks::new(watch.cancelled, None),
         )?;
+        // A cancelled command's group is already reaped; a run cut short is never sealed.
+        if result.interrupted() {
+            return Err(ExecError::Cancelled);
+        }
         // The group the deadline killed is already reaped: its result stays, the task ends
         // sealed, and no later command starts.
         let cut = deadline.after(capped, result.timed_out()).is_err();
         results.push(result.into_json());
+        (watch.ran)(results.len(), task.acceptance().len());
         if cut {
             runner.spent = true;
             break;
@@ -157,28 +165,15 @@ fn clone(
     Ok(workspace)
 }
 
-/// The confinement of `workspace`'s commands when the task is `confined`, proven enforced by
-/// the host before a command runs (larry#243).
+/// The confinement of `workspace`'s commands when the task is `confined`.
 fn confinement(
     settings: &Settings,
     workspace: &Workspace,
     confined: bool,
 ) -> Result<Option<confine::Confine>, ExecError> {
-    if !confined {
-        return Ok(None);
-    }
-    // The scratch directory sits beside the tree and outside it, so a command's scratch
-    // files never enter the diff (larry#243).
-    std::fs::create_dir_all(workspace.scratch()).map_err(ExecError::Workspace)?;
-    let confine = confine::Confine::new(
-        confine::Platform::host(),
-        &settings.state_dir,
-        workspace.path(),
-        &workspace.scratch(),
-    )
-    .map_err(ExecError::Confine)?;
-    confine.probe(&settings.path).map_err(ExecError::Confine)?;
-    Ok(Some(confine))
+    confined
+        .then(|| island::confine_over(confine::Platform::host(), settings, workspace))
+        .transpose()
 }
 
 /// Where a command of this run goes: confined when the run is, else open in `tree`.

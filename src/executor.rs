@@ -39,6 +39,7 @@ mod sim_secondary;
 #[cfg(test)]
 pub(crate) mod sim_tree;
 mod task;
+mod watch;
 mod workspace;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -83,14 +84,12 @@ pub(crate) use session::{
 };
 pub(crate) use task::Knobs;
 pub use task::{Task, TaskError};
+pub(crate) use watch::Watch;
 
 /// The denial a task asking for model commands receives until Nova isolation
 /// lands (logicalworks-crates#846): nothing runs, and the signed report says so.
 const MODEL_COMMANDS_DENIED: &str =
     "model_commands: isolation unavailable until Nova lands (logicalworks-crates#846)";
-
-/// Default longest an acceptance command may run, in milliseconds.
-const DEFAULT_TIMEOUT_MS: u64 = 600_000;
 
 /// Largest accepted command timeout, in milliseconds (one day).
 pub(crate) const MAX_TIMEOUT_MS: u64 = 86_400_000;
@@ -304,16 +303,7 @@ impl Settings {
         local: bool,
     ) -> Result<Settings, ExecError> {
         let state_dir = state_dir(&read)?;
-        let explicit = match read("LARRY_EXEC_TIMEOUT_MS") {
-            None => None,
-            Some(value) => match value.parse::<u64>() {
-                Ok(milliseconds) if (1..=MAX_TIMEOUT_MS).contains(&milliseconds) => {
-                    Some(milliseconds)
-                }
-                _ => return Err(ExecError::BadTimeout { value }),
-            },
-        };
-        let (ceilings, timeout) = ceiling::Ceilings::from_env(&read, explicit, DEFAULT_TIMEOUT_MS)?;
+        let (ceilings, timeout) = ceiling::Ceilings::from_env(&read)?;
         let path = read("PATH").ok_or(ExecError::PathUnset)?;
         let store = Ledger::open(&state_dir)?;
         let (tenant, tenant_text) = store.selected_tenant(&state_dir, &read)?;
@@ -414,14 +404,15 @@ impl Settings {
 
     /// The model configuration for calls over `route`: its key is read now, from
     /// the variable the route names. A remote door is refused a stored route that
-    /// points inside this host's network before the key is read (larry#627).
+    /// points inside this host's network before the key is read (larry#627), and its
+    /// calls over a stored route judge every address they dial (larry#510).
     pub(crate) fn model_config(&self, route: &Route) -> Result<ModelConfig, ExecError> {
-        if !self.local
-            && let Some(refusal) = route.destination_refusal()
-        {
+        let judged = !self.local && route.is_stored();
+        if judged && let Some(refusal) = route.destination_refusal() {
             return Err(ExecError::Route(refusal));
         }
         ModelConfig::for_route(route, &|name: &str| (self.read)(name))
+            .map(|config| config.public_only(judged))
             .map_err(ExecError::ModelConfig)
     }
 
@@ -454,7 +445,22 @@ pub(super) const fn backoff(wait: Duration) -> bool {
 /// commands is denied: nothing runs, and its sealed report is never accepted. Every other
 /// task runs only after the admission gate authorized it (larry#164): the task body is the
 /// runtime's one dispatched effect, and a policy refusal seals a report that ran nothing.
+///
+/// # Errors
+///
+/// The task is refused before or while it runs; see [`ExecError`].
 pub fn execute(task: &Task, settings: &Settings) -> Result<Report, ExecError> {
+    execute_watched(task, settings, Watch::unwatched())
+}
+
+/// [`execute`] for an owner that can cancel the run and hears each command finish
+/// (larry#506). A cancelled run is [`ExecError::Cancelled`] with nothing sealed.
+pub(crate) fn execute_watched(
+    task: &Task,
+    settings: &Settings,
+    watch: Watch<'_>,
+) -> Result<Report, ExecError> {
+    watch.check()?;
     // The tenant's ceilings decide first: a shell, base, timeout or deadline past one is
     // refused before the ledger opens, so nothing is cloned and nothing runs (larry#439).
     let limits = settings.ceilings.limits(task, settings.timeout)?;
@@ -465,11 +471,7 @@ pub fn execute(task: &Task, settings: &Settings) -> Result<Report, ExecError> {
         task.repo(),
         settings.is_local(),
     )?;
-    let seal = Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    };
-    execute_prepared(task, settings, limits, &prepared, &repository, seal)
+    execute_prepared(task, settings, limits, &prepared, &repository, watch)
 }
 
 /// Runs an evaluator-owned origin. Public task execution refuses every state-directory path;
@@ -481,11 +483,8 @@ pub(crate) fn execute_eval(task: &Task, settings: &Settings) -> Result<Report, E
     let limits = settings.ceilings.limits(task, settings.timeout)?;
     let prepared = prepare(settings)?;
     let repository = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
-    let seal = Seal {
-        id: prepared.seal_id,
-        key: &prepared.seal_key,
-    };
-    execute_prepared(task, settings, limits, &prepared, &repository, seal)
+    let watch = Watch::unwatched();
+    execute_prepared(task, settings, limits, &prepared, &repository, watch)
 }
 
 /// Executes after the caller has supplied a repository authorized for this route.
@@ -495,9 +494,9 @@ fn execute_prepared(
     limits: ceiling::Limits,
     prepared: &Prepared,
     repository: &std::path::Path,
-    seal: Seal<'_>,
+    watch: Watch<'_>,
 ) -> Result<Report, ExecError> {
-    let ledger = &prepared.ledger;
+    let (ledger, seal) = (&prepared.ledger, prepared.seal());
     let task_id = identity::run_id(task, &prepared.tenant)?;
     let task_digest = digest_hex(task.bytes());
     // A task that names an idempotency key is the client's statement that a retry
@@ -537,7 +536,11 @@ fn execute_prepared(
         &task_digest,
         prepared.tenant,
         seal,
-        || run_task(task, repository, settings, &task_id, limits, prepared),
+        || {
+            run_task(
+                task, repository, settings, &task_id, limits, prepared, watch,
+            )
+        },
     )?;
     if resumable && report.carries_a_seal() {
         ledger.keep_report(&task_id, &task_digest, report.bytes())?;
