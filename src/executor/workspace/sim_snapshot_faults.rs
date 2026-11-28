@@ -534,6 +534,30 @@ fn sim_a_git_tracked_path_past_the_depth_bound_is_refused() -> TestResult {
     Ok(())
 }
 
+/// larry#514: git still lists a tracked file the person deleted, and the depth bound counts
+/// what is copied, so a deleted path below the bound never refuses the folder (ADR 0164).
+#[test]
+fn sim_a_deleted_tracked_file_past_the_depth_bound_is_not_counted() -> TestResult {
+    for seed in SEEDS {
+        let depth = usize::try_from(Seeded::from_seed(seed).below(6)?)?.saturating_add(1);
+        let (root, state) = rooms()?;
+        nest(&root, depth.saturating_add(1))?;
+        git(&root, &state, &["init", "--quiet"])?;
+        git(&root, &state, &["add", "-A"])?;
+        std::fs::remove_dir_all(root.join("d"))?;
+        let limits = Limits {
+            files: MAX_FILES,
+            bytes: MAX_BYTES,
+            depth,
+        };
+        let (workspace, copied) =
+            Workspace::snapshot_within(&state, &root, "gone", &path_env()?, limits)?;
+        assert_eq!(copied, Copied { files: 1, bytes: 4 }, "seed {seed:#x}");
+        assert_eq!(files_beneath(workspace.path())?, ["top"], "seed {seed:#x}");
+    }
+    Ok(())
+}
+
 /// A file that grows for as long as it is read, counting what it gave out.
 struct Growing {
     given: u64,
