@@ -128,7 +128,20 @@ fn through_the_ready_queue(seed: u64, op_a: u8, op_b: u8) -> Outcome {
         ),
         "seed {seed}: the refused run never moved"
     );
-    let again = restored(rt.into_journal())??;
+    let journal = rt.into_journal();
+    let moved = journal.entries().iter().any(|entry| {
+        matches!(*entry, JournalEntry::Event(ref event)
+        if event.run() == run(1)
+            && matches!(
+                event.kind(),
+                EventKind::StateTransition | EventKind::EffectIntentRecorded
+            ))
+    });
+    assert!(
+        !moved,
+        "seed {seed}: the refused run journals no transition and no reservation"
+    );
+    let again = restored(journal)??;
     assert!(
         again
             .projection()
