@@ -490,8 +490,9 @@ fn add_rows(state: &Path, count: u32) -> Result<(), Box<dyn Error>> {
 
 /// A tenant may hold 256 routes. A store that holds 257 is refused by `route list`,
 /// `route list --json` and `route resolve`, naming the count, the bound and one route to
-/// remove, with no row printed; removing that route lists all 256 again. Bug caught: the
-/// listing silently dropping every row past the bound, the default among them (larry#518).
+/// remove, with no row printed; a briefed task is refused the same way and sends nothing;
+/// removing that route lists all 256 again. Bug caught: the listing silently dropping every
+/// row past the bound, the default among them (larry#518).
 #[test]
 fn a_store_past_the_route_bound_is_refused_naming_it() -> TestResult {
     let (state, origin) = fixture()?;
@@ -512,6 +513,14 @@ fn a_store_past_the_route_bound_is_refused_naming_it() -> TestResult {
                 "{args:?}: {said}"
             );
         }
+        let run = tenant.exec(&tenant.briefed(None, None)?)?;
+        assert!(!run.status.success(), "a task over the store fails");
+        assert!(
+            stderr_of(&run).contains("holds 257 stored routes, past the bound of 256"),
+            "{}",
+            stderr_of(&run)
+        );
+        assert_eq!(mock.served(), 0, "nothing reached the gateway");
         let removed = larry_route(state.path(), &[], &["remove", "zz255"])?;
         assert!(removed.status.success(), "{}", stderr_of(&removed));
         let listed = larry_route(state.path(), &[], &["list"])?;
