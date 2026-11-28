@@ -173,6 +173,72 @@ fn a_rate_limit_is_reported_at_once_never_waited_out() -> TestResult {
     })
 }
 
+/// A gateway that answers every request 429 with `hint` as its `Retry-After`, until a
+/// connection that sends nothing: what `larry model` printed and the requests it sent.
+fn limited_by(hint: &str) -> Result<(Output, u32), Box<dyn Error>> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let addr = listener.local_addr()?;
+    std::thread::scope(|scope| {
+        let server = scope.spawn(|| -> io::Result<u32> {
+            let mut served = 0_u32;
+            loop {
+                let (mut stream, _) = listener.accept()?;
+                stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+                if http_wire::read_request(&mut stream, 65_536).is_err() {
+                    return Ok(served);
+                }
+                served = served.saturating_add(1);
+                let header = [("Retry-After", hint.to_owned())];
+                stream.write_all(&http_wire::render(429, &header, b"", 0))?;
+            }
+        });
+        let output = larry_model(&operator(addr), b"busy?");
+        // A connection closed with nothing sent ends the gateway.
+        drop(TcpStream::connect(addr)?);
+        match server.join() {
+            Ok(served) => Ok((output?, served?)),
+            Err(_) => Err("the gateway thread panicked".into()),
+        }
+    })
+}
+
+/// RFC 9110 5.6.7 and 10.2.3: `Retry-After` is delta-seconds or an HTTP-date in any of its
+/// three forms (larry#509). A hint still ahead is shown, clamped to one day, and the request
+/// is not resent early; a date already past asks for no wait, so the attempts go on; a header
+/// that is neither leaves the backoff, here zero, to decide.
+#[test]
+fn a_date_form_retry_after_is_honoured() -> TestResult {
+    let cases = [
+        ("Fri, 31 Dec 9999 23:59:59 GMT", Some("86400s"), 1),
+        ("Wednesday, 01-Jan-70 00:00:00 GMT", Some("86400s"), 1),
+        ("Fri Dec 31 23:59:59 9999", Some("86400s"), 1),
+        ("99999999999999999999999", Some("86400s"), 1),
+        ("120", Some("120s"), 1),
+        ("Sun, 06 Nov 1994 08:49:37 GMT", Some("0s"), 3),
+        ("Sun Nov  6 08:49:37 1994", Some("0s"), 3),
+        ("Fri, 31 Feb 9999 23:59:59 GMT", None, 3),
+        ("+5", None, 3),
+        ("soon", None, 3),
+    ];
+    for (hint, shown_as, sends) in cases {
+        let (output, served) = limited_by(hint)?;
+        let shown = stderr_of(&output);
+        assert!(!output.status.success(), "{hint}: a 429 fails");
+        match shown_as {
+            Some(wait) => assert!(
+                shown.contains(&format!("retry after {wait}")),
+                "{hint}: the person sees the wait: {shown}"
+            ),
+            None => assert!(
+                !shown.contains("retry after"),
+                "{hint}: no wait is invented: {shown}"
+            ),
+        }
+        assert_eq!(served, sends, "{hint}: requests sent");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_missing_key_exits_nonzero_and_sends_nothing() -> TestResult {
     mock_model::run(Config::seeded(12), |handle| {

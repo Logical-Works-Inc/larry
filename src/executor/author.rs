@@ -492,6 +492,7 @@ pub(super) fn model_step<'task>(
     task: &'task Task,
     settings: &Settings,
     ledger: &Ledger,
+    task_id: &str,
 ) -> Result<Option<ModelStep<'task>>, ExecError> {
     let Some(brief) = task.brief() else {
         if let Some(named) = task.route() {
@@ -514,7 +515,10 @@ pub(super) fn model_step<'task>(
         tenant,
         route.id(),
         backoff,
-    );
+    )
+    // The run's own jitter stream, so runs refused at once do not return together
+    // and one run id replays its waits (larry#509).
+    .seeded(task_id);
     Ok(Some(ModelStep {
         route,
         selection,

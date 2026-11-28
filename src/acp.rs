@@ -12,6 +12,11 @@
 //! and its `tool_call_update`, the model's summary is an `agent_message_chunk`,
 //! and the result's `_meta.larry.report` is the sealed report `larry verify` checks.
 //!
+//! Nothing runs before the client answers `session/request_permission` (larry#507,
+//! `permission`). A command runs on this host only where the host proves a
+//! container; otherwise it runs in a confined copy of the session's directory,
+//! and the change reaches the directory only after a second ask.
+//!
 //! Larry connects to none of the `mcpServers` a client names and advertises no
 //! authentication method, no `loadSession`, and no image or audio input. Framing
 //! and envelope checks are `larry mcp`'s own (`mcp::wire`). A reader thread holds
@@ -30,14 +35,21 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{SendError, SyncSender, sync_channel};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use lgwks_macros::Error;
 use lgwks_std::json::{Map, Value, json};
 
 use crate::executor::{
-    Approval, ExecError, Isolation, Observer, SessionDoor, Settings, run_session,
+    ExecError, Isolation, Observer, SessionDoor, Settings, container_proof, run_session,
 };
 use crate::mcp::wire::{self, Envelope, Frame};
+
+/// The `session/request_permission` ask (larry#507).
+mod permission;
+/// A running prompt's updates and its observer.
+mod updates;
+use updates::Updates;
 
 /// The one protocol version Larry speaks; any other request is answered with it.
 const PROTOCOL_VERSION: u64 = 1;
@@ -45,8 +57,6 @@ const PROTOCOL_VERSION: u64 = 1;
 const MAX_SESSIONS: usize = 16;
 /// Most frames read ahead while a prompt runs.
 const INBOX: usize = 64;
-/// Longest tool-call title, in characters: the command's first line, cut.
-const MAX_TITLE_CHARS: usize = 256;
 
 /// One session this process opened.
 #[derive(Debug)]
@@ -67,6 +77,25 @@ struct Entry {
     /// The reader read a `session/close` for it: every prompt stops, and the agent's answer
     /// removes the session from the book (larry#411).
     closing: bool,
+    /// The permission ask the running prompt waits on; the reader answers it or,
+    /// by dropping it, cancels it (larry#507).
+    waiting: Option<permission::Waiting>,
+}
+
+impl Entry {
+    /// Whether prompt `prompt_no` must stop.
+    fn stops(&self, prompt_no: u64) -> bool {
+        self.abandoned || self.closing || self.cancelled.contains(&prompt_no)
+    }
+}
+
+/// What this process settled about its host as it started (larry#507).
+#[derive(Debug, Clone, Copy)]
+struct Host {
+    /// Where an allowed command runs.
+    isolation: Isolation,
+    /// How long a permission ask waits for the client.
+    wait: Duration,
 }
 
 /// What a frame the reader reads does to its session, in stream order.
@@ -97,24 +126,66 @@ fn locked(book: &Book) -> MutexGuard<'_, BTreeMap<String, Entry>> {
 ///
 /// # Errors
 ///
-/// The reader or the writer failed; a malformed or oversized frame is answered, never an error.
+/// The reader or the writer failed, or `LARRY_ACP_PERMISSION_MS` names no bound; a
+/// malformed or oversized frame is answered, never an error.
 pub fn serve<R: BufRead + Send, W: Write>(reader: R, writer: W) -> io::Result<()> {
-    let settings = crate::executor::process_env().and_then(Settings::remote_from_env);
+    let (wait, settings) = match crate::executor::process_env() {
+        Ok(read) => (permission::wait(&read)?, Settings::remote_from_env(read)),
+        // Every prompt is refused with this fault, so nothing is ever asked.
+        Err(cause) => (permission::DEFAULT_WAIT, Err(cause)),
+    };
+    let host = Host {
+        isolation: prove(Path::new("/"), &mut io::stderr())?,
+        wait,
+    };
     serve_bounded(
         reader,
         writer,
         wire::MAX_FRAME_BYTES,
         &settings,
+        host,
         io::stderr(),
     )
 }
 
-/// `serve` with an explicit frame bound, settings and log, so a unit test can use its own.
+/// Where an allowed command runs on the host whose root is `root`: the container
+/// proof, said on `log`. A proof that cannot be read proves nothing.
+///
+/// # Errors
+///
+/// The log could not be written.
+fn prove<L: Write>(root: &Path, log: &mut L) -> io::Result<Isolation> {
+    let proof = match container_proof(root) {
+        Ok(proof) => proof,
+        Err(cause) => {
+            writeln!(
+                log,
+                "larry acp: the container proof could not be read: {cause}"
+            )?;
+            None
+        }
+    };
+    match proof {
+        Some(proof) => writeln!(
+            log,
+            "larry acp: a container is proven by {}; an allowed command runs on this host",
+            proof.name()
+        )?,
+        None => writeln!(
+            log,
+            "larry acp: no container is proven; an allowed command runs in a confined copy"
+        )?,
+    }
+    Ok(Isolation::proven(proof))
+}
+
+/// `serve` with an explicit frame bound, settings, host and log, so a unit test can use its own.
 fn serve_bounded<R, W, L>(
     reader: R,
     mut writer: W,
     max: usize,
     settings: &Result<Settings, ExecError>,
+    host: Host,
     log: L,
 ) -> io::Result<()>
 where
@@ -129,9 +200,11 @@ where
         let reader_thread = scope.spawn(move || read_loop(reader, max, book_ref, &sender, log));
         let mut agent = Agent {
             settings,
+            host,
             book: &book,
             initialized: false,
             opened: 0,
+            requests: 0,
         };
         let mut failed: Option<io::Error> = None;
         // The loop ends when the reader ends; a write fault stops replies but keeps
@@ -223,12 +296,18 @@ fn read_loop<R: BufRead, L: Write>(
     loop {
         let frame = wire::read_frame(&mut reader, max);
         let end = !matches!(frame, Ok(Frame::Line(_) | Frame::Oversized));
-        if let Ok(Frame::Line(ref bytes)) = frame
-            && let Err(cause) = mark(bytes, book, &mut log)
-        {
-            // The cancel flag is kept; only the observable acknowledgement is missing, and
-            // the stream is not ended for it (larry#343).
-            unlogged.get_or_insert(cause);
+        if let Ok(Frame::Line(ref bytes)) = frame {
+            match mark(bytes, book, &mut log) {
+                // A permission answer goes to the prompt that waits on it, never to
+                // the inbox that prompt is not reading (larry#507).
+                Ok(true) => continue,
+                Ok(false) => {}
+                // The cancel flag is kept; only the observable acknowledgement is
+                // missing, and the stream is not ended for it (larry#343).
+                Err(cause) => {
+                    unlogged.get_or_insert(cause);
+                }
+            }
         }
         if let Err(cause) = inbox.send(frame) {
             return Err(ReadFault::Inbox(cause));
@@ -248,14 +327,15 @@ fn read_loop<R: BufRead, L: Write>(
 /// Applies a frame's effect on a session's prompt numbers in stream order: a
 /// `session/prompt` takes the next number, and a `session/cancel` binds to the
 /// prompt it follows, so a queued prompt never clears a running one's cancel
-/// (larry#338).
+/// (larry#338). A response to a pending permission ask is handed to it, and
+/// only then is `true` answered: the frame is spent (larry#507).
 ///
 /// # Errors
 ///
 /// The acknowledgement line for a cancel could not be written to the log.
-fn mark<L: Write>(bytes: &[u8], book: &Book, log: &mut L) -> io::Result<()> {
+fn mark<L: Write>(bytes: &[u8], book: &Book, log: &mut L) -> io::Result<bool> {
     let Ok(frame) = wire::object(bytes) else {
-        return Ok(());
+        return Ok(false);
     };
     let (kind, params) = match wire::envelope(&frame) {
         Ok(Envelope::Notification {
@@ -272,28 +352,65 @@ fn mark<L: Write>(bytes: &[u8], book: &Book, log: &mut L) -> io::Result<()> {
             params: Some(params),
             ..
         }) => (Mark::Close, params),
-        _ => return Ok(()),
+        Ok(Envelope::Response) => return answered(&frame, book, log),
+        _ => return Ok(false),
     };
     let Some(session) = params.get("sessionId").and_then(Value::as_str) else {
-        return Ok(());
+        return Ok(false);
     };
     if let Some(entry) = locked(book).get_mut(session) {
         match kind {
             Mark::Cancel => {
                 entry.cancelled.insert(entry.prompts);
+                if entry
+                    .waiting
+                    .as_ref()
+                    .is_some_and(|waiting| waiting.prompt_no == entry.prompts)
+                {
+                    entry.waiting = None;
+                }
             }
             Mark::Prompt => entry.prompts = entry.prompts.saturating_add(1),
-            Mark::Close => entry.closing = true,
+            Mark::Close => {
+                entry.closing = true;
+                entry.waiting = None;
+            }
         }
     }
     let requested = match kind {
         Mark::Cancel => "cancel",
         Mark::Close => "close",
-        Mark::Prompt => return Ok(()),
+        Mark::Prompt => return Ok(false),
     };
     // The stop is recorded; the log line is the observable acknowledgement that it was
     // read, and a failed write is reported.
-    writeln!(log, "larry acp: session {session} {requested} requested")
+    writeln!(log, "larry acp: session {session} {requested} requested")?;
+    Ok(false)
+}
+
+/// Hands the response `frame` to the prompt waiting on its id, and says whether
+/// one was: a response nobody asked for is left to the agent, which ignores it.
+///
+/// # Errors
+///
+/// An answer that came after its wait ended could not be logged.
+fn answered<L: Write>(frame: &Map, book: &Book, log: &mut L) -> io::Result<bool> {
+    let Some(id) = frame.get("id").and_then(Value::as_str) else {
+        return Ok(false);
+    };
+    let waiting = locked(book)
+        .values_mut()
+        .find_map(|entry| entry.waiting.take_if(|waiting| waiting.request == id));
+    let Some(waiting) = waiting else {
+        return Ok(false);
+    };
+    if let Err(cause) = waiting.answer.try_send(frame.clone()) {
+        writeln!(
+            log,
+            "larry acp: an answer to {id} found its wait over: {cause}"
+        )?;
+    }
+    Ok(true)
 }
 
 /// Marks every session abandoned, so every prompt running in this process stops:
@@ -301,6 +418,7 @@ fn mark<L: Write>(bytes: &[u8], book: &Book, log: &mut L) -> io::Result<()> {
 fn abandon_all(book: &Book) {
     for entry in locked(book).values_mut() {
         entry.abandoned = true;
+        entry.waiting = None;
     }
 }
 
@@ -322,12 +440,16 @@ fn send<W: Write>(out: &mut W, value: &Value) -> io::Result<()> {
 struct Agent<'run> {
     /// The executor's settings, or why they were refused.
     settings: &'run Result<Settings, ExecError>,
+    /// Where commands run and how long an ask waits.
+    host: Host,
     /// The sessions this process opened.
     book: &'run Book,
     /// Whether `initialize` has been answered.
     initialized: bool,
     /// Sessions opened so far; the next session id's counter.
     opened: u64,
+    /// Permission requests sent so far; no two share an id.
+    requests: u64,
 }
 
 impl Agent<'_> {
@@ -455,6 +577,7 @@ impl Agent<'_> {
                 cancelled: BTreeSet::new(),
                 abandoned: false,
                 closing: false,
+                waiting: None,
             },
         );
         wire::result(id, json!({ "sessionId": session }))
@@ -504,13 +627,14 @@ impl Agent<'_> {
             Ok(text) => text,
             Err(fault) => return Ok(wire::error(id, wire::INVALID_PARAMS, &fault.to_string())),
         };
-        let mut updates = Updates {
+        let mut updates = Updates::new(
             out,
             session,
-            book: self.book,
+            self.book,
             prompt_no,
-            failed: None,
-        };
+            self.host.wait,
+            &mut self.requests,
+        );
         let mut settings = match *self.settings {
             Ok(ref settings) => settings.clone(),
             Err(ref reason) => {
@@ -524,20 +648,28 @@ impl Agent<'_> {
             clear_finished(self.book, session, prompt_no);
             return updates.close(wire::error(id, wire::INTERNAL_ERROR, &cause.to_string()));
         }
-        // `larry acp` runs on the operator's isolated host under `model.command` (larry#93).
         let reply = match run_session(
             &instruction,
             &cwd,
             &settings,
-            Isolation::Host,
+            self.host.isolation,
             &mut updates,
             SessionDoor::Tenant,
         ) {
-            Ok(ended) => stopped(id, ended.stop.name(), Some(ended.report.json())),
+            Ok(ended) => {
+                // A prompt cancelled at the ask for its change is cancelled, however
+                // the session had ended.
+                let stop = if updates.cancelled() {
+                    "cancelled"
+                } else {
+                    ended.stop.name()
+                };
+                stopped(id, stop, Some(ended.report.json()))
+            }
             Err(ExecError::Session(cause)) => {
                 wire::error(id, wire::INVALID_PARAMS, &cause.to_string())
             }
-            Err(cause @ ExecError::Route(_)) => {
+            Err(cause @ (ExecError::Route(_) | ExecError::Confine(_))) => {
                 updates.message(&cause.to_string());
                 stopped(id, "refusal", None)
             }
@@ -620,104 +752,11 @@ fn instruction(params: Option<&Map>) -> Result<String, PromptFault> {
     Ok(parts.join("\n\n"))
 }
 
-/// A running prompt's `session/update` stream.
-struct Updates<'a, W: Write> {
-    /// The protocol stream.
-    out: &'a mut W,
-    /// The session the updates belong to.
-    session: &'a str,
-    /// Where the reader thread numbers prompts and flags a cancel.
-    book: &'a Book,
-    /// This prompt's number: a cancel binds to it, never to a later prompt.
-    prompt_no: u64,
-    /// The first write fault; nothing more is written after it.
-    failed: Option<io::Error>,
-}
-
-impl<W: Write> Updates<'_, W> {
-    /// Sends one `session/update` unless an earlier write failed.
-    fn update(&mut self, update: &Value) {
-        if self.failed.is_some() {
-            return;
-        }
-        let frame = wire::notification(
-            "session/update",
-            json!({ "sessionId": self.session, "update": update }),
-        );
-        if let Err(cause) = send(&mut *self.out, &frame) {
-            self.failed = Some(cause);
-            // The client can no longer read a reply: it is gone, so every live
-            // session stops rather than running to its bound (larry#338).
-            abandon_all(self.book);
-        }
-    }
-
-    /// The prompt's reply, or the write fault that ended its stream.
-    fn close(self, reply: Value) -> io::Result<Value> {
-        match self.failed {
-            Some(cause) => Err(cause),
-            None => Ok(reply),
-        }
-    }
-}
-
-impl<W: Write> Observer for Updates<'_, W> {
-    /// Runs every command: `larry acp` runs only where the operator granted
-    /// `model.command`, inside a container that isolates the commands (larry#93),
-    /// and Harbor has no person to ask.
-    fn approve(&mut self, _step: usize, _command: &str) -> Approval {
-        Approval::Run
-    }
-
-    fn started(&mut self, step: usize, command: &str) {
-        let title: String = command
-            .lines()
-            .next()
-            .into_iter()
-            .flat_map(str::chars)
-            .take(MAX_TITLE_CHARS)
-            .collect();
-        self.update(&json!({
-            "sessionUpdate": "tool_call",
-            "toolCallId": format!("larry-{step}"),
-            "title": title,
-            "kind": "execute",
-            "status": "in_progress",
-            "rawInput": { "command": command }
-        }));
-    }
-
-    fn finished(&mut self, step: usize, observation: &str, passed: bool) {
-        let status = if passed { "completed" } else { "failed" };
-        self.update(&json!({
-            "sessionUpdate": "tool_call_update",
-            "toolCallId": format!("larry-{step}"),
-            "status": status,
-            "content": [{ "type": "content", "content": { "type": "text", "text": observation } }]
-        }));
-    }
-
-    fn message(&mut self, text: &str) {
-        self.update(&json!({
-            "sessionUpdate": "agent_message_chunk",
-            "content": { "type": "text", "text": text }
-        }));
-    }
-
-    /// A host session has no copy to hand back, so nothing is ever reviewed or applied here.
-    fn handed(&mut self, line: &str, _applied: bool) {
-        self.message(line);
-    }
-
-    fn cancelled(&self) -> bool {
-        locked(self.book).get(self.session).is_some_and(|entry| {
-            entry.abandoned || entry.closing || entry.cancelled.contains(&self.prompt_no)
-        })
-    }
-}
-
 #[cfg(test)]
 #[path = "acp/sim_acp.rs"]
 mod sim;
+#[cfg(test)]
+#[path = "acp/sim_permission.rs"]
+mod sim_permission;
 #[cfg(test)]
 mod tests;

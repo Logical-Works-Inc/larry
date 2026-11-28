@@ -5,6 +5,8 @@
 
 use std::fs::File;
 use std::io;
+use std::os::unix::ffi::OsStringExt as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use lgwks_std::seeded::Seeded;
@@ -220,6 +222,34 @@ fn sim_an_elf_image_is_judged_by_its_headers() -> TestResult {
             );
         }
     }
+    // A loader that is a regular file this user may not run, as execve answers it.
+    let unrunnable = room.join("loader");
+    std::fs::write(&unrunnable, b"loader")?;
+    std::fs::set_permissions(&unrunnable, std::fs::Permissions::from_mode(0o644))?;
+    let mut loader = unrunnable.into_os_string().into_vec();
+    loader.push(0);
+    let mut image = vec![0_u8; 120];
+    set(&mut image, 0, b"\x7fELF\x02\x01\x01");
+    set(&mut image, 16, &2_u16.to_le_bytes());
+    set(&mut image, 18, &own.to_le_bytes());
+    set(&mut image, 32, &64_u64.to_le_bytes());
+    set(&mut image, 56, &1_u16.to_le_bytes());
+    set(&mut image, 64, &3_u32.to_le_bytes());
+    set(&mut image, 72, &120_u64.to_le_bytes());
+    set(&mut image, 96, &u64::try_from(loader.len())?.to_le_bytes());
+    image.extend_from_slice(&loader);
+    assert_eq!(
+        judged(&image)?.err().map(|error| error.kind()),
+        Some(io::ErrorKind::PermissionDenied),
+        "a loader without execute permission"
+    );
+    // The same loader with the bit set is taken, so the mode alone refused it.
+    std::fs::set_permissions(room.join("loader"), std::fs::Permissions::from_mode(0o755))?;
+    let runnable = judged(&image)?;
+    assert!(
+        runnable.is_ok(),
+        "the same loader made runnable: {runnable:?}"
+    );
     let script = judged(b"exit 0\n")?;
     assert_eq!(
         script.err().and_then(|error| error.raw_os_error()),

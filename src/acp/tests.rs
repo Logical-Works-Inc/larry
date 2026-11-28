@@ -8,6 +8,7 @@ use std::io::Cursor;
 use lgwks_std::json::{self, Value};
 
 use super::serve_bounded;
+use super::sim::host;
 use crate::executor::ExecError;
 use crate::json_at::At;
 
@@ -23,6 +24,7 @@ fn replies(lines: &[&str], max: usize) -> Result<(Vec<Value>, String), Box<dyn s
         &mut out,
         max,
         &settings,
+        host(),
         &mut log,
     )?;
     let mut parsed = Vec::new();
@@ -264,6 +266,7 @@ fn replies_with_a_broken_log(lines: &[&str]) -> (Result<(), std::io::Error>, Vec
         &mut out,
         1_048_576,
         &settings,
+        host(),
         BrokenLog,
     );
     let mut parsed = Vec::new();

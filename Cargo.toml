@@ -45,7 +45,7 @@ rust-version = "1.100"
 # `default-features` when the workspace declaration omits it, so leaving it
 # out would silently keep defaults on. Select only the capabilities used by
 # each member.
-lgwks_std = { version = "=5.0.0", default-features = false }
+lgwks_std = { version = "=5.1.0", default-features = false }
 # The runtime's owner (larry#68). Defaults off; each member names its features. larry-runtime
 # takes `wire`. The larry package takes `edge` (the `lgwks_bot::app` HTTP edge of `larry serve`,
 # ADR 0021), which pulls `script` and with it the ECS world, and `signal` for its drain. 10.0.3
@@ -128,9 +128,10 @@ required-features = ["rerank"]
 lgwks_std = { workspace = true, features = ["json", "hash"] }
 
 [target.'cfg(unix)'.dev-dependencies]
-# Test support only: the ledger lock test reads the waiter's thread CPU clock (larry#398).
-# The same pinned crate as the build; `time` adds no dependency and stays out of `larry`.
-rustix = { workspace = true, features = ["time"] }
+# Test support only: the ledger lock test reads the waiter's thread CPU clock (larry#398), and a
+# run cleanup sim reaps a child behind the standard library's back (larry#663). The same pinned
+# crate as the build; neither feature adds a dependency or reaches `larry`.
+rustix = { workspace = true, features = ["time", "process"] }  # gap: Logical-Works-Inc/logicalworks-crates#1113
 
 [lints]
 workspace = true

@@ -20,6 +20,7 @@ use super::super::{
 };
 use crate::executor::ledger::Ledger;
 use crate::executor::sim_tree::{path_env, scratch};
+use crate::sim_error::SimError;
 
 /// What every simulation here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -131,6 +132,37 @@ fn sim_a_child_that_vanished_before_identification_is_killed_and_reaped() -> Tes
     Ok(())
 }
 
+/// A child that is recorded but cannot be released is killed and reaped: it would otherwise
+/// wait behind its gate for as long as the executor lives (CWE-404, larry#645). This child was
+/// started with no gate. The row it leaves names a dead group, which the next reap drops
+/// (ADR 0167).
+#[test]
+fn sim_a_child_that_cannot_be_released_is_killed_and_reaped() -> TestResult {
+    let dir = scratch("run-ungated")?;
+    let ledger = Ledger::open(&dir)?;
+    let clock = larry_runtime::live_clock()?;
+    let mut child = sleeper()?;
+    let pid = i32::try_from(child.id())?;
+    let refused = spawn_refusal(track(&clock, &mut child, pid, "sleep", (&ledger, "task")))?;
+    assert_eq!(
+        refused,
+        (
+            "sleep".to_owned(),
+            "the command has no start gate left".to_owned()
+        )
+    );
+    let status = child.try_wait()?.ok_or("the child was not reaped")?;
+    assert_eq!(status.signal(), Some(KILLED), "killed, not outlived");
+    assert_eq!(ledger.live_tasks()?, ["task"], "the row names a dead group");
+    assert_eq!(
+        ledger.reap(&clock, |_| Ok(false))?,
+        1,
+        "the next reap drops it"
+    );
+    assert!(ledger.live_tasks()?.is_empty());
+    Ok(())
+}
+
 /// A group id that names no group (CWE-20, larry#590): the identity read refuses it, the child
 /// is killed and reaped, and the answer keeps that refusal while naming that the group could not
 /// be settled. `lgwks_std` refuses id zero before any signal, so nothing else is touched. A wait
@@ -182,6 +214,70 @@ fn sim_a_discarded_child_dies_and_keeps_the_callers_refusal() -> TestResult {
     assert!(matches!(kept, ExecError::PathUnset), "{kept:?}");
     let status = child.try_wait()?.ok_or("the child was not reaped")?;
     assert_eq!(status.signal(), Some(KILLED), "killed, not outlived");
+    Ok(())
+}
+
+/// A child another waiter in this process already reaped, as an orphan reaper or a `SIGCHLD`
+/// handler does. The standard library still believes it runs, so the kernel refuses its `kill`.
+/// The blocking wait returns once the killed child is dead, so nothing here sleeps.
+fn reaped_elsewhere() -> Result<Child, SimError> {
+    let mut child = sleeper()?;
+    child.kill()?;
+    let pid = rustix::process::Pid::from_child(&child);
+    rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty())
+        .map_err(io::Error::from)?
+        .ok_or(SimError::Missing("the reaped status of the killed child"))?;
+    Ok(child)
+}
+
+/// A cleanup refusal's step, the refusal it keeps and the errno that stopped the cleanup.
+fn cleanup_refusal(answer: ExecError) -> Result<(&'static str, ExecError, i32), SimError> {
+    match answer {
+        ExecError::Cleanup { cause, step, fault } => match *fault {
+            ExecError::Reap(source) => source
+                .raw_os_error()
+                .map(|errno| (step, *cause, errno))
+                .ok_or(SimError::Io(source)),
+            other => Err(SimError::Exec(other)),
+        },
+        other => Err(SimError::Exec(other)),
+    }
+}
+
+/// A leader the kernel no longer knows cannot be killed. Both cleanups say so, name the step and
+/// keep the caller's own refusal, so a run is never reported as cleaned up when it was not
+/// (CWE-404, CWE-754, larry#663).
+#[test]
+fn sim_a_leader_another_waiter_reaped_is_a_typed_cleanup_failure() -> TestResult {
+    let no_such_process = rustix::io::Errno::SRCH.raw_os_error();
+
+    let mut child = reaped_elsewhere()?;
+    let (step, kept, errno) = cleanup_refusal(discard(&mut child, ExecError::PathUnset))?;
+    assert_eq!(
+        (step, errno),
+        ("the child could not be killed", no_such_process)
+    );
+    assert!(matches!(kept, ExecError::PathUnset), "{kept:?}");
+
+    let dir = scratch("run-reaped")?;
+    let ledger = Ledger::open(&dir)?;
+    let clock = larry_runtime::live_clock()?;
+    let mut child = reaped_elsewhere()?;
+    let Err(refused) = track(&clock, &mut child, DEAD_PID, "sleep", (&ledger, "task")) else {
+        return Err("a vanished leader was tracked".into());
+    };
+    let (step, kept, errno) = cleanup_refusal(refused)?;
+    assert_eq!(
+        (step, errno),
+        ("the leader could not be killed", no_such_process)
+    );
+    assert_eq!(
+        spawn_refusal::<()>(Err(kept))?,
+        (
+            "sleep".to_owned(),
+            "the child vanished before it was identified".to_owned()
+        )
+    );
     Ok(())
 }
 

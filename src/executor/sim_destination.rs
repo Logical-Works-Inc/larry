@@ -8,6 +8,10 @@ use super::sim_tree::{scratch, settings};
 use super::{ExecError, Route, Settings};
 use crate::model::{Draft, Kind, RouteError};
 
+/// The choice behind the door: the store and settings faults of `select_for` (larry#635).
+#[path = "sim_route_select.rs"]
+mod choice;
+
 /// A stored route to `url`, checked as `larry route add` checks it.
 fn stored(url: &str) -> Result<Route, RouteError> {
     Route::new(&Draft {

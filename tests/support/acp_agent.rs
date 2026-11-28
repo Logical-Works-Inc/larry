@@ -5,6 +5,7 @@
 //! Source: the Agent Client Protocol v1 (initialize, session/new, session/prompt,
 //! session/update, stdio transport: one JSON-RPC message per line).
 
+use std::collections::VecDeque;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Write};
@@ -22,6 +23,21 @@ use crate::coverage::forward;
 /// What every step here returns.
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
+/// How the scripted client answers one `session/request_permission` (ACP v1).
+#[derive(Debug, Clone)]
+pub(crate) enum Answer {
+    /// The `selected` outcome naming this option id.
+    Select(&'static str),
+    /// The `cancelled` outcome, as a client that cancelled the prompt turn sends it.
+    Cancelled,
+    /// A `session/cancel` notification and no answer to the request.
+    CancelPrompt,
+    /// These members instead of a well-formed `result`: a broken client.
+    Broken(Value),
+    /// No answer at all.
+    Silent,
+}
+
 /// One `larry acp` process: its protocol pipes and its log.
 pub(crate) struct Agent {
     /// The process, killed and reaped when the agent drops.
@@ -36,6 +52,11 @@ pub(crate) struct Agent {
     out: BufReader<ChildStdout>,
     /// The agent's log.
     log: BufReader<ChildStderr>,
+    /// The answers to the next permission requests; once spent, the client
+    /// selects the first allow option, as Harbor's ACP runner does.
+    pub(crate) answers: VecDeque<Answer>,
+    /// Every permission request the agent sent, in order.
+    pub(crate) asked: Vec<Value>,
 }
 
 impl Agent {
@@ -61,6 +82,8 @@ impl Agent {
             stdin: Some(stdin),
             out,
             log,
+            answers: VecDeque::new(),
+            asked: Vec::new(),
         })
     }
 
@@ -74,13 +97,52 @@ impl Agent {
         Ok(())
     }
 
-    /// Reads one message; end of output is an error.
+    /// Reads one message; end of output is an error. A permission request is
+    /// answered from [`Self::answers`], kept in [`Self::asked`] and read past.
     pub(crate) fn recv(&mut self) -> TestResult<Value> {
-        let mut line = String::new();
-        if self.out.read_line(&mut line)? == 0 {
-            return Err("larry acp closed its output".into());
+        loop {
+            let mut line = String::new();
+            if self.out.read_line(&mut line)? == 0 {
+                return Err("larry acp closed its output".into());
+            }
+            let message: Value = json::from_str(&line)?;
+            if message.get("method").and_then(Value::as_str) != Some("session/request_permission") {
+                return Ok(message);
+            }
+            self.answer(message)?;
         }
-        Ok(json::from_str(&line)?)
+    }
+
+    /// Answers one permission request as the script says and records it.
+    fn answer(&mut self, request: Value) -> TestResult {
+        let id = request.at("/id")?.clone();
+        let answer = match self.answers.pop_front() {
+            Some(answer) => answer,
+            None => Answer::Select(first_allow(&request)?),
+        };
+        let reply = |result: Value| json!({"jsonrpc":"2.0","id":id,"result":result});
+        match answer {
+            Answer::Select(option) => self.send(&reply(
+                json!({"outcome":{"outcome":"selected","optionId":option}}),
+            ))?,
+            Answer::Cancelled => self.send(&reply(json!({"outcome":{"outcome":"cancelled"}})))?,
+            Answer::CancelPrompt => {
+                let session = request.at("/params/sessionId")?.clone();
+                self.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
+                    "params":{"sessionId":session}}))?;
+            }
+            Answer::Broken(members) => {
+                let mut frame = json!({"jsonrpc":"2.0","id":id});
+                let into = frame.as_object_mut().ok_or("a frame is an object")?;
+                for (name, value) in members.as_object().ok_or("members are an object")? {
+                    into.insert(name.to_owned(), value.clone());
+                }
+                self.send(&frame)?;
+            }
+            Answer::Silent => {}
+        }
+        self.asked.push(request);
+        Ok(())
     }
 
     /// Reads until the response to `id`, returning the notifications before it.
@@ -162,6 +224,29 @@ impl Agent {
     pub(crate) fn finish(mut self) -> TestResult<Option<i32>> {
         self.stdin = None;
         Ok(self.child.wait()?.code())
+    }
+}
+
+/// The id of the first option whose kind allows, in list order: what Harbor's
+/// ACP runner selects (`acp_runner.py`, `request_permission`).
+fn first_allow(request: &Value) -> TestResult<&'static str> {
+    let options = request
+        .at("/params/options")?
+        .as_array()
+        .ok_or("options are an array")?;
+    let first = options
+        .iter()
+        .find(|option| {
+            option
+                .get("kind")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind.starts_with("allow_"))
+        })
+        .and_then(|option| option.get("optionId")?.as_str())
+        .ok_or("an allow option")?;
+    match first {
+        "allow-once" => Ok("allow-once"),
+        other => Err(format!("the first allow option is {other}, not allow-once").into()),
     }
 }
 
