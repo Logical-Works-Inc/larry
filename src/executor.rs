@@ -5,6 +5,7 @@ mod author;
 mod ceiling;
 mod compact;
 mod confine;
+mod container;
 mod edit;
 mod error;
 pub(super) mod fence_control;
@@ -13,6 +14,7 @@ mod identity;
 mod island;
 mod keys;
 mod ledger;
+mod patch;
 mod prepared;
 mod receipt;
 mod recovery;
@@ -28,7 +30,7 @@ mod sim_destination;
 #[cfg(test)]
 mod sim_env;
 #[cfg(test)]
-mod sim_gateway;
+pub(crate) mod sim_gateway;
 #[cfg(test)]
 mod sim_secondary;
 #[cfg(test)]
@@ -60,6 +62,7 @@ pub use author::AuthorFault;
 pub use confine::ConfineError;
 #[cfg(test)]
 pub(crate) use confine::Platform;
+pub(crate) use container::{ContainerProof, container_proof};
 pub use error::ExecError;
 pub use gate::admit_egress;
 pub(crate) use island::Isolation;

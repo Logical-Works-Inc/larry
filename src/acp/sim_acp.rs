@@ -17,8 +17,9 @@ use std::sync::Mutex;
 use lgwks_std::json::{self, Value, json};
 use lgwks_std::seeded::Seeded;
 
-use super::{Agent, Book, Entry, PromptFault, Updates, instruction, serve_bounded};
-use crate::executor::{ExecError, Observer};
+use super::permission::DEFAULT_WAIT;
+use super::{Agent, Book, Entry, Host, PromptFault, Updates, instruction, serve_bounded};
+use crate::executor::{ExecError, Isolation, Observer};
 use crate::faults::Faults;
 use crate::json_at::At;
 use crate::mcp::wire;
@@ -27,6 +28,14 @@ use crate::sim_error::SimError;
 /// `session/close` and the session bound (larry#411).
 #[path = "sim_close.rs"]
 mod close;
+
+/// A host that proves no container, as the sims serve it.
+pub(super) fn host() -> Host {
+    Host {
+        isolation: Isolation::workspace(),
+        wait: DEFAULT_WAIT,
+    }
+}
 
 /// What every simulation returns.
 type SimResult = Result<(), Box<dyn std::error::Error>>;
@@ -327,7 +336,14 @@ fn serve(
     let mut out = Vec::new();
     let mut log = Vec::new();
     let settings = Err(ExecError::StateDirUnset);
-    serve_bounded(Cursor::new(input), &mut out, max, &settings, &mut log)?;
+    serve_bounded(
+        Cursor::new(input),
+        &mut out,
+        max,
+        &settings,
+        host(),
+        &mut log,
+    )?;
     let mut lines = Vec::new();
     for line in String::from_utf8(out)?.lines() {
         lines.push(json::from_str(line)?);
@@ -563,7 +579,7 @@ fn sim_acp_weird_bytes_ids_are_valid_exactly_when_string_or_integer() -> SimResu
 }
 
 /// A session as the reader opens it: numbered from zero, nothing cancelled.
-fn live(cwd: &str) -> Entry {
+pub(super) fn live(cwd: &str) -> Entry {
     Entry {
         cwd: PathBuf::from(cwd),
         prompts: 0,
@@ -571,20 +587,23 @@ fn live(cwd: &str) -> Entry {
         cancelled: BTreeSet::new(),
         abandoned: false,
         closing: false,
+        waiting: None,
     }
 }
 
 /// Whether a running prompt of `session`, numbered `prompt_no`, sees a stop.
 fn stops(book: &Book, session: &str, prompt_no: u64) -> bool {
     let mut sink = Vec::new();
-    Updates {
-        out: &mut sink,
+    let mut requests = 0;
+    Updates::new(
+        &mut sink,
         session,
         book,
         prompt_no,
-        failed: None,
-        faults: Faults::operator(None),
-    }
+        DEFAULT_WAIT,
+        &mut requests,
+        Faults::operator(None),
+    )
     .cancelled()
 }
 
@@ -618,14 +637,16 @@ fn sim_acp_a_write_fault_abandons_every_live_session() -> SimResult {
     ]));
     let mut gone = GoneClient;
     {
-        let mut updates = Updates {
-            out: &mut gone,
-            session: "first",
-            book: &book,
-            prompt_no: 1,
-            failed: None,
-            faults: Faults::operator(None),
-        };
+        let mut requests = 0;
+        let mut updates = Updates::new(
+            &mut gone,
+            "first",
+            &book,
+            1,
+            DEFAULT_WAIT,
+            &mut requests,
+            Faults::operator(None),
+        );
         updates.update(&json!({"sessionUpdate": "agent_message_chunk"}));
         assert!(updates.failed.is_some(), "the fault is recorded");
     }
@@ -667,9 +688,11 @@ fn sim_acp_a_new_session_starts_live() -> SimResult {
     let book: Book = Mutex::new(BTreeMap::new());
     let mut agent = Agent {
         settings: &settings,
+        host: host(),
         book: &book,
         initialized: false,
         opened: 0,
+        requests: 0,
     };
     let id = json!(1);
     let opened = json!({"cwd": cwd, "mcpServers": []});
