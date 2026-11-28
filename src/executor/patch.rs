@@ -5,22 +5,30 @@
 //! hunk names no line number: it sits after the lines its `@@ ` anchors name,
 //! with no anchor in the one place its lines sit, and `*** End of File` pins it
 //! to the end. Every file the patch changes is opened, held and checked against
-//! its digest as an edit is ([`held`]), and planned before anything is written;
-//! a write that fails puts every written file back. A kill between two writes
-//! leaves the files already written: each file is whole, the set may not be.
+//! its digest as an edit is ([`held`]), and planned before anything is written.
+//! Before the first byte the ledger keeps an undo record of them all (larry#640):
+//! a write that fails gives every written file back from it, and the next start
+//! does the same for a patch a kill cut off ([`undo`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, Permissions};
-use std::io;
+use std::io::{self, Write as _};
 use std::iter::{Peekable, Zip};
 use std::ops::RangeFrom;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::str::Split;
 
 use lgwks_std::fs::capability::Dir;
 
-use super::edit::{EditError, MAX_FILE_BYTES, digest_of, held, io_fault, open, places, replace};
+use self::undo::{Before, PatchRecord, PatchedFile, mode_of, restore, sync_folder, temporary};
+use super::edit::{EditError, MAX_FILE_BYTES, digest_of, held, io_fault, open, places};
+use super::identity::fresh_id;
+use super::ledger::Ledger;
+
+/// The undo record of a patch and the one rollback from it (larry#640).
+#[path = "patch_undo.rs"]
+pub(super) mod undo;
 
 /// Most files one patch names: with the reply bound on the patch text, one
 /// report record stays under 12 KiB.
@@ -348,8 +356,6 @@ struct Change {
     after: Option<String>,
     /// The mode a moved file keeps.
     mode: Option<Permissions>,
-    /// Whether this patch made the file, so a rollback may remove it.
-    created: bool,
 }
 
 impl Change {
@@ -360,51 +366,40 @@ impl Change {
             before,
             after,
             mode: None,
-            created: false,
         }
     }
 
-    /// Writes or removes the file, noting each directory it `made` and keeping
-    /// in `kept` what holds the new file until the patch ends.
-    fn write(
-        &mut self,
-        root: &Path,
-        made: &mut Vec<PathBuf>,
-        kept: &mut Vec<File>,
-    ) -> io::Result<()> {
-        let (directory, name) = parents(root, &self.path, made)?;
+    /// Writes or removes the file through the temporary `temporary`, keeping in
+    /// `kept` what holds the new file until the patch ends.
+    fn write(&self, root: &Path, temporary: &str, kept: &mut Vec<File>) -> io::Result<()> {
+        let (directory, name) = parents(root, &self.path)?;
         let Some(ref after) = self.after else {
-            return directory.remove_file(name);
+            directory.remove_file(name)?;
+            return sync_folder(&directory);
         };
-        let mode = if let Some((ref file, _)) = self.before {
-            file.metadata()?.permissions()
-        } else {
-            // The name is claimed first, so a file that appeared is never replaced.
-            let claimed = directory.create_new(name)?;
-            self.created = true;
-            claimed.lock()?;
-            let own = claimed.metadata()?.permissions();
-            kept.push(claimed);
-            match self.mode {
-                Some(ref moved) => moved.clone(),
-                None => own,
-            }
+        let mode = match self.before {
+            Some((ref file, _)) => Some(file.metadata()?.permissions()),
+            None => self.mode.clone(),
         };
-        kept.extend(replace(&directory, mode, &root.join(&self.path), after)?);
+        let creating = self.before.is_none();
+        kept.push(land(&directory, name, temporary, after, mode, creating)?);
         Ok(())
     }
 
-    /// Puts the file back as it was before [`Self::write`].
-    fn restore(&self, root: &Path) -> io::Result<()> {
-        if self.before.is_none() && !self.created {
-            return Ok(());
-        }
-        let (directory, name) = parents(root, &self.path, &mut Vec::new())?;
-        let Some((ref file, ref text)) = self.before else {
-            return directory.remove_file(name);
+    /// What the undo record keeps of the change.
+    fn patched(&self) -> io::Result<PatchedFile> {
+        let before = match self.before {
+            Some((ref file, ref text)) => Some(Before {
+                text: text.clone(),
+                mode: mode_of(file)?,
+            }),
+            None => None,
         };
-        let mode = file.metadata()?.permissions();
-        replace(&directory, mode, &root.join(&self.path), text).map(drop)
+        Ok(PatchedFile {
+            path: self.path.clone(),
+            before,
+            after: self.after.as_deref().map(digest_of),
+        })
     }
 
     /// The receipt of the change once written.
@@ -424,23 +419,94 @@ fn utf8(name: Option<&OsStr>) -> io::Result<&str> {
 }
 
 /// The directory holding `path` under `root`, reached through no symlink, with
-/// every directory missing on the way made and noted in `made`, and the name of
-/// `path` in it.
-fn parents<'a>(root: &Path, path: &'a str, made: &mut Vec<PathBuf>) -> io::Result<(Dir, &'a str)> {
+/// every directory missing on the way made, and the name of `path` in it.
+fn parents<'a>(root: &Path, path: &'a str) -> io::Result<(Dir, &'a str)> {
     let relative = Path::new(path);
     let mut directory = Dir::open(root)?;
-    let mut at = root.to_path_buf();
     for part in relative.parent().into_iter().flat_map(Path::components) {
         let folder = utf8(Some(part.as_os_str()))?;
-        at.push(folder);
         match directory.create_dir(folder) {
-            Ok(()) => made.push(at.clone()),
+            Ok(()) => {}
             Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists => {}
             Err(cause) => return Err(cause),
         }
         directory = directory.open_subdir(folder)?;
     }
     Ok((directory, utf8(relative.file_name())?))
+}
+
+/// Notes in `folders` each directory on the way to `path` that is not there, a
+/// parent before its children.
+fn missing(root: &Path, path: &str, folders: &mut Vec<String>) -> io::Result<()> {
+    let mut at = PathBuf::new();
+    for part in Path::new(path)
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+    {
+        let Component::Normal(name) = part else {
+            return Err(io::Error::from(io::ErrorKind::InvalidFilename));
+        };
+        at.push(name);
+        match fs::symlink_metadata(root.join(&at)) {
+            Ok(_) => {}
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => {
+                let folder = utf8(Some(at.as_os_str()))?.to_owned();
+                if !folders.contains(&folder) {
+                    folders.push(folder);
+                }
+            }
+            Err(cause) => return Err(cause),
+        }
+    }
+    Ok(())
+}
+
+/// Puts `text` whole at `name` of the held `directory` through the temporary
+/// `temporary`: renamed over the file, or linked to the name when `creating`, so
+/// a file that appeared is never replaced. A reader, or a kill, sees the old file
+/// or the new one and never a part. The new file is held until the returned
+/// handle drops.
+#[cfg(unix)]
+fn land(
+    directory: &Dir,
+    name: &str,
+    temporary: &str,
+    text: &str,
+    mode: Option<Permissions>,
+    creating: bool,
+) -> io::Result<File> {
+    use rustix::fs::{AtFlags, linkat, renameat};
+
+    let mut made = directory.create_new(temporary)?;
+    if let Some(mode) = mode {
+        made.set_permissions(mode)?;
+    }
+    made.lock()?;
+    made.write_all(text.as_bytes())?;
+    made.sync_all()?;
+    let held = directory.as_fd();
+    if creating {
+        linkat(held, temporary, held, name, AtFlags::empty())?;
+        directory.remove_file(temporary)?;
+    } else {
+        renameat(held, temporary, held, name)?;
+    }
+    sync_folder(directory)?;
+    Ok(made)
+}
+
+/// No rename beneath a held folder here, so a write is refused, never risked.
+#[cfg(not(unix))]
+fn land(
+    _directory: &Dir,
+    _name: &str,
+    _temporary: &str,
+    _text: &str,
+    _mode: Option<Permissions>,
+    _creating: bool,
+) -> io::Result<File> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
 /// The file `path` held for the patch, still with the digest `expect` names.
@@ -500,56 +566,131 @@ fn stage(
     Ok(())
 }
 
-/// What a simulation does before the write of a change; production does nothing.
+/// What a simulation does before the write of a change, and once more after the
+/// last one; production does nothing.
 type Seam<'a> = dyn FnMut(usize) -> io::Result<()> + 'a;
 
-/// Writes every change in order. A failure puts the ones written back and
-/// removes the directories made; what could not be put back is named.
-fn commit(root: &Path, changes: &mut [Change], seam: &mut Seam<'_>) -> Result<(), EditError> {
-    let mut made = Vec::new();
-    // Holds every new file until the patch ends, written back or not.
-    let mut kept = Vec::new();
-    let failed = changes.iter_mut().enumerate().find_map(|(at, change)| {
-        let written = seam(at).and_then(|()| change.write(root, &mut made, &mut kept));
-        written
-            .err()
-            .map(|cause| (at, io_fault(&change.path, cause)))
-    });
-    let Some((at, cause)) = failed else {
-        return Ok(());
-    };
-    let mut left: Vec<String> = changes
-        .iter()
-        .take(at.saturating_add(1))
-        .rev()
-        .filter(|change| change.restore(root).is_err())
-        .map(|change| change.path.clone())
-        .collect();
-    left.extend(
-        made.iter()
-            .rev()
-            .filter(|folder| fs::remove_dir(folder).is_err())
-            .map(|folder| folder.display().to_string()),
-    );
-    if left.is_empty() {
-        return Err(cause);
-    }
-    Err(EditError::PartlyApplied {
-        left,
+/// Where a patch keeps its undo record, and the run it belongs to.
+pub(super) struct Undo<'a> {
+    /// The state database.
+    pub(super) ledger: &'a Ledger,
+    /// The run writing the patch: while it lives, no start undoes the patch.
+    pub(super) task_id: &'a str,
+}
+
+/// The ledger could not keep or clear an undo record.
+fn undo_log(cause: super::ExecError) -> EditError {
+    EditError::UndoLog {
         cause: Box::new(cause),
+    }
+}
+
+/// The undo record of `changes` under `root`: what every file holds now and the
+/// folders the writes will make.
+fn record(root: &Path, changes: &[Change]) -> Result<PatchRecord, EditError> {
+    let mut files = Vec::with_capacity(changes.len());
+    let mut folders = Vec::new();
+    for change in changes {
+        let fault = |cause| io_fault(&change.path, cause);
+        files.push(change.patched().map_err(fault)?);
+        missing(root, &change.path, &mut folders).map_err(fault)?;
+    }
+    Ok(PatchRecord {
+        id: fresh_id().map_err(undo_log)?,
+        // A later start may run elsewhere, so the record names the folder whole.
+        root: std::path::absolute(root)
+            .map_err(|cause| io_fault(&root.display().to_string(), cause))?,
+        files,
+        folders,
     })
+}
+
+/// Gives back what the patch of `record` wrote before write `at` failed with
+/// `cause`; what could not be put back is named.
+fn given_back(log: &Undo<'_>, record: &PatchRecord, at: usize, cause: EditError) -> EditError {
+    let rollback = restore(record, at);
+    // A record kept for a failing device is tried again by the next start.
+    let cause = if rollback.retry {
+        cause
+    } else {
+        match log.ledger.patch_clear(&record.id) {
+            Ok(()) => cause,
+            Err(kept) => undo_log(kept),
+        }
+    };
+    if rollback.left.is_empty() {
+        return cause;
+    }
+    EditError::PartlyApplied {
+        left: rollback.left,
+        cause: Box::new(cause),
+    }
+}
+
+/// The step after the last write: the record of a whole patch is cleared.
+fn finish(
+    changes: &[Change],
+    record: &PatchRecord,
+    log: &Undo<'_>,
+    seam: &mut Seam<'_>,
+) -> Result<(), EditError> {
+    if let Err(cause) = seam(changes.len()) {
+        let path = match changes.last() {
+            Some(change) => change.path.as_str(),
+            None => "",
+        };
+        return Err(io_fault(path, cause));
+    }
+    log.ledger.patch_clear(&record.id).map_err(undo_log)
+}
+
+/// Writes every change in order, under an undo record kept before the first byte
+/// and cleared after the last. A failure gives the written ones back from it.
+fn commit(
+    root: &Path,
+    changes: &[Change],
+    log: &Undo<'_>,
+    seam: &mut Seam<'_>,
+) -> Result<(), EditError> {
+    let record = record(root, changes)?;
+    log.ledger
+        .patch_begin(log.task_id, &record)
+        .map_err(undo_log)?;
+    // Holds every new file until the patch ends.
+    let mut kept = Vec::new();
+    let failed = changes.iter().enumerate().find_map(|(at, change)| {
+        let written = seam(at)
+            .and_then(|()| change.write(root, &temporary(&record.id, at), &mut kept))
+            .map_err(|cause| io_fault(&change.path, cause));
+        written.err().map(|cause| (at, cause))
+    });
+    let (at, cause) = match failed {
+        Some(failed) => failed,
+        None => match finish(changes, &record, log, seam) {
+            Ok(()) => return Ok(()),
+            Err(cause) => (changes.len(), cause),
+        },
+    };
+    // The rollback holds each file it rewrites, so the patch lets go of them first.
+    drop(kept);
+    Err(given_back(log, &record, at, cause))
 }
 
 /// Applies `patch` under `root`, all of it or none: a receipt for each file it
 /// wrote or removed, in write order.
-pub(super) fn apply_patch(root: &Path, patch: &Patch) -> Result<Vec<FileReceipt>, EditError> {
-    apply_patch_with(root, patch, &mut |_| Ok(()))
+pub(super) fn apply_patch(
+    root: &Path,
+    patch: &Patch,
+    log: &Undo<'_>,
+) -> Result<Vec<FileReceipt>, EditError> {
+    apply_patch_with(root, patch, log, &mut |_| Ok(()))
 }
 
 /// [`apply_patch`] with its seam, for a simulation.
 fn apply_patch_with(
     root: &Path,
     patch: &Patch,
+    log: &Undo<'_>,
     seam: &mut Seam<'_>,
 ) -> Result<Vec<FileReceipt>, EditError> {
     let mut expect: BTreeMap<&str, &str> = patch
@@ -566,9 +707,13 @@ fn apply_patch_with(
             path: (*path).to_owned(),
         });
     }
-    commit(root, &mut changes, seam)?;
+    commit(root, &changes, log, seam)?;
     Ok(changes.iter().map(Change::receipt).collect())
 }
+
+#[cfg(test)]
+#[path = "patch_latency_tests.rs"]
+mod latency;
 
 #[cfg(test)]
 #[path = "sim_patch.rs"]
