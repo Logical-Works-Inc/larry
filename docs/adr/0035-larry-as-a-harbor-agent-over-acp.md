@@ -13,7 +13,8 @@ sources: [larry#93, larry#164, larry#75, larry#86, agentclientprotocol.com proto
 
 # 0035: Larry runs Terminal-Bench 2.0 through Harbor as an ACP agent
 
-Status: accepted, 2026-11-11 (larry#93).
+Status: accepted, 2026-11-11 (larry#93). ADR 0159 (larry#507) amends it: every step is asked first, and commands
+run on the host only where a container is proven.
 
 ## Context
 
