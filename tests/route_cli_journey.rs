@@ -535,6 +535,64 @@ fn a_store_past_the_route_bound_is_refused_naming_it() -> TestResult {
     })
 }
 
+/// Over a store of 257 routes, `route price`, `route add` (a held id made default, and a new
+/// id), `route default` and a remove of an id the tenant does not hold each exit 1, print no
+/// success line and leave `executor.db` byte for byte as it was. Bug caught: `route price`
+/// writing the rate and then reporting the refusal (larry#671).
+#[test]
+fn a_store_past_the_route_bound_is_changed_by_no_refused_command() -> TestResult {
+    let (state, origin) = fixture()?;
+    run(Config::seeded(13), |mock| -> TestResult {
+        let tenant = Tenant::standard(&state, &origin, mock);
+        tenant.add_route("main")?;
+        add_rows(state.path(), 256)?;
+        let url = format!("http://{}/v1", host_of(mock));
+        let variable = key_env(state.path(), "A")?;
+        let add = |id: &'static str| {
+            [
+                "add",
+                id,
+                "--url",
+                &url,
+                "--model",
+                "model-z",
+                "--key-env",
+                &variable,
+                "--residency",
+                "CA",
+                "--default",
+            ]
+        };
+        let database = state.path().join("executor.db");
+        let before = fs::read(&database)?;
+        let held = add("main");
+        let fresh = add("fresh");
+        let over = "holds 257 stored routes, past the bound of 256";
+        for (args, says) in [
+            (&["price", "main", "--in", "0.3", "--out", "1.2"][..], over),
+            (&held[..], over),
+            (&fresh[..], over),
+            (&["default", "main"][..], over),
+            (&["remove", "absent"][..], "absent"),
+        ] {
+            let refused = larry_route(state.path(), &[], args)?;
+            let said = stderr_of(&refused);
+            assert_eq!(refused.status.code(), Some(1), "{args:?}: {said}");
+            assert!(refused.stdout.is_empty(), "{args:?}: no success line");
+            assert!(said.contains(says), "{args:?}: {said}");
+            assert!(
+                fs::read(&database)? == before,
+                "{args:?}: the store changed"
+            );
+            assert!(
+                !state.path().join("executor.db-wal").exists(),
+                "{args:?}: a write was left in the log"
+            );
+        }
+        Ok(())
+    })
+}
+
 /// A briefed task over a fresh tenant whose gateway answers its first request
 /// with `fault`; the exec child also gets `extra`. Returns its output and how
 /// many requests the gateway served.

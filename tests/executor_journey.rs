@@ -38,6 +38,8 @@ mod larry_guard;
 mod lock;
 #[path = "support/mock_model.rs"]
 mod mock_model;
+#[path = "executor_journey/record_window.rs"]
+mod record_window;
 #[path = "support/executor_residency_journey.rs"]
 mod residency;
 #[path = "support/tree_digest.rs"]
@@ -75,9 +77,8 @@ const BUSY_SEEDS: u64 = 8;
 /// group after the next start and no ledger row once it has reaped. The kill point is the
 /// fixture's own seam: `spawn_held_command` returns only once the command holds its group
 /// open on a fifo and the ledger names that group, so the kill lands inside the recorded
-/// run with no count of yields. Honest limit (ADR 0042): the window between spawn and the
-/// row is not closed and cannot be stopped from outside the process, so this proves the
-/// reap after the row, not a hit inside that window.
+/// run with no count of yields. A kill before the row is the other half (larry#645), driven
+/// by `record_window::a_kill_before_the_record_leaves_no_command_running`.
 #[test]
 fn a_kill_after_the_recorded_group_leaves_no_group_after_restart() -> TestResult {
     let (state, origin) = fixture()?;
@@ -533,9 +534,10 @@ fn a_noisy_command_is_truncated_not_blocked() -> TestResult {
         yielded, 3_145_728,
         "the command wrote 3145728 bytes and the report says how many it read"
     );
-    let marker = format!(
-        "\n[larry: {} bytes dropped]\n",
-        number_of(result, "stdout_dropped")?
+    let marker = format!("\n… {} bytes cut …\n", number_of(result, "stdout_dropped")?);
+    assert!(
+        text_of(result, "stdout")?.contains(&marker),
+        "the one mark names the dropped count"
     );
     assert_eq!(
         number_of(result, "stdout_dropped")? + i64::try_from(kept.saturating_sub(marker.len()))?,

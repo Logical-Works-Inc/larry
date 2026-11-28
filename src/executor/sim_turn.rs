@@ -584,13 +584,9 @@ fn sim_a_cancel_during_a_command_records_it_interrupted() -> TestResult<()> {
 }
 
 /// Every way a command can end shows the model its exact status line and both
-/// streams, and only exit zero passes (larry#93).
+/// streams, and only exit zero passes (larry#93); [`tail`] holds a long stream.
 #[test]
 fn sim_each_command_ending_shows_the_model_its_exact_status() -> TestResult<()> {
-    let cut = format!(
-        "exit status 0 (output past 4096 bytes of a stream was cut)\nstdout:\n{}\nstderr:\n",
-        "x".repeat(4096)
-    );
     let cases = [
         (
             "printf out; printf err >&2",
@@ -603,7 +599,6 @@ fn sim_each_command_ending_shows_the_model_its_exact_status() -> TestResult<()> 
             "ended by a signal\nstdout:\n\nstderr:\n",
             false,
         ),
-        ("head -c 9000 /dev/zero | tr '\\000' x", cut.as_str(), true),
     ];
     for (command, shown, passed) in cases {
         let reply = lgwks_std::json::json!({ "command": command }).to_string();
@@ -637,6 +632,9 @@ fn sim_each_command_ending_shows_the_model_its_exact_status() -> TestResult<()> 
     );
     Ok(())
 }
+
+#[path = "sim_turn_tail.rs"]
+mod tail;
 
 /// A declined read or edit is answered as not run, records nothing and touches
 /// nothing (larry#586).

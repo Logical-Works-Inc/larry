@@ -15,9 +15,10 @@
 //! `{"read": "<path>"}`, `{"edit": {"path", "old", "new", "expect_digest"}}` or
 //! `{"done": "<summary>"}`. Each command runs in its own process group under the
 //! executor's timeout, tracked in the ledger so a kill -9 is reaped by the next
-//! start; the model sees the exit status and the first 4 KiB of each stream. A
-//! read shows the file's BLAKE3 digest and its first 4 KiB (larry#586). An edit
-//! applies only to the file that still has that digest (larry#606).
+//! start; the model sees the exit status and, of each stream, the first 2 KiB
+//! and the last 6 KiB with the count cut between them (larry#512). A read shows
+//! the file's BLAKE3 digest and its first 4 KiB (larry#586). An edit applies
+//! only to the file that still has that digest (larry#606).
 //! Auto-compaction (`super::compact`, larry#235) keeps every request inside the
 //! model's window, so the length of the conversation never stops a session. The
 //! loop (`super::session_turn`) stops at the model's `done`, at 256 steps, at
@@ -57,7 +58,7 @@ pub(crate) const MAX_INSTRUCTION_BYTES: usize = 65_536;
 pub(super) const MAX_REPLY_BYTES: usize = 8192;
 /// Largest command or summary one reply may carry, in bytes.
 const MAX_COMMAND_BYTES: usize = 4096;
-/// Bytes of each output stream the model sees and the report keeps.
+/// Bytes of a file the model is shown when it reads one (larry#586).
 pub(crate) const OBSERVED_BYTES: usize = 4096;
 
 /// Why a session was refused before anything ran.
@@ -108,12 +109,15 @@ impl Stop {
 }
 
 /// The person's answer to one command, before it runs (larry#239).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Approval {
     /// Run it.
     Run,
     /// Do not run it; the model is told and may choose another.
     Decline,
+    /// Nobody could answer: run nothing and end the session as a refusal saying
+    /// this (larry#507).
+    Halt(String),
 }
 
 /// The person's answer to the change a session made in its copy of their folder (larry#243).
@@ -147,8 +151,8 @@ pub(crate) trait Observer {
     fn handed(&mut self, _line: &str, _applied: bool) {}
     /// The model asks to take step `step`, which `command` describes: a shell
     /// command, `read <path>` or an edit with its texts. Nothing happens unless this
-    /// answers [`Approval::Run`]. A frontend asks the person; `larry acp` runs
-    /// inside the operator's isolated container under the same gate and runs it.
+    /// answers [`Approval::Run`]. A frontend asks the person; `larry acp` asks its
+    /// client through `session/request_permission` (larry#507).
     /// No default: every observer says aloud whether a step may run (larry#239).
     fn approve(&mut self, step: usize, command: &str) -> Approval;
     /// Step `step` is about to run `command`. An observer that records nothing

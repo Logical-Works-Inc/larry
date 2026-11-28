@@ -18,14 +18,16 @@ use super::compact::{Answer, Conversation};
 use super::edit::{Edit, EditError, FileView, apply_edit, read_file};
 use super::patch::{FileReceipt, Patch, apply_patch};
 use super::redact::Redactor;
-use super::run::{CommandResult, Place, RunHooks, clip, run_command};
+use super::run::{
+    CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip, run_command,
+};
 use super::session::reply::{Reply, parse_reply};
 use super::session::{Approval, MAX_REPLY_BYTES, OBSERVED_BYTES, Observer, Stop};
 use crate::model::{Completion, ModelClient, ModelError, Usage};
 
 /// Most steps one session takes before it stops with `MaxTurnRequests`. The
 /// conversation is bounded by compaction, not by this; it bounds the report, whose
-/// records are at most 256 times 12 KiB (a record holds no file, edit or patch
+/// records are at most 256 times 21 KiB (a record holds no file, edit or patch
 /// text, and a patch names at most 16 files).
 const MAX_STEPS: usize = 256;
 
@@ -117,7 +119,8 @@ fn status(result: &CommandResult) -> String {
         (_, true, _) => String::from("interrupted by the person; its process group was killed"),
     };
     if result.truncated() {
-        format!("{ended} (output past {OBSERVED_BYTES} bytes of a stream was cut)")
+        let shown = SHOWN_HEAD_BYTES.saturating_add(SHOWN_TAIL_BYTES);
+        format!("{ended} (a stream over {shown} bytes was cut in the middle)")
     } else {
         ended
     }
@@ -294,7 +297,8 @@ impl Turn<'_> {
 
     /// Puts `summary` to the person as step `step`. `None` means run it;
     /// otherwise the outcome of not running it: a decline the model is told of
-    /// with `status`, or a cancellation that arrived while the person decided.
+    /// with `status`, a refusal when nobody could answer, or a cancellation that
+    /// arrived while the person decided.
     fn consent(
         &mut self,
         tally: &mut Tally,
@@ -302,19 +306,23 @@ impl Turn<'_> {
         summary: &str,
         status: &str,
     ) -> Option<Outcome> {
-        if self.observer.approve(step, summary) == Approval::Decline {
-            tally.declined = tally.declined.saturating_add(1);
-            let answer = Answer::Observed {
-                step,
-                command: summary.to_owned(),
-                status: status.to_owned(),
-                output: Some(String::new()),
-            };
-            return Some((Some(answer), None));
+        match self.observer.approve(step, summary) {
+            Approval::Run => self
+                .observer
+                .cancelled()
+                .then_some((None, Some(Stop::Cancelled))),
+            Approval::Decline => {
+                tally.declined = tally.declined.saturating_add(1);
+                let answer = Answer::Observed {
+                    step,
+                    command: summary.to_owned(),
+                    status: status.to_owned(),
+                    output: Some(String::new()),
+                };
+                Some((Some(answer), None))
+            }
+            Approval::Halt(line) => Some((None, Some(self.refuse(line)))),
         }
-        self.observer
-            .cancelled()
-            .then_some((None, Some(Stop::Cancelled)))
     }
 
     /// Runs `command` as step `step` and observes it: live output streams while the
@@ -339,12 +347,12 @@ impl Turn<'_> {
         self.observer.stream_dropped();
         let result = result?;
         // The model's view is redacted from the whole capture and cut after, so
-        // a cut never leaves the head of a key; the report keeps the real bytes.
+        // a cut never leaves part of a key; the report keeps the real bytes.
         let shown = result
             .clone()
             .rewritten(|stream| self.redactor.observed(stream))
-            .clipped(OBSERVED_BYTES);
-        let result = result.clipped(OBSERVED_BYTES);
+            .clipped()?;
+        let result = result.clipped()?;
         let answer = Answer::Observed {
             step,
             command,

@@ -312,7 +312,9 @@ fn prefix_label(shared: Option<&str>) -> &'static str {
 /// `fits` (the client's own pre-send check) says; otherwise `None`, so the brief
 /// falls back to one-file prompts instead of failing. The context is bounded in
 /// raw bytes, but JSON escaping can grow a control byte sixfold, and a route may
-/// name a bound below the default, so only the encoded request decides.
+/// name a bound below the default, so only the encoded request decides. The
+/// requests differ in the path alone, so the one whose path encodes longest is
+/// the largest, and it alone is encoded (larry#517).
 fn fitting_context(
     shared: Option<String>,
     system: &str,
@@ -320,7 +322,10 @@ fn fitting_context(
     fits: impl Fn(&[Message]) -> bool,
 ) -> Option<String> {
     shared.filter(|context| {
-        paths.iter().all(|path| {
+        let longest = paths
+            .iter()
+            .max_by_key(|path| json!(path).to_string().len());
+        longest.is_none_or(|path| {
             fits(&[
                 Message::new(Role::System, system),
                 Message::new(Role::User, user_turn(Some(context), "", path, None)),

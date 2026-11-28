@@ -22,9 +22,10 @@ use lgwks_macros::Error;
 use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::{
-    CAPTURE_CHUNK, Captured, ExecError, HEAD_BYTES, Place, TAIL_BYTES, capture, command_for,
-    program, wait_for_status,
+    CAPTURE_CHUNK, Captured, ExecError, HEAD_BYTES, Place, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES,
+    TAIL_BYTES, capture, command_for, cut_mark, cut_middle, program, wait_for_status,
 };
+use crate::executor::session::sim::text as drawn_text;
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -103,16 +104,20 @@ fn sim_a_command_starts_in_a_session_of_its_own() -> TestResult {
         String::from("true"),
     ];
     let (built, program) = command_for(&command, Place::Open(Path::new(".")), "/usr/bin:/bin")?;
-    let args: Vec<&OsStr> = built.get_args().collect();
+    // The first three words are the start gate's own (larry#645); the launch follows them.
+    let launched: Vec<&OsStr> = built.get_args().skip(3).collect();
+    let words = command.iter().map(String::as_str).map(OsStr::new);
     let tool = "/usr/bin/setsid";
     if Path::new(tool).is_file() {
         assert_eq!(program, tool, "the session tool is the program");
-        assert_eq!(built.get_program(), OsStr::new(tool));
-        let expected: Vec<&OsStr> = command.iter().map(String::as_str).map(OsStr::new).collect();
-        assert_eq!(args, expected, "the command follows the session tool whole");
+        let expected: Vec<&OsStr> = std::iter::once(OsStr::new(tool)).chain(words).collect();
+        assert_eq!(
+            launched, expected,
+            "the command follows the session tool whole"
+        );
     } else {
         assert_eq!(program, "/bin/sh", "the command is the program");
-        assert_eq!(built.get_program(), OsStr::new("/bin/sh"));
+        assert_eq!(launched, words.collect::<Vec<_>>(), "the command is whole");
     }
     Ok(())
 }
@@ -192,7 +197,7 @@ fn sim_capture_keeps_head_and_tail_and_counts_every_dropped_byte() -> TestResult
         );
         if dropped > 0 {
             assert!(
-                text.contains(&format!("{dropped} bytes dropped")),
+                text.contains(&format!("\n… {dropped} bytes cut …\n")),
                 "seed {seed}: a marker line says how many bytes were dropped"
             );
         }
@@ -229,6 +234,109 @@ fn sim_capture_keeps_head_and_tail_and_counts_every_dropped_byte() -> TestResult
                 "seed {seed}: head and tail stay within the bound after every push"
             );
         }
+    }
+    Ok(())
+}
+
+/// Past a mebibyte and then an error line, pushed in drawn pieces: the capture never holds more
+/// than its bound, and the cut a session makes of it is the first and last bytes, the error among
+/// them, with a mark naming every other byte of the stream (larry#512, CWE-770).
+#[test]
+fn sim_a_mebibyte_then_an_error_holds_the_bound_and_keeps_the_error() -> TestResult {
+    for seed in 0..SEEDS {
+        let mut stream = Seeded::from_seed(seed.wrapping_add(7 << 32));
+        let filler = KEPT.saturating_add(usize::try_from(stream.below(65_536)?)?);
+        let error = format!("\nerror {seed}: the build failed at its end\n");
+        let mut whole = stream_of(filler)?;
+        whole.extend_from_slice(error.as_bytes());
+        let mut captured = Captured::default();
+        let (mut offset, mut peak) = (0_usize, 0_usize);
+        while offset < whole.len() {
+            let piece = usize::try_from(stream.below(8_192)?)?.saturating_add(1);
+            let end = offset.saturating_add(piece).min(whole.len());
+            captured.push(whole.get(offset..end).ok_or("the piece range")?)?;
+            offset = end;
+            peak = peak.max(captured.head.len().saturating_add(captured.tail.len()));
+        }
+        assert!(
+            peak <= HEAD_BYTES
+                .saturating_add(TAIL_BYTES.saturating_mul(2))
+                .saturating_add(CAPTURE_CHUNK),
+            "seed {seed}: the bytes held peaked at {peak}"
+        );
+        captured.trim()?;
+        let (mut text, dropped) = captured.into_text();
+        let count = cut_middle(&mut text, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, dropped)?
+            .ok_or("the stream is past what a session shows")?;
+        let shown = SHOWN_HEAD_BYTES.saturating_add(SHOWN_TAIL_BYTES);
+        assert_eq!(
+            count,
+            u64::try_from(whole.len().saturating_sub(shown))?,
+            "seed {seed}: the mark counts every byte of the stream not shown"
+        );
+        assert!(text.ends_with(&error), "seed {seed}: the error is shown");
+        assert_eq!(
+            text.len(),
+            shown.saturating_add(cut_mark(count).len()),
+            "seed {seed}: one mark between the two ends"
+        );
+    }
+    Ok(())
+}
+
+/// The cut of a middle keeps both ends on character boundaries and its mark names every byte
+/// between them, the capture's own dropped bytes in place of its mark; a text within both bounds
+/// is kept whole (larry#512).
+#[test]
+fn sim_a_cut_middle_keeps_both_ends_and_counts_the_rest_for_every_seed() -> TestResult {
+    for seed in 0..2_048_u64 {
+        let mut rng = Seeded::from_seed(seed.wrapping_add(8 << 32));
+        let head = usize::try_from(rng.below(24)?)?;
+        let tail = usize::try_from(rng.below(24)?)?;
+        let first_len = usize::try_from(rng.below(48)?)?;
+        let mut original = drawn_text(&mut rng, first_len)?;
+        // Half the seeds carry a capture's own mark, past what either end of the cut keeps.
+        let unseen = if seed.is_multiple_of(2) {
+            0
+        } else {
+            let before = format!("{}{original}", "h".repeat(head.saturating_add(4)));
+            let after = format!("{original}{}", "t".repeat(tail.saturating_add(4)));
+            let lost = rng.below(1_000_000)?.saturating_add(1);
+            original = format!("{before}{}{after}", cut_mark(lost));
+            lost
+        };
+        let mut shown = original.clone();
+        let count = cut_middle(&mut shown, head, tail, unseen)?;
+        if original.len() <= head.saturating_add(tail) {
+            assert_eq!((count, shown), (None, original), "seed {seed}: whole");
+            continue;
+        }
+        let count = count.ok_or("a long text is cut")?;
+        let (start, end) = shown
+            .split_once(&cut_mark(count))
+            .ok_or("the cut text holds its mark")?;
+        assert!(
+            original.starts_with(start) && original.ends_with(end),
+            "seed {seed}: the two ends are the text's own"
+        );
+        assert!(
+            start.len() <= head && head.saturating_sub(start.len()) < 4,
+            "seed {seed}: the head is at most one character short"
+        );
+        assert!(
+            end.len() <= tail && tail.saturating_sub(end.len()) < 4,
+            "seed {seed}: the tail is at most one character short"
+        );
+        let omitted = original
+            .len()
+            .saturating_sub(start.len())
+            .saturating_sub(end.len());
+        let expected = if unseen > 0 {
+            u64::try_from(omitted.saturating_sub(cut_mark(unseen).len()))?.saturating_add(unseen)
+        } else {
+            u64::try_from(omitted)?
+        };
+        assert_eq!(count, expected, "seed {seed}: every byte not shown");
     }
     Ok(())
 }

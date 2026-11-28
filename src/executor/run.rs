@@ -14,7 +14,6 @@ use std::thread::ScopedJoinHandle;
 use std::time::{Duration, Instant};
 
 use lgwks_bot::kernel::clock::Clock;
-use lgwks_std::process::{ProcessIdentity, identify_process};
 
 use super::ExecError;
 use super::confine::{Confine, SETSID};
@@ -24,13 +23,6 @@ use super::ledger::Ledger;
 // one has no safe way to run it, so the build refuses rather than run it ungrouped.
 #[cfg(not(unix))]
 compile_error!("the executor runs each command in its own process group: Unix targets only");
-
-/// Bytes of each output stream kept from its start in the report (larry#206).
-const HEAD_BYTES: usize = 524_288;
-
-/// Bytes of each output stream kept from its end in the report (larry#206): the end of a
-/// failing log holds its error.
-const TAIL_BYTES: usize = 524_288;
 
 /// Bytes read from a pipe per piece.
 const CAPTURE_CHUNK: usize = 8_192;
@@ -61,6 +53,10 @@ impl<'a> RunHooks<'a> {
     }
 }
 
+use cut::{Captured, cut_middle};
+#[cfg(test)]
+use cut::{HEAD_BYTES, TAIL_BYTES, cut_mark};
+pub(crate) use cut::{SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip};
 #[cfg(test)]
 pub(super) use group::GROUP_PROBE_DEADLINE;
 pub(super) use group::await_gone;
@@ -77,66 +73,6 @@ const CANCEL_POLL: Duration = Duration::from_millis(25);
 /// rather than joining with no deadline (larry#334). Silence is read for the grace too: a
 /// sibling's fork holds the writer until its `exec` (larry#454).
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
-
-/// One captured stream: its first bytes, its last bytes, and how many bytes fell between them.
-#[derive(Default)]
-struct Captured {
-    /// The first `HEAD_BYTES` of the stream.
-    head: Vec<u8>,
-    /// The last `TAIL_BYTES` of the stream, after the head.
-    tail: Vec<u8>,
-    /// The bytes between the head and the tail: counted, never kept.
-    dropped: u64,
-    /// Every byte the stream yielded: the head, the dropped bytes and the tail together. The
-    /// report states it, so a person can check that kept plus dropped is what the command wrote
-    /// and no byte went unaccounted (larry#319).
-    bytes: u64,
-}
-
-impl Captured {
-    /// Adds the next bytes of the stream. The head fills first; the tail keeps the most recent
-    /// `TAIL_BYTES`, and what it pushes out is counted as dropped. Every byte added is counted in
-    /// `bytes`, so kept plus dropped is the stream's own length (larry#319).
-    fn push(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let added = u64::try_from(bytes.len()).map_err(io::Error::other)?;
-        self.bytes = self
-            .bytes
-            .checked_add(added)
-            .ok_or_else(|| io::Error::other("the stream byte count overflowed"))?;
-        let room = HEAD_BYTES.saturating_sub(self.head.len());
-        let (head, tail) = bytes.split_at(room.min(bytes.len()));
-        self.head.extend_from_slice(head);
-        self.tail.extend_from_slice(tail);
-        if self.tail.len() > TAIL_BYTES.saturating_mul(2) {
-            self.trim()?;
-        }
-        Ok(())
-    }
-
-    /// Drops the tail's oldest bytes until it holds `TAIL_BYTES`, counting every one.
-    fn trim(&mut self) -> io::Result<()> {
-        let cut = self.tail.len().saturating_sub(TAIL_BYTES);
-        self.tail.drain(..cut);
-        let counted = u64::try_from(cut).map_err(io::Error::other)?;
-        self.dropped = self
-            .dropped
-            .checked_add(counted)
-            .ok_or_else(|| io::Error::other("the dropped byte count overflowed"))?;
-        Ok(())
-    }
-
-    /// The kept bytes as text: the head, a marker line when bytes were dropped, then the tail.
-    /// Returns the text and the dropped count.
-    fn into_text(self) -> (String, u64) {
-        let mut bytes = self.head;
-        if self.dropped > 0 {
-            let marker = format!("\n[larry: {} bytes dropped]\n", self.dropped);
-            bytes.extend_from_slice(marker.as_bytes());
-        }
-        bytes.extend_from_slice(&self.tail);
-        (String::from_utf8_lossy(&bytes).into_owned(), self.dropped)
-    }
-}
 
 /// What one acceptance command did, as the report records it.
 #[derive(Clone, Debug)]
@@ -202,14 +138,23 @@ impl CommandResult {
         self.truncated
     }
 
-    /// This result with each stream cut to its first `bytes` on a character boundary,
-    /// `truncated` set when anything was cut: what a terminal session shows its model
-    /// and keeps in its report (larry#93).
-    pub(crate) fn clipped(mut self, bytes: usize) -> CommandResult {
-        let out_cut = clip(&mut self.stdout, bytes);
-        let err_cut = clip(&mut self.stderr, bytes);
-        self.truncated = self.truncated || out_cut || err_cut;
-        self
+    /// This result with each stream cut to its first [`SHOWN_HEAD_BYTES`] and last
+    /// [`SHOWN_TAIL_BYTES`] by [`cut_middle`], each stream's dropped count set to what its mark
+    /// names and `truncated` set when anything was cut: what a terminal session shows its model
+    /// and keeps in its report (larry#93, larry#512).
+    pub(crate) fn clipped(mut self) -> Result<CommandResult, ExecError> {
+        for (text, dropped) in [
+            (&mut self.stdout, &mut self.stdout_dropped),
+            (&mut self.stderr, &mut self.stderr_dropped),
+        ] {
+            let cut = cut_middle(text, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, *dropped)
+                .map_err(|source| spawn_failure("sh", source))?;
+            if let Some(count) = cut {
+                *dropped = count;
+                self.truncated = true;
+            }
+        }
+        Ok(self)
     }
 
     /// This result with each kept stream passed through `rewrite` (larry#589).
@@ -298,6 +243,7 @@ pub(crate) fn run_command(
             return Err(discard(&mut child, refusal));
         }
     };
+    // The command waits behind its gate until its group is in the ledger (larry#645).
     let identity = track(&clock, &mut child, pgid, program, (ledger, task_id))?;
 
     let (status_sender, status_receiver) = mpsc::sync_channel::<io::Result<ExitStatus>>(1);
@@ -373,8 +319,9 @@ pub(crate) fn run_command(
     })
 }
 
-/// The command that runs `argv` in `place`, and the program it starts, in a process group of its
-/// own (a session too where the host has `setsid`) with the environment cleared to PATH, HOME
+/// The command that runs `argv` in `place`, held behind `hold`'s start gate, and the program it
+/// starts, in a process group of its own (a session too where the host has `setsid`) with the
+/// environment cleared to PATH, HOME
 /// (the workspace) and LANG=C. A confined command is the platform's wrapper plus the model's argv,
 /// so the kernel confines it and everything it forks; the result still names the model's argv.
 ///
@@ -410,18 +357,18 @@ pub(super) fn command_for(
         None => argv.to_vec(),
     };
     let session = launch.first().is_some_and(|word| word == SETSID);
-    let Some((program, arguments)) = launch.split_first() else {
+    let Some(program) = launch.first() else {
         return Err(empty());
     };
-    let mut command = Command::new(program);
+    // The child is the gate and then, in the same process, the program: its pid, start and
+    // group are the command's.
+    let mut command = hold::held(&launch);
     command
-        .args(arguments)
         .current_dir(workspace)
         .env_clear()
         .env("PATH", path_env)
         .env("HOME", workspace)
-        .env("LANG", "C")
-        .stdin(Stdio::null());
+        .env("LANG", "C");
     if let Some(directory) = scratch {
         command.env("TMPDIR", directory);
     }
@@ -430,38 +377,6 @@ pub(super) fn command_for(
         command.process_group(0);
     }
     Ok((command, program.clone()))
-}
-
-/// Identifies the leader of `pgid` and records it in the ledger under `task_id`; a
-/// leader that cannot be tracked is killed with its group first.
-fn track(
-    clock: &Clock,
-    child: &mut Child,
-    pgid: i32,
-    program: &str,
-    (ledger, task_id): (&Ledger, &str),
-) -> Result<ProcessIdentity, ExecError> {
-    let identity = match identify_process(pgid) {
-        Ok(Some(identity)) => identity,
-        Ok(None) => {
-            return Err(abandon(
-                clock,
-                child,
-                pgid,
-                spawn_failure(
-                    program,
-                    io::Error::other("the child vanished before it was identified"),
-                ),
-            ));
-        }
-        Err(source) => {
-            return Err(abandon(clock, child, pgid, spawn_failure(program, source)));
-        }
-    };
-    match ledger.insert(task_id, &identity) {
-        Ok(()) => Ok(identity),
-        Err(error) => Err(abandon(clock, child, pgid, error)),
-    }
 }
 
 /// Waits for the command's status in slices of at most [`CANCEL_POLL`] until
@@ -503,19 +418,6 @@ fn wait_for_status(
             }
         }
     }
-}
-
-/// Cuts `text` to at most `bytes` on a character boundary and reports whether it cut.
-pub(crate) fn clip(text: &mut String, bytes: usize) -> bool {
-    if text.len() <= bytes {
-        return false;
-    }
-    let mut end = bytes;
-    while !text.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    text.truncate(end);
-    true
 }
 
 /// Keeps the first `HEAD_BYTES` and the last `TAIL_BYTES` of a stream, and counts the bytes
@@ -629,9 +531,7 @@ fn drain_with_callback(
             Ok(0) => {
                 // The tail is cut to its bounded size here, as the reference capture does:
                 // the marker line and the reported counts depend on it.
-                if captured.tail.len() > TAIL_BYTES {
-                    captured.trim()?;
-                }
+                captured.trim()?;
                 return Ok(Drained {
                     captured,
                     open: false,
@@ -761,9 +661,18 @@ fn discard(child: &mut Child, error: ExecError) -> ExecError {
     error
 }
 
+/// What of a command's output is kept and shown (larry#206, larry#512).
+#[path = "cut.rs"]
+mod cut;
+
 /// Settling a command's process group, bounded by one clock reading (larry#268, larry#427).
 #[path = "group.rs"]
 mod group;
+
+/// Holding a command until its group is recorded (larry#645).
+#[path = "hold.rs"]
+mod hold;
+use hold::track;
 
 /// Looking a command's program up before it is wrapped (larry#598).
 #[path = "program.rs"]

@@ -139,6 +139,12 @@ pub(crate) fn notification(method: &str, params: Value) -> Value {
     Value::Object(frame)
 }
 
+/// A request frame this side sends: `method` with `params` under `id`, answered
+/// by one response carrying that id (`larry acp`'s permission asks, larry#507).
+pub(crate) fn request(id: &Value, method: &str, params: Value) -> Value {
+    with_id(id, notification(method, params))
+}
+
 /// The JSON-RPC 2.0 internal error (-32603) reply, sent only when a value cannot be
 /// encoded, which the shapes built here never hit.
 const FALLBACK_REPLY: &[u8] =
