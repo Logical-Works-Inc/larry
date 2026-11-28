@@ -10,9 +10,10 @@ use std::process::Command;
 use lgwks_std::seeded::Seeded;
 
 use super::super::{
-    ApplyFault, Copied, Limits, MAX_BYTES, MAX_DEPTH, MAX_LISTING_BYTES, copy_entries, summary,
-    walk,
+    ApplyFault, Copied, Limits, MAX_BYTES, MAX_DEPTH, MAX_FILES, MAX_LISTING_BYTES, copy_bounded,
+    copy_entries, copy_file, summary, walk,
 };
+use crate::executor::AuthorFault;
 use crate::executor::ExecError;
 use crate::executor::sim_tree::{Scratch, files_beneath, path_env, scratch};
 use crate::executor::workspace::{Diff, DiffSink, Workspace};
@@ -393,5 +394,315 @@ fn sim_a_long_summary_names_twelve_files_and_counts_the_rest() -> TestResult {
         );
     }
     assert_eq!(summary(&diff_of("")?), ["0 files changed, +0 -0"]);
+    Ok(())
+}
+
+/// The folders the byte bound sim draws.
+const BOUND_SEEDS: u64 = 48;
+
+/// larry#514: the byte bound is judged before a file is written, so the file that would pass it
+/// is absent, never copied whole and then counted (CWE-400).
+#[test]
+fn sim_a_file_past_the_byte_bound_is_never_written() -> TestResult {
+    let (mut served, mut refused) = (0_u64, 0_u64);
+    for seed in 0..BOUND_SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let (root, into) = rooms()?;
+        let mut sizes = Vec::new();
+        let mut listed = Vec::new();
+        for index in 0..=rng.below(5)? {
+            let size = rng.below(4096)?;
+            let name = format!("f{index}");
+            std::fs::write(root.join(&name), vec![b'x'; usize::try_from(size)?])?;
+            sizes.push(size);
+            listed.push(PathBuf::from(name));
+        }
+        let total: u64 = sizes.iter().sum();
+        let bound = if rng.below(4)? == 0 {
+            total
+        } else {
+            rng.below(total.max(1))?
+        };
+        // The reference: the files copied are the longest run from the first that fits.
+        let mut held = 0_u64;
+        let mut fit = Vec::new();
+        for (name, &size) in listed.iter().zip(&sizes) {
+            if held.saturating_add(size) > bound {
+                break;
+            }
+            held = held.saturating_add(size);
+            fit.push(name.display().to_string());
+        }
+        let limits = Limits {
+            files: MAX_FILES,
+            bytes: bound,
+            depth: MAX_DEPTH,
+        };
+        match copy_entries(&root, &into, &listed, limits) {
+            Ok(copied) => {
+                let want = Copied {
+                    files: listed.len(),
+                    bytes: total,
+                };
+                assert_eq!(copied, want, "seed {seed}");
+                assert!(total <= bound, "seed {seed}: served past the bound");
+                served = served.saturating_add(1);
+            }
+            Err(ExecError::SnapshotTooLarge { what, limit }) => {
+                assert_eq!((what, limit), ("bytes", bound), "seed {seed}");
+                assert!(total > bound, "seed {seed}: refused within the bound");
+                refused = refused.saturating_add(1);
+            }
+            Err(other) => return Err(format!("seed {seed}: {other}").into()),
+        }
+        assert_eq!(files_beneath(&into)?, fit, "seed {seed}: what was written");
+    }
+    assert!(
+        served > 0 && refused > 0,
+        "served {served}, refused {refused}"
+    );
+    Ok(())
+}
+
+/// larry#514: a sparse file of twice the standard bound is refused with no byte of it written
+/// (CWE-400, CWE-409: small on disk, huge when read).
+#[test]
+fn a_sparse_file_past_the_byte_bound_is_refused_before_any_byte_is_written() -> TestResult {
+    let (root, into) = rooms()?;
+    std::fs::File::create(root.join("big"))?.set_len(MAX_BYTES.saturating_mul(2))?;
+    match copy_entries(&root, &into, &[PathBuf::from("big")], Limits::STANDARD) {
+        Err(ExecError::SnapshotTooLarge { what, limit }) => {
+            assert_eq!((what, limit), ("bytes", MAX_BYTES));
+        }
+        other => return Err(format!("not the byte bound: {other:?}").into()),
+    }
+    assert!(files_beneath(&into)?.is_empty(), "bytes were written");
+    Ok(())
+}
+
+/// A file `levels` directories deep beside a shallow one, in `root`.
+fn nest(root: &Path, levels: usize) -> TestResult {
+    let deep: PathBuf = std::iter::repeat_n("d", levels).collect();
+    std::fs::create_dir_all(root.join(&deep))?;
+    std::fs::write(root.join(deep).join("leaf"), "leaf\n")?;
+    std::fs::write(root.join("top"), "top\n")?;
+    Ok(())
+}
+
+/// larry#514: the depth bound holds for a git listing as it does for a walk, so one tree gets
+/// one answer with git and without it: served at the bound, refused one level past it.
+#[test]
+fn sim_a_git_tracked_path_past_the_depth_bound_is_refused() -> TestResult {
+    let mut bounds = vec![MAX_DEPTH];
+    for seed in SEEDS {
+        bounds.push(usize::try_from(Seeded::from_seed(seed).below(6)?)?.saturating_add(1));
+    }
+    for depth in bounds {
+        let past = depth.saturating_add(1);
+        for (levels, repository) in [(depth, true), (depth, false), (past, true), (past, false)] {
+            let tag = format!("bound {depth}, {levels} levels, repository {repository}");
+            let (root, state) = rooms()?;
+            nest(&root, levels)?;
+            if repository {
+                git(&root, &state, &["init", "--quiet"])?;
+                git(&root, &state, &["add", "-A"])?;
+            }
+            let limits = Limits {
+                files: MAX_FILES,
+                bytes: MAX_BYTES,
+                depth,
+            };
+            match Workspace::snapshot_within(&state, &root, "deep", &path_env()?, limits) {
+                Ok((workspace, copied)) => {
+                    assert!(levels <= depth, "{tag}: served past the bound");
+                    assert_eq!(copied.files, 2, "{tag}");
+                    let leaf: PathBuf = std::iter::repeat_n("d", levels).collect();
+                    assert!(workspace.path().join(leaf).join("leaf").is_file(), "{tag}");
+                }
+                Err(ExecError::SnapshotTooLarge { what, limit }) => {
+                    assert!(levels > depth, "{tag}: refused within the bound");
+                    assert_eq!(
+                        (what, limit),
+                        ("directory levels", u64::try_from(depth)?),
+                        "{tag}"
+                    );
+                    assert!(!state.join("ws").join("deep").exists(), "{tag}");
+                }
+                Err(other) => return Err(format!("{tag}: {other}").into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// larry#514: git still lists a tracked file the person deleted, and the depth bound counts
+/// what is copied, so a deleted path below the bound never refuses the folder (ADR 0164).
+#[test]
+fn sim_a_deleted_tracked_file_past_the_depth_bound_is_not_counted() -> TestResult {
+    for seed in SEEDS {
+        let depth = usize::try_from(Seeded::from_seed(seed).below(6)?)?.saturating_add(1);
+        let (root, state) = rooms()?;
+        nest(&root, depth.saturating_add(1))?;
+        git(&root, &state, &["init", "--quiet"])?;
+        git(&root, &state, &["add", "-A"])?;
+        std::fs::remove_dir_all(root.join("d"))?;
+        let limits = Limits {
+            files: MAX_FILES,
+            bytes: MAX_BYTES,
+            depth,
+        };
+        let (workspace, copied) =
+            Workspace::snapshot_within(&state, &root, "gone", &path_env()?, limits)?;
+        assert_eq!(copied, Copied { files: 1, bytes: 4 }, "seed {seed:#x}");
+        assert_eq!(files_beneath(workspace.path())?, ["top"], "seed {seed:#x}");
+    }
+    Ok(())
+}
+
+/// A directory above a listed path that is a link is refused as a link before its file is
+/// stated against any bound, so no size or depth is ever read through the link (CWE-59,
+/// larry#592, larry#514).
+#[cfg(unix)]
+#[test]
+fn sim_a_linked_directory_is_refused_before_its_file_is_judged_by_a_bound() -> TestResult {
+    for seed in SEEDS {
+        let size = Seeded::from_seed(seed).below(4096)?.saturating_add(1);
+        let (outside, root) = rooms()?;
+        let (into, _state) = rooms()?;
+        std::fs::write(outside.join("big"), vec![b'x'; usize::try_from(size)?])?;
+        std::os::unix::fs::symlink(&*outside, root.join("d"))?;
+        // Every bound is zero, so a bound judged through the link would answer first.
+        let limits = Limits {
+            files: MAX_FILES,
+            bytes: 0,
+            depth: 0,
+        };
+        match copy_entries(&root, &into, &[PathBuf::from("d/big")], limits) {
+            Err(ExecError::Author {
+                fault: AuthorFault::Symlink,
+                ..
+            }) => {}
+            other => return Err(format!("seed {seed:#x}: not the link refusal: {other:?}").into()),
+        }
+        assert!(files_beneath(&into)?.is_empty(), "seed {seed:#x}");
+    }
+    Ok(())
+}
+
+/// A file that grows for as long as it is read, counting what it gave out.
+struct Growing {
+    given: u64,
+}
+
+impl std::io::Read for Growing {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        buffer.fill(b'g');
+        let given = u64::try_from(buffer.len()).map_err(std::io::Error::other)?;
+        self.given = self.given.saturating_add(given);
+        Ok(buffer.len())
+    }
+}
+
+/// larry#514: a source that outgrows its stat is read one byte past what is left and no
+/// further, and refused; one that ends within it is copied whole (CWE-367, CWE-400).
+#[test]
+fn sim_a_source_that_outgrows_its_stat_is_read_one_byte_past_at_most() -> TestResult {
+    const LIMIT: u64 = 7_777;
+    for seed in 0..BOUND_SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let left = rng.below(100_000)?;
+        let mut growing = Growing { given: 0 };
+        let mut written = Vec::new();
+        match copy_bounded(&mut growing, &mut written, left, LIMIT) {
+            Err(ExecError::SnapshotTooLarge { what, limit }) => {
+                assert_eq!((what, limit), ("bytes", LIMIT), "seed {seed}");
+            }
+            other => return Err(format!("seed {seed}: not refused: {other:?}").into()),
+        }
+        let one_past = left.saturating_add(1);
+        assert_eq!(growing.given, one_past, "seed {seed}: bytes read");
+        assert_eq!(u64::try_from(written.len())?, one_past, "seed {seed}");
+
+        let size = if seed.is_multiple_of(2) {
+            left
+        } else {
+            rng.below(one_past)?
+        };
+        let source = vec![b'y'; usize::try_from(size)?];
+        let mut copy = Vec::new();
+        let wrote = copy_bounded(source.as_slice(), &mut copy, left, LIMIT)?;
+        assert_eq!(wrote, size, "seed {seed}");
+        assert!(copy == source, "seed {seed}: the copy differs");
+    }
+    Ok(())
+}
+
+/// A procfs file reports no length and holds more (proc(5)), which is a file grown after its
+/// stat made certain: the copy refuses it by what it reads and holds one byte past the bound.
+#[cfg(target_os = "linux")]
+#[test]
+fn sim_a_file_longer_than_its_stat_is_refused_by_what_is_read() -> TestResult {
+    let (_root, into) = rooms()?;
+    let limits = Limits {
+        files: MAX_FILES,
+        bytes: 4,
+        depth: MAX_DEPTH,
+    };
+    let listed = [PathBuf::from("status")];
+    match copy_entries(Path::new("/proc/self"), &into, &listed, limits) {
+        Err(ExecError::SnapshotTooLarge { what, limit }) => {
+            assert_eq!((what, limit), ("bytes", 4));
+        }
+        other => return Err(format!("not the byte bound: {other:?}").into()),
+    }
+    let held = std::fs::metadata(into.join("status"))?.len();
+    assert_eq!(
+        held, 5,
+        "the bound and the one byte that proves it was passed"
+    );
+    Ok(())
+}
+
+/// A source that is no regular file once opened is refused before a byte or a name is written,
+/// as `std::fs::copy` refused it: a link swapped in after the stat never makes the copy read a
+/// device (CWE-367, CWE-59).
+#[cfg(unix)]
+#[test]
+fn sim_a_source_that_is_no_regular_file_is_refused() -> TestResult {
+    let (root, into) = rooms()?;
+    std::os::unix::fs::symlink("/dev/null", root.join("device"))?;
+    std::fs::create_dir(root.join("folder"))?;
+    for name in ["device", "folder"] {
+        match copy_file(&root.join(name), &into.join(name), 8, 8) {
+            Err(ExecError::Workspace(cause)) => {
+                assert_eq!(cause.kind(), ErrorKind::InvalidInput, "{name}");
+            }
+            other => return Err(format!("{name}: {other:?}").into()),
+        }
+    }
+    assert!(files_beneath(&into)?.is_empty(), "a name was written");
+    Ok(())
+}
+
+/// A copy keeps the permission bits of its file, so a script stays a script and a private
+/// file stays private in the workspace a command runs in (chmod(2), CWE-732).
+#[cfg(unix)]
+#[test]
+fn sim_a_copied_file_keeps_its_permission_bits() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (root, into) = rooms()?;
+    let modes = [0o755_u32, 0o700, 0o600, 0o444];
+    let mut listed = Vec::new();
+    for mode in modes {
+        let name = format!("m{mode:o}");
+        std::fs::write(root.join(&name), "x\n")?;
+        std::fs::set_permissions(root.join(&name), std::fs::Permissions::from_mode(mode))?;
+        listed.push(PathBuf::from(name));
+    }
+    copy_entries(&root, &into, &listed, Limits::STANDARD)?;
+    for (name, mode) in listed.iter().zip(modes) {
+        let kept = std::fs::metadata(into.join(name))?.permissions().mode();
+        assert_eq!(kept & 0o777, mode, "{}", name.display());
+    }
     Ok(())
 }
