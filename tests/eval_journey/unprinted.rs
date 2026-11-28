@@ -90,6 +90,10 @@ fn a_kept_origin_event_that_cannot_be_written_is_on_the_card() -> TestResult {
         "the origin left behind is named: {event}"
     );
     assert!(event.at("/refused")?.is_string(), "and why: {event}");
+    assert!(
+        event.at("/state")?.as_str().is_some(),
+        "on the channel of its state directory: {event}"
+    );
     let card: Value = json::from_slice(&read.stdout)?;
     assert!(card.at("/unreported_origins").is_err(), "{card}");
     assert_eq!(*card.at("/accepted")?, 1, "the verifier passed: {card}");

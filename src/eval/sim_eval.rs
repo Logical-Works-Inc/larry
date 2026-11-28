@@ -15,6 +15,7 @@ use super::score::{
     Ending, Outcome, PriceFault, Prices, Scorecard, Spent, card, parse_price, percentile, usd,
 };
 use super::{EvalPath, EvalTask, KeptOrigins, Origin, finish_origin, session_acceptance_passed};
+use crate::faults::Faults;
 use crate::sim_error::SimError;
 
 /// What every test returns.
@@ -607,7 +608,7 @@ fn a_partial_origin_removes_itself_when_creation_fails() -> TestResult {
         write: Vec::new(),
         acceptance: Vec::new(),
     };
-    let mut kept = KeptOrigins::new(Vec::new());
+    let mut kept = KeptOrigins::new(Faults::operator(None), Vec::new());
     match Origin::create(&settings, 0, &task, &mut kept) {
         Err(super::EvalError::Origin { id, cause }) => {
             assert_eq!(id, "partial", "the refusal names its task");
@@ -648,7 +649,7 @@ fn a_refused_origin_cleanup_keeps_the_arms_outcome() -> TestResult {
         micros: 7,
         tokens: None,
     };
-    let mut kept = KeptOrigins::new(Vec::new());
+    let mut kept = KeptOrigins::new(Faults::operator(None), Vec::new());
     let finished = finish_origin(origin, Ok(outcome.clone()), &mut kept);
     assert!(
         matches!(finished, Ok(ref stands) if *stands == outcome),

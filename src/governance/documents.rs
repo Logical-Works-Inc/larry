@@ -36,7 +36,7 @@ pub(crate) const MAX_DOCUMENT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DOCUMENT_BYTES_WIDE: u64 = 2 * 1024 * 1024;
 /// Largest admitted number of documents, counted before any is read.
 pub(crate) const MAX_DOCUMENTS: usize = 4096;
-/// Most bytes one load holds, all documents together (larry#527, ADR 0169): the two bounds
+/// Most bytes one load holds, all documents together (larry#527, ADR 0171): the two bounds
 /// above alone admit 8 GiB.
 const MAX_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
 

@@ -21,6 +21,8 @@ use crate::eval::{
     session_acceptance_passed, session_outcome,
 };
 use crate::executor::{ExecError, Settings, TaskError, origin_lock_path};
+use crate::faults::tests::collected;
+use crate::faults::{Fault, Faults};
 use crate::sim_error::SimError;
 
 /// What every test returns.
@@ -69,9 +71,14 @@ fn unowned(state: &Path, dir: PathBuf) -> Result<Origin, io::Error> {
     })
 }
 
+/// Kept origins told to an operator's channel nothing is expected on.
+fn unheard() -> KeptOrigins<io::Sink> {
+    KeptOrigins::new(Faults::operator(None), io::sink())
+}
+
 /// `Origin::create` reporting to a channel nothing is expected on.
 fn create(settings: &Settings, index: usize, task: &EvalTask) -> Result<Origin, EvalError> {
-    Origin::create(settings, index, task, &mut KeptOrigins::new(io::sink()))
+    Origin::create(settings, index, task, &mut unheard())
 }
 
 /// The id and cause of an executor failure, or the error it was instead.
@@ -158,7 +165,7 @@ fn sim_eval_a_discarded_origin_it_cannot_remove_keeps_the_tree_and_frees_the_loc
     fs::write(&dir, b"x")?;
     let origin = unowned(&state, dir.clone())?;
     let lock = origin.lock.clone();
-    KeptOrigins::new(io::sink()).discard(origin);
+    unheard().discard(origin);
     assert!(dir.exists(), "the entry is left for the next sweep");
     assert!(!lock.exists(), "the lock is released and removed");
     Ok(())
@@ -207,19 +214,22 @@ fn hostile_name(rng: &mut Seeded, length: usize) -> Result<String, SimError> {
 }
 
 /// broken-machine (larry#527, `EPIPE` and `ENOSPC`): for every seed the origin-kept event is
-/// exactly one line of JSON naming the origin and the cause, whatever bytes either holds; a
-/// channel that refuses it at any byte hands that refusal back; and the arm then answers
-/// [`EvalError::Unreported`] with a card naming every such origin. Catches a dropped write
-/// result, a line torn by a newline in a name and an origin missing from the card.
+/// exactly one line of JSON naming the origin, the cause and the state directory, whatever
+/// bytes they hold; a channel that refuses it at any byte hands that refusal back and the
+/// next line counts the loss; a host that claims the channel takes it with nothing written;
+/// and the arm then answers [`EvalError::Unreported`] with a card naming every such origin.
+/// Catches a dropped write result, a line torn by a newline in a name, a second writer beside
+/// the one channel and an origin missing from the card.
 #[test]
 fn sim_report_origin_kept_returns_write_error() -> TestResult {
     for seed in 0..64 {
         let mut rng = Seeded::from_seed(seed);
         let entry = PathBuf::from(format!("/state/eval/{}", hostile_name(&mut rng, 12)?));
         let refused = io::Error::other(hostile_name(&mut rng, 9)?);
+        let faults = Faults::operator(Some(Path::new("/state")));
 
         let mut read = Vec::new();
-        report_origin_kept(&mut read, &entry, &refused)?;
+        report_origin_kept(&faults, &mut read, &entry, &refused)?;
         let line = String::from_utf8(read)?;
         assert_eq!(line.matches('\n').count(), 1, "seed {seed}: {line:?}");
         assert!(line.ends_with('\n'), "seed {seed}: {line:?}");
@@ -228,6 +238,7 @@ fn sim_report_origin_kept_returns_write_error() -> TestResult {
             "sweep": "origin-kept",
             "entry": entry.display().to_string(),
             "refused": refused.to_string(),
+            "state": "/state",
         });
         assert_eq!(event, wanted, "seed {seed}");
 
@@ -241,7 +252,7 @@ fn sim_report_origin_kept_returns_write_error() -> TestResult {
             room: rng.index(line.len())?,
             kind,
         };
-        let outcome = report_origin_kept(&mut channel, &entry, &refused);
+        let outcome = report_origin_kept(&faults, &mut channel, &entry, &refused);
         assert!(
             matches!(outcome, Err(ref cause) if cause.kind() == kind),
             "seed {seed}: {outcome:?}"
@@ -249,6 +260,28 @@ fn sim_report_origin_kept_returns_write_error() -> TestResult {
         assert!(
             line.as_bytes().starts_with(&channel.taken),
             "seed {seed}: only a head of the line was taken"
+        );
+
+        let mut next = Vec::new();
+        report_origin_kept(&faults, &mut next, &entry, &refused)?;
+        let next: Value = lgwks_std::json::from_slice(&next)?;
+        assert_eq!(
+            next.get("lost").and_then(Value::as_u64),
+            Some(1),
+            "seed {seed}: the loss is counted"
+        );
+
+        let (hosted, seen) = collected(Some(Path::new("/state")));
+        let mut unused = Vec::new();
+        report_origin_kept(&hosted, &mut unused, &entry, &refused)?;
+        assert!(unused.is_empty(), "seed {seed}: the host took the event");
+        assert_eq!(
+            seen.faults()?,
+            vec![Fault::OriginKept {
+                entry,
+                refused: refused.to_string(),
+            }],
+            "seed {seed}"
         );
     }
     check_unreported_arms()
@@ -259,11 +292,12 @@ fn sim_report_origin_kept_returns_write_error() -> TestResult {
 fn check_unreported_arms() -> TestResult {
     let state = crate::executor::sim_tree::scratch("larry-eval-unreported")?;
     for count in 0..4_usize {
-        let mut kept = KeptOrigins::new(Refusing {
+        let refusing = Refusing {
             taken: Vec::new(),
             room: 0,
             kind: io::ErrorKind::BrokenPipe,
-        });
+        };
+        let mut kept = KeptOrigins::new(Faults::operator(Some(&state)), refusing);
         let mut entries = Vec::new();
         for index in 0..count {
             let dir = state.join(format!("file-{count}-{index}"));

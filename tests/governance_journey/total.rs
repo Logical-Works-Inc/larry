@@ -1,4 +1,4 @@
-//! The total byte bound of one `larry governance` load (larry#527, ADR 0169), split from
+//! The total byte bound of one `larry governance` load (larry#527, ADR 0171), split from
 //! `tests/governance_journey.rs` so each file stays one responsibility. Source: CWE-400
 //! (uncontrolled resource consumption) and CWE-770 (allocation without limits). Requirement:
 //! a document tree past the bound is refused through the shipped binary with one line that

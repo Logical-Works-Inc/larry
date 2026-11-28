@@ -25,6 +25,7 @@ use crate::executor::{
     SessionDoor, Settings, Stop, Task, execute_eval, run_command, run_session,
 };
 use crate::executor::{hold_origin, origin_lock_path};
+use crate::faults::{Fault, Faults};
 use crate::model::RouteError;
 pub(crate) use score::parse_price;
 use score::{Ending, Outcome, Spent, card};
@@ -231,21 +232,24 @@ struct Unreported {
     unwritten: io::Error,
 }
 
-/// The origins one arm leaves behind (larry#343): each is one typed JSON line on `channel`,
-/// the operator's, and a line the channel refuses is kept here so the card and the exit code
-/// still name its origin (larry#527). A task leaves at most one origin, so the list holds at
-/// most the set's tasks.
+/// The origins one arm leaves behind (larry#343): each is one event on `faults`, whose
+/// operator's channel is `channel`, and a line the channel refuses is kept here so the card
+/// and the exit code still name its origin (larry#527). A task leaves at most one origin, so
+/// the list holds at most the set's tasks.
 struct KeptOrigins<W> {
-    /// Where each event is written.
+    /// The secondary-fault channel of the arm's state directory.
+    faults: Faults,
+    /// Where an unclaimed event is written.
     channel: W,
     /// The origins whose line was refused, in the order they were left.
     unreported: Vec<Unreported>,
 }
 
 impl<W: Write> KeptOrigins<W> {
-    /// No origin left yet, reporting to `channel`.
-    const fn new(channel: W) -> Self {
+    /// No origin left yet, reporting on `faults` to `channel`.
+    const fn new(faults: Faults, channel: W) -> Self {
         Self {
+            faults,
             channel,
             unreported: Vec::new(),
         }
@@ -255,8 +259,11 @@ impl<W: Write> KeptOrigins<W> {
     /// owns it, and is reported as left behind.
     fn discard(&mut self, origin: Origin) {
         let entry = origin.dir.clone();
-        if let Err(refused) = origin.remove()
-            && let Err(unwritten) = report_origin_kept(&mut self.channel, &entry, &refused)
+        let Err(refused) = origin.remove() else {
+            return;
+        };
+        if let Err(unwritten) =
+            report_origin_kept(&self.faults, &mut self.channel, &entry, &refused)
         {
             self.unreported.push(Unreported {
                 entry,
@@ -298,25 +305,27 @@ impl<W: Write> KeptOrigins<W> {
     }
 }
 
-/// Writes the event of an origin left for the next sweep as one typed JSON line, in one
-/// write.
+/// Tells an origin left for the next sweep as one event on `faults`, whose operator's channel
+/// is `channel`.
 ///
 /// # Errors
 ///
 /// The channel's own refusal: the line is the operator's only sign of the origin, so it is
 /// never dropped (larry#527).
 fn report_origin_kept(
+    faults: &Faults,
     channel: &mut impl Write,
     entry: &std::path::Path,
     refused: &io::Error,
 ) -> io::Result<()> {
-    let event = lgwks_std::json::json!({
-        "sweep": "origin-kept",
-        "entry": format!("{}", entry.display()),
-        "refused": refused.to_string(),
-    });
-    channel.write_all(format!("{event}\n").as_bytes())?;
-    channel.flush()
+    let kept = Fault::OriginKept {
+        entry: entry.to_path_buf(),
+        refused: refused.to_string(),
+    };
+    match faults.emit_to(channel, kept) {
+        None => Ok(()),
+        Some(unwritten) => Err(unwritten),
+    }
 }
 
 /// A removal of something that is already gone has done its job; any other fault stands.
@@ -560,7 +569,7 @@ pub fn run(
         cause,
     })?;
     let mut outcomes = Vec::with_capacity(set.tasks.len());
-    let mut kept = KeptOrigins::new(io::stderr());
+    let mut kept = KeptOrigins::new(settings.faults().clone(), io::stderr());
     for (index, task) in set.tasks.iter().enumerate() {
         match run_one(settings, index, task, &mut kept) {
             Ok(outcome) => outcomes.push(outcome),
