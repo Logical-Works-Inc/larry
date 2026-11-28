@@ -304,14 +304,15 @@ pub(crate) fn run_command(
     let settled = Arc::new(AtomicBool::new(false));
     let (status, timed_out, interrupted, stdout, stderr) = std::thread::scope(
         |scope| -> Result<(io::Result<ExitStatus>, bool, bool, Drained, Drained), ExecError> {
-            let out_settled = Arc::clone(&settled);
-            let out_stream = hooks.stream.cloned();
-            let stdout_reader = scope
-                .spawn(move || capture_bounded(stdout_pipe, &out_settled, out_stream.as_ref()));
-            let err_settled = Arc::clone(&settled);
-            let err_stream = hooks.stream.cloned();
-            let stderr_reader = scope
-                .spawn(move || capture_bounded(stderr_pipe, &err_settled, err_stream.as_ref()));
+            // Both readers share the command's own clock, so the drain grace is decided on the
+            // timeline the timeout and the group waits read (larry#516).
+            let reader = |pipe: UnixStream| {
+                let (settled, stream) = (Arc::clone(&settled), hooks.stream.cloned());
+                let clock = &clock;
+                scope.spawn(move || capture_on_clock(pipe, clock, &settled, stream.as_ref()))
+            };
+            let stdout_reader = reader(stdout_pipe);
+            let stderr_reader = reader(stderr_pipe);
             // The receiver outlives the wait unless the wait already failed, and that
             // failure is what the scope returns, so a send with no receiver has no reader.
             scope.spawn(move || status_sender.send(child.wait()));
@@ -519,7 +520,7 @@ pub(crate) fn clip(text: &mut String, bytes: usize) -> bool {
 
 /// Keeps the first `HEAD_BYTES` and the last `TAIL_BYTES` of a stream, and counts the bytes
 /// between them, reading to the end in pieces so memory is bounded. The shipped drain is
-/// [`capture_bounded`]; this arm is the seeded sim's reference and takes any `Read`.
+/// [`capture_on_clock`]; this arm is the seeded sim's reference and takes any `Read`.
 #[cfg(test)]
 fn capture(mut pipe: impl Read) -> io::Result<Captured> {
     let mut captured = Captured::default();
@@ -570,26 +571,23 @@ fn capture_pair(argv0: &str) -> Result<(UnixStream, UnixStream), ExecError> {
 
 /// Reads one stream until its end, or until the command's group is settled and its writer is
 /// still there. Past `settled`, a stream that keeps yielding bytes or stays silent is given
-/// [`DRAIN_GRACE`] from the first settled read and then reported open,
+/// [`DRAIN_GRACE`] from the first settled read and then reported open, read on `clock`, the
+/// command's own, never the wall (larry#516),
 /// so a child that left the group cannot hold the run (larry#334). The read timeout
 /// [`capture_pair`] armed makes the flag visible within [`CANCEL_POLL`], so a cancel is
 /// honoured just as quickly.
-fn capture_bounded(
-    mut stream: UnixStream,
+fn capture_on_clock(
+    mut stream: impl Read,
+    clock: &Clock,
     settled: &AtomicBool,
     callback: Option<&StreamCallback>,
 ) -> io::Result<Drained> {
-    let origin = Instant::now();
-    drain_with_callback(
-        |chunk| stream.read(chunk),
-        || origin.elapsed(),
-        settled,
-        callback,
-    )
+    let read = |chunk: &mut [u8]| stream.read(chunk);
+    drain_with_callback(read, || clock.now(), settled, callback)
 }
 
-/// [`capture_bounded`]'s decisions over a read and a clock the caller supplies, so the seeded
-/// sim drives the grace on a virtual clock rather than the wall (larry#334, SD-4).
+/// [`capture_on_clock`]'s decisions over a read and a reading the caller supplies, so a seeded
+/// sim can script each reading of the grace (larry#334, SD-4).
 #[cfg(test)]
 fn drain(
     read: impl FnMut(&mut [u8]) -> io::Result<usize>,
@@ -618,13 +616,9 @@ fn drain_with_callback(
         let settled_now = settled.load(Ordering::Relaxed);
         if settled_now {
             let at = now();
-            let until = *grace.get_or_insert_with(|| match at.checked_add(DRAIN_GRACE) {
-                Some(until) => until,
-                // An unrepresentable grace reads as already passed: the stream is reported
-                // open, never awaited without a bound.
-                None => at,
-            });
-            if at >= until {
+            // The sum saturates, so a clock already at the end of its range reads as past the
+            // grace: the stream is reported open, never awaited without a bound.
+            if at >= *grace.get_or_insert_with(|| at.saturating_add(DRAIN_GRACE)) {
                 return Ok(Drained {
                     captured,
                     open: true,
