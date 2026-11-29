@@ -148,7 +148,7 @@ impl Rig {
             Duration::from_secs(60),
             &self.ledger,
             id,
-            RunHooks::new(&|| false, None, CommandLimits::SHIPPED),
+            RunHooks::new(&|| false, None, CommandLimits::SHIPPED, "island-tenant"),
         )
     }
 
