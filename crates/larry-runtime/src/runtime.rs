@@ -598,9 +598,11 @@ fn restored_run_tables<P: ProjectionBackend>(
 ///
 /// # Errors
 ///
-/// Returns [`RuntimeError::Codec`] or [`RuntimeError::FoldDivergence`] from
-/// the rebuild, and [`RuntimeError::RunNotTracked`] for a run the projection
-/// tracks but recorded no tenant for.
+/// Returns [`RuntimeError::Codec`], [`RuntimeError::FoldDivergence`],
+/// [`RuntimeError::ForgedRecord`], [`RuntimeError::ReceiptAlreadyPublished`] or
+/// [`RuntimeError::ForgedAnswer`] from the rebuild, before the runtime exists,
+/// and [`RuntimeError::RunNotTracked`] for a run the projection tracks but
+/// recorded no tenant for.
 pub fn restore<P, O>(
     settings: RuntimeSettings,
     owner: O,
@@ -628,7 +630,7 @@ where
     let pending = admission::recover(&journal)?;
     // Questions and answers are commands, so the book is a fold over the
     // journal in order, never the dead process's memory (E30).
-    let questions = approval::Book::rebuild(&journal);
+    let questions = approval::Book::rebuild(&journal)?;
     // The fence is live state the journal does not hold, so a runtime resuming
     // recorded history counts its whole offline allowance spent until the host
     // reaches the authority source (E71): neither a restart nor settings older
