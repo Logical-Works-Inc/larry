@@ -130,6 +130,26 @@ fn help_lists_every_subcommand_with_its_env() -> TestResult {
     Ok(())
 }
 
+/// Every door that runs a task reads the host's journal key, so bare `larry`
+/// and each of those words name the variable that moves it (larry#487).
+#[test]
+fn help_names_the_journal_key_file_for_every_door_that_runs_a_task() -> TestResult {
+    let output = run_word("help")?;
+    let help = String::from_utf8(output.stdout)?;
+    let named = |opening: &str| {
+        help.lines()
+            .find(|line| line.trim_start().starts_with(opening))
+            .is_some_and(|line| line.contains("LARRY_JOURNAL_KEY_FILE"))
+    };
+    for opening in ["(env:", "mcp ", "acp ", "exec ", "eval "] {
+        assert!(named(opening), "the {opening} line names the file: {help}");
+    }
+    for opening in ["model ", "verify ", "serve "] {
+        assert!(!named(opening), "{opening} reads no journal: {help}");
+    }
+    Ok(())
+}
+
 /// An argument that is no subcommand exits 1 and points at help, so a
 /// first-time user with a typo is never left without a next step.
 #[test]

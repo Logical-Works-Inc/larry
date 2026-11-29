@@ -15,8 +15,8 @@ use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use larry_contracts::state::RunState;
 
 use super::{
-    Ack, Outcome, Rt, accepted, clock, command, durable, idle_body, ids, journal_file, memory,
-    offer, pending, settings, work_body,
+    Ack, JOURNAL_KEY, Outcome, Rt, accepted, clock, command, durable, idle_body, ids, journal_file,
+    memory, offer, pending, settings, work_body,
 };
 use crate::admitted::admitted;
 use crate::error::RuntimeError;
@@ -123,7 +123,7 @@ fn trace_hash(journal: &Journal) -> u64 {
 fn durable_with(path: &Path, capacity: usize) -> Result<Rt, Box<dyn std::error::Error>> {
     let mut settings = settings()?;
     settings.journal_capacity = capacity;
-    let journal = Journal::open(path, capacity)?;
+    let journal = Journal::open(path, capacity, &JOURNAL_KEY)?;
     Ok(restore(settings, ScriptedOwner::new(), clock(), journal)?)
 }
 
