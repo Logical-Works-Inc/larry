@@ -30,6 +30,10 @@ use serve_cli::{
     Serving, exchange, fill_key_store, fresh_state_dir, get, issue_key, probe_body, revoke,
 };
 
+// The temp guard `serve_cli` hands out; a binary declares it once, at its root.
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
+
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;
 

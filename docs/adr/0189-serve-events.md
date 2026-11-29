@@ -47,8 +47,9 @@ Metrics, owned by the operator of `larry serve`:
 
 ## Consequences
 
-- The 400, 404, 405, 413, 431 and 503 answers and the request latency histogram of larry#504 are
-  not here. They need an observer on the app edge (logicalworks-crates#1177); larry#504 stays open.
+- The 400, 404, 405, 413, 431 and 503 answers and the request latency histogram of larry#504 were
+  not here, for want of an observer on the app edge (logicalworks-crates#1177). `lgwks_bot` 10.1.0
+  added one, and ADR 0231 supersedes this point.
 - A reader of standard output now meets event lines between reload lines.
 - MEASURED on the Oracle build box, test profile, keyed probe on a fresh connection, old and new
   binaries alternated over 6 rounds (18 readings a side, medians, load average 6 to 21): p50

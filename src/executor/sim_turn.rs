@@ -11,99 +11,35 @@
 
 use lgwks_std::json::Value;
 
-use super::super::rlimit::CommandLimits;
-use super::super::run::Place;
+use super::super::ExecError;
+use super::super::compact::MAX_SHRINKS;
+use super::super::gate::{MAX_SESSION_EFFECTS, session_settings};
 use super::super::session::{Approval, Stop};
-use super::super::sim_gateway::{Cancel, Reply, Scripted, StubGateway, TestResult};
+use super::super::sim_gateway::{Cancel, Reply, Scripted, TestResult};
 use super::super::sim_tree::scratch;
-use super::super::{ExecError, Ledger, Settings};
-use super::{Steps, Turn};
-use crate::model::{ModelClient, ModelConfig};
+use super::{MAX_REFUSED, MAX_STEPS};
 
-/// What one driven turn left behind.
-struct Driven {
-    /// What the turn returned.
-    steps: Result<Steps, ExecError>,
-    /// What the person saw and answered.
-    observer: Scripted,
-    /// Every request the gateway answered, in order.
-    requests: Vec<Value>,
-}
+/// The rig that drives one turn against the scripted gateway.
+#[path = "sim_turn_rig.rs"]
+mod rig;
+use rig::{drive, drive_with};
 
-/// Runs one turn of `replies` against the stub gateway, the person answering as
-/// `observer`, in a fresh state directory over a work directory `setup` fills.
-/// `extra` variables override the table the settings and the model read.
-fn drive_with(
-    label: &str,
-    replies: Vec<Reply>,
-    mut observer: Scripted,
-    extra: &[(&str, &str)],
-    setup: impl FnOnce(&std::path::Path) -> TestResult<()>,
-) -> TestResult<Driven> {
-    let root = scratch(label)?;
-    let state = root.join("state");
-    let work = root.join("work");
-    std::fs::create_dir_all(&work)?;
-    setup(&work)?;
-    let gateway = StubGateway::bind()?;
-    let mut environment: Vec<(String, String)> = extra
-        .iter()
-        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
-        .collect();
-    let state_text = state.to_str().ok_or("the state directory is not text")?;
-    for (name, value) in [
-        ("LARRY_STATE_DIR", state_text),
-        ("PATH", "/usr/bin:/bin"),
-        ("LARRY_MODEL_KEY", "sim-turn"),
-        ("LARRY_MODEL_URL", gateway.url()),
-        ("LARRY_MODEL", "sim-turn"),
-        ("LARRY_MODEL_ATTEMPTS", "1"),
-    ] {
-        environment.push((name.to_owned(), value.to_owned()));
-    }
-    let read = move |name: &str| {
-        environment
-            .iter()
-            .find(|entry| entry.0.as_str() == name)
-            .map(|entry| entry.1.clone())
-    };
-    let settings = Settings::from_env(read.clone())?;
-    let client = ModelClient::new(
-        ModelConfig::from_env(read)?,
-        larry_runtime::live_clock().map_err(|cause| format!("clock: {cause}"))?,
-        |_| false,
-    );
-    let ledger = Ledger::open(&state)?;
-    let mut turn = Turn {
-        client: &client,
-        settings: &settings,
-        ledger: &ledger,
-        limits: CommandLimits::SHIPPED,
-        task_id: "sim-turn",
-        tenant: "sim-turn-tenant",
-        place: Place::Open(&work),
-        redactor: settings.redactor(&ledger)?,
-        template: None,
-        skills: String::new(),
-        observer: &mut observer,
-    };
-    let (steps, requests) = gateway.serve_while(replies, || Ok(turn.run("a simulated task")))?;
-    Ok(Driven {
-        steps,
-        observer,
-        requests,
-    })
-}
-
-/// [`drive_with`] for a run that must not fail, with the default environment.
-fn drive(
-    label: &str,
-    replies: Vec<Reply>,
-    approvals: Vec<Approval>,
-    setup: impl FnOnce(&std::path::Path) -> TestResult<()>,
-) -> TestResult<(Steps, Scripted, usize)> {
-    let driven = drive_with(label, replies, Scripted::new(approvals), &[], setup)?;
-    Ok((driven.steps?, driven.observer, driven.requests.len()))
+/// The gate's session bound holds every effect the loop's own bounds allow: setup, each
+/// step's call after the refused replies before it, the shrinks, the dropped tools, each
+/// step and the apply (CWE-770).
+#[test]
+fn sim_the_session_bound_holds_every_effect_the_loop_can_submit() -> TestResult<()> {
+    let calls = MAX_STEPS
+        .saturating_mul(MAX_REFUSED)
+        .saturating_add(MAX_SHRINKS)
+        .saturating_add(1);
+    let effects = calls.saturating_add(MAX_STEPS).saturating_add(2);
+    assert_eq!(usize::try_from(MAX_SESSION_EFFECTS)?, effects);
+    let settings = session_settings(&std::collections::BTreeSet::new());
+    assert_eq!(settings.run_capacity, effects);
+    assert_eq!(settings.offline_dispatch_bound, MAX_SESSION_EFFECTS);
+    assert_eq!(settings.initial_budget, u64::from(MAX_SESSION_EFFECTS));
+    Ok(())
 }
 
 /// The text of message `index` of the request `number`, both from 0.
