@@ -257,6 +257,7 @@ impl World {
             },
         };
         let gate = Gate {
+            record: None,
             settings: &settings,
             task_id: &task_id,
             task_digest: "digest",
