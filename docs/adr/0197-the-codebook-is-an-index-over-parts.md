@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0196: the codebook is an index over one part per organ"
+title: "ADR 0197: the codebook is an index over one part per organ"
 description: CODEBOOK.md keeps its name as an index; its rows live in docs/codebook/, read as one document.
-resource: /docs/adr/0196-the-codebook-is-an-index-over-parts.md
+resource: /docs/adr/0197-the-codebook-is-an-index-over-parts.md
 tags: [larry, adr, governance, codebook]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-29}
@@ -10,7 +10,7 @@ status: accepted
 stale_after: 2027-05-29
 sources: [larry#763, larry#155]
 ---
-# ADR 0196: the codebook is an index over parts
+# ADR 0197: the codebook is an index over parts
 
 ## Status
 

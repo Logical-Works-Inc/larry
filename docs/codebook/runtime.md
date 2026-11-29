@@ -17,7 +17,7 @@ sources: [/CODEBOOK.md, larry#763]
 
 | Module | Owns |
 |---|---|
-| `journal` | The bounded append-only authoritative record; `journal::durable` its `RecordJournal` file, group-committed (larry#75, ADR 0023) |
+| `journal` | The bounded append-only authoritative record; `journal::durable` its `RecordJournal` file, group-committed (larry#75, ADR 0023); `journal::key` the `JournalKey` every record of that file is tagged under, checked before a byte is decoded; `Journal::adopt` the one read of a file written before records were keyed (larry#487, ADR 0193), simulated in `tests/sim_keyed_journal.rs` |
 | `payload` | The typed bodies of the closed event vocabulary, including each outcome's dispatch count (larry#182, ADR 0036) |
 | `projection` | The fold, operation-to-run and receipt indexes, effect phases, each effect's recorded dispatch count and the replay report (larry#182, larry#216) |
 | `protocol` | E47 version and capability negotiation: the offer, its typed refusals |

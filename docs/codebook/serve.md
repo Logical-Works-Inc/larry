@@ -17,4 +17,4 @@ sources: [/CODEBOOK.md, larry#763]
 
 | Module | Owns |
 |---|---|
-| `serve`, `serve::error`, `serve::observe` | `larry serve`: the address, loopback only because the edge has no TLS (larry#728, ADR 0188), tenant keys, the snapshot a SIGHUP reloads, the routes on `lgwks_bot::app`, the stop signals; its typed refusals; `observe` the event line and count for each refused bearer, route answer and reload, each tenant's metrics, and the one bounded writer thread (larry#727, ADR 0021, 0022, 0040, 0189) |
+| `serve`, `serve::error`, `serve::observe`, `serve::tls`, `serve::front` | `larry serve`: the address, any one over TLS with a certificate and else loopback only (larry#505, ADR 0192, larry#728, ADR 0188), tenant keys, the snapshot a SIGHUP reloads, the routes on `lgwks_bot::app`, the stop signals; its typed refusals (ADR 0021, 0022, 0040); `tls` the one load of the certificate and key; `front` the bounded TLS front before the edge, its seeded sims in `sim_front.rs`; `observe` the event line and count for each refused bearer, route answer and reload, each tenant's metrics, and the one bounded writer thread (larry#727, ADR 0021, 0022, 0040, 0189) |

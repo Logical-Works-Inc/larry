@@ -82,7 +82,7 @@ private, `ubuntu-latest` once public, never self-hosted when public (larry#116).
 A `.md` file holds at most 120 lines, and `larry governance` refuses one past it; a code file at most 750
 code lines and 1000 in all. specification.md, log.md, research-ledger.md and CODEBOOK.md are indexes over
 parts in `docs/<name>/`, read as one document (larry#155, ADR 0015): a new entry goes into the last part (a
-codebook row into its organ's part, ADR 0196), and log.md inventory lines move only when specification.md moves.
+codebook row into its organ's part, ADR 0197), and log.md inventory lines move only when specification.md moves.
 
 ## Self-maintenance
 
