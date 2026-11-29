@@ -58,8 +58,22 @@ pub(crate) fn spawn_exec(
     timeout_ms: Option<u64>,
     task: &str,
 ) -> Result<Larry, Box<dyn Error>> {
+    spawn_exec_in(state, timeout_ms, task, &[])
+}
+
+/// [`spawn_exec`] with the `extra` variables set too: a journey names there the read grant or
+/// the operator's opt-out its command needs (larry#498).
+pub(crate) fn spawn_exec_in(
+    state: Option<&Path>,
+    timeout_ms: Option<u64>,
+    task: &str,
+    extra: &[(&str, &str)],
+) -> Result<Larry, Box<dyn Error>> {
     let timeout = timeout_ms.map(|ms| ms.to_string());
-    let mut env: Vec<(&str, &OsStr)> = Vec::new();
+    let mut env: Vec<(&str, &OsStr)> = extra
+        .iter()
+        .map(|&(name, value)| (name, OsStr::new(value)))
+        .collect();
     if let Some(dir) = state {
         env.push(("LARRY_STATE_DIR", dir.as_os_str()));
     }

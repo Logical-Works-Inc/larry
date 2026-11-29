@@ -19,10 +19,11 @@ use lgwks_std::json;
 use lgwks_std::seeded::Seeded;
 
 use super::super::session::sim::text;
-use super::{Answer, Conversation, KEEP_EXCHANGES, MAX_RECORD_LINES, Overflow, quarters};
+use super::{Answer, Conversation, KEEP_EXCHANGES, MAX_RECORD_LINES, Overflow, Said, quarters};
 use crate::eval::percentile;
 use crate::model::{
-    MAX_MESSAGES, Message, ModelClient, ModelError, Request, Role, WindowRefusal, sim_config,
+    MAX_MESSAGES, Message, ModelClient, ModelError, Request, Role, ToolCall, WindowRefusal,
+    sim_config,
 };
 use crate::sim_error::SimError;
 
@@ -493,5 +494,23 @@ fn sim_compaction_request_bytes_p50_p95_p99() -> TestResult {
         conversation.tally.cleared,
         conversation.tally.folded
     )?;
+    Ok(())
+}
+
+/// The fold's estimate counts a kept reply's bytes: a text reply's own, a
+/// call's name and arguments (OpenAI chat `tool_calls`).
+#[test]
+fn sim_a_kept_call_counts_its_name_and_arguments() -> TestResult {
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let size = upto(&mut rng, 4096)?;
+        let call = ToolCall {
+            id: "i".repeat(7),
+            name: String::from("shell"),
+            arguments: "a".repeat(size),
+        };
+        assert_eq!(Said::Called(call).len(), size.saturating_add(5), "{seed}");
+        assert_eq!(Said::from("b".repeat(size)).len(), size, "{seed}");
+    }
     Ok(())
 }

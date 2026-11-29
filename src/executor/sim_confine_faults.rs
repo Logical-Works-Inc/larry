@@ -1,9 +1,9 @@
-//! Faults of the filesystem under a confinement (larry#635): a state directory the
-//! read walk cannot reach, a name no profile can carry, and probe files planted or
-//! refused between the check and the use. Requirement: a confinement that cannot be
-//! built or proven is a typed refusal, never a command run bare (ADR 0046). Sources:
-//! landlock(7), sandbox-exec(1), CWE-280 (insufficient permissions mishandled),
-//! CWE-367 (time of check, time of use), CWE-150 (control bytes in a profile).
+//! Faults of the filesystem under a confinement (larry#635): a state directory that cannot
+//! be resolved, a name no profile can carry, and probe files planted or refused between the
+//! check and the use. Requirement: a confinement that cannot be built or proven is a typed
+//! refusal, never a command run bare (ADR 0046). Sources: landlock(7), sandbox-exec(1),
+//! CWE-280 (insufficient permissions mishandled), CWE-367 (time of check, time of use),
+//! CWE-150 (control bytes in a profile).
 
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 
 use lgwks_std::seeded::Seeded;
 
-use super::{Confine, ConfineError, Platform, confined, layout, read_roots_below};
+use super::{Confine, ConfineError, Platform, confined, layout};
 use crate::executor::ExecError;
-use crate::executor::sim_tree::{path_env, scratch};
+use crate::executor::sim_tree::path_env;
 use crate::sim_error::SimError;
 
 /// What every simulation returns.
@@ -38,48 +38,27 @@ fn path_fault<T: std::fmt::Debug>(
     }
 }
 
-/// A walk root that does not hold the state directory, one that names nothing, and
-/// an ancestor the walk may pass through but not list: each refuses, and the last
-/// two name the level. No rule list is built from a walk that saw only a part.
+/// A state directory, tree or scratch directory that is not there, or that sits behind an
+/// ancestor the executor may not search, refuses naming the path. No profile is built over a
+/// path the kernel was never asked to resolve.
 #[test]
-fn sim_confine_an_unwalkable_state_path_is_refused_naming_the_level() -> TestResult {
-    let root = scratch("unwalkable")?;
-    let other = scratch("unwalkable-other")?;
-    let levels = ["a", "b", "c", "d"];
-    let mut state = root.to_path_buf();
-    for level in levels {
-        state.push(level);
-    }
-    std::fs::create_dir_all(&state)?;
-    match read_roots_below(&other, &state) {
-        Err(ConfineError::Invalid(source)) => {
-            assert_eq!(source.kind(), io::ErrorKind::InvalidInput);
-        }
-        unexpected => return Err(format!("a foreign walk root: {unexpected:?}").into()),
-    }
-    assert_eq!(
-        path_fault(read_roots_below(Path::new(""), &state))?,
-        (PathBuf::new(), io::ErrorKind::NotFound)
-    );
-    for seed in 0..16 {
-        let mut rng = Seeded::from_seed(seed);
-        let depth = rng.index(levels.len().saturating_sub(1))?;
-        let mut closed = root.to_path_buf();
-        for level in levels.iter().take(depth.saturating_add(1)) {
-            closed.push(level);
-        }
-        // Search without read: the state still resolves, its siblings cannot be listed.
-        let refused = under_mode(&closed, 0o111, || read_roots_below(&root, &state))?;
+fn sim_confine_an_unresolvable_path_is_refused_naming_it() -> TestResult {
+    let (root, state, tree, tmp) = layout("unresolved", "w")?;
+    let gone = root.join("gone");
+    for (state, tree, tmp) in [(&gone, &tree, &tmp), (&state, &tree, &gone)] {
         assert_eq!(
-            path_fault(refused)?,
-            (closed, io::ErrorKind::PermissionDenied),
-            "seed {seed}"
+            path_fault(confined(Platform::host(), state, tree, tmp))?,
+            (gone.clone(), io::ErrorKind::NotFound)
         );
     }
-    assert!(
-        read_roots_below(&root, &state).is_ok(),
-        "the reopened path is walked"
+    let refused = under_mode(&state, 0o000, || {
+        confined(Platform::host(), &state, &tree, &tmp)
+    })?;
+    assert_eq!(
+        path_fault(refused)?,
+        (tree.clone(), io::ErrorKind::PermissionDenied)
     );
+    confined(Platform::host(), &state, &tree, &tmp)?;
     Ok(())
 }
 
@@ -90,7 +69,7 @@ fn sim_confine_a_tree_with_no_parent_is_refused() -> TestResult {
     let (_root, state, _tree, tmp) = layout("rootless", "w")?;
     for platform in [Platform::Macos, Platform::Linux] {
         assert_eq!(
-            path_fault(Confine::new(platform, &state, Path::new("/"), &tmp))?,
+            path_fault(confined(platform, &state, Path::new("/"), &tmp))?,
             (PathBuf::from("/"), io::ErrorKind::NotFound)
         );
     }
@@ -113,7 +92,7 @@ fn sim_confine_a_control_byte_in_a_name_never_builds_a_confinement() -> TestResu
             .ok_or("a control byte")?;
         let name = format!("a{}b", char::from(byte));
         let (_root, state, tree, tmp) = layout("control", &name)?;
-        match Confine::new(Platform::Macos, &state, &tree, &tmp) {
+        match confined(Platform::Macos, &state, &tree, &tmp) {
             Err(ConfineError::Invalid(source)) => {
                 assert_eq!(source.kind(), io::ErrorKind::InvalidInput, "seed {seed}");
             }
