@@ -43,7 +43,7 @@ pub use key::JournalKey;
 use larry_contracts::command::{Command, CommandAcceptance, accept};
 use larry_contracts::error::CommandError;
 use larry_contracts::event::{Event, EventSequence, assign_sequence, validate_append};
-use larry_contracts::ids::{CommandId, RunId};
+use larry_contracts::ids::{CommandId, RunId, WorkerId};
 
 use crate::consumer::{command_size, decoded_size};
 use crate::error::RuntimeError;
@@ -86,6 +86,9 @@ pub struct Journal {
     issued: usize,
     /// Accepted command identities mapped to entry offsets.
     command_index: BTreeMap<CommandId, usize>,
+    /// The principal the host authenticated for each command that carries one,
+    /// bounded by the entries (larry#486).
+    principals: BTreeMap<CommandId, WorkerId>,
     /// Last accepted event sequence for each run.
     last_sequence: BTreeMap<RunId, EventSequence>,
     /// Disposable tenant cursor lookup, rebuilt from entries on reopen and
@@ -125,6 +128,7 @@ impl Clone for Journal {
             sequences: self.sequences.clone(),
             issued: self.issued,
             command_index: self.command_index.clone(),
+            principals: self.principals.clone(),
             last_sequence: self.last_sequence.clone(),
             consumer_index: self.consumer_index.clone(),
             capacity: self.capacity,
@@ -191,10 +195,10 @@ impl Journal {
     ) -> Result<Self, RuntimeError> {
         let mut journal = Self::new(capacity)?;
         let (backing, entries) = durable::Backing::open(path, key, adopting)?;
-        for (index, entry) in entries.into_iter().enumerate() {
+        for (index, (entry, principal)) in entries.into_iter().enumerate() {
             match entry {
                 JournalEntry::Command(command) => {
-                    if journal.accept_command(command)? != CommandAcceptance::Initial {
+                    if journal.accept_presented(command, principal)? != CommandAcceptance::Initial {
                         return Err(RuntimeError::DurableRepeat { index });
                     }
                 }
@@ -325,6 +329,7 @@ impl Journal {
             issued: 0,
             consumer_index: crate::consumer::ConsumerIndex::default(),
             command_index: BTreeMap::new(),
+            principals: BTreeMap::new(),
             last_sequence: BTreeMap::new(),
             capacity,
             bytes: 0,
@@ -522,6 +527,21 @@ impl Journal {
     /// [`Journal::sync`] while an earlier sync is refused (larry#209). A
     /// refused call moves nothing, not even for a retry of a journaled command.
     pub fn accept_command(&mut self, command: Command) -> Result<CommandAcceptance, RuntimeError> {
+        self.accept_presented(command, None)
+    }
+
+    /// [`Journal::accept_command`], recording beside an initial sighting the
+    /// principal the host authenticated for it, which a restore judges an
+    /// answer by (larry#486).
+    ///
+    /// # Errors
+    ///
+    /// Same conditions as [`Journal::accept_command`].
+    pub(crate) fn accept_presented(
+        &mut self,
+        command: Command,
+        principal: Option<WorkerId>,
+    ) -> Result<CommandAcceptance, RuntimeError> {
         self.refuse_if_refused()?;
         if let Some((run, expected)) = self.retired.command(command.id()) {
             if expected != command.tenant() {
@@ -538,10 +558,18 @@ impl Journal {
         if acceptance == CommandAcceptance::Initial {
             let id = command.id();
             let index = self.entries.len();
-            self.append_indexed(JournalEntry::Command(command))?;
+            self.append_indexed(JournalEntry::Command(command), principal)?;
             self.command_index.insert(id, index);
+            if let Some(principal) = principal {
+                self.principals.insert(id, principal);
+            }
         }
         Ok(acceptance)
+    }
+
+    /// The principal recorded beside the command accepted under `id`.
+    pub(crate) fn principal(&self, id: CommandId) -> Option<WorkerId> {
+        self.principals.get(&id).copied()
     }
 
     /// Records an event after validating gap-free sequencing for its run.
@@ -557,7 +585,7 @@ impl Journal {
         let run = event.run();
         validate_append(self.last_sequence(run), event.sequence())?;
         let sequence = event.sequence();
-        self.append_indexed(JournalEntry::Event(event))?;
+        self.append_indexed(JournalEntry::Event(event), None)?;
         self.unswept = true;
         self.last_sequence.insert(run, sequence);
         Ok(())
@@ -571,12 +599,16 @@ impl Journal {
     ///
     /// The ceiling's refusal, before anything is staged, and
     /// [`RuntimeError::Codec`] when the entry does not encode.
-    fn append_indexed(&mut self, entry: JournalEntry) -> Result<(), RuntimeError> {
+    fn append_indexed(
+        &mut self,
+        entry: JournalEntry,
+        principal: Option<WorkerId>,
+    ) -> Result<(), RuntimeError> {
         let held = self.reserve(&entry);
         self.starved = self.starved || held.is_err();
         let held = held?;
         if let Some(backing) = self.durable.as_mut() {
-            backing.stage(&entry)?;
+            backing.stage(&entry, principal)?;
         }
         self.bytes = held;
         self.issued = self.issued.saturating_add(1);

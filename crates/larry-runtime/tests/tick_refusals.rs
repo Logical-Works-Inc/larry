@@ -193,7 +193,7 @@ fn a_second_cancel_is_a_typed_denial_and_completion_goes_on() -> Outcome {
 #[test]
 fn a_submit_on_a_non_draft_run_does_not_stop_another_tenants_effect() -> Outcome {
     let mut rt = runtime(
-        ScriptedOwner::scripted([unknown(operation(8)), succeeded(operation(9))]),
+        ScriptedOwner::scripted([unknown(operation(8)), succeeded(operation(10))]),
         100,
     )?;
     rt.submit(submit(
