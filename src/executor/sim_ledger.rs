@@ -616,6 +616,58 @@ fn sim_a_ledger_write_on_a_busy_store_waits_without_spinning() -> TestResult {
     Ok(())
 }
 
+/// What the report quota step added (larry#781), taken away again, so a store stands where
+/// it did before that step and the step can run once more.
+const UNDO_REPORT_QUOTA: &str = "DROP TRIGGER report_added; DROP TRIGGER report_filled; \
+    DROP TRIGGER report_removed; DROP INDEX reports_tenant; DROP TABLE report_usage; \
+    ALTER TABLE reports DROP COLUMN tenant; ALTER TABLE reports DROP COLUMN bytes; \
+    ALTER TABLE reports DROP COLUMN kept_at; ALTER TABLE reports DROP COLUMN held; \
+    ALTER TABLE live_groups DROP COLUMN tenant; \
+    ALTER TABLE tenant_command_limits DROP COLUMN report_rows; \
+    ALTER TABLE tenant_command_limits DROP COLUMN report_mib; \
+    ALTER TABLE tenant_command_limits DROP COLUMN report_days;";
+
+/// Takes a store back to `earlier` (SQL that drops the newer schema and sets the step it
+/// stopped at), reopens it, and holds that the floor table is there and the rows written
+/// before are kept (larry#711): a floor placed at or below that step would never reach it.
+fn assert_the_floor_table_reaches(earlier: &str) -> TestResult {
+    let directory = scratch_directory()?;
+    {
+        let ledger = Ledger::open(&directory)?;
+        ledger.keep_report("t", "before", "digest", b"kept", KEPT_AT)?;
+        ledger.conn.execute_batch(earlier)?;
+    }
+    let reopened = Ledger::open(&directory)?;
+    let root = std::fs::canonicalize(&*directory)?;
+    let floor = crate::executor::proof::Floor::new(1, 2, 3)?;
+    reopened.set_proof_floor("t", &root, floor)?;
+    assert_eq!(reopened.proof_floor("t", &root)?, Some(floor));
+    assert_eq!(reopened.report("t", "before", 4)?, Some(b"kept".to_vec()));
+    Ok(())
+}
+
+/// A store left at the receipt signer step, sixteen (larry#501).
+#[test]
+fn sim_a_store_at_the_signer_step_gains_the_floor_table() -> TestResult {
+    assert_the_floor_table_reaches(&format!(
+        "{UNDO_REPORT_QUOTA} DROP TABLE proof_floors; PRAGMA user_version = 16"
+    ))
+}
+
+/// A store main left at the added-server step, seventeen (larry#685).
+#[test]
+fn sim_a_store_at_the_added_server_step_gains_the_floor_table() -> TestResult {
+    assert_the_floor_table_reaches(&format!(
+        "{UNDO_REPORT_QUOTA} DROP TABLE proof_floors; PRAGMA user_version = 17"
+    ))
+}
+
+/// A store main left at the report quota step, eighteen (larry#781).
+#[test]
+fn sim_a_store_at_the_report_quota_step_gains_the_floor_table() -> TestResult {
+    assert_the_floor_table_reaches("DROP TABLE proof_floors; PRAGMA user_version = 18")
+}
+
 /// A state directory that cannot be made is the typed state-directory error, naming the
 /// cause, before any store file is touched.
 #[test]

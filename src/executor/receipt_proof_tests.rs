@@ -1,10 +1,12 @@
-//! Seeded simulations of the proof strength a receipt seals (larry#701, larry#710, ADR 0179).
+//! Seeded simulations of the proof strength a receipt seals (larry#701, larry#710, ADR 0179)
+//! and of the floor a run is held to (larry#711, ADR 0215).
 //!
 //! Source: cargo-mutants' four summaries, git's unified diff format, RFC 8032 (a holder of the
 //! key can sign any bytes, so a verifier must derive the claim, not read it) and PR #291's
 //! sizes: 559 lines added, 235 removed, one mutant, no journey.
 //! Requirement proved: the strength is derived from the sealed evidence alone, only viable
-//! mutants on added lines count, and a sealed strength the evidence does not show is refused.
+//! mutants on added lines count, a run under its floor is never accepted, and a sealed
+//! strength or verdict the evidence does not show is refused.
 
 use std::fmt::Write as _;
 
@@ -13,6 +15,7 @@ use lgwks_std::seeded::Seeded;
 use lgwks_std::sign::{self, SecretKey};
 
 use super::super::{ALGORITHM, RECEIPT, ReceiptError, TAG, seal, seeded_key, verify};
+use crate::executor::{Floor, FloorError};
 use crate::json_at::At;
 
 /// What every test here returns.
@@ -95,6 +98,20 @@ fn body(diff: &str, mutants: &[Value], journeys: &Value, claims: &Value, numbers
 /// [`body`] with mutants alone.
 fn plain(diff: &str, mutants: &[Value]) -> Value {
     body(diff, mutants, &json!([]), &json!([]), &json!([]))
+}
+
+/// The floor row `mutants` per 100 changed lines, `killed` percent and `journeys`.
+fn floor(mutants: u64, killed: u64, journeys: u64) -> Value {
+    json!({"mutants_per_100_lines": mutants, "killed_percent": killed, "journeys": journeys})
+}
+
+/// `run` held to the floor row `row`.
+fn under(mut run: Value, row: &Value) -> Result<Value, Box<dyn std::error::Error>> {
+    run.get_mut("proof")
+        .and_then(Value::as_object_mut)
+        .ok_or("a body with a proof")?
+        .insert("floor".to_owned(), row.clone());
+    Ok(run)
 }
 
 /// Seals `body`, verifies it under the same key and returns the verdict with the strength
@@ -227,7 +244,17 @@ fn a_replay_of_pr_receipts_prints_its_proof_strength() -> TestResult {
             "journeys_passed": 0,
             "numbers_measured": 0,
             "bare_claims": [],
+            "short": [],
         })
+    );
+    let (accepted, strength) = sealed(under(run.clone(), &floor(5, 60, 1))?, &key)?;
+    assert!(!accepted, "the same run under a floor");
+    assert_eq!(
+        strength.get("short"),
+        Some(&json!([
+            "mutants: 1 sampled over 794 changed lines; the repo floor of 5 per 100 changed lines needs 40",
+            "journeys: 0 passed; the repo floor needs 1",
+        ]))
     );
     let mut cut = run;
     cut.as_object_mut()
@@ -327,6 +354,10 @@ fn sim_a_forged_proof_strength_is_inconsistent() -> TestResult {
             ("journeys_passed", json!(9)),
             ("numbers_measured", json!(1)),
             ("bare_claims", json!([])),
+            (
+                "short",
+                json!(["journeys: 0 passed; the repo floor needs 1"]),
+            ),
         ] {
             let mut lied = report.clone();
             lied.get_mut("proof")
@@ -352,6 +383,194 @@ fn sim_a_forged_proof_strength_is_inconsistent() -> TestResult {
             verify(forged(stripped, &key)?.as_bytes(), &public),
             Err(ReceiptError::Inconsistent)
         ));
+    }
+    Ok(())
+}
+
+/// A thousand changed lines under a floor of 5 per 100 are refused naming the floor at 2 and
+/// at 49 sampled mutants, and accepted at 50, for every split of added and removed lines.
+#[test]
+fn sim_a_thousand_changed_lines_need_the_floors_share_of_mutants() -> TestResult {
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let key = seeded_key(&mut rng);
+        let removed = rng.below(500)?;
+        let (diff, lines) = change(&mut rng, 1_000_u64.saturating_sub(removed), removed)?;
+        for (count, enough) in [(2_usize, false), (49, false), (50, true), (51, true)] {
+            let run = under(plain(&diff, &caught(&lines, count)), &floor(5, 60, 0))?;
+            let (accepted, strength) = sealed(run, &key)?;
+            assert_eq!(accepted, enough, "seed {seed}: {strength}");
+            assert_eq!(strength.get("changed_lines"), Some(&json!(1_000)));
+            assert_eq!(strength.get("mutants_sampled"), Some(&json!(count)));
+            let short = if enough {
+                json!([])
+            } else {
+                json!([format!(
+                    "mutants: {count} sampled over 1000 changed lines; the repo floor of 5 per 100 changed lines needs 50"
+                )])
+            };
+            assert_eq!(strength.get("short"), Some(&short), "seed {seed}");
+        }
+    }
+    Ok(())
+}
+
+/// A run meets its killed share exactly at the percent and never below it.
+#[test]
+fn sim_the_killed_floor_is_exact_at_its_percent() -> TestResult {
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let key = seeded_key(&mut rng);
+        let (diff, lines) = change(&mut rng, 20, 0)?;
+        let total = rng.below(20)?.saturating_add(1);
+        let killed = rng.below(total.saturating_add(1))?;
+        let percent = rng.below(101)?;
+        let mutants: Vec<Value> = (0..total)
+            .zip(&lines)
+            .map(|(serial, &(ref file, line))| {
+                let outcome = if serial < killed {
+                    "CaughtMutant"
+                } else {
+                    "MissedMutant"
+                };
+                mutant(file, line, serial, outcome)
+            })
+            .collect();
+        let run = under(plain(&diff, &mutants), &floor(0, percent, 0))?;
+        let (accepted, strength) = sealed(run, &key)?;
+        assert_eq!(
+            accepted,
+            killed.saturating_mul(100) >= percent.saturating_mul(total),
+            "seed {seed}: {killed} of {total} at {percent}%: {strength}"
+        );
+    }
+    Ok(())
+}
+
+/// Each share is met at equality and missed one under it: the killed percent, the mutants a
+/// part of a hundred lines rounds up to and the journeys. A floor takes its own bounds and
+/// nothing past them.
+#[test]
+fn sim_a_floor_holds_at_equality_and_takes_its_own_bounds() -> TestResult {
+    let mut rng = Seeded::from_seed(0);
+    let key = seeded_key(&mut rng);
+    let (diff, lines) = change(&mut rng, 21, 0)?;
+    for (killed, total, percent, enough) in [
+        (3_usize, 5_usize, 60, true),
+        (2, 5, 60, false),
+        (1, 1, 100, true),
+        (0, 0, 100, true),
+        (0, 4, 0, true),
+    ] {
+        let mutants: Vec<Value> = lines
+            .iter()
+            .take(total)
+            .enumerate()
+            .map(|(serial, &(ref file, line))| {
+                let outcome = if serial < killed {
+                    "CaughtMutant"
+                } else {
+                    "MissedMutant"
+                };
+                mutant(file, line, 0, outcome)
+            })
+            .collect();
+        let run = under(plain(&diff, &mutants), &floor(0, percent, 0))?;
+        let (accepted, strength) = sealed(run, &key)?;
+        assert_eq!(
+            accepted, enough,
+            "{killed} of {total} at {percent}%: {strength}"
+        );
+    }
+    for (count, enough) in [(1_usize, false), (2, true)] {
+        let run = under(plain(&diff, &caught(&lines, count)), &floor(5, 0, 0))?;
+        let (accepted, strength) = sealed(run, &key)?;
+        assert_eq!(accepted, enough, "{count} over 21 lines: {strength}");
+    }
+    for (passed, enough) in [(1_usize, false), (2, true), (3, true)] {
+        let journeys: Vec<Value> = (0..passed).map(|_| journey(0, false)).collect();
+        let run = body("", &[], &json!(journeys), &json!([]), &json!([]));
+        let (accepted, strength) = sealed(under(run, &floor(0, 0, 2))?, &key)?;
+        assert_eq!(accepted, enough, "{passed} of 2 journeys: {strength}");
+    }
+    assert!(Floor::new(1_000, 100, 16).is_ok());
+    assert_eq!(Floor::new(1_001, 100, 16), Err(FloorError::Mutants));
+    assert_eq!(Floor::new(1_000, 101, 16), Err(FloorError::Killed));
+    assert_eq!(Floor::new(1_000, 100, 17), Err(FloorError::Journeys));
+    Ok(())
+}
+
+/// A floor that cannot be read, or a diff too long to count, is never a met floor; a floor
+/// that asks for no mutants needs no line count.
+#[test]
+fn sim_a_floor_that_cannot_be_judged_is_never_met() -> TestResult {
+    let mut rng = Seeded::from_seed(0);
+    let key = seeded_key(&mut rng);
+    let (diff, lines) = change(&mut rng, 10, 0)?;
+    for row in [
+        json!("five"),
+        json!({}),
+        json!({"mutants_per_100_lines": -1, "killed_percent": 0, "journeys": 0}),
+        json!({"mutants_per_100_lines": 5, "killed_percent": 60}),
+        floor(1_001, 0, 0),
+    ] {
+        let run = under(plain(&diff, &caught(&lines, 10)), &row)?;
+        let (accepted, strength) = sealed(run, &key)?;
+        assert!(!accepted, "{row}");
+        assert!(
+            strength.to_string().contains("floor is not readable"),
+            "{row}: {strength}"
+        );
+    }
+    for (row, enough) in [(floor(1, 0, 0), false), (floor(0, 0, 0), true)] {
+        let mut cut = under(plain(&diff, &caught(&lines, 10)), &row)?;
+        cut.as_object_mut()
+            .ok_or("a body is an object")?
+            .insert("diff_truncated".to_owned(), json!(true));
+        let (_, strength) = sealed(cut, &key)?;
+        assert_eq!(strength.get("changed_lines"), Some(&Value::Null));
+        assert_eq!(
+            strength.to_string().contains("the diff is not whole"),
+            !enough,
+            "{row}: {strength}"
+        );
+    }
+    Ok(())
+}
+
+/// A run under its floor cannot be signed into an accepted one.
+#[test]
+fn sim_a_forged_verdict_over_a_floor_is_inconsistent() -> TestResult {
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let key = seeded_key(&mut rng);
+        let (diff, lines) = change(&mut rng, 200, 0)?;
+        let run = under(plain(&diff, &caught(&lines, 2)), &floor(5, 60, 0))?;
+        let (report, accepted) = seal(run, &key, 1);
+        assert!(!accepted, "seed {seed}: 2 of the 10 needed");
+        let public = key.public_key();
+        assert!(verify(forged(report.clone(), &key)?.as_bytes(), &public).is_ok());
+        let mut cleared = report.clone();
+        cleared
+            .get_mut("proof")
+            .and_then(|proof| proof.get_mut("strength"))
+            .and_then(Value::as_object_mut)
+            .ok_or("a sealed strength")?
+            .insert("short".to_owned(), json!([]));
+        let mut claimed = report;
+        claimed
+            .as_object_mut()
+            .ok_or("a report is an object")?
+            .insert("accepted".to_owned(), json!(true));
+        for lie in [cleared, claimed] {
+            assert!(
+                matches!(
+                    verify(forged(lie, &key)?.as_bytes(), &public),
+                    Err(ReceiptError::Inconsistent)
+                ),
+                "seed {seed}"
+            );
+        }
     }
     Ok(())
 }
