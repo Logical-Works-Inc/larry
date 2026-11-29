@@ -245,6 +245,18 @@ fn the_tls_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The principal proof decision is ticked with its own pull request (larry#488): its
+/// number was taken past the ones open pull requests already held.
+#[test]
+fn the_principal_proof_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0204): PR #788,"),
+        "the ADR 0204 entry names PR #788"
+    );
+    Ok(())
+}
+
 #[test]
 fn an_adr_past_the_floor_with_no_line_is_named_and_an_older_one_is_not() {
     let sample = "- [x] #1 a fix (ADR 0092): PR #2. #3 another (ADR 0094).";

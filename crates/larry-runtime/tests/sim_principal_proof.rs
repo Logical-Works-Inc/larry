@@ -18,11 +18,12 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::protocol::{
     PrincipalProof, ProtocolCapability, ProtocolError, ProtocolOffer, ProtocolVersionRange,
 };
-use larry_runtime::runtime::{Answer, Decision, Question, Subject};
+use larry_runtime::runtime::{Answer, Decision, Question, Subject, restore};
 
 use support::admitted::admitted;
 use support::{
-    TestRuntime, command_id, epoch, operation, proposal, run, runtime_with, seeded, submit, tenant,
+    TestRuntime, clock, command_id, epoch, operation, proposal, run, runtime_with, seeded,
+    settings, submit, tenant,
 };
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -169,6 +170,45 @@ fn sim_an_offer_takes_only_the_proof_its_runtime_issued() -> Outcome {
             let answerer =
                 TAKES_ONLY_A_PROOF(client(byte), issuer.authenticate(tenant(byte), respondent));
             runtime.submit_protocol(&answerer, answer, None)?;
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// A restart issues its own proofs: one the runtime before it minted is foreign
+/// to the restored one, so nothing outlives the process that authenticated it.
+#[test]
+fn sim_a_restored_runtime_refuses_the_proofs_of_the_one_before_it() -> Outcome {
+    for seed in 0..64_u64 {
+        seeded(seed, || -> Outcome {
+            let byte = u8::try_from(seed % 120)?.saturating_add(1);
+            let respondent = worker(byte);
+            let (work, ask, answer) = conversation(byte, respondent)?;
+            let mut runtime = world()?;
+            let issuer = runtime.principal_issuer()?;
+            let asker = TAKES_ONLY_A_PROOF(
+                client(byte),
+                issuer.authenticate(tenant(byte), worker(0xA0)),
+            );
+            runtime.submit_protocol(&asker, ask, None)?;
+            runtime.submit_protocol(&asker, work, None)?;
+            let stale =
+                TAKES_ONLY_A_PROOF(client(byte), issuer.authenticate(tenant(byte), respondent));
+
+            let mut restored: TestRuntime = restore(
+                settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
+                ScriptedOwner::new(),
+                clock()?,
+                runtime.into_journal(),
+            )?;
+            refused_foreign(&mut restored, &stale, &answer);
+            let reissued = restored.principal_issuer()?;
+            let answerer = TAKES_ONLY_A_PROOF(
+                client(byte),
+                reissued.authenticate(tenant(byte), respondent),
+            );
+            restored.submit_protocol(&answerer, answer, None)?;
             Ok(())
         })?;
     }
