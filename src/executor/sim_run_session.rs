@@ -36,9 +36,9 @@ const HOST_POLICY: &str =
 /// The model key every settings here hold, a value no path or name repeats.
 const SIM_KEY: &str = "sim-secret-never-printed";
 
-/// Settings over `state` with `policy`, the model route pointed at `url` and
-/// one attempt per completion.
-fn settings(state: &Path, url: &str, policy: &str) -> TestResult<Settings> {
+/// Settings over `state` with `policy`, the model route of `kind` pointed at
+/// `url` and one attempt per completion.
+fn settings(state: &Path, url: &str, policy: &str, kind: &str) -> TestResult<Settings> {
     let table: Vec<(&str, String)> = vec![
         (
             "LARRY_STATE_DIR",
@@ -53,6 +53,7 @@ fn settings(state: &Path, url: &str, policy: &str) -> TestResult<Settings> {
         ("LARRY_MODEL", String::from("sim-run")),
         ("LARRY_MODEL_KEY", String::from(SIM_KEY)),
         ("LARRY_MODEL_ATTEMPTS", String::from("1")),
+        ("LARRY_MODEL_KIND", kind.to_owned()),
     ];
     Ok(Settings::from_env(move |name| {
         table
@@ -82,6 +83,18 @@ fn session(label: &str, replies: Vec<Reply>, observer: Scripted, policy: &str) -
 fn session_in(
     label: &str,
     replies: Vec<Reply>,
+    observer: Scripted,
+    policy: &str,
+    setup: impl FnOnce(&Path) -> TestResult,
+) -> TestResult<Ran> {
+    session_of("openai-chat", label, replies, observer, policy, setup)
+}
+
+/// [`session_in`] over a route of the provider `kind`.
+fn session_of(
+    kind: &str,
+    label: &str,
+    replies: Vec<Reply>,
     mut observer: Scripted,
     policy: &str,
     setup: impl FnOnce(&Path) -> TestResult,
@@ -90,7 +103,7 @@ fn session_in(
     let work = scratch(label)?;
     setup(&work)?;
     let gateway = StubGateway::bind()?;
-    let settings = settings(&state, gateway.url(), policy)?;
+    let settings = settings(&state, gateway.url(), policy, kind)?;
     let (ended, requests) = gateway.serve_while(replies, || {
         Ok(run_session(
             "a simulated session",
@@ -271,7 +284,7 @@ fn sim_a_refused_session_names_its_cause_before_dialling() -> TestResult {
         ),
     ];
     let gateway = StubGateway::bind()?;
-    let settings = settings(&state, gateway.url(), HOST_POLICY)?;
+    let settings = settings(&state, gateway.url(), HOST_POLICY, "openai-chat")?;
     let mut observer = Scripted::new(Vec::new());
     let ((), requests) = gateway.serve_while(Vec::new(), || {
         let mut run = |instruction: &str, cwd: &Path, isolation, door| {
@@ -382,7 +395,7 @@ fn sim_a_route_template_leads_the_system_turn() -> TestResult {
     let work = scratch("sim-run-template")?;
     let gateway = StubGateway::bind()?;
     let url = gateway.url().to_owned();
-    let tenant = settings(&state, &url, HOST_POLICY)?
+    let tenant = settings(&state, &url, HOST_POLICY, "openai-chat")?
         .tenant_text()
         .to_owned();
     let key_env = format!("{}SIM", tenant_namespace(&tenant));
@@ -466,7 +479,7 @@ fn sim_a_session_past_its_step_bound_seals_that_stop() -> TestResult {
 #[test]
 fn sim_settings_debug_never_prints_a_key() -> TestResult {
     let state = scratch("sim-run-debug")?;
-    let settings = settings(&state, "http://127.0.0.1:9/v1", "file.read")?;
+    let settings = settings(&state, "http://127.0.0.1:9/v1", "file.read", "openai-chat")?;
     let shown = format!("{settings:?}");
     assert!(shown.starts_with("Settings { state_dir: "), "{shown}");
     assert!(shown.ends_with(", .. }"), "the rest is elided: {shown}");

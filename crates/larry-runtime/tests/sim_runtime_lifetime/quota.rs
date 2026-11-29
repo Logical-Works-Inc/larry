@@ -234,14 +234,6 @@ fn sim_a_journal_file_at_its_byte_quota_refuses_and_holds_its_size() -> Sim {
                 .any(|refusal| matches!(refusal.1, RuntimeError::JournalBytesFull { .. })),
             "seed {seed}: {waiting:?}"
         );
-        let size = std::fs::metadata(&path)?.len();
-        runtime.tick()?;
-        assert_eq!(
-            std::fs::metadata(&path)?.len(),
-            size,
-            "seed {seed}: waiting"
-        );
-
         // The last run is waiting for room; its cancellation is not.
         let last = next - 1;
         let body = proposal(
@@ -259,9 +251,19 @@ fn sim_a_journal_file_at_its_byte_quota_refuses_and_holds_its_size() -> Sim {
             stopped.admitted().contains(&stop),
             "seed {seed}: {stopped:?}"
         );
+        // That tick began with the finished runs leaving: the file was rewritten
+        // without them and waiting runs took their room (larry#792).
+        let resumed = u64::try_from(runtime.owner().dispatched().len())?;
+        assert!(
+            resumed > started && first + resumed < next,
+            "seed {seed}: {started} then {resumed}"
+        );
+        let size = std::fs::metadata(&path)?.len();
+        assert!(size <= 4 * 32_768, "seed {seed}: {size} bytes");
         drop(runtime);
 
         let journal = Journal::open(&path, 65_536, &JOURNAL_KEY)?;
+        let started = resumed;
         let rest = first + started..last;
         let reached: Vec<OperationId> = rest.map(operation_of).collect();
         let mut wider: TestRuntime = restore(

@@ -59,7 +59,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use acp_agent::{Agent, kinds, message_text, prompt, said};
+use acp_agent::{Agent, cancel, kinds, message_text, prompt, said};
 use lgwks_std::json::{self, Value, json};
 use mock_model::{Config, Fault};
 use origin::{TempDir, fixture};
@@ -163,11 +163,13 @@ struct HarborRun<'a> {
 }
 
 /// Runs the Harbor task [`SAMPLES`] times through the shipped `larry acp`
-/// against a mock that replies `replies`, and prints the `label` timing. Every
-/// run ends its turn, is rewarded, applies its change, seals a report that
-/// verifies and exits cleanly; `check` asserts what is the journey's own.
+/// against a mock that replies `replies` on a route of `kind`, and prints the
+/// `label` timing. Every run ends its turn, is rewarded, applies its change,
+/// seals a report that verifies and exits cleanly; `check` asserts what is the
+/// journey's own.
 fn harbor_runs(
     label: &str,
+    kind: &str,
     replies: &[&str],
     check: impl Fn(&HarborRun<'_>) -> TestResult,
 ) -> TestResult {
@@ -179,7 +181,7 @@ fn harbor_runs(
         let instruction = harbor_task(task.path())?;
         mock_model::run(scripted(seed, replies), |mock| -> TestResult {
             let started = Instant::now();
-            let mut acp = agent(state.path(), mock, Some(SESSION_POLICY))?;
+            let mut acp = acp_session::on(state.path(), mock, kind)?;
             let session = acp.open(work.path())?;
             let (notes, reply) = acp.call(&prompt(2, &session, &instruction))?;
             micros.push(started.elapsed().as_micros());
@@ -236,7 +238,7 @@ fn a_harbor_task_runs_through_larry_acp_and_its_verifier_rewards_it() -> TestRes
         r#"{"command":"printf 'hello\n' > hello.txt"}"#,
         "```json\n{\"done\":\"wrote hello.txt\"}\n```",
     ];
-    harbor_runs("harbor session", &replies, |run| {
+    harbor_runs("harbor session", "openai-chat", &replies, |run| {
         let notes = run.notes;
         assert_eq!(
             kinds(notes),
@@ -389,8 +391,7 @@ fn a_cancel_stops_the_session_before_its_next_command() -> TestResult {
         let mut acp = agent(state.path(), mock, Some(SESSION_POLICY))?;
         let session = acp.open(work.path())?;
         start_waiting(&mut acp, &session)?;
-        acp.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
-            "params":{"sessionId":session}}))?;
+        acp.send(&cancel(&session))?;
         acp.logged("cancel requested")?;
         let (notes, reply) = acp.until(&json!(2))?;
         assert_eq!(*reply.at("/result/stopReason")?, "cancelled", "{reply}");
@@ -586,8 +587,7 @@ fn a_cancel_while_the_model_answers_runs_no_command() -> TestResult {
         let mut acp = agent(state.path(), mock, Some(SESSION_POLICY))?;
         let session = acp.open(work.path())?;
         acp.send(&prompt(2, &session, "go"))?;
-        acp.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
-            "params":{"sessionId":session}}))?;
+        acp.send(&cancel(&session))?;
         acp.logged("cancel requested")?;
         mock.release_delayed();
         let (notes, reply) = acp.until(&json!(2))?;
@@ -732,16 +732,14 @@ fn a_queued_prompt_does_not_clear_the_running_prompts_cancel() -> TestResult {
             "running"
         );
         // The cancel is meant for the running prompt.
-        console.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
-            "params":{"sessionId":handle}}))?;
+        console.send(&cancel(&handle))?;
         // A second prompt for the same session queues behind it. Numbering it must
         // not clear the running prompt's cancel.
         console.send(&json!({"jsonrpc":"2.0","id":3,"method":"session/prompt",
             "params":{"sessionId":handle,"prompt":[]}}))?;
         // A cancel for a session this process never opened is read after the queued
         // prompt, so its log line proves the reader has numbered the queued prompt.
-        console.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
-            "params":{"sessionId":"sentinel"}}))?;
+        console.send(&cancel("sentinel"))?;
         console.logged("session sentinel cancel requested")?;
         let (seen, reply) = console.until(&json!(2))?;
         assert_eq!(mock.served(), 1, "the queued prompt made no model call");
