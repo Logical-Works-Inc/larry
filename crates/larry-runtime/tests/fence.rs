@@ -401,7 +401,7 @@ fn e71_a_proposal_cannot_declare_its_own_admission_epoch() -> Result<(), Box<dyn
         rt.projection()
             .intents()
             .first()
-            .map(|intent| intent.admission_epoch)
+            .map(|intent| intent.admission_epoch())
     };
     assert_eq!(recorded(&early), Some(SecurityEpoch::INITIAL));
     assert_eq!(recorded(&late), Some(SecurityEpoch::new(7)));

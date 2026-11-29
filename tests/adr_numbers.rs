@@ -218,32 +218,48 @@ fn every_adr_number_names_one_document() -> TestResult {
 /// holds the old number for another decision.
 #[test]
 fn a_proof_comment_cites_the_receipt_decision_by_its_held_number() -> TestResult {
+    cited_by_held_number(
+        "-a-receipt-seals-its-journeys-and-numbers.md",
+        &["larry#701, ADR ", "larry#710, ADR "],
+    )
+}
+
+/// The report quota decision moved from 0204 while open pull requests held that number
+/// (larry#781). Once one of them lands, the first check passes a citation left behind.
+#[test]
+fn a_report_quota_citation_names_the_decision_by_its_held_number() -> TestResult {
+    cited_by_held_number(
+        "-kept-reports-have-a-tenant-quota.md",
+        &["larry#781, ADR ", "larry#781, CWE-770, ADR "],
+    )
+}
+
+/// Fails when a source, the codebook or the invariants cite the decision in the file ending
+/// in `slug`, as one of `prefixes` and a number, by a number that file does not hold.
+fn cited_by_held_number(slug: &str, prefixes: &[&str]) -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let receipt = adrs(root)?
+    let held = adrs(root)?
         .iter()
-        .find(|adr| {
-            adr.0
-                .ends_with("-a-receipt-seals-its-journeys-and-numbers.md")
-        })
+        .find(|adr| adr.0.ends_with(slug))
         .and_then(|adr| adr_number(&adr.0).map(str::to_owned))
-        .ok_or("no receipt decision")?;
+        .ok_or("no decision under that slug")?;
     let mut documents = sources(root)?;
     documents.extend(codebook(root)?);
     documents.push(root.join("INVARIANTS.md"));
     let mut stale = Vec::new();
     for document in documents {
         let text = fs::read_to_string(&document)?;
-        for issue in ["larry#701, ADR ", "larry#710, ADR "] {
-            for after in text.split(issue).skip(1) {
-                if !after.starts_with(receipt.as_str()) {
-                    stale.push(format!("{} after {issue}", document.display()));
+        for prefix in prefixes {
+            for after in text.split(prefix).skip(1) {
+                if !after.starts_with(held.as_str()) {
+                    stale.push(format!("{} after {prefix}", document.display()));
                 }
             }
         }
     }
     assert!(
         stale.is_empty(),
-        "the receipt decision is ADR {receipt}; another number is cited in: {stale:?}"
+        "the decision {slug} is ADR {held}; another number is cited in: {stale:?}"
     );
     Ok(())
 }
