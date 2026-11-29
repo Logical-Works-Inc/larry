@@ -19,6 +19,7 @@ mod error;
 mod front;
 mod observe;
 mod requests;
+mod submit;
 mod tls;
 
 use std::collections::BTreeMap;
@@ -313,19 +314,8 @@ pub fn revoke_key(read: impl Fn(&str) -> Option<String>, tenant: &str) -> Result
     }
 }
 
-/// The 200 body `route` answers `who` with.
-fn body(route: Route, observed: &Observed, who: &str) -> Vec<u8> {
-    match route {
-        Route::Health => HEALTH_BODY.as_bytes().to_vec(),
-        Route::Whoami => lgwks_std::json::json!({ "principal": who })
-            .to_string()
-            .into_bytes(),
-        Route::Metrics => observed.metrics(who),
-    }
-}
-
-/// The routes Larry serves, each a transition on its tenant's cell, behind the
-/// key check. `observed` is told of each refusal by the check, of each request a
+/// The routes Larry answers itself, each a transition on its tenant's cell, behind
+/// the key check. `observed` is told of each refusal by the check, of each request a
 /// route answers, and of every answer the edge wrote.
 fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
     let refusals = Arc::clone(observed);
@@ -334,7 +324,16 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
         let observed = Arc::clone(observed);
         move |_: &mut (), who: &Principal, (): ()| {
             observed.served(who.as_str(), route);
-            vec![Effect::reply(200, body(route, &observed, who.as_str()))]
+            let body = match route {
+                Route::Health => HEALTH_BODY.as_bytes().to_vec(),
+                Route::Whoami => lgwks_std::json::json!({ "principal": who.as_str() })
+                    .to_string()
+                    .into_bytes(),
+                Route::Metrics => observed.metrics(who.as_str()),
+                // A submit is answered on the command pool, by `submit`.
+                Route::Tasks => Vec::new(),
+            };
+            vec![Effect::reply(200, body)]
         }
     };
     App::new(APP_NAME)
@@ -441,10 +440,11 @@ fn behind_front(
 
 /// `larry serve`: bind, register the stop and reload signals, `announce` the origin
 /// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
-/// and drain. Each SIGHUP re-reads the key store and prints one reload line, and each
-/// refused bearer, answered route and other answer of the edge prints one event line;
-/// each SIGHUP and the stop print the request totals. With a certificate the origin is
-/// `https` and a stop prints one line counting how the TLS connections ended.
+/// and drain, submitted runs included; a run reads `env`. Each SIGHUP re-reads the key
+/// store and prints one reload line, and each refused bearer, answered route and other
+/// answer of the edge, a submit among them, prints one event line; each SIGHUP and the
+/// stop print the request totals. With a certificate the origin is `https` and a stop
+/// prints one line counting how the TLS connections ended.
 ///
 /// The signal watcher and the TLS front are scoped threads the scope joins before
 /// this returns. The line writer is joined too, unless its reader has stopped
@@ -458,6 +458,7 @@ fn behind_front(
 /// start or panicked, or [`ServeError::Host`] from the edge.
 pub fn run(
     settings: Settings,
+    env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     announce: impl FnOnce(&str, usize) -> io::Result<()>,
 ) -> Result<(), ServeError> {
     let bind_error = |cause| ServeError::Bind {
@@ -474,7 +475,7 @@ pub fn run(
     let state = settings.state;
     let snapshot = Arc::new(RwLock::new(settings.keys));
     let (observed, writer) = observe::start()?;
-    let app = app(Arc::clone(&snapshot), &observed);
+    let app = submit::mount(app(Arc::clone(&snapshot), &observed), env, &observed);
     let stop = EdgeStop::new();
     let done = CancellationToken::new();
     let closing = CancellationToken::new();

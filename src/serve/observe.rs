@@ -18,14 +18,16 @@
 //! `App::observe` tells of every answer on one thread of the edge's own, after the
 //! caller may have it. A refused bearer and a route's own answer have their line
 //! from the authenticator and the handler, so only the other answers get an
-//! `answered` line. The host's totals are one `request_totals` line on each reload
-//! and at the stop; a tenant's metrics count only the answers the edge admitted it
-//! for.
+//! `answered` line. A submit is one of those others: the door counts it and the
+//! `answered` line carries the status the client got, the edge's own included
+//! (larry#835, larry#504). The host's totals are one `request_totals` line on each
+//! reload and at the stop; a tenant's metrics count only the answers the edge
+//! admitted it for.
 //!
-//! The authenticator, the handlers and the observer do no I/O: each takes one short
-//! lock, counts and queues its line, and one named thread writes the lines. A log
-//! reader that stops reading fills the queue; further event lines are dropped and
-//! counted, and the last [`RELOAD_ROOM`] places stay for reload and host lines. A
+//! The authenticator, the handlers, the door and the observer do no I/O: each takes
+//! one short lock, counts and queues its line, and one named thread writes the lines.
+//! A log reader that stops reading fills the queue; further event lines are dropped
+//! and counted, and the last [`RELOAD_ROOM`] places stay for reload and host lines. A
 //! stop waits [`DRAIN_GRACE`] for the queue and then leaves the writer to the
 //! process exit.
 
@@ -40,6 +42,7 @@ use lgwks_bot::app::Answered;
 use lgwks_std::json::json;
 
 use super::requests::Requests;
+use super::submit::PATH as TASKS_PATH;
 use super::{HEALTH_PATH, MAX_TENANT_KEYS, METRICS_PATH, ServeError, WHOAMI_PATH, is_tenant};
 
 /// Event lines that may wait for the writer.
@@ -97,6 +100,8 @@ pub(super) enum Route {
     Whoami,
     /// The tenant's own counts.
     Metrics,
+    /// A submitted task.
+    Tasks,
 }
 
 impl Route {
@@ -106,6 +111,7 @@ impl Route {
             Self::Health => HEALTH_PATH,
             Self::Whoami => WHOAMI_PATH,
             Self::Metrics => METRICS_PATH,
+            Self::Tasks => TASKS_PATH,
         }
     }
 
@@ -116,6 +122,7 @@ impl Route {
             Some(HEALTH_PATH) => HEALTH_PATH,
             Some(WHOAMI_PATH) => WHOAMI_PATH,
             Some(METRICS_PATH) => METRICS_PATH,
+            Some(TASKS_PATH) => TASKS_PATH,
             Some(_) | None => UNMATCHED,
         }
     }
@@ -168,6 +175,8 @@ struct Tenant {
     whoami: u64,
     /// Metrics requests answered.
     metrics: u64,
+    /// Submits answered, whatever the status.
+    tasks: u64,
 }
 
 /// One line for the writer.
@@ -283,10 +292,11 @@ impl Observed {
 
     /// One answer the edge wrote: counted for the host and for the tenant it
     /// admitted, with one line unless the authenticator (a 401) or the route's
-    /// handler (an admitted 200) has said it.
+    /// handler (an admitted 200, which a submit's door never says) has said it.
     pub(super) fn heard(&self, answer: &Heard<'_>) {
         let route = Route::label(answer.route);
-        let said = answer.status == 401 || (answer.status == 200 && answer.tenant.is_some());
+        let said = answer.status == 401
+            || (answer.status == 200 && answer.tenant.is_some() && route != TASKS_PATH);
         let line = (!said).then(|| {
             let micros = answer
                 .elapsed
@@ -360,34 +370,40 @@ impl Observed {
         );
     }
 
-    /// One request `route` answered for `tenant`: counted, and one line. The app's
-    /// own check calls every handler with a name no tenant can hold; that is not a
-    /// request.
+    /// One request `route` answered for `tenant`: counted, and one line saying the
+    /// `200` its handler writes. A submit gets no line here: its status is the door's
+    /// or the edge's, so the observer says it. The app's own check calls every handler
+    /// with a name no tenant can hold; that is not a request.
     pub(super) fn served(&self, tenant: &str, route: Route) {
         if !is_tenant(tenant) {
             return;
         }
-        let text = json!({
-            "event": "served",
-            "tenant": tenant,
-            "route": route.path(),
-            "status": 200,
-        })
-        .to_string();
+        let text = (!matches!(route, Route::Tasks)).then(|| {
+            json!({
+                "event": "served",
+                "tenant": tenant,
+                "route": route.path(),
+                "status": 200,
+            })
+            .to_string()
+        });
         let slot: fn(&mut Tenant) -> &mut u64 = match route {
             Route::Health => |own| &mut own.health,
             Route::Whoami => |own| &mut own.whoami,
             Route::Metrics => |own| &mut own.metrics,
+            Route::Tasks => |own| &mut own.tasks,
         };
         let mut state = self.lock();
         self.count(&mut state, tenant, slot);
-        state.push(
-            Line {
-                text,
-                reload: false,
-            },
-            self.event_room,
-        );
+        if let Some(text) = text {
+            state.push(
+                Line {
+                    text,
+                    reload: false,
+                },
+                self.event_room,
+            );
+        }
     }
 
     /// One line of the host's own: the TLS front's refused accept and its tally
@@ -447,6 +463,7 @@ impl Observed {
                 HEALTH_PATH: own.health,
                 WHOAMI_PATH: own.whoami,
                 METRICS_PATH: own.metrics,
+                TASKS_PATH: own.tasks,
             },
             "requests_total": own.requests.total(),
             "request_seconds": own.requests.seconds(),
@@ -486,7 +503,7 @@ fn write_lines(lines: Receiver<Line>, observed: &Observed, mut out: impl Write) 
 
 /// Says `what` on standard error, the operator's channel. A stderr that also failed
 /// leaves no channel to report on.
-fn report(what: &std::fmt::Arguments<'_>) {
+pub(super) fn report(what: &std::fmt::Arguments<'_>) {
     let mut err = io::stderr().lock();
     let written = writeln!(err, "larry serve: {what}");
     drop(written);

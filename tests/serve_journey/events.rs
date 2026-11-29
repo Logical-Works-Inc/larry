@@ -14,7 +14,9 @@
 //! which are counted, and never a request or a clean stop.
 
 #[path = "../support/ps.rs"]
-mod ps;
+pub(super) mod ps;
+#[path = "submit_lines.rs"]
+mod submit_lines;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -103,7 +105,7 @@ fn counts(tenant: &str, refusals: [u64; 2], answers: [u64; 3], reloads: [u64; 2]
     json!({
         "tenant": tenant,
         "auth_refused_total": { "missing_bearer": missing, "wrong_key": wrong },
-        "served_total": { "/healthz": health, "/whoami": whoami, "/metrics": read },
+        "served_total": { "/healthz": health, "/whoami": whoami, "/metrics": read, "/tasks": 0 },
         "reload_total": { "ok": ok, "failed": failed },
         "events_dropped_total": 0,
     })
