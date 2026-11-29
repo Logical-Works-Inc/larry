@@ -19,7 +19,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 
 | Module | Owns |
 |---|---|
-| `ids` | Typed identifiers, none holding the nil or max UUID (larry#480, ADR 0180), and BLAKE3 content digests |
+| `ids` | Typed identifiers, none holding the nil or max UUID (larry#480, ADR 0183), and BLAKE3 content digests |
 | `state` | The run-state algebra and its one transition function |
 | `event` | Recorded events and per-run sequencing |
 | `command` | Command envelopes and duplicate suppression |
