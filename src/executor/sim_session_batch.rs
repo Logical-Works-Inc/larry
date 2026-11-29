@@ -371,6 +371,54 @@ fn sim_a_batch_that_cannot_be_answered_runs_nothing() -> TestResult {
     Ok(())
 }
 
+/// A batch whose only readable calls are the `done`s that a refused call holds
+/// back takes no step, so three such replies in a row end the session, as three
+/// unreadable ones do. Catches a model that is asked again with no bound
+/// (larry#824, CWE-835).
+#[test]
+fn sim_a_batch_that_takes_no_step_counts_toward_the_refused_bound() -> TestResult {
+    let end = ("done", json!({"summary": "early"}));
+    let rm = ("rm", json!({}));
+    for seed in 0..4_u64 {
+        let mut rng = Seeded::from_seed(seed);
+        let mut calls = vec![rm.clone(), end.clone()];
+        for _ in 0..rng.below(4)? {
+            let more = if rng.below(2)? == 0 { &rm } else { &end };
+            calls.push(more.clone());
+        }
+        for kind in KINDS {
+            let ran = run(
+                kind,
+                "sim-batch-no-step",
+                vec![batch(kind, &calls); 5],
+                Scripted::new(Vec::new()),
+            )?;
+            let case = format!("seed {seed} {kind}");
+            assert_eq!(ran.requests.len(), 3, "{case}");
+            let stop = format!("{:?}", ran.ended.stop);
+            assert!(
+                stop.contains("3 replies in a row refused"),
+                "{case}: {stop}"
+            );
+            assert!(ran.observer.started.is_empty(), "{case}");
+
+            // A refused call before one that runs is a step: nothing is counted.
+            let mut replies = vec![batch(kind, &[rm.clone(), shell("true")]); 4];
+            replies.push(done(kind, "ok"));
+            let ran = run(
+                kind,
+                "sim-batch-step-taken",
+                replies,
+                Scripted::new(vec![Approval::Run; 4]),
+            )?;
+            assert_eq!(ran.ended.stop, Stop::EndTurn, "{case}");
+            assert_eq!(ran.requests.len(), 5, "{case}");
+            assert_eq!(ran.observer.started.len(), 4, "{case}");
+        }
+    }
+    Ok(())
+}
+
 /// The step bound holds inside a batch: the 256th step is the last that runs.
 #[test]
 fn sim_the_step_bound_ends_a_batch_part_way() -> TestResult {

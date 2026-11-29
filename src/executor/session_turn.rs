@@ -299,13 +299,19 @@ impl Turn<'_> {
             // A reply past the bound is refused below; only its length enters the
             // conversation, so it cannot grow the next request.
             let (kept, parsed) = heard(&completion);
-            // A reply none of whose steps can be read counts toward the bound.
+            // A reply that takes no step counts toward the bound: one that cannot be
+            // read, or a batch of refused calls and the `done`s they hold back, when
+            // a refused call comes first (larry#824).
             let unread = match parsed {
                 Err(ref fault) => Some(fault),
                 Ok(Heard::Batch(ref members))
-                    if members.iter().all(|member| member.step.is_err()) =>
+                    if members
+                        .iter()
+                        .all(|member| matches!(member.step, Err(_) | Ok(Reply::Done(_)))) =>
                 {
-                    members.iter().find_map(|member| member.step.as_ref().err())
+                    members
+                        .first()
+                        .and_then(|member| member.step.as_ref().err())
                 }
                 Ok(_) => None,
             };
