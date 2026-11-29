@@ -105,5 +105,15 @@ fn jcs_vectors_are_byte_equal() -> TestResult {
     for (bits, text) in NUMBERS {
         verify_vector(&format!("{:e}", f64::from_bits(bits)), text)?;
     }
+    // Section 3.1 takes I-JSON alone: a name given twice has no one canonical form, so the
+    // report is refused before any receipt in it is judged.
+    let key = lgwks_std::hex::encode(SecretKey::from_seed([53; 32]).public_key().to_bytes());
+    let twice = run_verify(
+        &[("LARRY_RECEIPT_KEY", OsStr::new(&key))],
+        br#"{"accepted":false,"accepted":true,"receipt":{}}"#,
+    )?;
+    let said = String::from_utf8_lossy(&twice.stderr);
+    assert_eq!(twice.status.code(), Some(1), "a name given twice: {said}");
+    assert!(said.contains("given twice"), "the refusal names it: {said}");
     Ok(())
 }
