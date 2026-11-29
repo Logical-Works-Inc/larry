@@ -24,6 +24,9 @@ mod coverage;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
 
+#[path = "serve_journey/events.rs"]
+mod events;
+
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
