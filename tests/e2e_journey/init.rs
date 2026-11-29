@@ -7,6 +7,10 @@ use super::*;
 /// The scaffold of a folder holding one Rust crate.
 const RUST_SCAFFOLD: &str = "# AGENTS.md\n\n## Languages\n\n- Rust\n";
 
+/// The idle footer, painted only once the task has ended. A review's answer and its receipt are
+/// painted before that, and a `/init` or Ctrl+C sent in between answers a task still running.
+const SETTLED: &str = "enter send";
+
 /// A fixture folder that is also a Rust crate, committed.
 fn crate_folder() -> Journey<(origin::TempDir, origin::TempDir)> {
     let (state, work) = fixture()?;
@@ -38,6 +42,7 @@ fn tui_journey_init_writes_agents_md_only_after_yes() -> Journey {
             assert!(!written.exists(), "written before the answer");
             pty.send("n")?;
             pty.wait_for("discarded")?;
+            pty.wait_for(SETTLED)?;
             assert_eq!(tree_hash(folder)?, before, "a no changed the folder");
 
             pty.send("/init\r")?;
@@ -46,6 +51,7 @@ fn tui_journey_init_writes_agents_md_only_after_yes() -> Journey {
             pty.send("y")?;
             pty.wait_for(APPLIED)?;
             pty.wait_for("commands  0 run, 0 declined")?;
+            pty.wait_for(SETTLED)?;
             assert_eq!(std::fs::read_to_string(&written)?, RUST_SCAFFOLD);
 
             pty.send("/init\r")?;
@@ -84,6 +90,7 @@ fn tui_journey_init_runs_for_a_named_tenant_and_for_no_nil_one() -> Journey {
                     pty.wait_for(REVIEW)?;
                     pty.send("n")?;
                     pty.wait_for("discarded")?;
+                    pty.wait_for(SETTLED)?;
                 } else {
                     // The welcome box says it once; the answer to `/init` says it again.
                     pty.wait_until("refused /init", |screen| {
@@ -134,8 +141,7 @@ fn tui_journey_init_reports_p50_p95_p99_and_rss() -> Journey {
                 taken.push(sent.elapsed());
                 peak = peak.max(sample(&pid)?.1);
                 pty.send("n")?;
-                // The receipt is the task's last paint, and the next task clears it.
-                pty.wait_for("commands  0 run, 0 declined")?;
+                pty.wait_for(SETTLED)?;
             }
             taken.sort();
             let figures = format!(
@@ -173,6 +179,7 @@ fn tui_journey_init_keeps_an_existing_file_and_refuses_a_link() -> Journey {
             assert_eq!(std::fs::read_to_string(&file)?, mine);
             pty.send("y")?;
             pty.wait_for(APPLIED)?;
+            pty.wait_for(SETTLED)?;
             let added = "\n## Languages\n\n- Rust\n";
             assert_eq!(std::fs::read_to_string(&file)?, format!("{mine}{added}"));
 
