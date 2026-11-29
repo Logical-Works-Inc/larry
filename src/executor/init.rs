@@ -79,13 +79,16 @@ fn propose(
     let base = workspace.head()?;
     let seen = workspace.seen(origin)?;
     let tracked = workspace.tracked(origin)?;
-    let proposal = match scaffold(origin, workspace.path(), &seen, &tracked) {
-        Ok(proposal) => proposal,
+    let proposed = match scaffold(origin, workspace.path(), &seen, &tracked) {
+        Ok(proposed) => proposed,
         Err(cause) => return Ok(refused(&cause)),
     };
-    let Some(text) = proposal else {
+    let notes = proposed.notes.join(" ");
+    let Some(text) = proposed.proposal else {
+        // One line: the frame keeps the last one it is told.
+        let line = format!("{NOTHING_TO_ADD} {notes}").trim_end().to_owned();
         return Ok(Proposed {
-            say: Some(String::from(NOTHING_TO_ADD)),
+            say: Some(line),
             ..Proposed::unchanged()
         });
     };
@@ -107,6 +110,7 @@ fn propose(
         },
         outcome,
         diff: Some(diff),
+        say: (!notes.is_empty()).then_some(notes),
         ..Proposed::unchanged()
     })
 }
