@@ -1,7 +1,9 @@
 //! A module of `serve_journey`: what the shipped `larry serve` says it did
-//! (larry#727, part of larry#504): one typed event on standard output and one count
-//! for each refused bearer, each request a Larry route answers and each reload, read
-//! back on the tenant's own metrics route.
+//! (larry#727, larry#504): one typed event on standard output and one count for each
+//! refused bearer, each answer the app edge writes (by route template and status, with
+//! the time it took) and each reload, read back on the tenant's own metrics route and
+//! in the host's totals line. The edge tells the host of each answer through
+//! `App::observe` (`lgwks_bot` 10.1.0).
 //!
 //! Source: the OWASP Logging Cheat Sheet (log every authentication failure, never the
 //! credential), CWE-778 (insufficient logging), CWE-532 (secrets in logs), CWE-770
@@ -13,7 +15,10 @@
 
 #[path = "../support/ps.rs"]
 pub(super) mod ps;
+#[path = "submit_lines.rs"]
+mod submit_lines;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{self, Write as _};
 use std::net::SocketAddr;
@@ -26,7 +31,7 @@ use lgwks_std::seeded::Seeded;
 use super::serve_cli::{
     Serving, exchange, fill_key_store, fresh_state_dir, get, issue_key, probe_body, revoke,
 };
-use super::{KEY_CAP, TestResult, percentile_line, start_on};
+use super::{BODY_CEILING, KEY_CAP, TestResult, percentile_line, start_on};
 
 /// The seeds the sim sweeps.
 const SEEDS: [u64; 4] = [1, 2, 0x5EED_0089, 0xDEAD_BEEF];
@@ -56,21 +61,37 @@ fn served(tenant: &str, route: &str) -> Value {
 
 /// The next `count` lines the host printed, each parsed.
 fn read_events(serving: &mut Serving, count: usize) -> Result<Vec<Value>, Box<dyn Error>> {
-    let mut events = Vec::with_capacity(count);
-    for _ in 0..count {
-        let line = serving.next_raw_line()?;
-        events.push(json::from_str(&line)?);
-    }
-    Ok(events)
+    (0..count)
+        .map(|_| -> Result<Value, Box<dyn Error>> {
+            Ok(json::from_str(&serving.next_raw_line()?)?)
+        })
+        .collect()
 }
 
-/// `tenant`'s metrics, read with its own key, after checking the answer is `200`.
-fn metrics(addr: SocketAddr, tenant: &str, key: &str) -> Result<Value, Box<dyn Error>> {
+/// `tenant`'s whole metrics, read with its own key, after checking the answer is `200`.
+fn metrics_body(addr: SocketAddr, tenant: &str, key: &str) -> Result<Value, Box<dyn Error>> {
     let (status, body) = get(addr, &format!("/t/{tenant}/metrics"), Some(key))?;
     if status != 200 {
         return Err(format!("{tenant}'s metrics answered {status}: {body}").into());
     }
     Ok(json::from_str(&body)?)
+}
+
+/// `tenant`'s metrics without the members the edge's observer counts: it hears an
+/// answer after the caller has it, so they are compared only once its line is out.
+fn metrics(addr: SocketAddr, tenant: &str, key: &str) -> Result<Value, Box<dyn Error>> {
+    unobserved(metrics_body(addr, tenant, key)?)
+}
+
+/// `body` without the members the edge's observer counts, each of which it must hold.
+fn unobserved(mut body: Value) -> Result<Value, Box<dyn Error>> {
+    let members = body.as_object_mut().ok_or("a metrics object")?;
+    for member in ["requests_total", "request_seconds", "answers_missed_total"] {
+        members
+            .remove(member)
+            .ok_or_else(|| format!("the metrics lack {member}"))?;
+    }
+    Ok(body)
 }
 
 /// The metrics body a tenant is owed: its refusals as missing and wrong, its answers
@@ -137,12 +158,18 @@ fn a_wrong_key_is_one_auth_refused_event_and_the_metrics_route_counts_it() -> Te
         served("beta", "/metrics"),
         refused("acme", "wrong_key"),
     ];
-    let mut printed = String::new();
-    for wanted in &expected {
-        let line = serving.next_raw_line()?;
-        assert_eq!(&json::from_str::<Value>(&line)?, wanted, "the line: {line}");
-        printed.push_str(&line);
-    }
+    let (said, heard) = read_streams(&mut serving, expected.len().saturating_add(3))?;
+    assert_eq!(said, expected, "one line for each refusal and route answer");
+    let routed: Vec<&Value> = heard
+        .iter()
+        .map(|line| line.get("status").ok_or("a status"))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        routed,
+        [&json!(200), &json!(404), &json!(405)],
+        "the probe, the unknown path and the wrong verb are one line each"
+    );
+    let printed = format!("{said:?}{heard:?}");
     assert!(
         !printed.contains(&acme) && !printed.contains(&beta) && !printed.contains("lk_"),
         "no line holds a key: {printed}"
@@ -161,6 +188,188 @@ fn a_wrong_key_is_one_auth_refused_event_and_the_metrics_route_counts_it() -> Te
     Ok(())
 }
 
+/// The line the edge's observer owes an answer no other line names, without its time.
+fn answered(method: &str, route: &str, status: u16, tenant: Option<&str>, body: &str) -> Value {
+    json!({
+        "event": "answered",
+        "method": method,
+        "route": route,
+        "status": status,
+        "tenant": tenant,
+        "bytes": body.len(),
+    })
+}
+
+/// The next `count` lines, split into those the authenticator and the routes print and
+/// those the observer prints, each stream in its own order: two threads queue them, so
+/// only the order within a stream is fixed. An observer line loses its elapsed time,
+/// which must be a count of microseconds.
+fn read_streams(
+    serving: &mut Serving,
+    count: usize,
+) -> Result<(Vec<Value>, Vec<Value>), Box<dyn Error>> {
+    let (mut said, mut heard) = (Vec::new(), Vec::new());
+    for mut line in read_events(serving, count)? {
+        if line.get("event") != Some(&json!("answered")) {
+            said.push(line);
+            continue;
+        }
+        let elapsed = line
+            .as_object_mut()
+            .and_then(|members| members.remove("elapsed_us"));
+        assert!(
+            elapsed.as_ref().and_then(Value::as_u64).is_some(),
+            "an answered line times its answer: {line}"
+        );
+        heard.push(line);
+    }
+    Ok((said, heard))
+}
+
+/// The next `request_totals` line, reading past the lines before it, at most `within`.
+fn read_totals(serving: &mut Serving, within: usize) -> Result<Value, Box<dyn Error>> {
+    for _ in 0..within {
+        let line: Value = json::from_str(&serving.next_raw_line()?)?;
+        if line.get("event") == Some(&json!("request_totals")) {
+            return Ok(line);
+        }
+    }
+    Err(format!("no request_totals line within {within} lines").into())
+}
+
+/// Checks the `request_seconds` of a metrics body or totals line: it counts `requests`,
+/// its buckets only grow up to that count, and its percentiles are in order.
+fn check_histogram(body: &Value, requests: u64) -> TestResult {
+    let seconds = body.get("request_seconds").ok_or("a histogram")?;
+    assert_eq!(
+        seconds.get("count").and_then(Value::as_u64),
+        Some(requests),
+        "the histogram counts every request: {body}"
+    );
+    let buckets = seconds
+        .get("buckets")
+        .and_then(Value::as_array)
+        .ok_or("cumulative buckets")?;
+    let mut below = 0;
+    for bucket in buckets {
+        let count = bucket
+            .get("count")
+            .and_then(Value::as_u64)
+            .ok_or("a bucket count")?;
+        assert!(count >= below, "the buckets are cumulative: {body}");
+        below = count;
+    }
+    assert_eq!(
+        below, requests,
+        "the last bucket holds every request: {body}"
+    );
+    assert_eq!(
+        buckets.last().and_then(|last| last.get("le")),
+        Some(&json!("+Inf")),
+        "the last bucket has no bound: {body}"
+    );
+    let mut previous = 0.0;
+    for rank in ["p50", "p95", "p99"] {
+        let bound = seconds
+            .get(rank)
+            .and_then(Value::as_f64)
+            .ok_or("a percentile below the last bound")?;
+        assert!(bound >= previous && bound > 0.0, "{rank}: {body}");
+        previous = bound;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_not_found_an_oversize_body_and_a_wrong_key_are_each_one_counted_answer() -> TestResult {
+    let state = fresh_state_dir()?;
+    let acme = issue_key(&state, "acme")?;
+    let beta = issue_key(&state, "beta")?;
+    let mut serving = start_on(&state)?;
+    let addr = serving.addr();
+    let oversize = vec![b'x'; BODY_CEILING.saturating_add(1)];
+    let none: &[u8] = b"";
+    let mut bodies = Vec::with_capacity(6);
+    for (path, sent, key, status) in [
+        ("/t/acme/nowhere", none, Some(&acme), 404),
+        ("/t/acme/whoami", oversize.as_slice(), Some(&acme), 413),
+        ("/t/acme/whoami", none, Some(&beta), 401),
+        ("/t/acme/whoami", none, Some(&acme), 200),
+        ("/healthz", none, None, 200),
+        ("/nowhere", none, None, 400),
+    ] {
+        let (got, body) = exchange(addr, "GET", path, sent, key.map(String::as_str))?;
+        assert_eq!(got, status, "{path}: {body}");
+        bodies.push(body);
+    }
+    let [missing, over, _, _, probe, nameless] =
+        <[String; 6]>::try_from(bodies).map_err(|got| format!("six answers: {got:?}"))?;
+    let (said, heard) = read_streams(&mut serving, 6)?;
+    assert_eq!(
+        said,
+        vec![refused("acme", "wrong_key"), served("acme", "/whoami")],
+        "the wrong key is one line and the route's answer is one line"
+    );
+    assert_eq!(
+        heard,
+        vec![
+            answered("GET", "unmatched", 404, Some("acme"), &missing),
+            answered("GET", "/whoami", 413, Some("acme"), &over),
+            answered("GET", "/healthz", 200, None, &probe),
+            answered("GET", "unmatched", 400, None, &nameless),
+        ],
+        "each answer the edge wrote itself is one line"
+    );
+    let own = metrics_body(addr, "acme", &acme)?;
+    assert_eq!(
+        own.get("requests_total"),
+        Some(&json!({
+            "unmatched": { "404": 1 },
+            "/whoami": { "200": 1, "413": 1 },
+        })),
+        "acme reads its own answers by route and status: {own}"
+    );
+    check_histogram(&own, 3)?;
+    assert_eq!(own.get("answers_missed_total"), Some(&json!(0)), "{own}");
+    assert_eq!(
+        own.get("auth_refused_total"),
+        Some(&json!({ "missing_bearer": 0, "wrong_key": 1 })),
+        "the wrong key is counted once"
+    );
+    let other = metrics_body(addr, "beta", &beta)?;
+    assert_eq!(
+        other.get("requests_total"),
+        Some(&json!({})),
+        "beta reads nothing of acme: {other}"
+    );
+    serving.signal("HUP")?;
+    let reloading = read_totals(&mut serving, 4)?;
+    assert!(
+        reloading.get("requests_total").is_some(),
+        "a reload prints the host's totals: {reloading}"
+    );
+    let (status, stderr) = serving.signal_and_wait("TERM")?;
+    assert!(status.success(), "stops clean: {stderr}");
+    let totals = read_totals(&mut serving, 4)?;
+    assert_eq!(
+        totals.get("requests_total"),
+        Some(&json!({
+            "unmatched": { "400": 1, "404": 1 },
+            "/whoami": { "200": 1, "401": 1, "413": 1 },
+            "/healthz": { "200": 1 },
+            "/metrics": { "200": 2 },
+        })),
+        "the stop prints every answer once: {totals}"
+    );
+    check_histogram(&totals, 8)?;
+    let printed = totals.to_string();
+    assert!(
+        !printed.contains("lk_") && !printed.contains("nowhere"),
+        "no key and no raw path: {printed}"
+    );
+    Ok(())
+}
+
 /// One drawn request, the status owed and the event line owed, if any.
 struct Case {
     /// The request's verb.
@@ -171,8 +380,23 @@ struct Case {
     key: Option<String>,
     /// The expected status.
     status: u16,
-    /// The one line the request is owed.
+    /// The line the authenticator or the route owes the request, if any.
     event: Option<Value>,
+    /// The route label the edge's answer is counted under.
+    route: &'static str,
+    /// The tenant the edge admits the request for.
+    admitted: Option<&'static str>,
+    /// Whether the observer owes the answer its line.
+    unsaid: bool,
+}
+
+/// Answers by route label and status, as `requests_total` shows them.
+type Routed = BTreeMap<&'static str, BTreeMap<u16, u64>>;
+
+/// Counts one answer of `route` with `status`.
+fn route_up(routed: &mut Routed, route: &'static str, status: u16) {
+    let count = routed.entry(route).or_default().entry(status).or_default();
+    *count = count.saturating_add(1);
 }
 
 /// What the reference counts for one tenant.
@@ -209,65 +433,84 @@ fn draw(
         .ok_or("another key")?
         .clone();
     let tally = tallies.get_mut(at).ok_or("a tally")?;
-    let case = |method, path: String, key, status, event| Case {
+    let health = format!("/t/{name}/healthz");
+    // A refused bearer: the authenticator's line, and no tenant admitted.
+    let denied = |path, key, route, event| Case {
+        method: "GET",
+        path,
+        key,
+        status: 401,
+        event: Some(event),
+        route,
+        admitted: None,
+        unsaid: false,
+    };
+    // A route's own answer to an admitted tenant: its handler's line.
+    let answer = |path, route| Case {
+        method: "GET",
+        path,
+        key: Some(own.clone()),
+        status: 200,
+        event: Some(served(name, route)),
+        route,
+        admitted: Some(name),
+        unsaid: false,
+    };
+    // An answer of the edge's own: only the observer names it.
+    let edge = |method, path, key, status, route, admitted| Case {
         method,
         path,
         key,
         status,
-        event,
+        event: None,
+        route,
+        admitted,
+        unsaid: true,
     };
-    let health = format!("/t/{name}/healthz");
     Ok(match rng.index(8)? {
         0 => {
             bump(&mut tally.answers, 0)?;
-            case(
-                "GET",
-                health,
-                Some(own),
-                200,
-                Some(served(name, "/healthz")),
-            )
+            answer(health, "/healthz")
         }
         1 => {
             bump(&mut tally.answers, 1)?;
-            let path = format!("/t/{name}/whoami");
-            case("GET", path, Some(own), 200, Some(served(name, "/whoami")))
+            answer(format!("/t/{name}/whoami"), "/whoami")
         }
         2 => {
             bump(&mut tally.refusals, 1)?;
-            case(
-                "GET",
-                health,
-                Some(other),
-                401,
-                Some(refused(name, "wrong_key")),
-            )
+            let event = refused(name, "wrong_key");
+            denied(health, Some(other), "/healthz", event)
         }
         3 => {
             bump(&mut tally.refusals, 0)?;
-            case(
-                "GET",
-                health,
-                None,
-                401,
-                Some(refused(name, "missing_bearer")),
-            )
+            let event = refused(name, "missing_bearer");
+            denied(health, None, "/healthz", event)
         }
         4 => {
             let stranger = format!("x{}", rng.index(1_000)?);
             let event = refused(&stranger, "no_key_held");
             let path = format!("/t/{stranger}/whoami");
-            case("GET", path, Some(own), 401, Some(event))
+            denied(path, Some(own.clone()), "/whoami", event)
         }
-        5 => case("GET", format!("/t/{name}/nowhere"), Some(own), 404, None),
-        6 => case("PUT", health, Some(own), 405, None),
-        _ => case("GET", String::from("/healthz"), None, 200, None),
+        5 => {
+            let path = format!("/t/{name}/nowhere");
+            edge("GET", path, Some(own.clone()), 404, "unmatched", Some(name))
+        }
+        6 => edge(
+            "PUT",
+            health,
+            Some(own.clone()),
+            405,
+            "unmatched",
+            Some(name),
+        ),
+        _ => edge("GET", String::from("/healthz"), None, 200, "/healthz", None),
     })
 }
 
-/// One pass on a fresh host: every drawn request is answered, the lines are the
-/// reference's lines in order, and each tenant's metrics are the reference's counts.
-/// Returns the trace hash of the lines and the counts.
+/// One pass on a fresh host: every drawn request is answered, each stream of lines is
+/// the reference's in order, and each tenant's metrics and the stop's totals are the
+/// reference's counts. Returns the trace hash of the lines and the counts.
 fn run_pass(seed: u64) -> Result<String, Box<dyn Error>> {
     let state = fresh_state_dir()?;
     let mut keys = Vec::with_capacity(NAMES.len());
@@ -278,7 +521,9 @@ fn run_pass(seed: u64) -> Result<String, Box<dyn Error>> {
     let addr = serving.addr();
     let mut rng = Seeded::from_seed(seed);
     let mut tallies = [Tally::default(); NAMES.len()];
-    let mut owed = Vec::with_capacity(CASES);
+    let (mut said, mut heard) = (Vec::with_capacity(CASES), Vec::new());
+    let mut host = Routed::new();
+    let mut own: BTreeMap<&str, Routed> = BTreeMap::new();
     for index in 0..CASES {
         let drawn = draw(&mut rng, &keys, &mut tallies)?;
         let sent = drawn.key.as_deref();
@@ -288,21 +533,50 @@ fn run_pass(seed: u64) -> Result<String, Box<dyn Error>> {
             "seed {seed:#x} case {index}: {} {} answered {body}",
             drawn.method, drawn.path
         );
-        owed.extend(drawn.event);
+        route_up(&mut host, drawn.route, status);
+        if let Some(name) = drawn.admitted {
+            route_up(own.entry(name).or_default(), drawn.route, status);
+        }
+        if drawn.unsaid {
+            let (method, route) = (drawn.method, drawn.route);
+            heard.push(answered(method, route, status, drawn.admitted, &body));
+        }
+        said.extend(drawn.event);
     }
-    let lines = read_events(&mut serving, owed.len())?;
+    // The observer hears answers in order, so the line of a last one of the edge's own
+    // says every answer before it is counted.
+    let (status, body) = get(addr, "/nowhere", None)?;
+    route_up(&mut host, "unmatched", status);
+    heard.push(answered("GET", "unmatched", status, None, &body));
+    let (lines, observed) = read_streams(&mut serving, said.len().saturating_add(heard.len()))?;
     assert_eq!(
-        lines, owed,
+        lines, said,
         "seed {seed:#x}: one line for each owed request"
     );
+    assert_eq!(
+        observed, heard,
+        "seed {seed:#x}: one line for each answer only the edge names"
+    );
     let mut trace = Hasher::new();
-    for line in &lines {
+    for line in lines.iter().chain(&observed) {
         trace.write_framed(line.to_string().as_bytes());
     }
     for ((name, key), tally) in NAMES.into_iter().zip(&keys).zip(tallies) {
         let mut answers = tally.answers;
         bump(&mut answers, 2)?;
-        let read = metrics(addr, name, key)?;
+        let body = metrics_body(addr, name, key)?;
+        let routed = own
+            .remove(name)
+            .ok_or("a tenant the seed drew answers for")?;
+        assert_eq!(
+            body.get("requests_total"),
+            Some(&json!(routed)),
+            "seed {seed:#x}: {name} reads its own answers by route and status"
+        );
+        check_histogram(&body, routed.values().flat_map(BTreeMap::values).sum())?;
+        trace.write_framed(json!(routed).to_string().as_bytes());
+        route_up(&mut host, "/metrics", 200);
+        let read = unobserved(body)?;
         assert_eq!(
             read,
             counts(name, tally.refusals, answers, [0, 0]),
@@ -317,6 +591,13 @@ fn run_pass(seed: u64) -> Result<String, Box<dyn Error>> {
     }
     let (status, stderr) = serving.signal_and_wait("TERM")?;
     assert!(status.success(), "seed {seed:#x}: stops clean: {stderr}");
+    let totals = read_totals(&mut serving, 1)?;
+    assert_eq!(
+        totals.get("requests_total"),
+        Some(&json!(host)),
+        "seed {seed:#x}: the stop's totals are every answer once"
+    );
+    assert_eq!(totals.get("answers_missed_total"), Some(&json!(0)));
     Ok(lgwks_std::hex::encode(trace.finalize().as_bytes()))
 }
 

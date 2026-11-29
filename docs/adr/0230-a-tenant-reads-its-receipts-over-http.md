@@ -28,6 +28,8 @@ A submit answered its sealed report once. A client could read it again only by s
   (READ, lgwks_bot 10.1.0 `app/serve.rs`), so the id and the place travel in the body.
 - Both are asks of the submit door, on its command pool. The route writes which ask a command is,
   as its first byte, so no body a client sends chooses it.
+- Each ask is counted under its route and has one `answered` line with the status its client got,
+  and no second line from the door, as a submit (ADR 0231).
 - The ledger's `reports` rows are the record and are queried as they are. No second table or
   index is kept, so there is nothing to rebuild and a restart loses nothing.
 - The list is a keyset page over `(kept_at, task_id)`: a report kept between two pages neither
@@ -44,10 +46,10 @@ A submit answered its sealed report once. A client could read it again only by s
 - Each ask opens the ledger, as every executor read does. The 64 command threads bound the open
   stores. A thousand callers of the door with no pool ran the box out of file descriptors; each
   was answered `500 host_fault`, never another tenant's row.
-- MEASURED on the Oracle box (4 cores, shared, load about 20, test profile), 10,000 asks (list,
-  own read, foreign read) from 16 clients over 4 tenants: p50 14.4 ms, p95 33.6 ms, p99 47.9 ms,
-  0 errors, 10.3 s wall, peak RSS of `larry serve` 36,728 KiB.
-- That is about 970 requests a second, below the 10,000 that larry#92 must prove.
+- MEASURED on the Oracle box (4 cores, shared, test profile), 10,000 asks (list, own read,
+  foreign read) from 16 clients over 4 tenants, with ADR 0231's observer: p50 14.2 ms,
+  p95 31.2 ms, p99 46.9 ms, 0 errors, 10.0 s wall, peak RSS of `larry serve` 37,856 KiB.
+- That is about 1,000 requests a second, below the 10,000 that larry#92 must prove.
 - Reverse the open per ask if larry#92's profile shows it is what holds a read back.
 
 ## Rejected
@@ -63,6 +65,7 @@ A submit answered its sealed report once. A client could read it again only by s
 - `tests/serve_journey/receipts.rs`
   (`two_tenants_list_and_read_only_their_own_receipts_across_a_kill`,
   `a_receipt_request_the_door_cannot_read_is_refused_typed`,
+  `a_receipt_ask_is_one_line_with_the_status_its_client_got`,
   `ten_thousand_receipt_requests_are_served_with_no_error`).
 - `serve::submit::receipt_sim`
   (`sim_the_pages_of_a_list_hold_every_kept_report_once_newest_first`,

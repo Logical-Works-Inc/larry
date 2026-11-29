@@ -1,6 +1,7 @@
-//! What `larry serve` says it did (larry#727): one JSON line on standard
-//! output and one count for each refused bearer and each request a Larry route
-//! answers, a count for each reload, and the counts a tenant reads about itself.
+//! What `larry serve` says it did (larry#727, larry#504): one JSON line on
+//! standard output and one count for each refused bearer and each answer the app
+//! edge writes, a count for each reload, the counts a tenant reads about itself
+//! and the host's totals.
 //!
 //! The operator of `larry serve` owns these:
 //!
@@ -8,17 +9,27 @@
 //! |---|---|---|
 //! | `auth_refused_total` | refused bearers of a keyed tenant, by reason | over 10 a minute |
 //! | `served_total` | requests a Larry route answered, by tenant and route | none |
+//! | `requests_total` | answers the edge wrote, by route template and status | 5xx over 1 in 100 for 5 minutes |
+//! | `request_seconds` | seconds from request head to answer: buckets, p50, p95, p99 | p99 over 0.5 for 5 minutes |
+//! | `answers_missed_total` | answers never heard, the edge's queue of 4,096 being full | over 0 |
 //! | `reload_total` | SIGHUP reloads, by result | any `failed` |
 //! | `events_dropped_total` | event lines not written | over 0 |
 //!
-//! The authenticator and the handlers do no I/O: each takes one short lock, counts
-//! and queues its line, and one named thread writes the lines. A log reader that
-//! stops reading fills the queue; further event lines are dropped and counted, and
-//! the last [`RELOAD_ROOM`] places stay for reload lines. A stop waits
-//! [`DRAIN_GRACE`] for the queue and then leaves the writer to the process exit.
+//! `App::observe` tells of every answer on one thread of the edge's own, after the
+//! caller may have it. A refused bearer and a route's own answer have their line
+//! from the authenticator and the handler, so only the other answers get an
+//! `answered` line. A submit and a receipt ask are two of those others: the door
+//! counts each and its `answered` line carries the status the client got, the edge's
+//! own included (larry#835, larry#836, larry#504). The host's totals are one `request_totals` line on each
+//! reload and at the stop; a tenant's metrics count only the answers the edge
+//! admitted it for.
 //!
-//! A submit's line carries the status the door answered with (larry#835). What the edge
-//! answers itself, such as 404, 405, 413 and 431, has no line here (larry#504).
+//! The authenticator, the handlers, the door and the observer do no I/O: each takes
+//! one short lock, counts and queues its line, and one named thread writes the lines.
+//! A log reader that stops reading fills the queue; further event lines are dropped
+//! and counted, and the last [`RELOAD_ROOM`] places stay for reload and host lines. A
+//! stop waits [`DRAIN_GRACE`] for the queue and then leaves the writer to the
+//! process exit.
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -27,11 +38,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use lgwks_bot::app::Answered;
 use lgwks_std::json::json;
 
 use super::receipts::{LIST_PATH as RECEIPTS_PATH, READ_PATH as RECEIPT_PATH};
+use super::requests::Requests;
 use super::submit::PATH as TASKS_PATH;
 use super::{HEALTH_PATH, MAX_TENANT_KEYS, METRICS_PATH, ServeError, WHOAMI_PATH, is_tenant};
+
+/// The routes answered on the command pool: their status is the door's or the
+/// edge's, so only the observer's line says it.
+const ON_POOL: [&str; 3] = [TASKS_PATH, RECEIPTS_PATH, RECEIPT_PATH];
 
 /// Event lines that may wait for the writer.
 const EVENT_ROOM: usize = 4_096;
@@ -41,6 +58,43 @@ const RELOAD_ROOM: usize = 64;
 
 /// How long a stop waits for the lines still queued.
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+/// The label of an answer whose verb and path name no route.
+const UNMATCHED: &str = "unmatched";
+
+/// One answer the edge wrote, as `App::observe` tells it. It holds no raw path,
+/// header or body.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Heard<'answer> {
+    /// The request's verb, from a closed set.
+    method: &'static str,
+    /// The matched route's registered path.
+    route: Option<&'answer str>,
+    /// The status written.
+    status: u16,
+    /// The tenant the edge admitted.
+    tenant: Option<&'answer str>,
+    /// The body bytes written.
+    bytes: u64,
+    /// From the request head to the answer.
+    elapsed: Duration,
+    /// Answers the edge dropped before this one.
+    missed: u64,
+}
+
+impl<'answer> From<&Answered<'answer>> for Heard<'answer> {
+    fn from(answered: &Answered<'answer>) -> Self {
+        Self {
+            method: answered.method(),
+            route: answered.route(),
+            status: answered.status(),
+            tenant: answered.tenant(),
+            bytes: answered.bytes(),
+            elapsed: answered.elapsed(),
+            missed: answered.missed(),
+        }
+    }
+}
 
 /// A route Larry answers.
 #[derive(Debug, Clone, Copy)]
@@ -61,7 +115,7 @@ pub(super) enum Route {
 
 impl Route {
     /// The route's path below the tenant prefix.
-    const fn path(self) -> &'static str {
+    pub(super) const fn path(self) -> &'static str {
         match self {
             Self::Health => HEALTH_PATH,
             Self::Whoami => WHOAMI_PATH,
@@ -69,6 +123,20 @@ impl Route {
             Self::Tasks => TASKS_PATH,
             Self::Receipts => RECEIPTS_PATH,
             Self::Receipt => RECEIPT_PATH,
+        }
+    }
+
+    /// The label `requests_total` names `template` by: a Larry route's own path,
+    /// else [`UNMATCHED`].
+    fn label(template: Option<&str>) -> &'static str {
+        match template {
+            Some(HEALTH_PATH) => HEALTH_PATH,
+            Some(WHOAMI_PATH) => WHOAMI_PATH,
+            Some(METRICS_PATH) => METRICS_PATH,
+            Some(TASKS_PATH) => TASKS_PATH,
+            Some(RECEIPTS_PATH) => RECEIPTS_PATH,
+            Some(RECEIPT_PATH) => RECEIPT_PATH,
+            Some(_) | None => UNMATCHED,
         }
     }
 }
@@ -106,8 +174,10 @@ impl Refusal {
 }
 
 /// One keyed tenant's counts since the host started.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Default)]
 struct Tenant {
+    /// The answers the edge admitted this tenant for.
+    requests: Requests,
     /// Requests refused for carrying no bearer token.
     missing_bearer: u64,
     /// Requests refused for a token that is not the tenant's key.
@@ -150,6 +220,10 @@ struct State {
     reloads_failed: u64,
     /// Each counted tenant's counts.
     tenants: BTreeMap<Box<str>, Tenant>,
+    /// Every answer the edge wrote.
+    requests: Requests,
+    /// Answers the edge dropped before the observer heard them.
+    missed: u64,
 }
 
 impl State {
@@ -192,6 +266,8 @@ impl Observed {
                 reloads_ok: 0,
                 reloads_failed: 0,
                 tenants: BTreeMap::new(),
+                requests: Requests::default(),
+                missed: 0,
             }),
             event_room,
             tenant_room,
@@ -208,17 +284,86 @@ impl Observed {
         }
     }
 
-    /// Adds one to `tenant`'s count that `slot` picks. A new tenant past the room
-    /// is not counted; its line is still queued.
-    fn count(&self, state: &mut State, tenant: &str, slot: fn(&mut Tenant) -> &mut u64) {
+    /// `tenant`'s counts. A new tenant past the room has none.
+    fn counted<'state>(
+        &self,
+        state: &'state mut State,
+        tenant: &str,
+    ) -> Option<&'state mut Tenant> {
         let room = match u32::try_from(state.tenants.len()) {
             Ok(held) => held < self.tenant_room,
             Err(std::num::TryFromIntError { .. }) => false,
         };
-        if room || state.tenants.contains_key(tenant) {
-            let count = slot(state.tenants.entry(Box::from(tenant)).or_default());
+        (room || state.tenants.contains_key(tenant))
+            .then(|| state.tenants.entry(Box::from(tenant)).or_default())
+    }
+
+    /// Adds one to `tenant`'s count that `slot` picks. A tenant with no counts is
+    /// not counted; its line is still queued.
+    fn count(&self, state: &mut State, tenant: &str, slot: fn(&mut Tenant) -> &mut u64) {
+        if let Some(own) = self.counted(state, tenant) {
+            let count = slot(own);
             *count = count.saturating_add(1);
         }
+    }
+
+    /// One answer the edge wrote: counted for the host and for the tenant it
+    /// admitted, with one line unless the authenticator (a 401) or the route's
+    /// handler (an admitted 200, which the command pool's door never says) has
+    /// said it.
+    pub(super) fn heard(&self, answer: &Heard<'_>) {
+        let route = Route::label(answer.route);
+        let said = answer.status == 401
+            || (answer.status == 200 && answer.tenant.is_some() && !ON_POOL.contains(&route));
+        let line = (!said).then(|| {
+            let micros = answer
+                .elapsed
+                .as_secs()
+                .saturating_mul(1_000_000)
+                .saturating_add(u64::from(answer.elapsed.subsec_micros()));
+            json!({
+                "event": "answered",
+                "method": answer.method,
+                "route": route,
+                "status": answer.status,
+                "tenant": answer.tenant,
+                "bytes": answer.bytes,
+                "elapsed_us": micros,
+            })
+            .to_string()
+        });
+        let mut state = self.lock();
+        state.missed = state.missed.saturating_add(answer.missed);
+        state.requests.record(route, answer.status, answer.elapsed);
+        if let Some(tenant) = answer.tenant
+            && let Some(own) = self.counted(&mut state, tenant)
+        {
+            own.requests.record(route, answer.status, answer.elapsed);
+        }
+        if let Some(text) = line {
+            state.push(
+                Line {
+                    text,
+                    reload: false,
+                },
+                self.event_room,
+            );
+        }
+    }
+
+    /// The line that counts every answer since the host started, printed on each
+    /// reload and at the stop.
+    pub(super) fn totals(&self) {
+        let line = {
+            let state = self.lock();
+            json!({
+                "event": "request_totals",
+                "requests_total": state.requests.total(),
+                "request_seconds": state.requests.seconds(),
+                "answers_missed_total": state.missed,
+            })
+        };
+        self.host_line(&line);
     }
 
     /// One refused bearer of `tenant`: counted for a keyed tenant, and one line. A
@@ -243,20 +388,23 @@ impl Observed {
         );
     }
 
-    /// One request `route` answered for `tenant` with `status`: counted, and one line.
-    /// The app's own check calls every handler with a name no tenant can hold; that is
-    /// not a request.
-    pub(super) fn served(&self, tenant: &str, route: Route, status: u16) {
+    /// One request `route` answered for `tenant`: counted, and one line saying the
+    /// `200` its handler writes. A route on the command pool gets no line here: its
+    /// status is the door's or the edge's, so the observer says it. The app's own
+    /// check calls every handler with a name no tenant can hold; that is not a request.
+    pub(super) fn served(&self, tenant: &str, route: Route) {
         if !is_tenant(tenant) {
             return;
         }
-        let text = json!({
-            "event": "served",
-            "tenant": tenant,
-            "route": route.path(),
-            "status": status,
-        })
-        .to_string();
+        let text = (!ON_POOL.contains(&route.path())).then(|| {
+            json!({
+                "event": "served",
+                "tenant": tenant,
+                "route": route.path(),
+                "status": 200,
+            })
+            .to_string()
+        });
         let slot: fn(&mut Tenant) -> &mut u64 = match route {
             Route::Health => |own| &mut own.health,
             Route::Whoami => |own| &mut own.whoami,
@@ -267,19 +415,21 @@ impl Observed {
         };
         let mut state = self.lock();
         self.count(&mut state, tenant, slot);
-        state.push(
-            Line {
-                text,
-                reload: false,
-            },
-            self.event_room,
-        );
+        if let Some(text) = text {
+            state.push(
+                Line {
+                    text,
+                    reload: false,
+                },
+                self.event_room,
+            );
+        }
     }
 
-    /// One line of the TLS front: a refused accept, or at the stop how its
-    /// connections ended. It has the reload's room, so event lines never crowd it
-    /// out, and one that cannot be written is counted.
-    pub(super) fn front(&self, line: &lgwks_std::json::Value) {
+    /// One line of the host's own: the TLS front's refused accept and its tally
+    /// at the stop, or the request totals. It has the reload's room, so event lines
+    /// never crowd it out, and one that cannot be written is counted.
+    pub(super) fn host_line(&self, line: &lgwks_std::json::Value) {
         let room = self.event_room.saturating_add(RELOAD_ROOM);
         self.lock().push(
             Line {
@@ -314,13 +464,14 @@ impl Observed {
         );
     }
 
-    /// The metrics body `tenant` reads: its own counts, and the host's reloads and
-    /// dropped lines.
+    /// The metrics body `tenant` reads: its own counts, and the host's reloads,
+    /// dropped lines and missed answers.
     pub(super) fn metrics(&self, tenant: &str) -> Vec<u8> {
         let state = self.lock();
+        let unseen = Tenant::default();
         let own = match state.tenants.get(tenant) {
-            Some(counted) => *counted,
-            None => Tenant::default(),
+            Some(counted) => counted,
+            None => &unseen,
         };
         json!({
             "tenant": tenant,
@@ -336,8 +487,11 @@ impl Observed {
                 RECEIPTS_PATH: own.receipts,
                 RECEIPT_PATH: own.receipt,
             },
+            "requests_total": own.requests.total(),
+            "request_seconds": own.requests.seconds(),
             "reload_total": { "ok": state.reloads_ok, "failed": state.reloads_failed },
             "events_dropped_total": state.dropped,
+            "answers_missed_total": state.missed,
         })
         .to_string()
         .into_bytes()
@@ -465,7 +619,7 @@ mod tests {
     fn a_full_queue_drops_event_lines_and_keeps_room_for_a_reload() -> Result<(), Box<dyn Error>> {
         let (observed, lines) = Observed::new(2, 8);
         for _ in 0..3 {
-            observed.served("acme", Route::Whoami, 200);
+            observed.served("acme", Route::Whoami);
         }
         assert_eq!(read(&observed, "acme", "events_dropped_total")?, 1);
         for _ in 0..RELOAD_ROOM {
@@ -494,7 +648,7 @@ mod tests {
     #[test]
     fn an_event_line_that_cannot_be_written_is_counted() -> Result<(), Box<dyn Error>> {
         let (observed, lines) = Observed::new(8, 8);
-        observed.served("acme", Route::Health, 200);
+        observed.served("acme", Route::Health);
         observed.refused("acme", Refusal::WrongKey);
         observed.close();
         write_lines(lines, &observed, Closed);
@@ -506,9 +660,9 @@ mod tests {
     fn a_tenant_past_the_room_is_not_counted_and_a_known_one_still_is() -> Result<(), Box<dyn Error>>
     {
         let (observed, _lines) = Observed::new(8, 1);
-        observed.served("acme", Route::Whoami, 200);
-        observed.served("beta", Route::Whoami, 200);
-        observed.served("acme", Route::Whoami, 200);
+        observed.served("acme", Route::Whoami);
+        observed.served("beta", Route::Whoami);
+        observed.served("acme", Route::Whoami);
         assert_eq!(observed.lock().tenants.len(), 1);
         let answers = read(&observed, "acme", "served_total")?;
         assert_eq!(answers.get("/whoami"), Some(&Value::from(2)));

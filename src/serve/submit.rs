@@ -522,7 +522,7 @@ impl Provider for Door {
         } else {
             Answer::refused(401, "unauthorized", "name yourself")
         };
-        self.observed.served(tenant, ask.route(), answer.status);
+        self.observed.served(tenant, ask.route());
         Some(answer.framed())
     }
 }
