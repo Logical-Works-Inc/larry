@@ -406,8 +406,9 @@ fn entry_digest(entry: &JournalEntry) -> ContentDigest {
     digest
 }
 
-/// Conservatively includes the full decoded enum, parent storage and payload.
-fn decoded_size(entry: &JournalEntry) -> usize {
+/// Conservatively includes the full decoded enum, parent storage and payload:
+/// what a page accounts and what the journal's byte quota counts.
+pub(crate) fn decoded_size(entry: &JournalEntry) -> usize {
     let (payload, parents) = match *entry {
         JournalEntry::Command(ref command) => (
             command.content().payload().len(),

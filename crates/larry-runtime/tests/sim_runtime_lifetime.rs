@@ -523,6 +523,113 @@ fn sim_a_retirement_never_skips_or_renumbers_a_consumers_facts() -> Sim {
     Ok(())
 }
 
+/// larry#764: the journal counts the bytes it holds. At its quota a command is
+/// refused typed with nothing written, a restore refuses the history under a
+/// smaller quota and admits again under a larger one, and a quota outside its
+/// range builds nothing.
+#[test]
+fn a_journal_at_its_byte_ceiling_refuses_typed() -> Sim {
+    let quota = 8_192_usize;
+    let held_to = |quota: usize| -> Sim<RuntimeSettings> {
+        let mut bounded = holding(64)?;
+        bounded.journal_bytes = quota;
+        Ok(bounded)
+    };
+    for seed in 0..4_u64 {
+        let holder = tenant(1);
+        let mut runtime: TestRuntime =
+            Runtime::new(held_to(quota)?, ScriptedOwner::new(), clock()?)?;
+        // Pending commands never retire, so only the quota stops them.
+        let mut index = seed.saturating_mul(1_000).saturating_add(1);
+        let refusal = loop {
+            match runtime.submit(command(holder, index)?) {
+                Ok(_) => index = index.saturating_add(1),
+                Err(error) => break error,
+            }
+        };
+        assert!(
+            matches!(refusal, RuntimeError::JournalBytesFull { limit, needed }
+                if limit == quota && needed > quota),
+            "seed {seed}: {refusal:?}"
+        );
+        let held = runtime.journal().len();
+        let again = runtime.submit(command(holder, index)?);
+        assert!(
+            matches!(again, Err(RuntimeError::JournalBytesFull { .. })),
+            "seed {seed}: {again:?}"
+        );
+        assert_eq!(
+            runtime.journal().len(),
+            held,
+            "seed {seed}: nothing written"
+        );
+
+        let narrowed: Result<TestRuntime, _> = restore(
+            held_to(quota.div_euclid(2))?,
+            ScriptedOwner::new(),
+            clock()?,
+            runtime.journal().clone(),
+        );
+        assert!(
+            matches!(narrowed, Err(RuntimeError::JournalBytesFull { .. })),
+            "seed {seed}: a history past the quota is refused"
+        );
+        let journal = runtime.into_journal();
+        let mut widened: TestRuntime =
+            restore(held_to(quota * 2)?, ScriptedOwner::new(), clock()?, journal)?;
+        let admitted = widened.submit(command(holder, index)?)?;
+        assert_eq!(admitted, CommandAcceptance::Initial, "seed {seed}");
+    }
+    for outside in [0, (1_usize << 30) + 1] {
+        let built: Result<TestRuntime, _> =
+            Runtime::new(held_to(outside)?, ScriptedOwner::new(), clock()?);
+        assert!(
+            matches!(
+                built,
+                Err(RuntimeError::BadSetting {
+                    name: "journal_bytes",
+                    ..
+                })
+            ),
+            "{outside} bytes"
+        );
+    }
+    Ok(())
+}
+
+/// Many more runs than either journal ceiling holds, with a run table that never
+/// fills: finished runs leave before the ceiling and no run is refused
+/// (larry#764).
+#[test]
+fn sim_a_long_lived_runtime_outlives_both_journal_ceilings() -> Sim {
+    let seed = 0x0764_u64;
+    for (entries, quota) in [(200_usize, None), (65_536, Some(65_536_usize))] {
+        let mut narrow = holding(1_024)?;
+        narrow.max_tenants = 16;
+        narrow.journal_capacity = entries;
+        // Under the byte quota the history stays far inside the entry ceiling.
+        let mut bound = entries;
+        if let Some(quota) = quota {
+            narrow.journal_bytes = quota;
+            bound = 1_000;
+        }
+        let mut runtime: TestRuntime = Runtime::new(narrow, succeeding(1..=2_000), clock()?)?;
+        let mut longest = 0_usize;
+        for index in 1..=2_000_u64 {
+            complete(&mut runtime, tenant(drawn(seed, index)), index)?;
+            longest = longest.max(runtime.journal().len());
+        }
+        assert!(longest <= bound, "{quota:?}: {longest} entries");
+        assert!(!holds(&runtime, 1), "{quota:?}: the first run retired");
+        assert_eq!(
+            runtime.projection().run_state(run_of(1)),
+            Some(RunState::Completed)
+        );
+        assert_eq!(runtime.owner().dispatched().len(), 2_000);
+    }
+    Ok(())
+}
+
 /// A journal file keeps its history: nothing leaves it in memory that a restart
 /// would bring back, so a full table still refuses the next run, and a process
 /// gone at that full table restores every run.

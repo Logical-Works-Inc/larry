@@ -42,6 +42,15 @@ pub enum RuntimeError {
         /// The configured entry ceiling.
         capacity: usize,
     },
+    /// The journal's retained entries would pass its byte quota. Nothing is
+    /// written (larry#764).
+    #[error("journal holds at most {limit} bytes and this entry needs {needed} held")]
+    JournalBytesFull {
+        /// The configured byte quota.
+        limit: usize,
+        /// The bytes the journal would hold with the refused entry.
+        needed: usize,
+    },
     /// The run finished and was retired: it never runs again (larry#489).
     #[error("run {run} is retired; it takes no further command")]
     RunRetired {
@@ -280,6 +289,7 @@ impl RuntimeError {
     pub(crate) const fn ends_the_tick(&self) -> bool {
         match *self {
             Self::JournalFull { .. }
+            | Self::JournalBytesFull { .. }
             | Self::Durable(_)
             | Self::DurableRepeat { .. }
             | Self::DurabilityShort { .. }

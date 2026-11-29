@@ -40,6 +40,9 @@ fn wide(index: usize, lead: u8) -> [u8; 16] {
 fn bench_settings() -> Result<RuntimeSettings, Box<dyn std::error::Error>> {
     let mut configured = settings(&[Scope::FileRead], &[Scope::FileRead], 1_000_000)?;
     configured.journal_capacity = 1_000_000;
+    // The histories under measure hold about 100 MiB decoded (larry#764): none
+    // may leave for room while a hot path is timed over it.
+    configured.journal_bytes = 1 << 30;
     configured.run_capacity = 65_536;
     configured.max_runs_per_tick = 256;
     Ok(configured)
