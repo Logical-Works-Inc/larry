@@ -96,6 +96,7 @@ pub(super) fn drive_with(
         origin: &work,
         redactor: settings.redactor(&ledger)?,
         template: None,
+        skills: String::new(),
         observer: &mut observer,
     };
     let (steps, requests) =

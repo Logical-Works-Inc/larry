@@ -50,7 +50,7 @@ use super::identity::fresh_id;
 use super::island::{Island, Isolation};
 use super::redact::Redactor;
 use super::run::{Place, StreamCallback};
-use super::session_turn::{Bench, Turn};
+use super::session_turn::{Bench, Steps, Turn};
 use super::workspace::report_members;
 use crate::model::Usage;
 
@@ -62,6 +62,10 @@ pub(crate) mod reply;
 pub(crate) const MAX_INSTRUCTION_BYTES: usize = 65_536;
 /// Largest model reply the session parses or keeps in the conversation, in bytes.
 pub(super) const MAX_REPLY_BYTES: usize = 8192;
+/// Largest reply that says a patch, in bytes: its `apply_patch` arguments or its
+/// whole `patch` object. A Messages request asks for at most 8,192 tokens, about
+/// this much text (larry#716, ADR 0219).
+pub(super) const MAX_PATCH_REPLY_BYTES: usize = 32_768;
 /// Largest command or summary one reply may carry, in bytes.
 const MAX_COMMAND_BYTES: usize = 4096;
 /// Bytes of a file the model is shown when it reads one (larry#586).
@@ -279,9 +283,14 @@ pub(crate) fn run_session(
         )?,
         SessionDoor::Eval => Ledger::authorized_eval_repo(settings.state_dir(), cwd)?,
     };
+    // An evaluator's session reads the origin's skills, never a person's.
+    let home = match door {
+        SessionDoor::Tenant => settings.skills_home(),
+        SessionDoor::Eval => None,
+    };
     run_session_prepared(
         instruction,
-        &repository,
+        (&repository, home),
         settings,
         isolation,
         observer,
@@ -319,11 +328,59 @@ fn session_redactor(
     Ok(redactor)
 }
 
+/// The report body of a finished turn: what ran, what it changed, what stopped it
+/// and, for a session in a copy, that change whole or cut (larry#206). The stop
+/// comes back beside it.
+fn turn_body(
+    (task_id, task_digest): (&str, &str),
+    done: Steps,
+    route: &Value,
+    isolation: Isolation,
+    isle: Option<&Island>,
+) -> (Value, Stop) {
+    let authored = authored_usage(&done.usage);
+    let commands = done.tally.results.len();
+    let mut body = json!({
+        "task_id": task_id,
+        "task_digest": task_digest,
+        "diff": null,
+        "results": done.tally.results,
+        "changes": done.tally.changes,
+        "authored": authored,
+        "denied": done.denied.into_iter().collect::<Vec<String>>(),
+        "session": {
+            "stop": done.stop.name(),
+            "commands": commands,
+            "reads": done.tally.reads,
+            "edits": done.tally.edits,
+            "declined": done.tally.declined,
+            "interrupted": done.tally.interrupted,
+            "route": route,
+            "protocol": done.protocol,
+            "compaction": done.compaction,
+            "isolation": match isle {
+                Some(isle) => isle.describe(),
+                None => json!({ "mode": isolation.name() }),
+            },
+            "handoff": done.handoff.name(),
+        },
+    });
+    if isle.is_some()
+        && let Some(object) = body.as_object_mut()
+    {
+        for (name, member) in report_members(done.diff) {
+            object.insert(name.to_owned(), member);
+        }
+    }
+    (body, done.stop)
+}
+
 /// Runs the session in an already authorized directory: the route, the model,
-/// the gated proposal and the sealed report.
+/// the gated effects and the sealed report. The setup effect reads the skills
+/// from that directory and, with one, from the person's home (larry#795).
 fn run_session_prepared(
     instruction: &str,
-    cwd: &Path,
+    (cwd, home): (&Path, Option<&Path>),
     settings: &Settings,
     isolation: Isolation,
     observer: &mut dyn Observer,
@@ -356,15 +413,19 @@ fn run_session_prepared(
         // A session is stopped by its own person, so none outside it withdraws it.
         withdrawal: None,
     };
-    // The session's first effect: opened inside the gate, so a denied session copies nothing.
+    // The session's first effect: opened inside the gate, so a denied session copies nothing
+    // and reads no skill.
     let (opened, run_id) = (&island, task_id.as_str());
     let setup = move || {
         let copy = open_island(isolation, settings, run_id, cwd)?;
-        session_redactor(settings, ledger, cwd, opened.get_or_init(|| copy).as_ref())
+        let redactor =
+            session_redactor(settings, ledger, cwd, opened.get_or_init(|| copy).as_ref())?;
+        let skills = super::skills::load(ledger, &prepared.tenant_text, cwd, home)?;
+        Ok((redactor, skills))
     };
     let eyes: &mut dyn Observer = &mut *observer;
     // Each model call, step and apply is then its own effect (larry#771).
-    let report = gate::admit_session(subject, admission, setup, |redactor, commands| {
+    let report = gate::admit_session(subject, admission, setup, |(redactor, skills), commands| {
         let isle = island.get().and_then(Option::as_ref);
         let turn = Turn {
             bench: Bench {
@@ -385,45 +446,14 @@ fn run_session_prepared(
             redactor,
             // The route's words lead the system turn (larry#205).
             template: route.prompt(),
+            skills: skills.section,
             observer: eyes,
         };
         let done = turn.run(instruction, commands)?;
-        let authored = authored_usage(&done.usage);
-        let commands = done.tally.results.len();
-        let mut body = json!({
-            "task_id": task_id,
-            "task_digest": task_digest,
-            "diff": null,
-            "results": done.tally.results,
-            "changes": done.tally.changes,
-            "authored": authored,
-            "denied": done.denied.into_iter().collect::<Vec<String>>(),
-            "session": {
-                "stop": done.stop.name(),
-                "commands": commands,
-                "reads": done.tally.reads,
-                "edits": done.tally.edits,
-                "declined": done.tally.declined,
-                "interrupted": done.tally.interrupted,
-                "route": route.seal(),
-                "protocol": done.protocol,
-                "compaction": done.compaction,
-                "isolation": match isle {
-                    Some(isle) => isle.describe(),
-                    None => json!({ "mode": isolation.name() }),
-                },
-                "handoff": done.handoff.name(),
-            },
-        });
-        // An isolated session records the change it made, whole or cut (larry#206).
-        if isle.is_some()
-            && let Some(object) = body.as_object_mut()
-        {
-            for (name, member) in report_members(done.diff) {
-                object.insert(name.to_owned(), member);
-            }
-        }
-        stop = Some(done.stop);
+        let named = (task_id.as_str(), task_digest.as_str());
+        let (mut body, ended) = turn_body(named, done, &route.seal(), isolation, isle);
+        super::skills::name_sent(&mut body, skills.record);
+        stop = Some(ended);
         Ok(Report::sealed(body, &prepared.seal_key, prepared.seal_id))
     })?;
     let stop = match stop {

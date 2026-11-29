@@ -1602,9 +1602,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_bot"
-version = "10.0.3"
+version = "10.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "988870d5837c8ca196186ad0853cce13a7b71ce97fb6df0ba118a421f3daf000"
+checksum = "5886b2c1d81f42147eb784116207fbe2f5444f6ec8ac275d273e2d2742515e4b"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",

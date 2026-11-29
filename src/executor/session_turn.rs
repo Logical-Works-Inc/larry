@@ -25,7 +25,7 @@ use self::hands::{Closed, Hands};
 use super::ExecError;
 use super::Ledger;
 use super::Settings;
-use super::compact::{Answer, Conversation, Said};
+use super::compact::{Answer, Conversation};
 use super::digest_hex;
 use super::edit::Edit;
 use super::gate::steps::{Commands, Reach, Spec};
@@ -34,10 +34,10 @@ use super::patch::Patch;
 use super::redact::Redactor;
 use super::rlimit::CommandLimits;
 use super::run::Place;
-use super::session::reply::{Heard, Member, Reply, ReplyFault, parse_heard, tools};
-use super::session::{Approval, MAX_REPLY_BYTES, Observer, Stop};
+use super::session::reply::{Heard, Member, Reply, heard, tools};
+use super::session::{Approval, Observer, Stop};
 use super::workspace::Diff;
-use crate::model::{Called, Completion, ModelClient, ModelError, Usage};
+use crate::model::{Completion, ModelClient, ModelError, Usage};
 
 /// What each effect of a session does (larry#771).
 #[path = "session_hands.rs"]
@@ -178,6 +178,9 @@ pub(super) struct Turn<'a> {
     pub(super) redactor: Redactor,
     /// The route's prompt template, which leads the system turn when it names one.
     pub(super) template: Option<&'a str>,
+    /// The skills the task turn carries ahead of the task, empty when none is on
+    /// (larry#795); they are redacted like any file the model is shown.
+    pub(super) skills: String,
     /// Who hears the session's progress.
     pub(super) observer: &'a mut dyn Observer,
 }
@@ -198,51 +201,6 @@ struct Loop<'a, 'fence, F> {
     calls: usize,
     /// The line of the effect the gate refused.
     denied: Option<String>,
-}
-
-/// The model reply as the conversation keeps it: the reply itself, or only its
-/// length when it is past the bound, so an oversized reply cannot grow the
-/// next request. A blank reply is named, because the Messages API refuses an
-/// empty turn.
-fn kept_reply(reply: &str) -> String {
-    if reply.trim().is_empty() {
-        String::from("(an empty reply)")
-    } else if reply.len() > MAX_REPLY_BYTES {
-        format!(
-            "(a reply of {} bytes, over the bound, was dropped)",
-            reply.len()
-        )
-    } else {
-        reply.to_owned()
-    }
-}
-
-/// What a completion says: the reply as the conversation keeps it and what it
-/// parses into. Only calls that will each be answered are kept as calls; any
-/// other reply is kept as text, so the next request never carries a call with
-/// no result.
-fn heard(completion: &Completion) -> (Said, Result<Heard, ReplyFault>) {
-    let content = completion.content();
-    let parsed = parse_heard(content, completion.called());
-    let said = match *completion.called() {
-        Called::Nothing => Said::Text(kept_reply(content)),
-        Called::One(ref call) if parsed.is_ok() => Said::Called(vec![call.clone()]),
-        Called::One(ref call) => Said::Text(kept_reply(&format!(
-            "(called {} with {})",
-            call.name, call.arguments
-        ))),
-        Called::Several(ref calls) => match parsed {
-            Ok(Heard::Batch(ref members)) => {
-                Said::Called(members.iter().map(|member| member.call.clone()).collect())
-            }
-            Ok(Heard::Step(_)) | Err(_) => {
-                Said::Text(format!("({} calls in one reply)", calls.len()))
-            }
-        },
-        Called::TooMany => Said::Text(String::from("(too many calls in one reply)")),
-        Called::Torn => Said::Text(String::from("(an unreadable call)")),
-    };
-    (said, parsed)
 }
 
 /// What the model is shown for a call of a batch that ran nothing, as step
@@ -302,12 +260,14 @@ impl<'a> Turn<'a> {
             origin,
             redactor,
             template,
+            skills,
             observer,
         } = self;
         // The model works in `.`, wherever that is on this host, and the person's
         // words reach it with their keys masked (larry#589).
         let asked = redactor.masked(instruction);
-        let task = format!("Working directory: .\n\nTask:\n{asked}");
+        let skills = redactor.observed(&skills);
+        let task = format!("Working directory: .\n\n{skills}Task:\n{asked}");
         let native = bench.client.native_tools();
         let mut conversation = Conversation::new(
             &system(template, native),
