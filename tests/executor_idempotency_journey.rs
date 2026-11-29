@@ -24,6 +24,8 @@ use json_at::At;
 mod exec_cli;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
+#[path = "executor_idempotency_journey/run_id.rs"]
+mod run_id;
 
 use std::error::Error;
 use std::fs;

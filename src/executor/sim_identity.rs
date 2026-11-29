@@ -15,11 +15,16 @@ use lgwks_macros::Error;
 use lgwks_std::json::{self, Value};
 use lgwks_std::seeded::Seeded;
 
-use super::super::Task;
-use super::{fresh_id, named_tenant, run_id};
+use super::super::{ExecError, Task};
+use super::{TenantId, fresh_id, named_tenant};
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// [`super::run_id`] in a state directory no earlier build wrote.
+fn run_id(task: &Task, tenant: &TenantId) -> Result<String, ExecError> {
+    super::run_id(task, tenant, |_| Ok(false))
+}
 
 /// Why this simulation's own helper refused: a key it could not draw, or a
 /// document it could not build. The refusals this change is about travel as the
@@ -258,6 +263,54 @@ fn sim_fresh_run_ids_never_repeat_or_go_backwards_for_every_seed() -> TestResult
             seen.insert(text);
         }
         assert_eq!(seen.len(), 256, "256 fresh run ids are 256 values");
+    }
+    Ok(())
+}
+
+/// The upgrade, over many tenants: a keyed run id declares version 8 and the RFC
+/// variant; the id an earlier build used is the same digest, differing in those six
+/// bits alone, and it is kept exactly while something stands under it (larry#497).
+#[test]
+fn sim_a_keyed_run_id_declares_version_eight_for_every_tenant() -> TestResult {
+    for seed in SEEDS {
+        let mut seeded = Seeded::from_seed(seed);
+        for client in 0..64 {
+            let tenant = named_tenant(&format!("tenant-{seed}-{client}"))?;
+            let length = 1_usize.saturating_add(seeded.index(64)?);
+            let key = drawn_key(&mut seeded, length)?;
+            let task = document("/tmp/a", Some(&Value::String(key.as_str().into())))?;
+
+            let mut asked = String::new();
+            let current = super::run_id(&task, &tenant, |former| {
+                former.clone_into(&mut asked);
+                Ok(false)
+            })?;
+            let parsed = lgwks_std::id::Uuid::parse(&current)?;
+            assert_eq!(parsed.version(), Some(8), "seed {seed}: {current}");
+
+            let kept = super::run_id(&task, &tenant, |_| Ok(true))?;
+            assert_eq!(
+                kept, asked,
+                "seed {seed}: the id asked about is the one kept"
+            );
+            let mut expected = *lgwks_std::id::Uuid::parse(&kept)?.as_bytes();
+            let &mut [_, _, _, _, _, _, ref mut version, _, ref mut variant, ..] = &mut expected;
+            *version = (*version % 16).saturating_add(128);
+            *variant = (*variant % 64).saturating_add(128);
+            assert_eq!(
+                parsed.as_bytes(),
+                &expected,
+                "seed {seed}: only the version and variant bits move"
+            );
+
+            let refused = super::run_id(&task, &tenant, |_| {
+                Err(ExecError::Journals(std::io::Error::other("unreadable")))
+            });
+            assert!(
+                matches!(refused, Err(ExecError::Journals(_))),
+                "seed {seed}: a state that cannot be read names no id"
+            );
+        }
     }
     Ok(())
 }
