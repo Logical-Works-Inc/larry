@@ -12,6 +12,7 @@ use lgwks_std::json::{self, Value, json};
 
 use super::fence_control::Slot;
 use super::gate::steps::{Commands, Reach, Spec};
+use super::ledger::runs::WITHDRAWN;
 use super::proof_run::{self, Runner};
 use super::seal::{SealedRun, seal_run};
 use super::workspace::Workspace;
@@ -221,6 +222,14 @@ pub(super) fn finish_task<'env>(
     if ran.denied.is_none() {
         proof = effects.prove(commands, &floor, &before, &mut ran)?;
     }
+    // The last word on a withdrawal (larry#772): one accepted before this rejects the run,
+    // whichever effect it landed in, and one asked after it finds no running task.
+    if let Some(row) = commands.withdrawal
+        && row.end()?
+    {
+        ran.denied = Some(String::from(WITHDRAWN));
+        proof = None;
+    }
     let tenant_seal = prepared.seal();
     Ok(seal_run(
         SealedRun {
@@ -387,8 +396,8 @@ impl<'env> Effects<'env> {
                     ),
                 )?;
                 // A cancelled command's group is already reaped; a run cut short is never
-                // sealed.
-                if result.interrupted() {
+                // sealed. One a person withdrew keeps its result and seals rejected (larry#772).
+                if result.interrupted() && (watch.cancelled)() {
                     return Err(ExecError::Cancelled);
                 }
                 Ok(result)
