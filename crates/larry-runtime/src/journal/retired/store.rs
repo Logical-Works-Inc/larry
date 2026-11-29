@@ -1,5 +1,5 @@
 //! The answers retired runs keep, as rows of a SQLite database (larry#786,
-//! ADR 0215).
+//! ADR 0220).
 //!
 //! Each retirement is one batch in one transaction, committed before the journal
 //! file is renamed over. The file's keyed records hold the last batch and a

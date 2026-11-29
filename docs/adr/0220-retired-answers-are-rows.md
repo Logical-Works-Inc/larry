@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0217: the answers of retired runs are rows beside the journal"
+title: "ADR 0220: the answers of retired runs are rows beside the journal"
 description: Why what a retired run answers moved from memory to SQLite, and how a crash and an altered database are handled.
-resource: /docs/adr/0217-retired-answers-are-rows.md
+resource: /docs/adr/0220-retired-answers-are-rows.md
 tags: [larry, adr, runtime, journal, sqlite, retirement]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: the lifetime sims red on the source of main then green; every larry-runtime test and workspace clippy on the Oracle box, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#786, larry#489, larry#792, logicalworks-crates#1180]
 ---
 
-# 0217: the answers of retired runs are rows beside the journal
+# 0220: the answers of retired runs are rows beside the journal
 
 Status: accepted, 2026-11-29 (larry#786, part 3 of larry#489).
 
@@ -27,7 +27,8 @@ a file that reached its store's ceiling. The byte quota did not count them.
   `larry-runtime` declares no driver). One row for each run, command id and operation, each naming its
   tenant. The key is the identity: another tenant that names it is refused by name.
 - A journal file's database is `<file>.retired`, readable by its owner alone. A memory journal uses a
-  private temporary database with a 2 MiB page cache.
+  private temporary database with a 2 MiB page cache and its rollback journal in memory: it dies with
+  the process, so a journal file for it would be made and removed at every retirement for nothing.
 - A retirement is one batch in one transaction, committed before the journal file is rewritten.
 - The rewritten file holds a keyed seal: the last batch and a digest chain over every batch to it.
 - An open derives the chain again. Rows that are missing or changed are `RetiredUnproven`. Only after
@@ -39,7 +40,7 @@ a file that reached its store's ceiling. The byte quota did not count them.
 ## Consequences
 
 - MEASURED on the Oracle box, 4 cores, 100,000 runs of 16 tenants: resident set 11,424 to 40,016 KiB
-  from run 10,000 to run 100,000 before, 10,588 to 11,992 KiB after.
+  from run 10,000 to run 100,000 before, 10,644 to 12,048 KiB after.
 - MEASURED, 102,400 runs on one journal file: largest journal file 19,575,150 bytes before, 2,401,928
   after; the database holds 18,395,136 bytes (about 180 bytes a run) and a log of 4,408,432.
 - MEASURED cold build of `larry-runtime`, median of three, load 9 to 14: 289.8 s before, 303.7 s

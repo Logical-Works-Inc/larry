@@ -23,7 +23,7 @@ lgwks_macros = { workspace = true }
 # `wire` carries `journal::RecordJournal`, the journal's file (larry#75, ADR 0023).
 lgwks_bot = { workspace = true, features = ["wire"] }
 lgwks_std = { workspace = true, features = ["json"] }
-# The answers of retired runs are rows, not memory (larry#786, ADR 0217). The
+# The answers of retired runs are rows, not memory (larry#786, ADR 0220). The
 # estate owner of SQLite; larry-runtime names no driver of its own.
 lgwks_deps = { workspace = true, features = ["sqlite"] }
 
