@@ -39,6 +39,7 @@ use super::Report;
 use super::Settings;
 use super::Task;
 use super::identity;
+use super::private_tree;
 use super::recovery::{JOURNALS_DIR, RunLock, journal_path, recovered_evidence};
 use crate::faults::{Fault, Faults};
 
@@ -414,7 +415,7 @@ pub(super) fn admit_then<'env, T: 'env>(
         epoch: run_settings.security_epoch,
         next: Rc::clone(&next),
     };
-    std::fs::create_dir_all(settings.state_dir.join(JOURNALS_DIR)).map_err(ExecError::Journals)?;
+    private_tree(&settings.state_dir, &[JOURNALS_DIR]).map_err(ExecError::Journals)?;
     let path = journal_path(&settings.state_dir, task_id);
     // A journal already here is a dead run's the recovery kept for a passing fault
     // (larry#394): this retry's failure must never remove that evidence.

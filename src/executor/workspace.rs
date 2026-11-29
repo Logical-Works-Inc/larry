@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 use super::ExecError;
+use super::private_tree;
 use crate::faults::{Fault, Faults};
 
 #[cfg(unix)]
@@ -120,8 +121,7 @@ impl Workspace {
         task_id: &str,
         path_env: &str,
     ) -> Result<Workspace, ExecError> {
-        let root = state.join("ws").join(task_id);
-        std::fs::create_dir_all(&root).map_err(ExecError::Workspace)?;
+        let root = private_tree(state, &["ws", task_id]).map_err(ExecError::Workspace)?;
         // Built before any git call: a failed clone or checkout still leaves a directory to remove.
         let workspace = Workspace {
             tree: root.join("tree"),
