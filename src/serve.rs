@@ -9,12 +9,14 @@
 //! the stop. The authenticator does no I/O, so it reads a snapshot of the
 //! digests; the signal watcher re-reads the store on SIGHUP and swaps it. The
 //! edge has no TLS, so a bearer key is only ever served inside this host: no
-//! setting binds another address.
+//! setting binds another address. What the host did is said and counted by
+//! `observe` (larry#727, ADR 0189).
 
 mod error;
+mod observe;
 
 use std::collections::BTreeMap;
-use std::io::{self, Write as _};
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::sync::{Arc, RwLock};
 
@@ -26,6 +28,7 @@ use lgwks_std::hash::Digest;
 use crate::executor::{ExecError, admit_name, state_ledger};
 
 pub use error::ServeError;
+use observe::{Observed, Refusal, Route};
 
 /// The variable naming the address `larry serve` binds.
 const ADDR_VAR: &str = "LARRY_SERVE_ADDR";
@@ -44,6 +47,9 @@ pub const HEALTH_PATH: &str = "/healthz";
 
 /// The path that answers who a key names.
 const WHOAMI_PATH: &str = "/whoami";
+
+/// The path that answers a tenant's own counts.
+const METRICS_PATH: &str = "/metrics";
 
 /// The app's name on the edge.
 const APP_NAME: &str = "larry";
@@ -208,13 +214,25 @@ fn reload(snapshot: &RwLock<Keys>, state: &str) -> Result<usize, ServeError> {
     outcome.map(|()| count)
 }
 
-/// Refuses a tenant name the edge would refuse, before any store is touched.
-fn check_tenant(name: &str) -> Result<(), ServeError> {
-    let valid = (1..=MAX_TENANT_BYTES).contains(&name.len())
+/// Whether `tenant` holds a key in the snapshot; a poisoned one holds none.
+fn keyed(snapshot: &RwLock<Keys>, tenant: &str) -> bool {
+    match snapshot.read() {
+        Ok(keys) => keys.digests.contains_key(tenant),
+        Err(std::sync::PoisonError { .. }) => false,
+    }
+}
+
+/// Whether `name` is a tenant name the edge reads.
+fn is_tenant(name: &str) -> bool {
+    (1..=MAX_TENANT_BYTES).contains(&name.len())
         && name
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
-    if valid {
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// Refuses a tenant name the edge would refuse, before any store is touched.
+fn check_tenant(name: &str) -> Result<(), ServeError> {
+    if is_tenant(name) {
         Ok(())
     } else {
         Err(ServeError::BadTenant {
@@ -279,53 +297,48 @@ pub fn revoke_key(read: impl Fn(&str) -> Option<String>, tenant: &str) -> Result
 }
 
 /// The routes Larry serves, each a transition on its tenant's cell, behind the
-/// key check.
-fn app(snapshot: Arc<RwLock<Keys>>) -> App<()> {
+/// key check. The check tells `observed` of each refusal and each route of the
+/// request it answered.
+fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
+    let refusals = Arc::clone(observed);
+    let health = Arc::clone(observed);
+    let whoami = Arc::clone(observed);
+    let metrics = Arc::clone(observed);
     App::new(APP_NAME)
         .authenticate(move |tenant: &str, headers: &RequestHeaders<'_>| {
-            judge(&snapshot, tenant, headers.bearer()?)
-        })
-        .route(Method::GET, HEALTH_PATH, |_: &mut (), (): ()| {
-            vec![Effect::reply(200, HEALTH_BODY.as_bytes().to_vec())]
+            let bearer = headers.bearer();
+            let who = bearer.and_then(|token| judge(&snapshot, tenant, token));
+            if who.is_none() {
+                let why = Refusal::of(keyed(&snapshot, tenant), bearer.is_some());
+                refusals.refused(tenant, why);
+            }
+            who
         })
         .route_as(
             Method::GET,
+            HEALTH_PATH,
+            move |_: &mut (), who: &Principal, (): ()| {
+                health.served(who.as_str(), Route::Health);
+                vec![Effect::reply(200, HEALTH_BODY.as_bytes().to_vec())]
+            },
+        )
+        .route_as(
+            Method::GET,
             WHOAMI_PATH,
-            |_: &mut (), who: &Principal, (): ()| {
+            move |_: &mut (), who: &Principal, (): ()| {
+                whoami.served(who.as_str(), Route::Whoami);
                 let body = lgwks_std::json::json!({ "principal": who.as_str() });
                 vec![Effect::reply(200, body.to_string().into_bytes())]
             },
         )
-}
-
-/// The one line a reload prints on standard output: how many tenants hold a key
-/// now, or why none do. A closed log pipe must not stop the server (larry#338), so
-/// a failed write is reported on stderr and the host keeps serving.
-fn announce_reload(outcome: &Result<usize, ServeError>) {
-    let line = match *outcome {
-        Ok(count) => lgwks_std::json::json!({ "reloaded": true, "keyed_tenants": count }),
-        Err(ref cause) => lgwks_std::json::json!({
-            "reloaded": false,
-            "keyed_tenants": 0,
-            "refused": cause.to_string(),
-        }),
-    };
-    let mut out = io::stdout().lock();
-    if let Err(cause) = writeln!(out, "{line}").and_then(|()| out.flush()) {
-        report_reload_fault(&cause);
-    }
-}
-
-/// Reports a reload line that could not be written on standard error, the
-/// operator's channel. A stderr that also failed leaves no channel to report on,
-/// and the watcher keeps serving regardless (larry#338).
-fn report_reload_fault(cause: &io::Error) {
-    let mut err = io::stderr().lock();
-    let written = writeln!(
-        err,
-        "larry serve: reload line could not be written: {cause}"
-    );
-    drop(written);
+        .route_as(
+            Method::GET,
+            METRICS_PATH,
+            move |_: &mut (), who: &Principal, (): ()| {
+                metrics.served(who.as_str(), Route::Metrics);
+                vec![Effect::reply(200, metrics.metrics(who.as_str()))]
+            },
+        )
 }
 
 /// The signals `larry serve` watches, registered before the serving line is
@@ -399,15 +412,18 @@ impl Signals {
 
 /// `larry serve`: bind, register the stop and reload signals, `announce` the bound
 /// address and how many tenants hold a key, then serve until SIGTERM or SIGINT and
-/// drain. Each SIGHUP re-reads the key store and prints one reload line.
+/// drain. Each SIGHUP re-reads the key store and prints one reload line, and each
+/// refused bearer and answered route prints one event line.
 ///
-/// The signal watcher is a scoped thread the scope joins before this returns, so
-/// no task outlives the serve.
+/// The signal watcher is a scoped thread the scope joins before this returns. The
+/// line writer is joined too, unless its reader has stopped reading, when the
+/// process exit ends it.
 ///
 /// # Errors
 ///
 /// [`ServeError::Bind`], [`ServeError::Signal`], [`ServeError::Announce`] from
-/// `announce`, [`ServeError::Watcher`] when the watcher panicked, or
+/// `announce`, [`ServeError::Watcher`] when the watcher panicked,
+/// [`ServeError::Writer`] when the line writer cannot start or panicked, or
 /// [`ServeError::Host`] from the edge.
 pub fn run(
     settings: Settings,
@@ -423,12 +439,13 @@ pub fn run(
     announce(local, settings.keys.digests.len()).map_err(ServeError::Announce)?;
     let state = settings.state;
     let snapshot = Arc::new(RwLock::new(settings.keys));
-    let app = app(Arc::clone(&snapshot));
+    let (observed, writer) = observe::start()?;
+    let app = app(Arc::clone(&snapshot), &observed);
     let stop = EdgeStop::new();
     let done = CancellationToken::new();
-    std::thread::scope(|scope| {
+    let served = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
-            signals.wait(&done, || announce_reload(&reload(&snapshot, &state)));
+            signals.wait(&done, || observed.reloaded(&reload(&snapshot, &state)));
             stop.stop();
         });
         let served = app.serve(listener, &stop).map_err(ServeError::Host);
@@ -437,7 +454,9 @@ pub fn run(
             cause: crate::panic_text(&*panic),
         })?;
         served
-    })
+    });
+    let written = writer.finish(&observed);
+    served.and(written)
 }
 
 #[cfg(test)]
@@ -451,6 +470,7 @@ mod tests {
 
     use super::{
         ADDR_VAR, HEALTH_BODY, Keys, ServeError, Settings, app, check_tenant, default_addr, judge,
+        keyed, observe,
     };
 
     /// Keys for each of `names`, each holding `lk_<name>`.
@@ -630,11 +650,28 @@ mod tests {
             judge(&snapshot, "alpha", "lk_alpha").is_none(),
             "a poisoned snapshot admits even the right key"
         );
+        assert!(
+            !keyed(&snapshot, "alpha"),
+            "and counts no refusal for the names it cannot read"
+        );
     }
 
     #[test]
-    fn the_app_passes_its_own_check() -> Result<(), lgwks_bot::app::AppError> {
-        app(Arc::new(RwLock::new(keys_for(&[])))).check()
+    fn the_app_passes_its_own_check_and_the_probes_are_not_counted() -> Result<(), Box<dyn Error>> {
+        let (observed, writer) = observe::start()?;
+        app(Arc::new(RwLock::new(keys_for(&[]))), &observed).check()?;
+        let counted: lgwks_std::json::Value =
+            lgwks_std::json::from_slice(&observed.metrics("app.probe"))?;
+        let answered = counted.get("served_total").ok_or("served counts")?;
+        for path in ["/healthz", "/whoami", "/metrics"] {
+            assert_eq!(
+                answered.get(path),
+                Some(&lgwks_std::json::Value::from(0)),
+                "the check's probe of {path} is no request"
+            );
+        }
+        writer.finish(&observed)?;
+        Ok(())
     }
 
     #[test]

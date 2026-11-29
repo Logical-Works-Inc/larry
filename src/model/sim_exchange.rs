@@ -6,6 +6,7 @@
 //! have been processed, so its cost is counted).
 
 use std::error::Error;
+use std::hint::black_box;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -129,6 +130,109 @@ fn sim_a_cancel_answers_while_the_gateway_holds_the_reply() -> Sim {
             3,
             "no cancelled call was resent"
         );
+        Ok(())
+    })
+}
+
+/// The seeds the lost-exchange sim runs.
+const SEEDS: u64 = 32;
+
+/// An exchange this process cannot run to an answer is a typed loss, never a hang and never a
+/// send. By seed, either the exchange thread panics while it looks the route's name up
+/// (larry#510's seam), so the loss carries the panic's words and the client takes the next
+/// call; or the lock over the left exchange is poisoned, so a cancellable call fails closed
+/// before a thread starts (CWE-667). The gateway's port sees no connection either way.
+#[test]
+fn sim_a_lost_exchange_is_typed_and_sends_nothing() -> Sim {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    let never = || false;
+    for seed in 0..SEEDS {
+        let body = vec![b'x'; usize::try_from(seed.wrapping_mul(257) % 4096)?];
+        if seed % 2 == 0 {
+            let cause = format!("the lookup of seed {seed} panics");
+            let said = cause.clone();
+            let exchanges = Exchanges::under(move |options| {
+                let said = said.clone();
+                options.lookup(move |_host| {
+                    assert!(black_box(false), "{said}");
+                    Ok(Vec::new())
+                })
+            });
+            let url = format!("http://gateway-{seed}.invalid:{port}/v1");
+            for attempt in 0..2 {
+                let answer = exchanges
+                    .post(url.clone(), &body, Options::default(), Some(&never))
+                    .map(|reply| reply.status());
+                assert!(
+                    matches!(&answer, Err(ModelError::ExchangeLost { reason }) if reason.contains(&cause)),
+                    "seed {seed} attempt {attempt}: {answer:?}"
+                );
+            }
+        } else {
+            let exchanges = Exchanges::default();
+            std::thread::scope(|scope| {
+                let poisoner = scope.spawn(|| {
+                    let held = exchanges.left();
+                    assert!(black_box(false), "poisons the lock {}", held.is_ok());
+                });
+                assert!(
+                    poisoner.join().is_err(),
+                    "seed {seed}: the lock is poisoned"
+                );
+            });
+            let url = format!("http://127.0.0.1:{port}/v1");
+            let answer = exchanges
+                .post(url, &body, Options::default(), Some(&never))
+                .map(|reply| reply.status());
+            assert!(
+                matches!(&answer, Err(ModelError::ExchangeLost { reason }) if reason.contains("poisoned")),
+                "seed {seed}: {answer:?}"
+            );
+        }
+        assert_eq!(
+            listener.accept().map(drop).map_err(|cause| cause.kind()),
+            Err(std::io::ErrorKind::WouldBlock),
+            "seed {seed}: nothing reached the gateway"
+        );
+    }
+    Ok(())
+}
+
+/// The kept client holds the options of the first call, the route's key among them, so what an
+/// `Exchanges` prints under `{:?}` is its name alone, for every seeded key (CWE-532).
+#[test]
+fn sim_exchanges_print_no_route_key() -> Sim {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let held = AtomicUsize::new(0);
+    std::thread::scope(|scope| -> Sim {
+        let (release, released) = sync_channel::<()>(1);
+        release.send(())?;
+        let (listener, count) = (&listener, &held);
+        let calls = usize::try_from(SEEDS)?;
+        let server = scope.spawn(move || gateway(listener, calls, count, &released));
+        for seed in 0..SEEDS {
+            let key = format!("sk-{:016x}", seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let exchanges = Exchanges::default();
+            let options = Options::default().header("Authorization", format!("Bearer {key}"));
+            let status = exchanges
+                .post(url.clone(), b"{}", options, None)
+                .map(|reply| reply.status());
+            assert_eq!(status, Ok(200), "seed {seed}: the key rode one call");
+            let printed = format!("{exchanges:?}");
+            assert_eq!(printed, "Exchanges { .. }", "seed {seed}");
+            assert!(!printed.contains(&key), "seed {seed}: {printed}");
+            assert_eq!(
+                format!("{exchanges:#?}"),
+                printed,
+                "seed {seed}: the pretty form says no more"
+            );
+        }
+        server
+            .join()
+            .map_err(|panic| crate::panic_text(&*panic))??;
         Ok(())
     })
 }
