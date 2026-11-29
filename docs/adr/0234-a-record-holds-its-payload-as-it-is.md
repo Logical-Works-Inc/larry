@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0229: a record holds its payload as it is"
+title: "ADR 0234: a record holds its payload as it is"
 description: How a journal record carries payload bytes, and how older records are read.
-resource: /docs/adr/0229-a-record-holds-its-payload-as-it-is.md
+resource: /docs/adr/0234-a-record-holds-its-payload-as-it-is.md
 tags: [larry, adr, runtime, journal, codec]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: the sim red on the source of main then green; runtime tests, journal and recovery tests and both formats timed on one build box, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#493, larry#475, larry#487, ADR 0023, ADR 0193]
 ---
 
-# 0229: a record holds its payload as it is
+# 0234: a record holds its payload as it is
 
 Status: accepted, 2026-11-29 (larry#493).
 

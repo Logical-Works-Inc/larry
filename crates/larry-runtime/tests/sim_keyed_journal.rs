@@ -86,7 +86,7 @@ fn written(path: &Path) -> Sim<()> {
 /// More than a record takes beside its payload: version, tag and other parts.
 const BESIDE_PAYLOAD: usize = 512;
 
-/// larry#493, ADR 0229: a record holds the payload bytes as they are, once, so the file
+/// larry#493, ADR 0234: a record holds the payload bytes as they are, once, so the file
 /// costs the payload and a bounded rest, not four bytes for each byte.
 #[test]
 fn sim_a_record_holds_its_payload_once() -> Sim<()> {
