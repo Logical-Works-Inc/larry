@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 use atomic::{AtomicOwner, holder, resolved, swapped_field};
 use larry_contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
 use larry_contracts::binding::{
-    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, ResolvedEffect,
+    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, PayloadHasher, ResolvedEffect,
 };
 use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
@@ -549,8 +549,9 @@ fn e65_queue_saturation_and_recovery() -> Result {
 #[test]
 fn e65_bounds_epochs_and_integrity() -> Result {
     let too_large = vec![0; MAX_BOUND_FIELD_BYTES.saturating_add(1)];
+    let none = PayloadHasher::start().finish();
     assert_eq!(
-        EffectTarget::new(&too_large, b"", b"", b"", b"", b""),
+        EffectTarget::new(&too_large, b"", b"", b"", none, b""),
         Err(BindingError::TooLarge {
             field: BindingField::Resource
         }),
@@ -558,7 +559,7 @@ fn e65_bounds_epochs_and_integrity() -> Result {
     );
     let boundary = vec![0; MAX_BOUND_FIELD_BYTES];
     assert!(
-        EffectTarget::new(&boundary, b"", b"", b"", b"", b"").is_ok(),
+        EffectTarget::new(&boundary, b"", b"", b"", none, b"").is_ok(),
         "inclusive size bound"
     );
     let mut runtime = runtime(0, 0)?;

@@ -6,7 +6,9 @@ use std::time::{Duration, SystemTime};
 
 use super::admitted::admitted;
 use larry_contracts::authority::SecurityEpoch;
-use larry_contracts::binding::{BindingError, BindingField, EffectTarget, ResolvedEffect};
+use larry_contracts::binding::{
+    BindingError, BindingField, EffectTarget, PayloadHasher, ResolvedEffect,
+};
 use larry_contracts::effect::{EffectIntent, EffectOutcome};
 use larry_contracts::ids::{OperationId, TenantId, WorkerId};
 use larry_runtime::owner::{EffectOwner, validate_proof};
@@ -47,12 +49,37 @@ pub(crate) fn resolved(seed: u64, changed: bool) -> Result<ResolvedEffect, Bindi
             original.as_slice()
         }
     };
-    let target = EffectTarget::new(bytes(0), bytes(1), bytes(2), bytes(3), bytes(4), bytes(5))?;
+    let payload = PayloadHasher::start().chunk(bytes(4))?.finish();
+    let target = EffectTarget::new(bytes(0), bytes(1), bytes(2), bytes(3), payload, bytes(5))?;
     Ok(ResolvedEffect::new(
         target,
         if changed && field == 6 { 2 } else { 1 },
         SecurityEpoch::new(u64::from(changed && field == 7)),
     ))
+}
+
+/// A payload far past the identity-field bound, read in pieces so the binding
+/// never takes the whole of it at once (larry#481).
+#[derive(Debug, Clone)]
+pub(crate) struct LargePayload {
+    /// The bytes the effect would send.
+    pub(crate) bytes: Vec<u8>,
+    /// Bytes of one read.
+    pub(crate) piece: usize,
+    /// The byte that differs from the swap observation on.
+    pub(crate) changed_at: usize,
+}
+
+impl LargePayload {
+    /// The identity of the payload as it stands, streamed one piece at a time.
+    fn resolved(&self) -> Result<ResolvedEffect, BindingError> {
+        let mut hasher = PayloadHasher::start();
+        for piece in self.bytes.chunks(self.piece.max(1)) {
+            hasher = hasher.chunk(piece)?;
+        }
+        let target = EffectTarget::new(b"large", b"", b"", b"", hasher.finish(), b"large")?;
+        Ok(ResolvedEffect::new(target, 1, SecurityEpoch::INITIAL))
+    }
 }
 
 /// A deterministic owner whose fourth observation is the atomic effect boundary.
@@ -66,6 +93,8 @@ pub(crate) struct AtomicOwner {
     pub(crate) observations: u64,
     /// Whether the effect's response is deliberately lost.
     pub(crate) lose_reply: bool,
+    /// The large payload this owner binds instead of its seeded fields.
+    pub(crate) large: Option<LargePayload>,
     /// Bounded by the runtime queue/workload in these tests; read through `executed`.
     executed: Vec<(TenantId, OperationId, ResolvedEffect)>,
 }
@@ -79,6 +108,7 @@ impl AtomicOwner {
             change_on,
             observations: 0,
             lose_reply: false,
+            large: None,
             executed: Vec::new(),
         }
     }
@@ -92,6 +122,14 @@ impl AtomicOwner {
     /// Atomically observes the same scripted state used by execution.
     fn observe(&mut self) -> Result<ResolvedEffect, BindingError> {
         self.observations = self.observations.saturating_add(1);
+        if let Some(large) = self.large.as_mut() {
+            if self.observations == self.change_on
+                && let Some(byte) = large.bytes.get_mut(large.changed_at)
+            {
+                *byte ^= 1;
+            }
+            return large.resolved();
+        }
         resolved(
             self.seed,
             self.change_on != 0 && self.observations >= self.change_on,
@@ -218,6 +256,18 @@ mod tests {
             "an unbound intent is refused, never dispatched"
         );
         assert!(owner.executed().is_empty(), "nothing was executed");
+        let mut large = AtomicOwner::new(5, 2);
+        large.large = Some(super::LargePayload {
+            bytes: vec![0; 3],
+            piece: 2,
+            changed_at: 1,
+        });
+        let shown = large.resolve(&intent)?;
+        assert_ne!(
+            large.resolve(&intent)?,
+            shown,
+            "the second observation sees the changed byte"
+        );
         assert_eq!(
             owner.deduplication_window(&intent),
             Some(Duration::MAX),

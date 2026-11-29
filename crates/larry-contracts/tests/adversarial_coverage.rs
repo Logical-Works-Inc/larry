@@ -20,7 +20,7 @@ use larry_contracts::authority::{
     AttenuationRequest, Budget, BudgetUnit, Grant, ResourcePolicy, Scope, SecurityEpoch,
 };
 use larry_contracts::binding::{
-    BindingError, BindingField, EffectBinding, EffectTarget, ResolvedEffect,
+    BindingError, BindingField, EffectBinding, EffectTarget, PayloadHasher, ResolvedEffect,
 };
 use larry_contracts::error::AuthorityError;
 use larry_contracts::ids::{
@@ -46,6 +46,14 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 /// though they ran. Every value below is still asserted exactly.
 fn outlined<F>(func: F) -> F {
     std::hint::black_box(func)
+}
+
+/// A target over six short parts in specification order; the fifth is the
+/// payload, bound by its streamed identity.
+fn target_over(parts: [&[u8]; 6]) -> Result<EffectTarget, BindingError> {
+    let [resource, symlink, recipient, account, body, adapter] = parts;
+    let body = PayloadHasher::start().chunk(body)?.finish();
+    EffectTarget::new(resource, symlink, recipient, account, body, adapter)
 }
 
 /// One scope set from a list.
@@ -334,7 +342,7 @@ fn sim_model_command_scope_maps_to_its_own_capability() -> Outcome {
 // wrapping them onto the epoch.
 #[test]
 fn sim_display_digest_rejects_pre_epoch_expiry() -> Outcome {
-    let target = EffectTarget::new(b"res", b"", b"rcpt", b"acct", b"pay", b"ad")?;
+    let target = target_over([b"res", b"", b"rcpt", b"acct", b"pay", b"ad"])?;
     let new_resolved: fn(EffectTarget, u64, SecurityEpoch) -> ResolvedEffect =
         outlined(ResolvedEffect::new);
     let resolved = new_resolved(target, 1, SecurityEpoch::INITIAL);
@@ -393,7 +401,7 @@ const TARGET_FIELDS: [BindingField; 6] = [
 // schema and the policy epoch is falsified alone.
 #[test]
 fn sim_resolved_effect_verify_names_each_changed_field() -> Outcome {
-    let target = EffectTarget::new(b"r", b"s", b"c", b"a", b"p", b"d")?;
+    let target = target_over([b"r", b"s", b"c", b"a", b"p", b"d"])?;
     let epoch = SecurityEpoch::new(11);
     let new_resolved: fn(EffectTarget, u64, SecurityEpoch) -> ResolvedEffect =
         outlined(ResolvedEffect::new);
@@ -401,7 +409,8 @@ fn sim_resolved_effect_verify_names_each_changed_field() -> Outcome {
     let target_of: fn(&ResolvedEffect) -> &EffectTarget = outlined(ResolvedEffect::target);
     assert_eq!(target_of(&base), &target);
     base.verify(&base)?;
-    // Each bound field oversized past 65,536 bytes is refused by name.
+    // Each identity field past 65,536 bytes is refused by name; the payload has
+    // its own bound, so the same bytes bind there (larry#481).
     let big = vec![b'x'; 65_537];
     for (index, field) in TARGET_FIELDS.into_iter().enumerate() {
         let mut parts: [&[u8]; 6] = [b"r", b"s", b"c", b"a", b"p", b"d"];
@@ -409,10 +418,14 @@ fn sim_resolved_effect_verify_names_each_changed_field() -> Outcome {
             return Err("the field matrix covers every bound field".into());
         };
         *slot = &big;
+        let expected = match field {
+            BindingField::Payload => Ok(()),
+            _ => Err(BindingError::TooLarge { field }),
+        };
         assert_eq!(
-            EffectTarget::new(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]),
-            Err(BindingError::TooLarge { field }),
-            "an oversized field is refused by name, never hashed"
+            target_over(parts).map(|_| ()),
+            expected,
+            "an oversized identity field is refused by name, never hashed"
         );
     }
     // Exactly the swapped field is named, each alone.
@@ -422,7 +435,7 @@ fn sim_resolved_effect_verify_names_each_changed_field() -> Outcome {
             field: BindingField::Resource,
         })?;
         *slot = b"X";
-        EffectTarget::new(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5])
+        target_over(parts)
     };
     for (index, field) in TARGET_FIELDS.into_iter().enumerate() {
         let swapped = new_resolved(changed_target(index)?, 1, epoch);

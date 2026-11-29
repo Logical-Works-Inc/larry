@@ -12,6 +12,7 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 
 use larry_contracts::authority::Scope;
+use larry_contracts::binding::PayloadHasher;
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectOutcome, ReconciliationStrategy};
 use larry_contracts::event::{Event, EventKind, EventSequence};
@@ -283,6 +284,17 @@ fn measure(
     );
     std::io::stderr().lock().write_all(line.as_bytes())?;
     Ok(())
+}
+
+/// What one identity of a ten MiB payload costs: the owner takes it at the
+/// display, the door and every reach (larry#481). The `runs` column is the bytes.
+#[test]
+fn a_ten_mib_payload_identity_prints_its_cost() -> Result<(), Box<dyn std::error::Error>> {
+    let payload = vec![7_u8; 10 * 1_048_576];
+    measure(payload.len(), "payload-identity-bytes", |_| {
+        std::hint::black_box(PayloadHasher::start().chunk(&payload)?.finish());
+        Ok(())
+    })
 }
 
 /// Measures the three public hot paths at every size required by #216.

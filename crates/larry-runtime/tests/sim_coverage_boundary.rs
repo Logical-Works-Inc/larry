@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime};
 use atomic::AtomicOwner;
 use larry_contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
 use larry_contracts::binding::{
-    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, ResolvedEffect,
+    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, PayloadHasher, ResolvedEffect,
 };
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
@@ -364,7 +364,14 @@ fn sim_unbound_reaches_are_refused_missing_display() -> Outcome {
         settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
         FlipOwner {
             calls: 0,
-            target: EffectTarget::new(b"a", b"b", b"c", b"d", b"e", b"f")?,
+            target: EffectTarget::new(
+                b"a",
+                b"b",
+                b"c",
+                b"d",
+                PayloadHasher::start().chunk(b"e")?.finish(),
+                b"f",
+            )?,
         },
         clock()?,
     )?;
