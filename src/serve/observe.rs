@@ -257,6 +257,20 @@ impl Observed {
         );
     }
 
+    /// One line of the TLS front: a refused accept, or at the stop how its
+    /// connections ended. It has the reload's room, so event lines never crowd it
+    /// out, and one that cannot be written is counted.
+    pub(super) fn front(&self, line: &lgwks_std::json::Value) {
+        let room = self.event_room.saturating_add(RELOAD_ROOM);
+        self.lock().push(
+            Line {
+                text: line.to_string(),
+                reload: false,
+            },
+            room,
+        );
+    }
+
     /// One reload: counted by its result, and the line that says how many tenants
     /// hold a key now, or why none do.
     pub(super) fn reloaded(&self, outcome: &Result<usize, ServeError>) {

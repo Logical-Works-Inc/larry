@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use lgwks_std::json::{self, Value, json};
 
@@ -154,7 +154,9 @@ impl StubGateway {
                 }
                 seen
             });
+            let unwinding = Unwinding(self);
             let outcome = run();
+            drop(unwinding);
             self.done.store(true, Ordering::SeqCst);
             wake(self.listener.local_addr()?, |_| Ok(()))?;
             match server.join() {
@@ -163,6 +165,50 @@ impl StubGateway {
             }
         })
     }
+}
+
+/// Gateways whose server could not be woken while their run unwound.
+static UNWOKEN: AtomicU64 = AtomicU64::new(0);
+
+/// Stops the server when the run unwinds, so the scope ends with that panic instead of
+/// waiting on an accept nobody will make (larry#294).
+struct Unwinding<'gateway>(&'gateway StubGateway);
+
+impl Drop for Unwinding<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        self.0.done.store(true, Ordering::SeqCst);
+        let woken = self
+            .0
+            .listener
+            .local_addr()
+            .and_then(|address| wake(address, |_| Ok(())));
+        if let Err(cause) = woken {
+            // The test is already failing; this says why it may not end.
+            let mut errors = io::stderr().lock();
+            let said = writeln!(errors, "the sim gateway was not woken: {cause}");
+            let lost = u64::from(said.is_err()).saturating_add(1);
+            UNWOKEN.fetch_add(lost, Ordering::Relaxed);
+        }
+    }
+}
+
+/// A run that unwinds still stops the gateway, so the test ends on its panic. Without the
+/// stop the scope waits on its server for ever, and a failed assertion reads as a hang
+/// (larry#487 found it: a broken key file hung a session sim past every bound).
+#[test]
+#[should_panic(expected = "the run unwound")]
+fn sim_a_run_that_unwinds_still_stops_the_gateway() {
+    let Ok(gateway) = StubGateway::bind() else {
+        return;
+    };
+    let served = gateway.serve_while(Vec::new(), || -> TestResult {
+        assert!(gateway.url().is_empty(), "the run unwound");
+        Ok(())
+    });
+    assert!(served.is_err(), "a run that unwound returns nothing");
 }
 
 /// Wakes the one accept the server holds with a connection to `address`.

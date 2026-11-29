@@ -21,7 +21,7 @@ use larry_contracts::ids::{CommandId, ContentDigest, OperationId, RunId, TenantI
 use larry_contracts::state::RunState;
 use larry_runtime::consumer::{ConsumerCursor, ConsumerLimits, CursorError};
 use larry_runtime::error::RuntimeError;
-use larry_runtime::journal::{Journal, JournalEntry};
+use larry_runtime::journal::{Journal, JournalEntry, JournalKey};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersionRange};
@@ -523,6 +523,9 @@ fn sim_a_retirement_never_skips_or_renumbers_a_consumers_facts() -> Sim {
     Ok(())
 }
 
+/// The key the journal files here are tagged under.
+const JOURNAL_KEY: JournalKey = JournalKey::new([55; 32]);
+
 /// A journal file keeps its history: nothing leaves it in memory that a restart
 /// would bring back, so a full table still refuses the next run, and a process
 /// gone at that full table restores every run.
@@ -533,7 +536,7 @@ fn sim_a_durable_journal_keeps_its_history() -> Sim {
         let path = guard.path().join("kept.journal");
         let holder = tenant(1);
         let first = seed.saturating_mul(10).saturating_add(1);
-        let journal = Journal::open(&path, holding(2)?.journal_capacity)?;
+        let journal = Journal::open(&path, holding(2)?.journal_capacity, &JOURNAL_KEY)?;
         let mut runtime: TestRuntime =
             restore(holding(2)?, succeeding(first..first + 2), clock()?, journal)?;
         for index in first..first + 2 {
@@ -548,7 +551,7 @@ fn sim_a_durable_journal_keeps_its_history() -> Sim {
             "seed {seed}: {next:?}"
         );
         drop(runtime);
-        let journal = Journal::open(&path, holding(2)?.journal_capacity)?;
+        let journal = Journal::open(&path, holding(2)?.journal_capacity, &JOURNAL_KEY)?;
         let restored: TestRuntime = restore(holding(2)?, ScriptedOwner::new(), clock()?, journal)?;
         for index in first..first + 2 {
             assert!(holds(&restored, index), "seed {seed}: run {index} is whole");
