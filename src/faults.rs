@@ -59,6 +59,15 @@ pub(crate) enum Fault {
         /// The refusal.
         refused: String,
     },
+    /// A `larry eval` origin could not be removed, so the next run's sweep owns it
+    /// (larry#527, ADR 0178).
+    #[error("the eval origin {entry:?} was kept: {refused}")]
+    OriginKept {
+        /// The origin kept.
+        entry: PathBuf,
+        /// The refusal.
+        refused: String,
+    },
     /// A recovery kept a journal for the next start.
     #[error("the recovery kept {entry:?}: {refused}")]
     RecoveryKept {
@@ -108,6 +117,10 @@ impl Fault {
                 ref entry,
                 ref refused,
             } => json!({ "sweep": "kept", "entry": shown(entry), "refused": refused }),
+            Self::OriginKept {
+                ref entry,
+                ref refused,
+            } => json!({ "sweep": "origin-kept", "entry": shown(entry), "refused": refused }),
             Self::RecoveryKept {
                 ref entry,
                 ref refused,
@@ -199,13 +212,21 @@ impl Faults {
 
     /// Sends `fault` as one event. The caller keeps its own outcome: nothing here fails.
     pub(crate) fn emit(&self, fault: Fault) {
+        self.emit_to(&mut io::stderr(), fault);
+    }
+
+    /// [`Self::emit`] with `operator` as the operator's channel. A line it refuses is counted
+    /// as any lost line is, and the refusal is also answered, for a caller that has a second
+    /// place to say it (larry#527, ADR 0178). `None` when the host or the channel took it.
+    pub(crate) fn emit_to(&self, operator: &mut impl Write, fault: Fault) -> Option<io::Error> {
         let event = Event {
             state: self.state.clone(),
             fault,
         };
-        if !self.sink.as_ref().is_some_and(|sink| sink(&event)) {
-            write_line(&mut io::stderr().lock(), &event, &self.lost);
+        if self.sink.as_ref().is_some_and(|sink| sink(&event)) {
+            return None;
         }
+        write_line(operator, &event, &self.lost)
     }
 
     /// Counts one more workspace under this directory that could not be removed, and reports it.
@@ -223,8 +244,8 @@ impl Faults {
 }
 
 /// Writes `event` as one line of `out`, carrying the number of lines `lost` before it. A write
-/// that fails is added to `lost`.
-fn write_line(out: &mut impl Write, event: &Event, lost: &AtomicU64) {
+/// that fails is added to `lost` and answered.
+fn write_line(out: &mut impl Write, event: &Event, lost: &AtomicU64) -> Option<io::Error> {
     let before = lost.swap(0, Ordering::AcqRel);
     let mut line = event.json();
     if before > 0
@@ -232,9 +253,9 @@ fn write_line(out: &mut impl Write, event: &Event, lost: &AtomicU64) {
     {
         object.insert(String::from("lost"), json!(before));
     }
-    if writeln!(out, "{line}").is_err() {
-        lost.fetch_add(before.saturating_add(1), Ordering::AcqRel);
-    }
+    let unwritten = writeln!(out, "{line}").err()?;
+    lost.fetch_add(before.saturating_add(1), Ordering::AcqRel);
+    Some(unwritten)
 }
 
 #[cfg(test)]

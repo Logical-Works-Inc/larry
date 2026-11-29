@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0176: a repository sets a proof floor, and a run under it is rejected"
+title: "ADR 0185: a repository sets a proof floor, and a run under it is rejected"
 description: The floor is a policy row per tenant and repository root, judged by the one derivation the seal and larry verify share.
-resource: /docs/adr/0176-a-repo-sets-a-proof-floor.md
+resource: /docs/adr/0185-a-repo-sets-a-proof-floor.md
 tags: [larry, adr, executor, receipt, mutation-testing, policy]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -10,15 +10,15 @@ status: accepted
 stale_after: 2027-05-28
 sources: [larry#711, larry#301]
 ---
-# ADR 0176: a repository sets a proof floor
+# ADR 0185: a repository sets a proof floor
 
 ## Status
 
-Accepted. This is the third part of larry#301, after ADR 0175.
+Accepted. This is the third part of larry#301, after ADR 0179.
 
 ## Context
 
-ADR 0175 seals how hard a run was tried and refuses nothing. Estate pull requests #285 to #291
+ADR 0179 seals how hard a run was tried and refuses nothing. Estate pull requests #285 to #291
 changed 500 to 1,300 lines, sampled 1 to 4 mutants each and were accepted. `finish`, the gate of
 larry#271, is not on main (open pull request #472), and a delegated task's receipt is sealed in
 one place, so the floor goes there.

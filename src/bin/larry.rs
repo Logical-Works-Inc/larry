@@ -8,7 +8,7 @@
 //! `larry governance` and `larry tracker`, the document gate (larry#53, ADR 0010), and
 //! `larry mascot`, the pixel raccoon's SVG, preview and pet package (larry#152, ADR 0014), and
 //! `larry mutants verdict`, the mutation lane's verdict from main's build (larry#387, ADR 0098), and
-//! `larry floor`, the proof floor of a repository's delegated runs (larry#711, ADR 0176), and
+//! `larry floor`, the proof floor of a repository's delegated runs (larry#711, ADR 0185), and
 //! `larry serve`, the HTTP host on lgwks_bot's app edge (larry#88, ADR 0021), and
 //! `larry help`, `--help` and `-h`, the one table every subcommand and the
 //! `LARRY_*` variables it reads are printed from (larry#228, ADR 0054).
@@ -38,7 +38,7 @@ use governance_cli::{governance_once, tracker_once};
 mod eval_cli;
 use eval_cli::eval_once;
 
-/// `larry floor`, split out by responsibility (larry#711, ADR 0176).
+/// `larry floor`, split out by responsibility (larry#711, ADR 0185).
 #[path = "larry/floor_cli.rs"]
 mod floor_cli;
 use floor_cli::floor_run;
