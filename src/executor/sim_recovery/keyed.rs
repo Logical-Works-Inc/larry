@@ -27,6 +27,7 @@ use super::super::super::journal_key::HostKey;
 use super::super::super::{ExecError, Task};
 use super::super::{Recovered, Recovery, journal_path};
 use super::{SEEDS, TestResult, scratch_directory, settings};
+use crate::admitted::admitted;
 use crate::faults::Faults;
 
 /// The host key these simulations tag their journals under.
@@ -62,9 +63,9 @@ pub(super) fn admitted_but_never_ticked(
     scopes: &BTreeSet<Scope>,
     id: &str,
 ) -> Result<RunId, LeftError> {
-    let tenant = TenantId::from_bytes([9; 16]);
-    let holder = identity::worker_of(&tenant);
-    let (run_id, operation, command_id) = identity::ids_of(id);
+    let tenant = admitted(TenantId::from_bytes, [9; 16]);
+    let holder = identity::worker_of(&tenant)?;
+    let (run_id, operation, command_id) = identity::ids_of(id)?;
     let clock = larry_runtime::live_clock()?;
     let run_settings = with_expiry(task_settings(scopes), lease_start(&clock)?)?;
     let proposal = WorkProposal::new(

@@ -409,10 +409,14 @@ fn session_acceptance_passed(
     settings: &Settings,
     task: &EvalTask,
 ) -> Result<bool, EvalError> {
-    let ledger = Ledger::open(settings.state_dir()).map_err(|cause| EvalError::Exec {
+    let refused = |cause| EvalError::Exec {
         id: task.id.clone(),
         cause,
-    })?;
+    };
+    let ledger = Ledger::open(settings.state_dir()).map_err(refused)?;
+    let limits = ledger
+        .command_limits(settings.tenant_text())
+        .map_err(refused)?;
     let run = format!("{}-acceptance", task.id);
     for command in &task.acceptance {
         let argv = [String::from("sh"), String::from("-c"), command.clone()];
@@ -423,13 +427,10 @@ fn session_acceptance_passed(
             settings.timeout(),
             &ledger,
             &run,
-            RunHooks::new(&|| false, None),
+            RunHooks::new(&|| false, None, limits),
         )
-        .map_err(|cause| EvalError::Exec {
-            id: task.id.clone(),
-            cause,
-        })?;
-        if result.exit_code() != Some(0) || result.timed_out() || result.interrupted() {
+        .map_err(refused)?;
+        if !result.passed() {
             return Ok(false);
         }
     }

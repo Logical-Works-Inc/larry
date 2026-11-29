@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::mem::size_of;
 
 use larry_contracts::event::CausalRef;
-use larry_contracts::ids::{ContentDigest, TenantId};
+use larry_contracts::ids::{ContentDigest, DigestKind, TenantId};
 use lgwks_macros::Error;
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
@@ -265,7 +265,10 @@ impl ConsumerIndex {
         };
         let digest = entry_digest(entry);
         let sequence = offset_bytes(offset);
-        let prefix = ContentDigest::over(&[previous.as_bytes(), &sequence, digest.as_bytes()]);
+        let prefix = ContentDigest::of(
+            DigestKind::ConsumerPrefix,
+            &[previous.as_bytes(), &sequence, digest.as_bytes()],
+        );
         entries.push(IndexedEntry { offset, prefix });
     }
 
@@ -300,7 +303,7 @@ fn origin(tenant: TenantId) -> ConsumerCursor {
         tenant,
         consumed: 0,
         sequence: 0,
-        prefix: ContentDigest::over(&[b"larry-e35-v1", tenant.as_bytes()]),
+        prefix: ContentDigest::of(DigestKind::ConsumerOrigin, &[tenant.as_bytes()]),
     }
 }
 
@@ -327,11 +330,12 @@ fn entry_tenant(entry: &JournalEntry) -> TenantId {
 
 /// Binds record identity and causal metadata as well as its content digest.
 fn entry_digest(entry: &JournalEntry) -> ContentDigest {
+    let hashed = |parts: &[&[u8]]| ContentDigest::of(DigestKind::ConsumerEntry, parts);
     let (mut digest, parents) = match *entry {
         JournalEntry::Command(ref command) => {
-            let payload = ContentDigest::over(&[command.content().payload()]);
+            let payload = hashed(&[command.content().payload()]);
             (
-                ContentDigest::over(&[
+                hashed(&[
                     b"command",
                     command.id().as_bytes(),
                     command.tenant().as_bytes(),
@@ -344,9 +348,9 @@ fn entry_digest(entry: &JournalEntry) -> ContentDigest {
             )
         }
         JournalEntry::Event(ref event) => {
-            let payload = ContentDigest::over(&[event.payload()]);
+            let payload = hashed(&[event.payload()]);
             (
-                ContentDigest::over(&[
+                hashed(&[
                     b"event",
                     event.tenant().as_bytes(),
                     event.run().as_bytes(),
@@ -360,7 +364,7 @@ fn entry_digest(entry: &JournalEntry) -> ContentDigest {
         }
     };
     for parent in parents {
-        digest = ContentDigest::over(&[
+        digest = hashed(&[
             digest.as_bytes(),
             parent.run.as_bytes(),
             &parent.sequence.value().to_be_bytes(),
@@ -536,6 +540,7 @@ mod tests {
     use larry_contracts::ids::CommandId;
 
     use super::*;
+    use crate::admitted::admitted;
 
     /// Appends hash nothing: the tenant index extends on read, so the hot
     /// append path pays no BLAKE3 per fact (larry#215, ADR 0121).
@@ -545,8 +550,8 @@ mod tests {
         let mut journal = Journal::new(8)?;
         for n in 1..=3_u128 {
             journal.accept_command(Command::new(
-                CommandId::from_bytes(n.to_be_bytes()),
-                TenantId::from_bytes([7; 16]),
+                admitted(CommandId::from_bytes, n.to_be_bytes()),
+                admitted(TenantId::from_bytes, [7; 16]),
                 Vec::new(),
                 CommandContent::new(CommandKind::Steer, Box::from(&b"fact"[..])),
             )?)?;

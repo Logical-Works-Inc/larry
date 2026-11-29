@@ -22,9 +22,11 @@ use lgwks_macros::Error;
 use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::{
-    CAPTURE_CHUNK, Captured, ExecError, HEAD_BYTES, Place, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES,
-    TAIL_BYTES, capture, command_for, cut_mark, cut_middle, program, wait_for_status,
+    CAPTURE_CHUNK, Captured, CommandResult, ExecError, HEAD_BYTES, Place, SHOWN_HEAD_BYTES,
+    SHOWN_TAIL_BYTES, TAIL_BYTES, capture, command_for, cut_mark, cut_middle, program,
+    wait_for_status,
 };
+use crate::executor::rlimit::{CommandLimits, Which};
 use crate::executor::session::sim::text as drawn_text;
 
 /// What every test here returns.
@@ -103,9 +105,15 @@ fn sim_a_command_starts_in_a_session_of_its_own() -> TestResult {
         String::from("-c"),
         String::from("true"),
     ];
-    let (built, program) = command_for(&command, Place::Open(Path::new(".")), "/usr/bin:/bin")?;
-    // The first three words are the start gate's own (larry#645); the launch follows them.
-    let launched: Vec<&OsStr> = built.get_args().skip(3).collect();
+    let (built, program) = command_for(
+        &command,
+        Place::Open(Path::new(".")),
+        "/usr/bin:/bin",
+        CommandLimits::SHIPPED,
+    )?;
+    // The first nine words are the start gate's own (larry#645) and its six limits
+    // (larry#499); the launch follows them.
+    let launched: Vec<&OsStr> = built.get_args().skip(9).collect();
     let words = command.iter().map(String::as_str).map(OsStr::new);
     let tool = "/usr/bin/setsid";
     if Path::new(tool).is_file() {
@@ -548,6 +556,40 @@ fn timeout_trace(seed: u64) -> Result<String, WaitSimError> {
         polls.get(),
         clock.now().as_micros()
     ))
+}
+
+/// A command passes only at exit 0, in time, never cancelled and past no limit: each of the
+/// four alone refuses it (larry#499).
+#[test]
+fn sim_a_command_passes_only_at_exit_zero_in_time_and_within_its_limits() {
+    for exit_code in [None, Some(0), Some(1)] {
+        for facts in 0..8_u8 {
+            let [timed_out, interrupted, limited] = [1, 2, 4].map(|bit| facts & bit != 0);
+            let result = CommandResult {
+                argv: Vec::new(),
+                pgid: 1,
+                exit_code,
+                timed_out,
+                interrupted,
+                stdout: String::new(),
+                stderr: String::new(),
+                stdout_dropped: 0,
+                stderr_dropped: 0,
+                stdout_bytes: 0,
+                stderr_bytes: 0,
+                truncated: false,
+                duration_ms: 0,
+                limits: lgwks_std::json::Value::Null,
+                exceeded: if limited {
+                    vec![Which::Memory]
+                } else {
+                    Vec::new()
+                },
+            };
+            let want = exit_code == Some(0) && facts == 0;
+            assert_eq!(result.passed(), want, "{result:?}");
+        }
+    }
 }
 
 /// The command timeout is decided on the injected clock, never the wall: for every seed a wait

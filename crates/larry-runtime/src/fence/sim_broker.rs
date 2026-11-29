@@ -9,11 +9,13 @@
 
 use larry_contracts::authority::SecurityEpoch;
 use larry_contracts::effect::{EffectIntent, ReconciliationStrategy};
+use larry_contracts::error::IdError;
 use larry_contracts::ids::{EffectId, OperationId, RunId, TenantId};
 use lgwks_bot::kernel::broker::{Authority, Broker, BrokerError};
 use lgwks_std::seeded::Seeded;
 
 use super::{ENVIRONMENT, FenceError, FenceRefusal, LAST_EPOCH, RevocationFence, effect_key};
+use crate::admitted::admitted;
 
 /// A fallible sim; a setup failure returns as an error.
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -37,16 +39,16 @@ fn replayed(run: fn(u64) -> Outcome<Vec<String>>) -> Outcome<Vec<String>> {
 
 /// One tenant's operation, its identifiers all the same byte.
 fn operation(byte: u8) -> OperationId {
-    OperationId::from_bytes([byte; 16])
+    admitted(OperationId::from_bytes, [byte; 16])
 }
 
 /// The intent of tenant `byte`, admitted under `epoch`.
 fn intent(byte: u8, epoch: SecurityEpoch) -> EffectIntent {
     EffectIntent::new(
-        EffectId::from_bytes([byte; 16]),
+        admitted(EffectId::from_bytes, [byte; 16]),
         operation(byte),
-        RunId::from_bytes([byte; 16]),
-        TenantId::from_bytes([byte; 16]),
+        admitted(RunId::from_bytes, [byte; 16]),
+        admitted(TenantId::from_bytes, [byte; 16]),
         ReconciliationStrategy::Queryable,
         epoch,
     )
@@ -102,17 +104,26 @@ fn changes_without_an_environment(seed: u64) -> Outcome<Vec<String>> {
     let mut trace = Vec::new();
     for step in 0..STEPS {
         let (call, answer) = match draw.below(5)? {
-            0 => {
-                let byte = u8::try_from(draw.below(4)?)?;
-                let expected = if byte == 0 {
-                    FenceError::ZeroOperation
-                } else {
-                    refused.clone()
-                };
-                let answer = fence.revoke(operation(byte)).map(drop);
-                assert_eq!(answer, Err(expected), "seed {seed} step {step}: revoke");
-                ("revoke", answer)
-            }
+            // The zero operation has no identifier (larry#480), so no withdrawal
+            // can name it; every other one reaches the broker and is refused.
+            0 => match OperationId::from_bytes([u8::try_from(draw.below(4)?)?; 16]) {
+                Ok(named) => {
+                    let answer = fence.revoke(named).map(drop);
+                    assert_eq!(
+                        answer,
+                        Err(refused.clone()),
+                        "seed {seed} step {step}: revoke"
+                    );
+                    ("revoke", answer)
+                }
+                Err(cause) => {
+                    assert!(
+                        matches!(cause, IdError::Nil),
+                        "seed {seed} step {step}: the zero operation is refused: {cause}"
+                    );
+                    ("revoke-zero", Ok(()))
+                }
+            },
             kind => {
                 let (call, answer) = match kind {
                     1 => ("advance", fence.advance_epoch()),

@@ -361,8 +361,8 @@ pub(super) fn admit_and_run(
         bounded
     };
     let expiry = run_settings.validity.valid_until;
-    let holder = identity::worker_of(&tenant);
-    let (run_id, operation, command_id) = identity::ids_of(task_id);
+    let holder = identity::worker_of(&tenant)?;
+    let (run_id, operation, command_id) = identity::ids_of(task_id)?;
 
     let proposal = WorkProposal::new(
         run_id,

@@ -14,16 +14,19 @@ mod origin;
 #[path = "support/sealed_report.rs"]
 mod sealed_report;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use larry_cli::stdin_feed::feed_stdin;
 use larry_cli::{spawn_larry_args, stderr_of};
 use larry_guard::Larry;
 use lgwks_std::json::Value;
+use lgwks_std::seeded::Seeded;
 use origin::{TempDir, fixture};
 use sealed_report::{denial_lines, flag_of, report_of};
 
@@ -109,7 +112,6 @@ fn run_where(
     tenant: &str,
     input: &[u8],
 ) -> Result<Output, Box<dyn Error>> {
-    use std::io::Write as _;
     use std::process::{Command, Stdio};
 
     let tenant = OsStr::from_bytes(tenant.as_bytes()).to_owned();
@@ -126,11 +128,11 @@ fn run_where(
         .current_dir(cwd);
     coverage::forward(&mut command);
     let mut child = Larry::spawn(&mut command)?;
-    child
-        .stdin
-        .take()
-        .ok_or("the child keeps its stdin")?
-        .write_all(input)?;
+    // A refused tenant exits before it reads stdin, which the shared feed allows.
+    feed_stdin(
+        child.stdin.take().ok_or("the child keeps its stdin")?,
+        input,
+    )?;
     Ok(child.wait_with_output()?)
 }
 
@@ -290,6 +292,98 @@ fn moving_the_state_directory_keeps_every_tenant_id() -> TestResult {
         "the moved directory mints the same run id, so the retry answers from the kept report"
     );
     fs::remove_dir_all(&moved)?;
+    Ok(())
+}
+
+/// The reserved UUIDs of RFC 9562 sections 5.9 and 5.10 as a person types
+/// them, the max one in both cases the parser reads, and what each refusal says.
+const RESERVED: [(&str, &str); 3] = [
+    ("00000000-0000-0000-0000-000000000000", "the nil UUID"),
+    ("ffffffff-ffff-ffff-ffff-ffffffffffff", "the max UUID"),
+    ("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", "the max UUID"),
+];
+
+/// Every entry under `directory` with its bytes, so a refusal that wrote
+/// anything, anywhere in the state directory, is seen.
+fn files_under(directory: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, Box<dyn Error>> {
+    let mut found = BTreeMap::new();
+    let mut waiting = vec![directory.to_path_buf()];
+    while let Some(next) = waiting.pop() {
+        for entry in fs::read_dir(&next)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_dir() {
+                waiting.push(path.clone());
+                found.insert(path, Vec::new());
+            } else {
+                let bytes = fs::read(&path)?;
+                found.insert(path, bytes);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A nil or max UUID names nobody (larry#480): every command that takes a
+/// tenant refuses one with one typed line, on an empty state directory it
+/// creates nothing, and on a directory two seeded tenants already use it
+/// changes no byte and both still run.
+#[test]
+fn a_nil_tenant_is_refused_at_every_door() -> TestResult {
+    let (state, origin) = fixture()?;
+    let task = task_json(origin.path(), "HEAD", r#"[["true"]]"#);
+    let mut seeded = Seeded::from_seed(0x0480);
+    let tenants = [
+        format!("first-{}", seeded.below(1_000_000)?),
+        format!("second-{}", seeded.below(1_000_000)?),
+    ];
+
+    let empty = TempDir::new()?;
+    for (name, said) in RESERVED {
+        let keyed = run_as(&["serve", "key", name], empty.path(), "", b"")?;
+        assert_refused(&keyed, said);
+        let doors: [&[&str]; 3] = [&["exec"], &["key", "rotate"], &["route", "list"]];
+        for args in doors {
+            let refused = run_as(args, empty.path(), name, task.as_bytes())?;
+            assert_refused(&refused, said);
+        }
+        let written = files_under(empty.path())?;
+        assert!(
+            written.is_empty(),
+            "{name}: a refused tenant writes nothing: {:?}",
+            written.keys()
+        );
+    }
+
+    for tenant in &tenants {
+        provision_as(state.path(), tenant, origin.path())?;
+        let ran = exec_as(state.path(), tenant, &task)?;
+        assert_eq!(ran.status.code(), Some(0), "{}", stderr_of(&ran));
+    }
+    let before = files_under(state.path())?;
+    for (name, said) in RESERVED {
+        let doors: [&[&str]; 5] = [
+            &["exec"],
+            &["key"],
+            &["key", "rotate"],
+            &["route", "list"],
+            &["verify"],
+        ];
+        for args in doors {
+            let refused = run_as(args, state.path(), name, task.as_bytes())?;
+            assert_refused(&refused, said);
+        }
+        let keyed = run_as(&["serve", "key", name], state.path(), "", b"")?;
+        assert_refused(&keyed, said);
+    }
+    assert!(
+        files_under(state.path())? == before,
+        "a refused tenant changes no byte of a used state directory"
+    );
+    for tenant in &tenants {
+        let ran = exec_as(state.path(), tenant, &task)?;
+        assert_eq!(ran.status.code(), Some(0), "{}", stderr_of(&ran));
+    }
     Ok(())
 }
 

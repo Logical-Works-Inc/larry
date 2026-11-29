@@ -310,6 +310,7 @@ mod tests {
 
     use super::super::{Journal, JournalKey};
     use super::{Backing, JournalEntry, decode, encode};
+    use crate::admitted::admitted;
     use crate::error::RuntimeError;
 
     /// Fallible test outcome.
@@ -322,16 +323,16 @@ mod tests {
 
     /// One command and one event over identities derived from `seed`.
     fn pair(seed: u8) -> Result<[JournalEntry; 2], RuntimeError> {
-        let tenant = TenantId::from_bytes([seed.saturating_add(1); 16]);
+        let tenant = admitted(TenantId::from_bytes, [seed.saturating_add(1); 16]);
         let command = Command::new(
-            CommandId::from_bytes([seed.saturating_add(2); 16]),
+            admitted(CommandId::from_bytes, [seed.saturating_add(2); 16]),
             tenant,
             Vec::new(),
             CommandContent::new(CommandKind::Submit, vec![seed; 3].into_boxed_slice()),
         )?;
         let event = Event::new(
             tenant,
-            RunId::from_bytes([seed.saturating_add(3); 16]),
+            admitted(RunId::from_bytes, [seed.saturating_add(3); 16]),
             EventSequence::new(u64::from(seed)),
             Vec::new(),
             EventKind::CommandAccepted,
@@ -378,8 +379,8 @@ mod tests {
     /// A submit command numbered `n` under the tenant `seed` derives.
     fn command(seed: u8, n: u8) -> Result<Command, RuntimeError> {
         Ok(Command::new(
-            CommandId::from_bytes([n; 16]),
-            TenantId::from_bytes([seed.saturating_add(1); 16]),
+            admitted(CommandId::from_bytes, [n; 16]),
+            admitted(TenantId::from_bytes, [seed.saturating_add(1); 16]),
             Vec::new(),
             CommandContent::new(CommandKind::Submit, vec![seed, n].into_boxed_slice()),
         )?)

@@ -18,6 +18,7 @@ use super::{
     Ack, JOURNAL_KEY, Outcome, Rt, accepted, clock, command, durable, idle_body, ids, journal_file,
     memory, offer, pending, settings, work_body,
 };
+use crate::admitted::admitted;
 use crate::error::RuntimeError;
 use crate::journal::{Journal, JournalEntry};
 use crate::owner::fixture::ScriptedOwner;
@@ -27,12 +28,15 @@ use crate::runtime::{Runtime, TickItem, restore};
 
 /// Tenant `who` (0 is A, 1 is B) and its `index`th submission for `seed`.
 fn work(seed: u64, who: u8, index: u8) -> Result<(Command, RunId), Box<dyn std::error::Error>> {
-    let tenant = TenantId::from_bytes(ids(who.saturating_add(2), seed));
+    let tenant = admitted(TenantId::from_bytes, ids(who.saturating_add(2), seed));
     let step = who.saturating_mul(8).saturating_add(index);
-    let run = RunId::from_bytes(ids(step.saturating_add(0x10), seed));
-    let operation = OperationId::from_bytes(ids(step.saturating_add(0x40), seed));
+    let run = admitted(RunId::from_bytes, ids(step.saturating_add(0x10), seed));
+    let operation = admitted(
+        OperationId::from_bytes,
+        ids(step.saturating_add(0x40), seed),
+    );
     let body = work_body(run, tenant, operation);
-    let id = CommandId::from_bytes(ids(step.saturating_add(0x70), seed));
+    let id = admitted(CommandId::from_bytes, ids(step.saturating_add(0x70), seed));
     Ok((command(id, CommandKind::Submit, &body)?, run))
 }
 
@@ -204,10 +208,10 @@ fn sim_a_reduce_failure_then_retry_is_never_a_silent_duplicate() -> Outcome {
         let steer = idle_body(
             case.run_a,
             case.tenant_b,
-            OperationId::from_bytes(ids(0x20, seed)),
+            admitted(OperationId::from_bytes, ids(0x20, seed)),
         );
         let foreign = case.runtime.ack(command(
-            CommandId::from_bytes(ids(0x21, seed)),
+            admitted(CommandId::from_bytes, ids(0x21, seed)),
             CommandKind::Steer,
             &steer,
         )?);
@@ -442,7 +446,7 @@ fn interleaved(seed: u64) -> Result<u64, Box<dyn std::error::Error>> {
                 let body = work_body(
                     line.first_run,
                     chosen.tenant(),
-                    OperationId::from_bytes(ids(0x30, seed)),
+                    admitted(OperationId::from_bytes, ids(0x30, seed)),
                 );
                 let hijack = command(first_id, CommandKind::Submit, &body)?;
                 let refused = runtime.submit_protocol(&offer(chosen.tenant()), hijack, None);
@@ -543,12 +547,12 @@ fn sim_a_refusal_after_acceptance_never_skips_the_next_pending_command() -> Outc
         runtime.ack(first)?;
         runtime.tick()?;
         let again = command(
-            CommandId::from_bytes(ids(0x7f, seed)),
+            admitted(CommandId::from_bytes, ids(0x7f, seed)),
             CommandKind::Submit,
             &work_body(
                 run_a,
-                TenantId::from_bytes(ids(2, seed)),
-                OperationId::from_bytes(ids(0x4f, seed)),
+                admitted(TenantId::from_bytes, ids(2, seed)),
+                admitted(OperationId::from_bytes, ids(0x4f, seed)),
             ),
         )?;
         let (behind, _) = work(seed, 1, 0)?;

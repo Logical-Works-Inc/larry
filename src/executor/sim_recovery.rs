@@ -29,6 +29,7 @@ use super::{
     JOURNALS_DIR, KeptCause, Recovered, RunLock, journal_live, journal_path, live_between,
     recovered_evidence, run_held,
 };
+use crate::admitted::admitted;
 use crate::faults::Faults;
 
 /// The keyed journals these simulations write and the refusals of the ones they did not.
@@ -493,12 +494,12 @@ fn sim_the_recovery_owner_answers_unknown_only_for_a_full_proof() -> TestResult 
     for seed in SEEDS {
         let mut rng = Seeded::from_seed(seed);
         let byte = u8::try_from(rng.below(200)?)?.saturating_add(1);
-        let operation = OperationId::from_bytes([byte; 16]);
+        let operation = admitted(OperationId::from_bytes, [byte; 16]);
         let intent = EffectIntent::new(
-            EffectId::from_bytes([byte; 16]),
+            admitted(EffectId::from_bytes, [byte; 16]),
             operation,
-            RunId::from_bytes([byte; 16]),
-            TenantId::from_bytes([byte; 16]),
+            admitted(RunId::from_bytes, [byte; 16]),
+            admitted(TenantId::from_bytes, [byte; 16]),
             ReconciliationStrategy::RequiresHuman,
             SecurityEpoch::INITIAL,
         );

@@ -23,6 +23,7 @@ use larry_runtime::projection::{
 };
 use larry_runtime::runtime::{Runtime, restore};
 
+use support::admitted::admitted;
 use support::{
     Client, TestRuntime, assert_state, command_id, operation, proposal, run, runtime_with, seeded,
     settings, submit, succeeded, tenant, unknown,
@@ -502,7 +503,10 @@ fn the_projection_is_discardable() -> Result<(), Box<dyn std::error::Error>> {
 #[test]
 fn outcome_carries_the_operation_it_describes() {
     let intent = EffectIntent::new(
-        larry_contracts::ids::EffectId::from_bytes(*operation(3).as_bytes()),
+        admitted(
+            larry_contracts::ids::EffectId::from_bytes,
+            *operation(3).as_bytes(),
+        ),
         operation(3),
         run(3),
         tenant(1),
@@ -510,7 +514,10 @@ fn outcome_carries_the_operation_it_describes() {
         SecurityEpoch::INITIAL,
     );
     let outcome: EffectOutcome = succeeded(intent.operation);
-    assert_eq!(outcome.operation(), OperationId::from_bytes([3; 16]));
+    assert_eq!(
+        outcome.operation(),
+        admitted(OperationId::from_bytes, [3; 16])
+    );
 }
 
 /// The journal's order is total and checked, and that is what makes the fold's

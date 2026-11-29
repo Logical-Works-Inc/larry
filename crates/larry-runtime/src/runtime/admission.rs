@@ -26,7 +26,7 @@ use larry_contracts::binding::{BindingError, BindingField};
 use larry_contracts::command::{Command, CommandAcceptance, CommandKind};
 use larry_contracts::effect::TerminalDisposition;
 use larry_contracts::event::EventKind;
-use larry_contracts::ids::{ContentDigest, RunId, TenantId, WorkerId};
+use larry_contracts::ids::{RunId, TenantId, WorkerId};
 use larry_contracts::state::{RunState, TransitionEvent};
 
 use super::instant::sample;
@@ -63,8 +63,8 @@ mod restore_tests {
     {
         let mut journal = Journal::new(4)?;
         let command = Command::new(
-            larry_contracts::ids::CommandId::from_bytes([1; 16]),
-            TenantId::from_bytes([2; 16]),
+            crate::admitted::admitted(larry_contracts::ids::CommandId::from_bytes, [1; 16]),
+            crate::admitted::admitted(TenantId::from_bytes, [2; 16]),
             Vec::new(),
             larry_contracts::command::CommandContent::new(
                 CommandKind::Submit,
@@ -462,7 +462,6 @@ where
         &mut self,
         command: &Command,
         proposal: &WorkProposal,
-        content: ContentDigest,
         display: Option<&DisplayedEffect>,
         at: SystemTime,
         report: &mut TickReport,
@@ -539,7 +538,7 @@ where
         // A question bound to this effect is the only way past it: an
         // approval covering its exact content and scopes, never a timeout
         // (D25, E30).
-        if let Err(reason) = self.approved(tenant, proposal, content, at) {
+        if let Err(reason) = self.approved(tenant, proposal, command.content(), at) {
             report.denied.push((proposal.operation(), reason));
             self.advance(run, TransitionEvent::Fail)?;
             return Ok(());

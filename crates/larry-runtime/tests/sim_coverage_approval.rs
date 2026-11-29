@@ -26,6 +26,7 @@ use larry_runtime::protocol::{
     ProtocolVersionRange,
 };
 use larry_runtime::runtime::{Answer, Decision, Question, QuestionError, Subject, restore};
+use support::admitted::admitted;
 use support::{
     Client, TestRuntime, command_id, epoch, operation, proposal, run, runtime, settings, submit,
     tenant,
@@ -150,8 +151,8 @@ fn question_world() -> Result<QuestionWorld, Box<dyn std::error::Error>> {
     let digest = submit(command_id(10), &body)?.content().digest();
     Ok(QuestionWorld {
         tenant,
-        requester: WorkerId::from_bytes([0xA1; 16]),
-        respondent: WorkerId::from_bytes([0xB2; 16]),
+        requester: admitted(WorkerId::from_bytes, [0xA1; 16]),
+        respondent: admitted(WorkerId::from_bytes, [0xB2; 16]),
         run: run(1),
         operation: operation(1),
         body,
@@ -484,8 +485,8 @@ fn sim_closing_run_with_a_question_denies_its_submit() -> Outcome {
 /// the cancellation is acknowledged.
 fn closing_run_denies_its_submit(held_first: bool) -> Outcome {
     let tenant = tenant(2);
-    let requester = WorkerId::from_bytes([0xC3; 16]);
-    let respondent = WorkerId::from_bytes([0xD4; 16]);
+    let requester = admitted(WorkerId::from_bytes, [0xC3; 16]);
+    let respondent = admitted(WorkerId::from_bytes, [0xD4; 16]);
     let run = run(2);
     let operation = operation(2);
     let body = proposal(
