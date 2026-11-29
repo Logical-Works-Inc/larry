@@ -37,7 +37,9 @@
 //! (on by default), which rides the `lgwks_std/json` edge — the full serde
 //! crate, derive macros included, re-exported by lgwks_std. No direct
 //! serde dependency exists or is registered. With `--no-default-features`
-//! the contracts compile without any serialization edge.
+//! the contracts compile without any serialization edge. A record that its
+//! constructor can refuse, or that holds a digest of its own content, is
+//! decoded through that constructor (the private `decode` module).
 
 #![forbid(unsafe_code)]
 
@@ -47,6 +49,8 @@ mod admitted;
 pub mod authority;
 pub mod binding;
 pub mod command;
+#[cfg(feature = "serde")]
+mod decode;
 pub mod effect;
 pub mod error;
 pub mod event;

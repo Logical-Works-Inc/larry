@@ -16,6 +16,8 @@
 
 use lgwks_std::hash;
 
+#[cfg(feature = "serde")]
+use crate::decode::{DecodeError, same_digest};
 use crate::error::{OrderingError, SequenceError};
 use crate::ids::{ContentDigest, RunId, TenantId};
 
@@ -172,15 +174,11 @@ impl EventKind {
     }
 }
 
-/// A recorded fact in a run's event log.
-///
-/// Construction validates the causal-parent bound and canonicalizes the
-/// parent list; the payload digest is computed at construction so the
-/// recorded value carries its own content identity.
+/// What an [`Event`] holds, in memory and on the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
-pub struct Event {
+struct EventFields {
     /// Tenant owning the recorded fact.
     tenant: TenantId,
     /// Run whose journal contains the fact.
@@ -195,6 +193,40 @@ pub struct Event {
     payload: Box<[u8]>,
     /// Digest binding the kind tag and payload.
     payload_digest: ContentDigest,
+}
+
+/// A recorded fact in a run's event log.
+///
+/// Construction validates the causal-parent bound and canonicalizes the
+/// parent list; the payload digest is computed at construction so the
+/// recorded value carries its own content identity. A decoded event is rebuilt
+/// by [`Event::new`] (larry#478).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
+#[cfg_attr(feature = "serde", serde(try_from = "EventFields"))]
+pub struct Event(EventFields);
+
+#[cfg(feature = "serde")]
+impl TryFrom<EventFields> for Event {
+    type Error = DecodeError;
+
+    fn try_from(stored: EventFields) -> Result<Self, Self::Error> {
+        let event = Self::new(
+            stored.tenant,
+            stored.run,
+            stored.sequence,
+            stored.causal_parents,
+            stored.kind,
+            stored.payload,
+        )?;
+        same_digest(
+            "event payload",
+            stored.payload_digest,
+            event.payload_digest(),
+        )?;
+        Ok(event)
+    }
 }
 
 impl Event {
@@ -229,7 +261,7 @@ impl Event {
         hasher.update(&[kind.tag()]);
         hasher.update(&payload);
         let payload_digest = ContentDigest::from_blake3(hasher.finalize());
-        Ok(Self {
+        Ok(Self(EventFields {
             tenant,
             run,
             sequence,
@@ -237,49 +269,49 @@ impl Event {
             kind,
             payload,
             payload_digest,
-        })
+        }))
     }
 
     /// The tenant the event belongs to.
     #[must_use]
     pub const fn tenant(&self) -> TenantId {
-        self.tenant
+        self.0.tenant
     }
 
     /// The run the event belongs to.
     #[must_use]
     pub const fn run(&self) -> RunId {
-        self.run
+        self.0.run
     }
 
     /// The gap-free per-run sequence number.
     #[must_use]
     pub const fn sequence(&self) -> EventSequence {
-        self.sequence
+        self.0.sequence
     }
 
     /// The canonicalized causal parents, sorted and duplicate-free.
     #[must_use]
     pub fn causal_parents(&self) -> &[CausalRef] {
-        &self.causal_parents
+        &self.0.causal_parents
     }
 
     /// The recorded fact's kind.
     #[must_use]
     pub const fn kind(&self) -> EventKind {
-        self.kind
+        self.0.kind
     }
 
     /// The recorded payload bytes.
     #[must_use]
     pub fn payload(&self) -> &[u8] {
-        &self.payload
+        &self.0.payload
     }
 
     /// The BLAKE3 digest over kind tag and payload bytes.
     #[must_use]
     pub const fn payload_digest(&self) -> ContentDigest {
-        self.payload_digest
+        self.0.payload_digest
     }
 }
 

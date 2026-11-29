@@ -14,6 +14,7 @@ use lgwks_macros::Error;
 use lgwks_std::json::{self, Value};
 use lgwks_std::sign::{self, PublicKey, SecretKey, Signature};
 
+use super::proof;
 use super::workspace::DIFF_LIMIT;
 
 /// Domain tag: a seal over a Larry receipt never verifies as any other record.
@@ -95,7 +96,8 @@ pub enum ReceiptError {
     /// The seal does not match the report: a byte of it changed.
     #[error("receipt does not match the report: it was altered: {0}")]
     Mismatch(#[source] sign::VerifyError),
-    /// The sealed verdict contradicts the sealed results, or names no task.
+    /// The sealed verdict or proof strength contradicts the sealed evidence, or the report
+    /// names no task.
     #[error("receipt verdict contradicts the sealed results or names no task")]
     Inconsistent,
     /// The receipt claims accepted over a diff it says it cut (larry#206).
@@ -111,6 +113,8 @@ pub struct Verdict {
     accepted: bool,
     /// The run's task id.
     task_id: String,
+    /// The proof strength the sealed evidence shows, when the run carries one (larry#701).
+    proof: Option<Value>,
 }
 
 impl Verdict {
@@ -124,6 +128,12 @@ impl Verdict {
     #[must_use]
     pub fn task_id(&self) -> &str {
         self.task_id.as_str()
+    }
+
+    /// The proof strength the sealed evidence shows, derived again by the verifier.
+    #[must_use]
+    pub const fn proof(&self) -> Option<&Value> {
+        self.proof.as_ref()
     }
 }
 
@@ -164,7 +174,7 @@ fn diff_cut(body: &Value) -> bool {
 }
 
 /// Whether one command result exited 0 inside its timeout.
-fn passed(result: &Value) -> bool {
+pub(super) fn passed(result: &Value) -> bool {
     result.get("exit_code").and_then(Value::as_i64) == Some(0)
         && result.get("timed_out").and_then(Value::as_bool) == Some(false)
 }
@@ -174,6 +184,7 @@ fn passed(result: &Value) -> bool {
 /// gets no receipt and is never accepted.
 #[must_use]
 pub(crate) fn seal(mut body: Value, key: &SecretKey, key_id: i64) -> (Value, bool) {
+    proof::stamp(&mut body);
     let accepted = acceptance(&body);
     let Some(object) = body.as_object_mut() else {
         return (body, false);
@@ -271,7 +282,7 @@ pub fn verify(bytes: &[u8], trusted: &PublicKey) -> Result<Verdict, ReceiptError
     if claimed == Some(true) && diff_cut(&body) {
         return Err(ReceiptError::TruncatedDiffAccepted);
     }
-    if claimed != Some(accepted) {
+    if claimed != Some(accepted) || !proof::consistent(&body) {
         return Err(ReceiptError::Inconsistent);
     }
     let task_id = body
@@ -279,7 +290,11 @@ pub fn verify(bytes: &[u8], trusted: &PublicKey) -> Result<Verdict, ReceiptError
         .and_then(Value::as_str)
         .ok_or(ReceiptError::Inconsistent)?
         .to_owned();
-    Ok(Verdict { accepted, task_id })
+    Ok(Verdict {
+        accepted,
+        task_id,
+        proof: proof::strength(&body).cloned(),
+    })
 }
 
 #[cfg(test)]
