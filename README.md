@@ -46,7 +46,8 @@ expiry is never consent.
 
     A task may also name `shell`, `timeout_ms` and `deadline_ms`, each under its tenant's ceilings:
     `LARRY_EXEC_MAX_TIMEOUT_MS`, `LARRY_EXEC_MAX_DEADLINE_MS`, `LARRY_EXEC_SHELLS` and `LARRY_EXEC_BASES`.
-    A task past one is refused with nothing cloned (ADR 0111).
+    A task past one is refused with nothing cloned (ADR 0111). Each command runs confined with no network.
+    A task asks with `"network": true`, under `net.egress`. `LARRY_EXEC_OPEN=1` runs it open (ADR 0182).
   - `larry verify` and `larry key`: check a sealed receipt offline (ADR 0006).
   - `larry model`: sends one completion through the configured gateway, if the policy holds `net.egress`.
   - `larry route`: `add`, `list`, `remove`, `default` and `resolve` the routes a tenant owns: where its model
@@ -56,9 +57,9 @@ expiry is never consent.
     Set `LARRY_EVAL_PRICE_IN` and `_OUT`, and `_CACHED` and `_CACHE_WRITE` for cache rates (ADR 0043).
   - `larry serve`: the HTTP host on `LARRY_SERVE_ADDR` (default `127.0.0.1:8787`) over `LARRY_STATE_DIR`;
     `larry serve key <tenant>` prints a tenant's bearer key once, `GET /healthz` is open liveness,
-    `GET /t/{tenant}/healthz` the keyed tenant probe, and SIGTERM drains it. A non-loopback bind is refused
-    unless `LARRY_SERVE_PLAINTEXT=1`, `larry serve revoke <tenant>` revokes a key, and startup refuses past
-    65,536 keys (ADR 0021, ADR 0022, ADR 0040).
+    `GET /t/{tenant}/healthz` the keyed tenant probe, and SIGTERM drains it. It has no TLS, so every
+    non-loopback bind is refused; `larry serve revoke <tenant>` revokes a key, and startup refuses past
+    65,536 keys (ADR 0021, ADR 0022, ADR 0040, ADR 0188).
   - `larry governance`, `larry tracker` and `larry mascot`: the repository's own document, tracker and
     mascot checks (ADR 0010, ADR 0014).
 

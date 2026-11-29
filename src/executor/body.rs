@@ -34,10 +34,12 @@ pub(super) fn run_task(
     // The one clock the deadline reads, anchored like every executor clock (larry#268).
     let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
     let deadline = ceiling::Deadline::start(&clock, limits);
-    // A brief lets the model write the tree, so the command that runs next is model-chosen
-    // code; it runs confined to the workspace. `larry_submit_task` confines too, because a
-    // remote peer drives the run and no person watches a command (larry#324, ADR 0088).
-    let confined = task.confines_acceptance();
+    // Every command runs confined, because it runs the repository's own code (larry#498). Only
+    // the operator's opt-out opens a task, and never one with a brief or from the MCP door,
+    // where the model or a remote peer chose what runs (larry#324, ADR 0088). A confined
+    // command reaches the network only when the task asks and the policy grants it.
+    let confined = !settings.open || task.refuses_opt_out();
+    let network = !confined || task.network();
     // A host that cannot confine refuses the task here, before the route, the clone or a
     // command, with the typed refusal a terminal session already uses (larry#243).
     if confined {
@@ -67,7 +69,7 @@ pub(super) fn run_task(
         Vec::new()
     } else {
         let base = clone(task, repository, settings, &format!("{task_id}/before"))?;
-        let confine = confinement(settings, &base, confined)?;
+        let confine = confinement(settings, &base, confined, network)?;
         runner.measure(&plan.numbers, place(confine.as_ref(), base.path()))?
     };
     // A clone in progress finishes first; a cancel then stops the run before the model.
@@ -75,7 +77,7 @@ pub(super) fn run_task(
     let authored = step
         .map(|step| step.write(workspace.path(), &partition, &redactor, watch))
         .transpose()?;
-    let confine = confinement(settings, &workspace, confined)?;
+    let confine = confinement(settings, &workspace, confined, network)?;
     let mut results = Vec::with_capacity(task.acceptance().len());
     for argv in task.acceptance() {
         // A command ends at its timeout, at the task's deadline, or when the run's owner
@@ -132,6 +134,8 @@ pub(super) fn run_task(
             diff,
             proof,
             deadline_ms: runner.spent.then_some(limits.deadline_ms),
+            confined,
+            network,
         },
         tenant_seal.id,
         tenant_seal.key,
@@ -157,14 +161,16 @@ fn clone(
     Ok(workspace)
 }
 
-/// The confinement of `workspace`'s commands when the task is `confined`.
+/// The confinement of `workspace`'s commands when the task is `confined`, with sockets open
+/// only when `network` says so.
 fn confinement(
     settings: &Settings,
     workspace: &Workspace,
     confined: bool,
+    network: bool,
 ) -> Result<Option<confine::Confine>, ExecError> {
     confined
-        .then(|| island::confine_over(confine::Platform::host(), settings, workspace))
+        .then(|| island::confine_over(confine::Platform::host(), settings, workspace, network))
         .transpose()
 }
 
