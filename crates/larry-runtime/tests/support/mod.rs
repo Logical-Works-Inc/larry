@@ -10,15 +10,21 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use larry_contracts::authority::{BudgetUnit, Scope};
-use larry_contracts::command::{Command, CommandContent, CommandKind};
+use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectOutcome, ReconciliationStrategy};
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
 use larry_contracts::state::RunState;
+use larry_runtime::error::RuntimeError;
+use larry_runtime::owner::EffectOwner;
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_runtime::runtime::{Runtime, RuntimeSettings};
+use larry_runtime::protocol::{
+    MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, ProtocolCapability, ProtocolOffer,
+    ProtocolVersionRange,
+};
+use larry_runtime::runtime::{DisplayedEffect, Runtime, RuntimeSettings};
 use lgwks_bot::kernel::clock::Clock;
 
 #[path = "../../../../tests/support/temp_dir.rs"]
@@ -123,6 +129,58 @@ pub(crate) fn settings(
         BudgetUnit::Requests,
         budget,
     ))
+}
+
+/// The offer a headless client of `tenant` presents: it submits commands and
+/// serves no question.
+pub(crate) fn headless(tenant: TenantId) -> ProtocolOffer {
+    ProtocolOffer::new(
+        tenant,
+        ProtocolVersionRange::new(MIN_PROTOCOL_VERSION, MAX_PROTOCOL_VERSION),
+        BTreeSet::from([ProtocolCapability::SubmitCommand]),
+        true,
+        false,
+    )
+}
+
+/// A headless client of the runtime's one ingress, `submit_protocol`
+/// (larry#485).
+pub(crate) trait Client {
+    /// Submits `command`, with the effect shown for it if any, under its own
+    /// tenant's [`headless`] offer and says how the door accepted it.
+    ///
+    /// # Errors
+    ///
+    /// The door's typed refusal.
+    fn submit_shown(
+        &mut self,
+        command: Command,
+        shown: Option<DisplayedEffect>,
+    ) -> Result<CommandAcceptance, RuntimeError>;
+
+    /// [`Client::submit_shown`] with nothing shown.
+    ///
+    /// # Errors
+    ///
+    /// The door's typed refusal.
+    fn submit(&mut self, command: Command) -> Result<CommandAcceptance, RuntimeError> {
+        self.submit_shown(command, None)
+    }
+}
+
+impl<P, O> Client for Runtime<P, O>
+where
+    P: ProjectionBackend + Default,
+    O: EffectOwner,
+{
+    fn submit_shown(
+        &mut self,
+        command: Command,
+        shown: Option<DisplayedEffect>,
+    ) -> Result<CommandAcceptance, RuntimeError> {
+        self.submit_protocol(&headless(command.tenant()), command, shown)
+            .map(|(acceptance, _version)| acceptance)
+    }
 }
 
 /// A runtime over the scripted owner `owner`.
@@ -266,6 +324,10 @@ fn fixture_contracts() -> Result<(), Box<dyn std::error::Error>> {
     let command = cancel(command_id(1), &body)?;
     assert_eq!(command.id(), command_id(1));
     assert_eq!(command.content().kind(), CommandKind::Cancel);
+    assert_eq!(
+        submit(command_id(2), &body)?.content().kind(),
+        CommandKind::Submit
+    );
     runtime.submit(command)?;
     let tick = runtime.tick()?;
     assert_eq!(tick.admitted(), &[command_id(1)]);

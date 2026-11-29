@@ -23,7 +23,7 @@ use larry_runtime::runtime::{Runtime, TickReport};
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, reopen, replay, work};
 use support::{
-    TestRuntime, assert_state, cancel, command_id, operation, proposal, run, runtime_with,
+    Client, TestRuntime, assert_state, cancel, command_id, operation, proposal, run, runtime_with,
     settings, submit, succeeded, tenant, unknown,
 };
 

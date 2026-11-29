@@ -20,7 +20,8 @@ use std::path::Path;
 
 use larry_contracts::authority::Scope;
 use larry_contracts::effect::{MAX_EFFECT_ATTEMPTS, ReconciliationStrategy};
-use larry_runtime::journal::Journal;
+use larry_contracts::event::EventKind;
+use larry_runtime::journal::{Journal, JournalEntry};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::runtime::restore;
 
@@ -96,10 +97,38 @@ fn sim_a_restart_spends_the_recorded_dispatch_budget() -> Outcome {
     Ok(())
 }
 
-/// The journal a crash leaves when it lands inside the owner call of the
-/// `reach`th dispatch: every earlier record is durable, the reach is not. The
-/// sim drives the real reach and then restores from the snapshot taken before
-/// it, which is the exact state a process that died there would leave.
+/// `journal` as a process that died inside its `reach`th owner call left it:
+/// every entry before that reach's outcome record, which it never wrote.
+fn before_outcome(journal: &Journal, reach: usize) -> Sim<Journal> {
+    let mut left = Journal::new(journal.capacity())?;
+    let mut outcomes = 0_usize;
+    for entry in journal.entries() {
+        match *entry {
+            JournalEntry::Command(ref command) => {
+                left.accept_command(command.clone())?;
+            }
+            JournalEntry::Event(ref event) => {
+                if event.kind() == EventKind::EffectOutcomeRecorded {
+                    outcomes = outcomes.saturating_add(1);
+                    if outcomes == reach {
+                        return Ok(left);
+                    }
+                }
+                left.record(event.clone())?;
+            }
+            ref other => {
+                return Err(format!("a journal entry this cut cannot copy: {other:?}").into());
+            }
+        }
+    }
+    Err(format!("the journal records {outcomes} outcomes, not {reach}").into())
+}
+
+/// A crash inside the owner call of the `reach`th dispatch: every earlier
+/// record is durable, that reach's outcome is not. The sim drives the real
+/// reach and restores from the journal cut before its outcome record, so the
+/// command, its acceptance and its intent are there, as they were synced before
+/// the owner was called.
 fn crash_after_reaches(seed: u64) -> Sim<(usize, usize)> {
     let reach = match seed.checked_rem(u64::from(MAX_EFFECT_ATTEMPTS)) {
         Some(offset) => usize::try_from(offset)?.saturating_add(1),
@@ -110,11 +139,10 @@ fn crash_after_reaches(seed: u64) -> Sim<(usize, usize)> {
         1,
         &read_work(1, 1, ReconciliationStrategy::IdempotentRetrySafe),
     )?;
-    let mut snapshot = runtime.journal().clone();
     for _ in 0..reach {
-        snapshot = runtime.journal().clone();
         runtime.tick()?;
     }
+    let snapshot = before_outcome(runtime.journal(), reach)?;
     let before_crash = runtime.owner().dispatched().len();
     assert_eq!(
         before_crash, reach,
