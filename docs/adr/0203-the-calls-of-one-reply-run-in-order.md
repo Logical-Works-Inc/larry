@@ -36,7 +36,10 @@ and refused a reply with more, so each such reply cost a turn and ran nothing.
 6. A reply runs nothing and is refused whole when it makes more than 16 calls,
    or its calls do not each have a distinct id and a tool name of letters,
    digits, `_` and `-`.
-7. A reply none of whose calls can be read counts toward the three refusals.
+7. A reply that takes no step counts toward the three refusals: one none of
+   whose calls can be read, or a batch of refused calls and the `done` calls they
+   hold back, with a refused call first (larry#824). Such a batch once reset the
+   count, so a model that repeated it was asked again with no bound (CWE-835).
 
 ## Rejected
 
@@ -64,5 +67,6 @@ Ask the gateway for one call again (`parallel_tool_calls` false,
 `sim_a_cancel_mid_batch_runs_nothing_after_it`,
 `sim_a_done_in_a_batch_ends_only_after_calls_that_ran`,
 `sim_a_batch_that_cannot_be_answered_runs_nothing`,
-`sim_the_step_bound_ends_a_batch_part_way`, and the two tool journeys of
-`tests/support/acp_tools.rs`.
+`sim_the_step_bound_ends_a_batch_part_way`,
+`sim_a_batch_that_takes_no_step_counts_toward_the_refused_bound`, and the two
+tool journeys of `tests/support/acp_tools.rs`.
