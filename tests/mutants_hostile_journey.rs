@@ -184,9 +184,9 @@ fn hostile_plan_capacity_binds_at_one_past_each_limit() -> Check {
     Ok(())
 }
 
-/// Scores pass or fail with their exact reports: an empty denominator passes with its zero
-/// tally, a cut below the floor fails, and a run the architectures judge apart fails naming
-/// each mutant (CWE-20; ADR 0098, larry#387).
+/// Scores pass or fail with their exact reports: an empty denominator fails with its zero
+/// tally (larry#519), a cut below the floor fails, and a run the architectures judge apart
+/// fails naming each mutant (CWE-20; ADR 0098, larry#387).
 #[test]
 fn hostile_scores_pass_or_fail_with_their_exact_reports() -> Check {
     let settings = read(".github/workflows/mutants.yml")?;
@@ -198,10 +198,11 @@ fn hostile_scores_pass_or_fail_with_their_exact_reports() -> Check {
     let output = judge(&path, &dir)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
-        output.status.success()
+        output.status.code() == Some(2)
             && stdout.contains("x86_64: viable 0 = caught 0 + missed 0; left out of the denominator: unviable 2, timeout 0")
-            && stdout.lines().last().is_some_and(|line| line == "verdict: pass: x86_64 caught 0 of 0 viable, aarch64 caught 0 of 0 viable, floor 60%"),
-        "an unviable run passes with its zero tally: {stdout}"
+            && stdout.contains("::error::x86_64: no viable mutant: unviable 2, timeout 0")
+            && stdout.lines().last().is_some_and(|line| line == "verdict: fail: x86_64 caught 0 of 0 viable, aarch64 caught 0 of 0 viable, floor 60%"),
+        "an unviable run fails with its zero tally: {stdout}"
     );
     // One missed mutant of one viable misses the floor and exits 2 with its exact report.
     let dir = TempDir::new()?;
