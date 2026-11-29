@@ -2,7 +2,7 @@
 type: ADR
 title: A tenant's kept reports have a quota
 description: Each kept report carries its tenant, and a tenant at its row or byte quota is refused before its keyed task runs.
-resource: /docs/adr/0204-kept-reports-have-a-tenant-quota.md
+resource: /docs/adr/0208-kept-reports-have-a-tenant-quota.md
 tags: [larry, adr, executor, tenant, quota]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: seeded sims and larry exec journeys on the build boxes, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2026-12-27
 sources: [src/executor/ledger_reports.rs, src/executor/rlimit.rs, src/executor/ledger_limits.rs, src/executor.rs]
 ---
 
-# ADR 0204: kept reports and their bounds
+# ADR 0208: kept reports and their bounds
 
 ## Status
 

@@ -1,4 +1,4 @@
-//! A tenant's kept reports (larry#182, larry#781, ADR 0204): the sealed report of each
+//! A tenant's kept reports (larry#182, larry#781, ADR 0208): the sealed report of each
 //! keyed run, read and written by its tenant only, and held to that tenant's row, byte
 //! and day quota.
 //!
