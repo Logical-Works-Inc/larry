@@ -17,6 +17,10 @@ use super::{
 };
 use crate::executor::workspace::{DIFF_LIMIT, Diff, DiffSink, report_members};
 
+/// The proof strength a receipt seals (larry#301).
+#[path = "receipt_proof_tests.rs"]
+mod proof;
+
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

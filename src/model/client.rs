@@ -170,7 +170,7 @@ impl ModelClient {
 
     /// Whether a terminal session offers this client's route its steps as
     /// function tools. The Messages and Responses shapes keep the JSON protocol
-    /// until their own adapters speak tools (larry#713, larry#714, ADR 0178).
+    /// until their own adapters speak tools (larry#713, larry#714, ADR 0185).
     pub(crate) const fn native_tools(&self) -> bool {
         matches!(self.config.kind(), Kind::OpenAiChat)
     }

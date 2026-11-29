@@ -470,7 +470,7 @@ impl Message {
     }
 }
 
-/// One function tool a request offers the model (ADR 0178).
+/// One function tool a request offers the model (ADR 0185).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Tool {
     /// The name the model calls it by.

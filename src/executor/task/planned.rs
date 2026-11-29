@@ -11,7 +11,7 @@ const DEFAULT_SHELL: &str = "sh";
 /// The base a planner's clone checks out when its task names none.
 const DEFAULT_BASE: &str = "HEAD";
 
-/// What a planner door may set on the task it renders (larry#439).
+/// What a planner door may set on the task it renders (larry#439, larry#701).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Knobs<'arg> {
     /// The shell each command runs under, as `<shell> -c <command>`; `sh` when unset.
@@ -22,6 +22,8 @@ pub(crate) struct Knobs<'arg> {
     pub(crate) timeout_ms: Option<u64>,
     /// The longest the whole task may run, in milliseconds.
     pub(crate) deadline_ms: Option<u64>,
+    /// The task document's `proof` member, as the planner wrote it.
+    pub(crate) proof: Option<&'arg lgwks_std::json::Value>,
 }
 
 impl Task {
@@ -78,6 +80,9 @@ impl Task {
                     object.insert(String::from(key), lgwks_std::json::json!(value));
                 }
             }
+            if let Some(proof) = knobs.proof {
+                object.insert(String::from("proof"), proof.clone());
+            }
         }
         Task::parse(document.to_string().as_bytes())
     }
@@ -98,11 +103,13 @@ mod tests {
         let command = vec![String::from("make test")];
         assert_eq!(plain.argv_for(&command), ["sh", "-c", "make test"]);
         assert_eq!((plain.timeout_ms(), plain.deadline_ms()), (None, None));
+        let asked = lgwks_std::json::json!({"journeys": [["./run"]]});
         let knobs = Knobs {
             shell: Some("bash"),
             base: Some("v1.2"),
             timeout_ms: Some(30_000),
             deadline_ms: Some(90_000),
+            proof: Some(&asked),
         };
         let set = Task::shell_via("/tmp/r", "g", &["f"], &["make test"], Some("local"), knobs)?;
         assert_eq!(set.base(), "v1.2", "the planner's base");
@@ -110,6 +117,12 @@ mod tests {
         assert_eq!(set.timeout_ms(), Some(30_000), "the planner's timeout");
         assert_eq!(set.deadline_ms(), Some(90_000), "the planner's deadline");
         assert_eq!(set.route(), Some("local"), "the planner's route");
+        assert_eq!(
+            set.proof_plan().journeys,
+            [vec![String::from("./run")]],
+            "the planner's proof"
+        );
+        assert!(plain.proof_plan().journeys.is_empty(), "no proof unasked");
         Ok(())
     }
 }

@@ -1,5 +1,5 @@
 //! A terminal session's reply protocol: one step per turn, said as one JSON
-//! object or as one call of a function tool (ADR 0178), parsed into the one
+//! object or as one call of a function tool (ADR 0185), parsed into the one
 //! [`Reply`] and refused with an exact reason the model can retry from. This is
 //! the wire half of a session — `super` runs the turn and seals the report,
 //! while this module decides what a reply says (larry#93).

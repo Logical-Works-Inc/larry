@@ -12,7 +12,7 @@
 //! the default policy suffices. Either way the model is told its directory is
 //! `.`, and what it observes passes `super::redact` first (larry#589).
 //! Each reply is one step: on a route that takes function tools one call of
-//! `shell`, `read`, `edit`, `apply_patch` or `done` (ADR 0178), otherwise
+//! `shell`, `read`, `edit`, `apply_patch` or `done` (ADR 0185), otherwise
 //! exactly one JSON object: `{"command": "<sh -c text>"}`,
 //! `{"read": "<path>"}`, `{"edit": {"path", "old", "new", "expect_digest"}}`,
 //! `{"patch": {"text", "expect_digests"}}` or `{"done": "<summary>"}`. The

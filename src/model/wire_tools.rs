@@ -1,4 +1,4 @@
-//! The tool members of the chat-completions shape (ADR 0178): the tools a
+//! The tool members of the chat-completions shape (ADR 0185): the tools a
 //! request offers, the turns that carry a call and its result, and the calls a
 //! reply makes, whole or in stream chunks. Pure functions over JSON.
 

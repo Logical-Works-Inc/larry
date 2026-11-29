@@ -1,4 +1,4 @@
-//! Native tool calls on an OpenAI-compatible route (larry#712, ADR 0178): a
+//! Native tool calls on an OpenAI-compatible route (larry#712, ADR 0185): a
 //! session offers its steps as function tools, takes `tool_calls` back and runs
 //! each through the same gate and executor path as the JSON reply, so the two
 //! protocols seal one report. A call the session cannot read is refused by name

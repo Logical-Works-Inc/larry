@@ -28,6 +28,8 @@
 //!   digest (Cell 04: superseding resolution, not an in-place rewrite).
 
 use crate::authority::SecurityEpoch;
+#[cfg(feature = "serde")]
+use crate::decode::{DecodeError, same_digest};
 use crate::ids::{ContentDigest, EffectId, OperationId, RunId, TenantId};
 
 #[cfg(feature = "serde")]
@@ -277,17 +279,11 @@ pub const fn terminal_disposition(
     }
 }
 
-/// The immutable terminal record of one effect's disposition.
-///
-/// Once constructed the receipt has no mutation API. Later evidence
-/// produces a [`SupersedingResolution`] through [`TerminalReceipt::supersede`],
-/// which reads the original and returns a new record that references it —
-/// the original receipt's disposition is never rewritten in place
-/// (Cell 04).
+/// What a [`TerminalReceipt`] holds, in memory and on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
-pub struct TerminalReceipt {
+struct TerminalReceiptFields {
     /// Operation closed by this immutable receipt.
     operation: OperationId,
     /// Run that reserved the operation.
@@ -298,6 +294,36 @@ pub struct TerminalReceipt {
     disposition: TerminalDisposition,
     /// Identity binding the receipt's semantic fields.
     digest: ContentDigest,
+}
+
+/// The immutable terminal record of one effect's disposition.
+///
+/// Once constructed the receipt has no mutation API. Later evidence
+/// produces a [`SupersedingResolution`] through [`TerminalReceipt::supersede`],
+/// which reads the original and returns a new record that references it —
+/// the original receipt's disposition is never rewritten in place
+/// (Cell 04). A decode publishes it again and refuses a stored digest that
+/// differs (larry#478).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
+#[cfg_attr(feature = "serde", serde(try_from = "TerminalReceiptFields"))]
+pub struct TerminalReceipt(TerminalReceiptFields);
+
+#[cfg(feature = "serde")]
+impl TryFrom<TerminalReceiptFields> for TerminalReceipt {
+    type Error = DecodeError;
+
+    fn try_from(stored: TerminalReceiptFields) -> Result<Self, Self::Error> {
+        let receipt = Self::publish(
+            stored.operation,
+            stored.run,
+            stored.tenant,
+            stored.disposition,
+        );
+        same_digest("terminal receipt", stored.digest, receipt.digest())?;
+        Ok(receipt)
+    }
 }
 
 impl TerminalReceipt {
@@ -319,44 +345,44 @@ impl TerminalReceipt {
             tenant.as_bytes(),
             &[disposition.tag()],
         ]);
-        Self {
+        Self(TerminalReceiptFields {
             operation,
             run,
             tenant,
             disposition,
             digest,
-        }
+        })
     }
 
     /// The stable operation ID the receipt closes out.
     #[must_use]
     pub const fn operation(&self) -> OperationId {
-        self.operation
+        self.0.operation
     }
 
     /// The run the effect belonged to.
     #[must_use]
     pub const fn run(&self) -> RunId {
-        self.run
+        self.0.run
     }
 
     /// The tenant the effect belonged to.
     #[must_use]
     pub const fn tenant(&self) -> TenantId {
-        self.tenant
+        self.0.tenant
     }
 
     /// The recorded disposition.
     #[must_use]
     pub const fn disposition(&self) -> TerminalDisposition {
-        self.disposition
+        self.0.disposition
     }
 
     /// The receipt's content digest — the reference a superseding
     /// resolution cites.
     #[must_use]
     pub const fn digest(&self) -> ContentDigest {
-        self.digest
+        self.0.digest
     }
 
     /// Appends a superseding resolution for later evidence.
@@ -367,8 +393,8 @@ impl TerminalReceipt {
     #[must_use]
     pub fn supersede(&self, disposition: TerminalDisposition) -> SupersedingResolution {
         SupersedingResolution {
-            supersedes: self.digest,
-            operation: self.operation,
+            supersedes: self.0.digest,
+            operation: self.0.operation,
             disposition,
         }
     }

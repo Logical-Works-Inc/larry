@@ -47,7 +47,8 @@ pub(super) enum EvalRun {
 /// model `LARRY_MODEL_*` pins, priced by `LARRY_EVAL_PRICE_IN`/`_OUT`) and print its
 /// scorecard. Prices and the set are checked before the first model call (larry#87). A
 /// fault partway prints the card of the outcomes before it, marked partial, and exits 1
-/// with the cause (larry#399).
+/// with the cause (larry#399). An origin left behind whose event standard error refused
+/// prints the whole card naming it and exits 1 (larry#527).
 pub(super) fn eval_once() -> Result<(), EvalRun> {
     let settings =
         Settings::from_env(process_env().map_err(EvalRun::Exec)?).map_err(EvalRun::Exec)?;

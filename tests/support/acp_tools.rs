@@ -1,5 +1,5 @@
 //! The session journey a model drives with native tool calls (larry#712, ADR
-//! 0178), split from `acp_harbor_journey.rs` so each file keeps its own job.
+//! 0185), split from `acp_harbor_journey.rs` so each file keeps its own job.
 //!
 //! Source: the OpenAI chat completions `tools` and `tool_calls` members.
 //! Requirement proved: the shipped `larry acp` offers its tools on an

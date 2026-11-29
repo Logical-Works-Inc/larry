@@ -1,7 +1,7 @@
 //! A terminal session's turn loop (larry#93, larry#586, larry#606, larry#624):
 //! one model reply after another, each a command, a read, an edit, a patch or
 //! done, until the model says it is done. A route that takes function tools is
-//! offered the steps as tools (ADR 0178). Every step runs only after the person
+//! offered the steps as tools (ADR 0185). Every step runs only after the person
 //! approves it. Every command runs in its own process group under the
 //! executor's timeout and is recorded in `results`, which the session's verdict
 //! reads; every read, edit and patch is recorded in `changes`. The loop stops at
@@ -550,7 +550,7 @@ impl Turn<'_> {
                 // A gateway that takes no tools (a 400, 404 or 422 whose code or
                 // reason says `tool`, as OpenRouter, vLLM and Ollama word it) is
                 // asked again in the JSON protocol, once, before anything was
-                // said in tools (ADR 0178).
+                // said in tools (ADR 0185).
                 Err(ModelError::Client {
                     status: 400 | 404 | 422,
                     ref detail,

@@ -10,7 +10,7 @@ use lgwks_std::json::{self, Map, Value, json};
 use super::route::Kind;
 use super::{Called, Completion, Message, ModelError, Tool, Usage};
 
-/// The tool members of the chat shape (ADR 0178).
+/// The tool members of the chat shape (ADR 0185).
 #[path = "wire_tools.rs"]
 mod tools;
 
@@ -133,7 +133,7 @@ pub(super) fn parse_completion(kind: Kind, body: &[u8]) -> Result<Completion, Mo
 }
 
 /// Read the reply to a chat request that offered tools: it may finish with
-/// `tool_calls` and carry no content (ADR 0178).
+/// `tool_calls` and carry no content (ADR 0185).
 pub(super) fn parse_called(body: &[u8]) -> Result<Completion, ModelError> {
     parse_chat(
         std::str::from_utf8(body).map_err(ModelError::NotUtf8)?,
@@ -273,7 +273,7 @@ pub(crate) fn structured_content(text: &str) -> Result<String, ModelError> {
 /// Refuses a reply whose first choice does not say the model finished it. A missing or `null`
 /// reason is a cut reply named `absent`: no served route is documented to omit it, so silence
 /// is no proof (larry#513). A reason that is not text is malformed (larry#396). A request
-/// that offered tools is also finished by `tool_calls` (ADR 0178).
+/// that offered tools is also finished by `tool_calls` (ADR 0185).
 fn finished(document: &Value, offered: bool) -> Result<(), ModelError> {
     let reason = match document
         .get("choices")

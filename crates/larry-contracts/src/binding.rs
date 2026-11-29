@@ -3,6 +3,8 @@
 use lgwks_macros::Error;
 
 use crate::authority::SecurityEpoch;
+#[cfg(feature = "serde")]
+use crate::decode::{DecodeError, same_digest};
 use crate::ids::ContentDigest;
 
 #[cfg(feature = "serde")]
@@ -37,8 +39,6 @@ pub enum BindingField {
     SecurityEpoch,
     /// Complete command envelope, including tenant and operation.
     Command,
-    /// Canonical display identity failed its integrity check.
-    DisplayDigest,
 }
 
 /// Typed failures of display binding; messages disclose no field contents.
@@ -117,8 +117,7 @@ impl EffectTarget {
             (4, payload),
             (5, adapter),
         ];
-        let names = Self::names();
-        for (&(_, bytes), field) in inputs.iter().zip(names) {
+        for (field, (_, bytes)) in Self::named(inputs) {
             if bytes.len() > MAX_BOUND_FIELD_BYTES {
                 return Err(BindingError::TooLarge { field });
             }
@@ -128,10 +127,19 @@ impl EffectTarget {
         Ok(Self { fields })
     }
 
-    /// Fixed canonical field order, independent of enum layout.
-    const fn names() -> [BindingField; 6] {
-        use BindingField::{Account, Adapter, Payload, Recipient, Resource, Symlink};
-        [Resource, Symlink, Recipient, Account, Payload, Adapter]
+    /// Each value of the six beside the name of its field, in the fixed canonical order,
+    /// independent of enum layout.
+    fn named<T>(
+        [resource, symlink, recipient, account, payload, adapter]: [T; 6],
+    ) -> [(BindingField, T); 6] {
+        [
+            (BindingField::Resource, resource),
+            (BindingField::Symlink, symlink),
+            (BindingField::Recipient, recipient),
+            (BindingField::Account, account),
+            (BindingField::Payload, payload),
+            (BindingField::Adapter, adapter),
+        ]
     }
 
     /// Returns immutable per-field identities in specification order.
@@ -193,12 +201,9 @@ impl ResolvedEffect {
     /// # Errors
     /// Returns [`BindingError::Changed`] for any changed field.
     pub fn verify(&self, current: &Self) -> Result<(), BindingError> {
-        for ((expected, actual), field) in self
-            .target
-            .fields
-            .iter()
-            .zip(current.target.fields.iter())
-            .zip(EffectTarget::names())
+        for ((field, expected), actual) in EffectTarget::named(self.target.fields)
+            .into_iter()
+            .zip(current.target.fields)
         {
             if expected != actual {
                 return Err(BindingError::Changed { field });
@@ -218,11 +223,11 @@ impl ResolvedEffect {
     }
 }
 
-/// Immutable display identity persisted inside the durable intent.
+/// What an [`EffectBinding`] holds, in memory and on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
-pub struct EffectBinding {
+struct EffectBindingFields {
     /// Target the user was shown.
     resolved: ResolvedEffect,
     /// Complete displayed command and selected authority identity.
@@ -235,6 +240,30 @@ pub struct EffectBinding {
     valid_until: std::time::SystemTime,
 }
 
+/// Immutable display identity persisted inside the durable intent. A decode derives its
+/// digest again and refuses a stored one that differs (larry#478).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
+#[cfg_attr(feature = "serde", serde(try_from = "EffectBindingFields"))]
+pub struct EffectBinding(EffectBindingFields);
+
+#[cfg(feature = "serde")]
+impl TryFrom<EffectBindingFields> for EffectBinding {
+    type Error = DecodeError;
+
+    fn try_from(stored: EffectBindingFields) -> Result<Self, Self::Error> {
+        let binding = Self::new(
+            stored.resolved,
+            stored.approval,
+            stored.policy_revision,
+            stored.valid_until,
+        );
+        same_digest("effect binding", stored.digest, binding.digest())?;
+        Ok(binding)
+    }
+}
+
 impl EffectBinding {
     /// Combines a resolved target with the displayed command/authority digest.
     #[must_use]
@@ -245,25 +274,25 @@ impl EffectBinding {
         valid_until: std::time::SystemTime,
     ) -> Self {
         let digest = display_digest(resolved, approval, policy_revision, valid_until);
-        Self {
+        Self(EffectBindingFields {
             resolved,
             digest,
             approval,
             policy_revision,
             valid_until,
-        }
+        })
     }
 
     /// Exact effect identities that were displayed.
     #[must_use]
     pub const fn resolved(&self) -> &ResolvedEffect {
-        &self.resolved
+        &self.0.resolved
     }
 
     /// Canonical display identity retained across replay and retries.
     #[must_use]
     pub const fn digest(&self) -> ContentDigest {
-        self.digest
+        self.0.digest
     }
 
     /// Checks runtime policy and expiry in addition to owner-resolved fields.
@@ -275,24 +304,12 @@ impl EffectBinding {
         revision: u64,
         at: std::time::SystemTime,
     ) -> Result<(), BindingError> {
-        if self.digest
-            != display_digest(
-                self.resolved,
-                self.approval,
-                self.policy_revision,
-                self.valid_until,
-            )
-        {
-            return Err(BindingError::Changed {
-                field: BindingField::DisplayDigest,
-            });
-        }
-        if self.policy_revision != revision {
+        if self.0.policy_revision != revision {
             return Err(BindingError::Changed {
                 field: BindingField::PolicyRevision,
             });
         }
-        if at >= self.valid_until {
+        if at >= self.0.valid_until {
             return Err(BindingError::Expired);
         }
         Ok(())

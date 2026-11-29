@@ -21,7 +21,7 @@ use super::{
 use crate::json_at::At;
 use crate::model::{Draft, Kind, Route, Usage, tenant_namespace};
 
-/// Native tool calls through the same whole sessions (ADR 0178).
+/// Native tool calls through the same whole sessions (ADR 0185).
 #[path = "sim_session_tools.rs"]
 mod tools;
 

@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0178: a chat route takes native tool calls"
+title: "ADR 0185: a chat route takes native tool calls"
 description: "A terminal session on an openai-chat route offers its steps as function tools, runs each call through the one reply path and names the protocol in the report."
-resource: /docs/adr/0178-a-chat-route-takes-native-tool-calls.md
+resource: /docs/adr/0185-a-chat-route-takes-native-tool-calls.md
 tags: [larry, adr, executor, model, tools]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-28}
@@ -11,7 +11,7 @@ stale_after: 2027-05-28
 sources: [larry#712, larry#511, CWE-20, CWE-770, INVARIANTS.md]
 ---
 
-# ADR 0178: a chat route takes native tool calls
+# ADR 0185: a chat route takes native tool calls
 
 ## Status
 
