@@ -128,10 +128,10 @@ impl Host {
             .env("PATH", std::env::var("PATH")?)
             .env("LARRY_STATE_DIR", self.state.path())
             .env("LARRY_EXEC_TIMEOUT_MS", "60000");
+        crate::coverage::forward(&mut command);
         if open {
             command.env("LARRY_EXEC_OPEN", "1");
         }
-        crate::coverage::forward(&mut command);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
