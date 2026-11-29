@@ -8,7 +8,7 @@ use std::str::FromStr;
 use std::time::{Duration, SystemTime};
 
 use larry_contracts::authority::SecurityEpoch;
-use larry_contracts::binding::{EffectBinding, EffectTarget, ResolvedEffect};
+use larry_contracts::binding::{EffectBinding, EffectTarget, PayloadHasher, ResolvedEffect};
 use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind, accept};
 use larry_contracts::effect::{TerminalDisposition, TerminalReceipt};
 use larry_contracts::error::CommandError;
@@ -254,7 +254,8 @@ fn sim_a_bound_effect_keeps_the_bytes_it_was_journaled_with() -> Outcome {
     for seed in 0..SEEDS {
         let mut rng = Seeded::from_seed(seed);
         let bytes = drawn(&mut rng, 64)?;
-        let target = EffectTarget::new(&bytes, &[], &bytes, &[], &bytes, &[])?;
+        let payload = PayloadHasher::start().chunk(&bytes)?.finish();
+        let target = EffectTarget::new(&bytes, &[], &bytes, &[], payload, &[])?;
         let held: [&[u8]; 6] = [&bytes, &[], &bytes, &[], &bytes, &[]];
         let mut parts = b"larry/e65/resolved/v1\0".to_vec();
         for ((index, part), field) in (0_u8..).zip(held).zip(target.fields()) {

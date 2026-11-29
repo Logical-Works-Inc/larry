@@ -20,6 +20,7 @@ use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersionRange};
 use larry_runtime::runtime::{Answer, Decision, Question, Runtime, Subject, restore};
 
+use support::admitted::admitted;
 use support::{
     Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, seeded, settings,
     submit, succeeded, tenant,
@@ -51,7 +52,7 @@ fn human(tenant_id: TenantId) -> ProtocolOffer {
         false,
         false,
     )
-    .authenticated(WorkerId::from_bytes([1; 16]))
+    .authenticated(admitted(WorkerId::from_bytes, [1; 16]))
 }
 
 /// A `Submit` of one file read by tenant `byte`, on its own run and operation.
@@ -70,7 +71,7 @@ fn work(byte: u8) -> Outcome<Command> {
 /// Asks about `subject` and approves it, as the two commands an old binary journaled.
 fn approve(runtime: &mut TestRuntime, byte: u8, subject: Subject) -> Outcome {
     let tenant_id = tenant(byte);
-    let respondent = WorkerId::from_bytes([1; 16]);
+    let respondent = admitted(WorkerId::from_bytes, [1; 16]);
     let expires = epoch()?
         .checked_add(Duration::from_secs(600))
         .ok_or("fixture expiry overflow")?;
@@ -78,7 +79,7 @@ fn approve(runtime: &mut TestRuntime, byte: u8, subject: Subject) -> Outcome {
     let asked = command_id(byte.saturating_add(20));
     let question = Question::new(
         subject,
-        WorkerId::from_bytes([0xA0; 16]),
+        admitted(WorkerId::from_bytes, [0xA0; 16]),
         respondent,
         expires,
         scopes.clone(),

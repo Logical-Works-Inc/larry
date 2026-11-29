@@ -540,6 +540,7 @@ mod tests {
     use larry_contracts::ids::CommandId;
 
     use super::*;
+    use crate::admitted::admitted;
 
     /// Appends hash nothing: the tenant index extends on read, so the hot
     /// append path pays no BLAKE3 per fact (larry#215, ADR 0121).
@@ -549,8 +550,8 @@ mod tests {
         let mut journal = Journal::new(8)?;
         for n in 1..=3_u128 {
             journal.accept_command(Command::new(
-                CommandId::from_bytes(n.to_be_bytes()),
-                TenantId::from_bytes([7; 16]),
+                admitted(CommandId::from_bytes, n.to_be_bytes()),
+                admitted(TenantId::from_bytes, [7; 16]),
                 Vec::new(),
                 CommandContent::new(CommandKind::Steer, Box::from(&b"fact"[..])),
             )?)?;
