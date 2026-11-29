@@ -184,7 +184,7 @@ fn heard(completion: &Completion) -> (Said, Result<Reply, ReplyFault>) {
             };
             Said::Text(kept_reply(content, bound))
         }
-        Called::One(ref call) if parsed.is_ok() => Said::Called(call.clone()),
+        Called::One(ref call) if parsed.is_ok() => Said::Called(vec![call.clone()]),
         Called::One(ref call) => Said::Text(kept_reply(
             &format!("(called {} with {})", call.name, call.arguments),
             MAX_REPLY_BYTES,
