@@ -1,7 +1,7 @@
 //! Seeded simulations of a session's steps and model calls as effects (larry#771, SD-4).
 //!
-//! Requirement proved: each approved command, read and patch, each model call and the apply of
-//! the change is its own effect; a withdrawal named for one runs nothing of it or after, and
+//! Requirement proved: each approved command, read, patch and edit, each model call and the apply
+//! of the change is its own effect; a withdrawal named for one runs nothing of it or after, and
 //! the report names it; and the journal a kill -9 leaves during a step restores with the
 //! finished effects completed, the open one unknown and no later one. Source: OWASP ASVS
 //! 4.0.3 section 4.2.1 (access control enforced at the action's boundary) and CWE-367.
@@ -13,6 +13,7 @@ use larry_runtime::projection::{FoldProjection, ProjectionBackend as _};
 use larry_runtime::runtime::restore;
 use lgwks_std::json::{Value, json};
 
+use super::super::super::edit::digest_of;
 use super::super::super::sim_gateway::{Reply, Scripted, StubGateway, TestResult};
 use super::super::super::sim_tree::{Scratch, scratch};
 use super::super::super::{Platform, Settings, gate, identity};
@@ -20,8 +21,12 @@ use super::super::{Approval, Ended, Handoff, Isolation, Observer, SessionDoor, S
 use super::HOST_POLICY;
 use crate::json_at::At;
 
-/// Seeds each simulation sweeps; each puts the three step kinds in another order.
-const SEEDS: usize = 3;
+/// Seeds each simulation sweeps; each puts the four step kinds in another order.
+const SEEDS: usize = 4;
+
+/// The file each run starts with, and what the edit step leaves in it.
+const SEEN: &str = "seen\n";
+const EDITED: &str = "edited\n";
 
 /// Settings over `state` with the model at `url` and the host fence action `fence`.
 fn fenced(state: &Path, url: &str, fence: Option<String>) -> TestResult<Settings> {
@@ -46,7 +51,7 @@ fn fenced(state: &Path, url: &str, fence: Option<String>) -> TestResult<Settings
     })?)
 }
 
-/// The three step kinds a session takes in its directory.
+/// The four step kinds a session takes in its directory.
 #[derive(Clone, Copy)]
 enum Kind {
     /// A shell command that leaves a marker file.
@@ -55,11 +60,13 @@ enum Kind {
     Read,
     /// A patch that adds a file.
     Patch,
+    /// An edit of the file the run starts with.
+    Edit,
 }
 
 /// The kinds of the steps under `seed`, in order.
-fn kinds(seed: usize) -> [Kind; 3] {
-    let mut order = [Kind::Command, Kind::Read, Kind::Patch];
+fn kinds(seed: usize) -> [Kind; 4] {
+    let mut order = [Kind::Command, Kind::Read, Kind::Patch, Kind::Edit];
     let places = order.len();
     order.rotate_left(seed.min(places));
     order
@@ -74,18 +81,24 @@ fn asks(kind: Kind, place: usize) -> Reply {
             "text": format!("*** Begin Patch\n*** Add File: made{place}\n+hi\n*** End Patch"),
             "expect_digests": {},
         }}),
+        Kind::Edit => json!({"edit": {
+            "path": "seen.txt",
+            "old": "seen",
+            "new": "edited",
+            "expect_digest": digest_of(SEEN),
+        }}),
     };
     Reply::from(step.to_string().as_str())
 }
 
 /// The replies of a session of `order`, then done.
-fn replies(order: [Kind; 3]) -> Vec<Reply> {
+fn replies(order: [Kind; 4]) -> Vec<Reply> {
     let mut replies: Vec<Reply> = order
         .into_iter()
         .enumerate()
         .map(|(place, kind)| asks(kind, place))
         .collect();
-    replies.push(Reply::from("{\"done\":\"all three\"}"));
+    replies.push(Reply::from("{\"done\":\"all four\"}"));
     replies
 }
 
@@ -100,15 +113,15 @@ struct Ran {
 }
 
 /// A host session of `order` under the fence action `fence`, every step approved.
-fn session(order: [Kind; 3], fence: Option<String>) -> TestResult<Ran> {
+fn session(order: [Kind; 4], fence: Option<String>) -> TestResult<Ran> {
     let (state, work) = (scratch("session-intent")?, scratch("session-intent")?);
-    std::fs::write(work.join("seen.txt"), "seen\n")?;
+    std::fs::write(work.join("seen.txt"), SEEN)?;
     let gateway = StubGateway::bind()?;
     let settings = fenced(&state, gateway.url(), fence)?;
-    let mut observer = Scripted::new(vec![Approval::Run; 3]);
+    let mut observer = Scripted::new(vec![Approval::Run; 4]);
     let (ended, requests) = gateway.serve_while(replies(order), || {
         Ok(run_session(
-            "take three steps",
+            "take four steps",
             &work,
             &settings,
             Isolation::Host,
@@ -162,7 +175,8 @@ fn assert_withdrawn(ran: &Ran, context: &str) -> TestResult {
 }
 
 /// A withdrawal named for one step runs the steps before it and nothing of it or after: no
-/// later file is made, the model is asked nothing more, and the report names the withdrawal.
+/// later file is made or edited, the model is asked nothing more, and the report names the
+/// withdrawal.
 #[test]
 fn sim_a_withdrawal_at_each_session_step_stops_the_next() -> TestResult {
     for seed in 0..SEEDS {
@@ -171,12 +185,20 @@ fn sim_a_withdrawal_at_each_session_step_stops_the_next() -> TestResult {
             let context = format!("seed {seed} step {at}");
             let ran = session(order, Some(format!("revoke-after:{at}")))?;
             for (place, kind) in order.into_iter().enumerate() {
-                if !matches!(kind, Kind::Read) {
-                    assert_eq!(
+                let ran_it = place < at;
+                let context = format!("{context}: place {place}");
+                match kind {
+                    Kind::Command | Kind::Patch => assert_eq!(
                         ran.work.join(format!("made{place}")).exists(),
-                        place < at,
-                        "{context}: place {place}"
-                    );
+                        ran_it,
+                        "{context}"
+                    ),
+                    Kind::Edit => assert_eq!(
+                        std::fs::read_to_string(ran.work.join("seen.txt"))?,
+                        if ran_it { EDITED } else { SEEN },
+                        "{context}"
+                    ),
+                    Kind::Read => {}
                 }
             }
             assert_eq!(recorded(&ran)?, at, "{context}");
