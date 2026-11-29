@@ -64,6 +64,7 @@ use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
 pub use ledger::limits::command_limits;
 use ledger::reports::Claim;
+pub use ledger::runs::{running_tasks, withdraw_task};
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
 pub(crate) use ledger::{Ledger, private_tree};
@@ -606,6 +607,14 @@ fn execute_prepared(
             tenant: prepared.tenant,
             seal,
             clock: gate_clock,
+            // A person may withdraw this run from outside it while it holds its lock (larry#772).
+            withdrawal: Some(ledger::runs::Withdrawal {
+                ledger,
+                state: &settings.state_dir,
+                tenant,
+                task_id: &task_id,
+                repo: repository,
+            }),
         };
         gate::admit_then(
             subject,

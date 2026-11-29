@@ -1,6 +1,7 @@
 //! One acceptance command in its own process group and, where the host has `setsid`, its own
 //! session, under a timeout (larry#85, larry#323).
 
+use std::cell::RefCell;
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 #[cfg(unix)]
@@ -279,6 +280,8 @@ pub(crate) fn run_command(
     let owner = (ledger, hooks.tenant, task_id, hooks.limits);
     let (identity, admitted) = track(&clock, &mut child, pgid, program, owner)?;
 
+    let unread = RefCell::new(None);
+    let cancelled = stops(&hooks, ledger, task_id, &unread);
     let (status_sender, status_receiver) = mpsc::sync_channel::<io::Result<ExitStatus>>(1);
     let settled = Arc::new(AtomicBool::new(false));
     let waited = std::thread::scope(
@@ -296,7 +299,7 @@ pub(crate) fn run_command(
             // failure is what the scope returns, so a send with no receiver has no reader.
             scope.spawn(move || status_sender.send(child.wait()));
             let (status, timed_out, interrupted) =
-                match wait_for_status(&clock, &status_receiver, pgid, deadline, hooks.cancelled) {
+                match wait_for_status(&clock, &status_receiver, pgid, deadline, &cancelled) {
                     Ok(waited) => waited,
                     Err(cause) => {
                         // The readers stop at the grace past this flag, so the scope ends with
@@ -326,6 +329,9 @@ pub(crate) fn run_command(
     let status = status.map_err(|source| spawn_failure(program, source))?;
     slice.exceeded.extend(rlimit::signalled(status));
     ledger.remove(&identity)?;
+    if let Some(fault) = unread.take() {
+        return Err(fault);
+    }
     if stdout.open || stderr.open {
         // A child that left the group and kept a stream open is reported, and the run ends:
         // the report would otherwise claim whole streams it could not read (larry#334).
@@ -356,6 +362,27 @@ pub(crate) fn run_command(
         limits: rlimit::record(hooks.limits, &slice.report, &slice.exceeded),
         exceeded: slice.exceeded,
     })
+}
+
+/// What a running command polls: the owner's cancel, or a withdrawal of the run from outside
+/// it (larry#772). A store that cannot answer ends the command too, and leaves its fault in
+/// `unread`.
+fn stops<'run>(
+    hooks: &'run RunHooks<'_>,
+    ledger: &'run Ledger,
+    task_id: &'run str,
+    unread: &'run RefCell<Option<ExecError>>,
+) -> impl Fn() -> bool + 'run {
+    move || {
+        (hooks.cancelled)()
+            || match ledger.run_withdrawn(hooks.tenant, task_id) {
+                Ok(withdrawn) => withdrawn,
+                Err(fault) => {
+                    unread.replace(Some(fault));
+                    true
+                }
+            }
+    }
 }
 
 /// The command that runs `argv` in `place`, held behind `hold`'s start gate, and the program it

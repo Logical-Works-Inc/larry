@@ -8,7 +8,7 @@ use lgwks_deps::storefront::rusqlite::{self, OptionalExtension as _};
 use super::Ledger;
 use crate::executor::ExecError;
 
-/// Schema of the skills turned off, migration step 20 (larry#795).
+/// Schema of the skills turned off, migration step 21 (larry#795).
 pub(super) const SKILLS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS skills_off(tenant TEXT NOT NULL, \
     name TEXT NOT NULL, PRIMARY KEY(tenant, name));";
 

@@ -360,13 +360,13 @@ fn sim_the_off_list_is_bounded_and_words_are_checked() -> TestResult {
 }
 
 /// A store left by the build before this one gains the table on its next open: the
-/// step is the twentieth, and the steps are positional.
+/// step is the twenty-first, and the steps are positional.
 #[test]
 fn sim_a_store_from_before_skills_gains_the_table() -> TestResult {
     let state = scratch("larry-skills-migrate")?;
     drop(Ledger::open(&state)?);
     let before = lgwks_deps::sqlite::open(&state.join("executor.db"))?;
-    before.execute_batch("DROP TABLE skills_off; PRAGMA user_version = 19;")?;
+    before.execute_batch("DROP TABLE skills_off; PRAGMA user_version = 20;")?;
     drop(before);
     let ledger = Ledger::open(&state)?;
     assert!(ledger.turn_skill_off("acme", "beta", MAX_OFF)?);

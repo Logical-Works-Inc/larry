@@ -31,7 +31,7 @@ and nothing listed or turned off what would reach it.
   directory past that is refused whole, so what is read never depends on listing order.
 - The person's entry beats the folder's entry of the same name, loaded or not.
 - `/skills` lists each name with on, off or why it is not loaded. `/skills off <name>` and
-  `/skills on <name>` write a row of the tenant (`skills_off`, migration 20), at most 256.
+  `/skills on <name>` write a row of the tenant (`skills_off`, migration 21), at most 256.
 - A folder's skill is on until the person turns it off.
 
 ## Rejected

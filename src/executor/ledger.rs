@@ -130,11 +130,11 @@ impl Ledger {
         // limits as 15 (larry#499), the receipt signer rows as 16 (larry#501)
         // and the added MCP servers as 17 (larry#685). The tenant columns of
         // reports and live groups and the report quota entries append as 18
-        // (larry#781), the proof floors as 19 (larry#711) and the skills turned
-        // off as 20 (larry#795).
+        // (larry#781), the proof floors as 19 (larry#711), the running tasks as
+        // 20 (larry#772) and the skills turned off as 21 (larry#795).
         lgwks_deps::sqlite::migrate(
             &conn,
-            20,
+            21,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -155,6 +155,7 @@ impl Ledger {
                 mcp::MCP_SCHEMA,
                 reports::OWNED_SCHEMA,
                 floor::FLOOR_SCHEMA,
+                runs::RUNNING_SCHEMA,
                 skills_off::SKILLS_SCHEMA,
             ],
         )
@@ -417,6 +418,10 @@ mod policy;
 /// The per-tenant proof floors a delegated run is sealed against (larry#711).
 #[path = "ledger_floor.rs"]
 mod floor;
+
+/// The running tasks a person may withdraw from outside them (larry#772).
+#[path = "ledger_runs.rs"]
+pub(super) mod runs;
 
 /// The stored default tenant and the tenant selection (larry#211 part B), a child
 /// module so the connection stays private.
