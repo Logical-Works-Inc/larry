@@ -21,10 +21,10 @@ use larry_runtime::payload::TransitionPayload;
 use larry_runtime::projection::{
     EffectPhase, FoldProjection, ProjectionBackend, replay_authorizations,
 };
-use larry_runtime::runtime::{Runtime, TickItem, restore};
+use larry_runtime::runtime::{Runtime, restore};
 
 use support::{
-    TestRuntime, assert_state, command_id, operation, proposal, run, runtime_with, seeded,
+    Client, TestRuntime, assert_state, command_id, operation, proposal, run, runtime_with, seeded,
     settings, submit, succeeded, tenant, unknown,
 };
 
@@ -218,15 +218,13 @@ fn an_unknown_wire_strategy_is_refused_before_dispatch() -> Result<(), Box<dyn s
             lgwks_std::json::to_vec(&wire)?.into_boxed_slice(),
         ),
     )?;
-    runtime.submit(command)?;
-    let report = runtime.tick()?;
+    let refused = runtime.submit(command);
     assert!(
-        report.refused().iter().any(|entry| {
-            entry.0 == TickItem::Command(command_id(1))
-                && matches!(&entry.1, RuntimeError::Codec(_))
-        }),
-        "unknown strategy must be a typed codec denial that ends no tick: {report:?}"
+        matches!(refused, Err(RuntimeError::Codec(_))),
+        "unknown strategy must be a typed codec denial at the door: {refused:?}"
     );
+    assert!(runtime.tick()?.admitted().is_empty());
+    assert!(runtime.journal().is_empty());
     assert_eq!(runtime.owner().dispatched(), &[]);
     assert_eq!(runtime.projection().receipts(), &[]);
     assert_eq!(runtime.projection().authorizations(), &[]);

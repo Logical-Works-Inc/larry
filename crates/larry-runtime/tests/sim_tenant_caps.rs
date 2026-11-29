@@ -30,8 +30,8 @@ use larry_runtime::runtime::{
 
 use sim_kit::{Sim, replay};
 use support::{
-    TestRuntime, clock, command_id, epoch, operation, proposal, run, settings, submit, succeeded,
-    tenant, unknown,
+    Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, settings, submit,
+    succeeded, tenant, unknown,
 };
 
 /// Two tenants share every cap. The run table holds eight, so each holds four;
@@ -382,10 +382,10 @@ fn sim_a_sealed_terminal_run_leaves_the_table_and_frees_its_slot() -> Sim<()> {
     })
 }
 
-/// A tenant whose pending set is full has its queued command pass behind
-/// another tenant's, so the other tenant's command still admits in that tick.
+/// A tenant whose share of the pending set is full is refused at the door
+/// (larry#485), and another tenant's command still admits in that tick.
 #[test]
-fn sim_a_full_tenants_queued_command_never_holds_another_tenants() -> Sim<()> {
+fn sim_a_full_tenant_is_refused_and_never_holds_another_tenants_command() -> Sim<()> {
     replay(16_u64..24, |_| -> Sim<usize> {
         let holder = tenant(1);
         let behind = tenant(2);
@@ -403,9 +403,19 @@ fn sim_a_full_tenants_queued_command_never_holds_another_tenants() -> Sim<()> {
             let id = CommandId::from_bytes(wide(index, 0x51));
             runtime.submit_protocol(&client(holder), steer(id, &filler)?, None)?;
         }
-        // Tenant 1's command sits ahead of tenant 2's in the ready queue.
-        let waiting = CommandId::from_bytes(wide(0, 0x52));
-        runtime.submit(steer(waiting, &filler)?)?;
+        // Tenant 1's next command is past its share, ahead of tenant 2's.
+        let past = CommandId::from_bytes(wide(0, 0x52));
+        let refused = runtime.submit(steer(past, &filler)?);
+        assert!(
+            matches!(
+                refused,
+                Err(RuntimeError::ReadyWorkFull {
+                    capacity: READY_SHARE
+                })
+            ),
+            "the full tenant is refused naming its share: {refused:?}"
+        );
+        assert!(runtime.journal().command(past).is_none());
         let body = proposal(
             run(6),
             behind,
@@ -419,10 +429,6 @@ fn sim_a_full_tenants_queued_command_never_holds_another_tenants() -> Sim<()> {
         assert!(
             tick.admitted().contains(&command_id(7)),
             "tenant 2 admits behind a full tenant: {tick:?}"
-        );
-        assert!(
-            !tick.admitted().contains(&waiting),
-            "the full tenant's queued command waits: {tick:?}"
         );
         Ok(tick.admitted().len())
     })
@@ -633,19 +639,15 @@ fn sim_an_evicted_runs_owner_still_refuses_a_foreign_tenant() -> Sim<()> {
             "the evicted run keeps its recorded state"
         );
         let foreign = command_id(4);
-        runtime.submit(submit(foreign, &read(bob, run(1), operation(24)))?)?;
-        let tick = runtime.tick()?;
+        let trespass = runtime.submit(submit(foreign, &read(bob, run(1), operation(24)))?);
         assert!(
-            tick.refused()
-                .iter()
-                .any(|entry| entry.0 == TickItem::Command(foreign)
-                    && matches!(&entry.1, RuntimeError::RunTenantMismatch { .. })),
-            "a foreign tenant is refused as trespass: {tick:?}"
+            matches!(trespass, Err(RuntimeError::RunTenantMismatch { .. })),
+            "a foreign tenant is refused as trespass: {trespass:?}"
         );
         assert!(
             runtime.journal().command(foreign).is_none(),
             "a trespassing command is never journaled"
         );
-        Ok(tick.refused().len())
+        Ok(runtime.journal().len())
     })
 }
