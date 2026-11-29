@@ -5,11 +5,11 @@
 //! run that can never do anything again: a terminal run, or one still in `Draft`
 //! that no question tracks, with no command pending and every reserved effect
 //! reconciled. An admission refused at the journal's reserve does the same. Its
-//! entries leave a memory journal, its view leaves the projection, and the
-//! journal keeps what still answers for it and refuses a replay: the projection
-//! reports the run's last state and tenant. Open work is never retired,
-//! so a table full of open runs still refuses the next one. A journal file
-//! keeps its history.
+//! entries leave the journal, its view leaves the projection, and the journal
+//! keeps what still answers for it and refuses a replay: the projection reports
+//! the run's last state and tenant. Open work is never retired, so a table full
+//! of open runs still refuses the next one. A journal file is rewritten without
+//! the retired history (larry#792).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,17 +31,18 @@ where
     P: ProjectionBackend + Default,
     O: EffectOwner,
 {
-    /// Retires what can leave, when the run table of a memory journal is full or
-    /// the journal is pressed for room.
+    /// Retires what can leave, when the run table is full or the journal is
+    /// pressed for room.
     ///
     /// # Errors
     ///
-    /// The fold's refusal of the history.
+    /// The fold's refusal of the history, and a journal file's refusal of its
+    /// rewrite.
     pub(super) fn retire_if_due(&mut self) -> Result<(), RuntimeError> {
         // Every tracked run has a view, so the views alone say when the table
         // can be full.
         let roomy = self.projection.run_count() < self.settings.run_capacity;
-        if self.journal.is_durable() || (roomy && !self.journal.is_pressed()) {
+        if roomy && !self.journal.is_pressed() {
             return Ok(());
         }
         let leaving = self.retirable()?;
@@ -49,7 +50,7 @@ where
             return Ok(());
         }
         let gone: BTreeSet<RunId> = leaving.keys().copied().collect();
-        self.journal.retire(leaving.into_iter().collect());
+        self.journal.retire(leaving.into_iter().collect())?;
         self.projection.rebuild(&self.journal)?;
         self.live.retain(|_, live| !gone.contains(&live.intent.run));
         for run in &gone {
