@@ -30,7 +30,7 @@
 use crate::authority::SecurityEpoch;
 #[cfg(feature = "serde")]
 use crate::decode::{DecodeError, same_digest};
-use crate::ids::{ContentDigest, EffectId, OperationId, RunId, TenantId};
+use crate::ids::{ContentDigest, DigestFormat, DigestKind, EffectId, OperationId, RunId, TenantId};
 
 #[cfg(feature = "serde")]
 use lgwks_std::json::serde::{Deserialize, Serialize};
@@ -315,11 +315,12 @@ impl TryFrom<TerminalReceiptFields> for TerminalReceipt {
     type Error = DecodeError;
 
     fn try_from(stored: TerminalReceiptFields) -> Result<Self, Self::Error> {
-        let receipt = Self::publish(
+        let receipt = Self::built(
             stored.operation,
             stored.run,
             stored.tenant,
             stored.disposition,
+            stored.digest.format(),
         );
         same_digest("terminal receipt", stored.digest, receipt.digest())?;
         Ok(receipt)
@@ -339,12 +340,27 @@ impl TerminalReceipt {
         tenant: TenantId,
         disposition: TerminalDisposition,
     ) -> Self {
-        let digest = ContentDigest::over(&[
-            operation.as_bytes(),
-            run.as_bytes(),
-            tenant.as_bytes(),
-            &[disposition.tag()],
-        ]);
+        Self::built(operation, run, tenant, disposition, DigestFormat::Framed)
+    }
+
+    /// [`TerminalReceipt::publish`] with the digest computed under `format`.
+    fn built(
+        operation: OperationId,
+        run: RunId,
+        tenant: TenantId,
+        disposition: TerminalDisposition,
+        format: DigestFormat,
+    ) -> Self {
+        let digest = ContentDigest::derive(
+            format,
+            DigestKind::TerminalReceipt,
+            &[
+                operation.as_bytes(),
+                run.as_bytes(),
+                tenant.as_bytes(),
+                &[disposition.tag()],
+            ],
+        );
         Self(TerminalReceiptFields {
             operation,
             run,

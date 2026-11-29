@@ -19,7 +19,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 
 | Module | Owns |
 |---|---|
-| `ids` | Typed identifiers and BLAKE3 content digests |
+| `ids` | Typed identifiers and BLAKE3 content digests: `ContentDigest::of` frames the kind's domain and each part and is written `v2:`; bare hex is an older digest, checked by the rule that wrote it (larry#479, ADR 0187) |
 | `state` | The run-state algebra and its one transition function |
 | `event` | Recorded events and per-run sequencing |
 | `command` | Command envelopes and duplicate suppression |
