@@ -261,6 +261,7 @@ fn sim_a_cancel_mid_batch_runs_nothing_after_it() -> TestResult {
         assert_eq!(ran.observer.started, ["read notes.txt"], "{kind}");
         assert_eq!(member(&ran, "/results")?, &json!([]), "{kind}");
         assert_eq!(member(&ran, "/session/reads")?, &json!(1), "{kind}");
+        assert_eq!(member(&ran, "/session/commands")?, &json!(0), "{kind}");
     }
     Ok(())
 }
