@@ -43,11 +43,12 @@ const MAX_REPO_BYTES: usize = 4096;
 const MAX_KEY_BYTES: usize = 256;
 
 /// Every key a task document may carry.
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 13] = [
     "repo",
     "base",
     "acceptance",
     "model_commands",
+    "network",
     "goal",
     "files",
     "idempotency_key",
@@ -78,8 +79,10 @@ pub struct Task {
     /// The id of the route the model step uses, when the document names one
     /// (larry#201); otherwise the tenant's default, else the environment's.
     route: Option<String>,
-    /// Acceptance commands run confined even without a brief (larry#324).
+    /// Acceptance commands stay confined under the operator's opt-out (larry#324).
     confine_acceptance: bool,
+    /// Whether the document asks for network access for its commands (larry#498).
+    network: bool,
     /// The shell each command runs under as `<shell> -c <argv...>`, when the document names
     /// one; otherwise each argv runs as it is (larry#439).
     shell: Option<String>,
@@ -189,12 +192,12 @@ impl Task {
             None => None,
             Some(entry) => Some(bounded_key(entry)?),
         };
-        let model_commands = match object.get("model_commands") {
-            None => false,
-            Some(entry) => entry.as_bool().ok_or(TaskError::WrongType {
-                key: "model_commands",
-            })?,
+        let flag = |key: &'static str| match object.get(key) {
+            None => Ok(false),
+            Some(entry) => entry.as_bool().ok_or(TaskError::WrongType { key }),
         };
+        let model_commands = flag("model_commands")?;
+        let network = flag("network")?;
         let route = match object.get("route") {
             None => None,
             Some(entry) => Some(route_id(entry)?),
@@ -208,6 +211,7 @@ impl Task {
             idempotency_key,
             route,
             confine_acceptance: false,
+            network,
             shell: limits::shell_of(object)?,
             timeout_ms: limits::millis_of(object, "timeout_ms")?,
             deadline_ms: limits::millis_of(object, "deadline_ms")?,
