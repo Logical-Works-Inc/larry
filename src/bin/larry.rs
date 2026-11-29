@@ -362,6 +362,7 @@ fn verify_once() -> Result<bool, ExecError> {
         "verified": true,
         "accepted": verdict.accepted(),
         "task_id": verdict.task_id(),
+        "proof": verdict.proof(),
     }))?;
     Ok(verdict.accepted())
 }

@@ -83,8 +83,8 @@ impl Write for Refusing {
     }
 }
 
-/// Seeded runs of refused operator writes: the first line that goes out carries how many
-/// before it did not, and the next carries none.
+/// Seeded runs of refused operator writes: each refusal is answered with its cause, the first
+/// line that goes out carries how many before it did not, and the next carries none.
 #[test]
 fn sim_a_lost_operator_line_is_counted_on_the_next_one() -> Result<(), Box<dyn Error>> {
     let event = Event {
@@ -99,15 +99,24 @@ fn sim_a_lost_operator_line_is_counted_on_the_next_one() -> Result<(), Box<dyn E
             written: Vec::new(),
         };
         for _ in 0..refusals {
-            write_line(&mut out, &event, &lost);
+            let refused = write_line(&mut out, &event, &lost);
+            assert_eq!(
+                refused.map(|cause| cause.kind()),
+                Some(io::ErrorKind::StorageFull),
+                "seed {seed}: the refusal is answered"
+            );
         }
         assert_eq!(
             lost.load(Ordering::Acquire),
             refusals,
             "seed {seed}: every refused line is counted"
         );
-        write_line(&mut out, &event, &lost);
-        write_line(&mut out, &event, &lost);
+        for _ in 0..2 {
+            assert!(
+                write_line(&mut out, &event, &lost).is_none(),
+                "seed {seed}: a line that went out refuses nothing"
+            );
+        }
         let text = String::from_utf8(out.written)?;
         let mut lines = text.lines();
         let first: Value =
