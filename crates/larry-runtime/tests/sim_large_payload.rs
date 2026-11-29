@@ -24,7 +24,7 @@ use larry_contracts::effect::ReconciliationStrategy;
 use larry_runtime::error::RuntimeError;
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
 use larry_runtime::runtime::Runtime;
-use support::Client;
+use support::{Client, admitted};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
