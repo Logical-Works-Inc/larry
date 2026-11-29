@@ -151,6 +151,18 @@ fn the_retry_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The closed-effect decision is ticked with its own pull request (larry#809): its first
+/// number, 0221, went to larry#772, which merged first.
+#[test]
+fn the_closed_effect_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0224): PR #819,"),
+        "the ADR 0224 entry names PR #819"
+    );
+    Ok(())
+}
+
 /// The one-connection decision is ticked with its own pull request (larry#692): the number
 /// predicted before the pull request existed went to another change.
 #[test]
@@ -300,6 +312,18 @@ fn the_state_tree_line_names_the_pull_request_that_shipped_it() -> TestResult {
     assert!(
         checklist.contains("(ADR 0212): PR #802,"),
         "the ADR 0212 entry names PR #802"
+    );
+    Ok(())
+}
+
+/// The tracker drift decision is ticked with its own pull request (larry#520): 0217 to 0222
+/// were held by `main` and open pull requests, and two decisions never share a number.
+#[test]
+fn the_drift_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0223): PR #822,"),
+        "the ADR 0223 entry names PR #822"
     );
     Ok(())
 }
