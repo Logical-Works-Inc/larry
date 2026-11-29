@@ -217,7 +217,7 @@ static COMMANDS: [Subcommand; 14] = [
     Subcommand {
         name: "serve",
         summary: "serve the HTTP edge; manage keys and provision executor roots",
-        env: "LARRY_SERVE_ADDR, LARRY_SERVE_PLAINTEXT, LARRY_STATE_DIR, LARRY_POLICY",
+        env: "LARRY_SERVE_ADDR, LARRY_STATE_DIR, LARRY_POLICY",
         run: run_serve,
     },
 ];

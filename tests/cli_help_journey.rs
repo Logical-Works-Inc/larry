@@ -57,7 +57,7 @@ const SUBCOMMANDS: [&str; 13] = [
 
 /// The `LARRY_*` variables a user must be able to find in help: one per command
 /// that reads one, and the two wildcards the executor and the routes use.
-const VARIABLES: [&str; 12] = [
+const VARIABLES: [&str; 11] = [
     "LARRY_STATE_DIR",
     "LARRY_POLICY",
     "LARRY_EXEC_TIMEOUT_MS",
@@ -66,7 +66,6 @@ const VARIABLES: [&str; 12] = [
     "LARRY_MODEL_KEY",
     "LARRY_RECEIPT_KEY",
     "LARRY_SERVE_ADDR",
-    "LARRY_SERVE_PLAINTEXT",
     "LARRY_EVAL_PRICE_IN",
     "LARRY_EVAL_PRICE_OUT",
     "LARRY_KEY_*",
@@ -115,6 +114,11 @@ fn help_lists_every_subcommand_with_its_env() -> TestResult {
                 "{spelling} names {variable}: {help}"
             );
         }
+        // No setting opens a plaintext bind off loopback (larry#728).
+        assert!(
+            !help.contains("LARRY_SERVE_PLAINTEXT"),
+            "{spelling} offers no plaintext opt-in: {help}"
+        );
         for line in help.lines().filter(|line| line.starts_with("  ")) {
             assert!(
                 line.contains("(env: "),

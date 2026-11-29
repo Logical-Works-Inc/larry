@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0188: a payload is bound by its streamed digest"
+title: "ADR 0190: a payload is bound by its streamed digest"
 description: Why the E65 payload field takes the digest its owner streams, under its own byte bound.
-resource: /docs/adr/0188-a-payload-is-bound-by-its-streamed-digest.md
+resource: /docs/adr/0190-a-payload-is-bound-by-its-streamed-digest.md
 tags: [larry, adr, contracts, binding, payload, executor]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: a_session_whose_document_passes_the_field_bound_runs red then green; contracts, runtime, executor library and ACP tests on the build box, 2026-11-28}
@@ -11,7 +11,7 @@ stale_after: 2027-05-28
 sources: [larry#481, larry#475, larry#514, E65]
 ---
 
-# 0188: a payload is bound by its streamed digest
+# 0190: a payload is bound by its streamed digest
 
 Status: accepted, 2026-11-28 (larry#481).
 
