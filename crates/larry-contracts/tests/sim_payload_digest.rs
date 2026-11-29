@@ -52,11 +52,13 @@ fn sim_every_cut_of_a_payload_binds_the_identity_of_its_bytes() -> TestResult {
             hasher = hasher.chunk(piece)?;
             rest = after;
         }
-        // The reference: the field domain, the payload's place and its bytes.
-        let reference = ContentDigest::over(&[b"larry/e65/field/v1\0", &[4], &payload]);
+        // The reference: the field domain, the payload's place and its bytes, hashed
+        // concatenated, so the digest is written as bare hex.
+        let reference =
+            lgwks_std::hash::blake3(&[b"larry/e65/field/v1\0\x04", payload.as_slice()].concat());
         assert_eq!(
-            recorded(hasher.finish())?,
-            reference,
+            recorded(hasher.finish())?.to_string(),
+            reference.to_hex(),
             "seed {seed} len {len}"
         );
     }

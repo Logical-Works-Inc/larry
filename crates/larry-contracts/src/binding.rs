@@ -183,8 +183,10 @@ impl EffectTarget {
                 return Err(BindingError::TooLarge { field });
             }
         }
-        let [resource, symlink, recipient, account, adapter] =
-            inputs.map(|(_, place, bytes)| ContentDigest::over(&[FIELD_DOMAIN, &[place], bytes]));
+        // Tagged here, with every variable part last, so these stay concatenated:
+        // the bytes journaled intents and effect keys already carry (larry#479).
+        let [resource, symlink, recipient, account, adapter] = inputs
+            .map(|(_, place, bytes)| ContentDigest::concatenated(&[FIELD_DOMAIN, &[place], bytes]));
         let fields = [resource, symlink, recipient, account, payload.0, adapter];
         Ok(Self { fields })
     }
@@ -245,7 +247,7 @@ impl ResolvedEffect {
     #[must_use]
     pub fn digest(&self) -> ContentDigest {
         let [resource, symlink, recipient, account, payload, adapter] = self.target.fields;
-        ContentDigest::over(&[
+        ContentDigest::concatenated(&[
             b"larry/e65/resolved/v1\0",
             resource.as_bytes(),
             symlink.as_bytes(),
@@ -389,7 +391,7 @@ fn display_digest(
         Ok(duration) => (0_u8, duration),
         Err(error) => (1_u8, error.duration()),
     };
-    ContentDigest::over(&[
+    ContentDigest::concatenated(&[
         b"larry/e65/display/v1\0",
         resolved.digest().as_bytes(),
         approval.as_bytes(),
