@@ -365,7 +365,7 @@ fn sim_a_refused_reply_tells_the_model_its_exact_fault() -> TestResult<()> {
         );
         assert_eq!(
             message(&driven.requests, 1, 3)?,
-            format!("Your reply was refused: {fault}. Call exactly one tool."),
+            format!("Your reply was refused: {fault}. Call a tool."),
             "the model is told why"
         );
     }
