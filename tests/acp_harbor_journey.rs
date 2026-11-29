@@ -57,7 +57,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
-use acp_agent::{Agent, kinds, message_text, prompt, said};
+use acp_agent::{Agent, cancel, kinds, message_text, prompt, said};
 use lgwks_std::json::{self, Value, json};
 use mock_model::{Config, Fault};
 use origin::{TempDir, fixture};
@@ -389,8 +389,7 @@ fn a_cancel_stops_the_session_before_its_next_command() -> TestResult {
         let mut acp = agent(state.path(), mock, Some(SESSION_POLICY))?;
         let session = acp.open(work.path())?;
         start_waiting(&mut acp, &session)?;
-        acp.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
-            "params":{"sessionId":session}}))?;
+        acp.send(&cancel(&session))?;
         acp.logged("cancel requested")?;
         let (notes, reply) = acp.until(&json!(2))?;
         assert_eq!(*reply.at("/result/stopReason")?, "cancelled", "{reply}");
@@ -586,8 +585,7 @@ fn a_cancel_while_the_model_answers_runs_no_command() -> TestResult {
         let mut acp = agent(state.path(), mock, Some(SESSION_POLICY))?;
         let session = acp.open(work.path())?;
         acp.send(&prompt(2, &session, "go"))?;
-        acp.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
-            "params":{"sessionId":session}}))?;
+        acp.send(&cancel(&session))?;
         acp.logged("cancel requested")?;
         mock.release_delayed();
         let (notes, reply) = acp.until(&json!(2))?;
@@ -734,16 +732,14 @@ fn a_queued_prompt_does_not_clear_the_running_prompts_cancel() -> TestResult {
             "running"
         );
         // The cancel is meant for the running prompt.
-        console.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
-            "params":{"sessionId":handle}}))?;
+        console.send(&cancel(&handle))?;
         // A second prompt for the same session queues behind it. Numbering it must
         // not clear the running prompt's cancel.
         console.send(&json!({"jsonrpc":"2.0","id":3,"method":"session/prompt",
             "params":{"sessionId":handle,"prompt":[]}}))?;
         // A cancel for a session this process never opened is read after the queued
         // prompt, so its log line proves the reader has numbered the queued prompt.
-        console.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
-            "params":{"sessionId":"sentinel"}}))?;
+        console.send(&cancel("sentinel"))?;
         console.logged("session sentinel cancel requested")?;
         let (seen, reply) = console.until(&json!(2))?;
         assert_eq!(mock.served(), 1, "the queued prompt made no model call");
