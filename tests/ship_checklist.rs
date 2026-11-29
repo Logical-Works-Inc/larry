@@ -251,8 +251,8 @@ fn the_tls_line_names_the_pull_request_that_shipped_it() -> TestResult {
 fn the_principal_proof_line_names_the_pull_request_that_shipped_it() -> TestResult {
     let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
     assert!(
-        checklist.contains("(ADR 0204): PR #788,"),
-        "the ADR 0204 entry names PR #788"
+        checklist.contains("(ADR 0206): PR #788,"),
+        "the ADR 0206 entry names PR #788"
     );
     Ok(())
 }
