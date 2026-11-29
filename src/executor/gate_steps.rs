@@ -26,6 +26,7 @@ use larry_runtime::runtime::Runtime;
 use super::owner::{Finished, Next, Step, TaskOwner};
 use super::{EXECUTOR_CAPABILITIES, ExecError, TASK_COST, first_missing, identity, scope_name};
 use crate::executor::fence_control::{self, FenceControl, Slot};
+use crate::executor::ledger::runs::{WITHDRAWN, Withdrawal};
 use crate::faults::{Fault, Faults};
 
 /// What one effect is admitted as.
@@ -138,6 +139,8 @@ pub(in crate::executor) struct Commands<'env, 'run> {
     pub(super) fence_control: Option<FenceControl>,
     /// Where a fault beside an effect's outcome goes.
     pub(super) faults: &'run Faults,
+    /// The row a person withdraws the run by (larry#772).
+    pub(in crate::executor) withdrawal: Option<Withdrawal<'run>>,
 }
 
 impl<'env> Commands<'env, '_> {
@@ -237,12 +240,28 @@ impl<'env> Commands<'env, '_> {
         if let Some(control) = self.fence_control {
             fence_control::apply(self.runtime, control, ids.operation, slot)?;
         }
+        // A run withdrawn from outside has this effect's operation fenced before the tick can
+        // reach the owner (larry#772).
+        let withdrawn = match self.withdrawal {
+            Some(row) => row.asked()?,
+            None => false,
+        };
+        if withdrawn {
+            self.runtime
+                .fence_mut()
+                .revoke(ids.operation)
+                .map_err(RuntimeError::from)?;
+        }
         // A duplicate is this request already recorded under this one run id (E28,
         // larry#182 defect 3). The work must not run again, so the caller is answered
         // from the journal's own evidence: a settled run keeps its sealed report in
         // the ledger, and one whose executor died mid-task settles as unknown here.
         if acceptance == CommandAcceptance::DuplicateReplay {
-            return Ok(Reach::Refused(settled_line(self.runtime, ids.run)));
+            return Ok(Reach::Refused(settled_line(
+                self.runtime,
+                self.tenant,
+                ids.run,
+            )?));
         }
         let tick = match self.runtime.tick() {
             Ok(tick) => tick,
@@ -267,8 +286,12 @@ impl<'env> Commands<'env, '_> {
         match finished.borrow_mut().take() {
             // The work ran inside the bound reach; its answer is the effect's.
             Some(answer) => answer.map(Reach::Ran),
-            // The gate refused: the line names the first reason.
-            None => Ok(Reach::Refused(fence_control::report_line(&tick))),
+            // The gate refused: the line names the withdrawal, else the first reason.
+            None => Ok(Reach::Refused(if withdrawn {
+                String::from(WITHDRAWN)
+            } else {
+                fence_control::report_line(&tick)
+            })),
         }
     }
 
@@ -303,16 +326,22 @@ impl<'env> Commands<'env, '_> {
 /// what the run this request names settled as. A run nobody here can observe any
 /// more reports `recovered`, so the caller can tell an earlier run's evidence from
 /// work this call refused (larry#182 defect 3).
-fn settled_line<P, O>(runtime: &Runtime<P, O>, run: RunId) -> String
+fn settled_line<P, O>(
+    runtime: &Runtime<P, O>,
+    tenant: TenantId,
+    run: RunId,
+) -> Result<String, ExecError>
 where
     P: ProjectionBackend + Default,
     O: EffectOwner,
 {
-    match runtime.projection().run_state(run) {
-        Some(larry_contracts::state::RunState::OutcomeUnknown) => {
-            String::from("gate: the run was recovered from its journal as unknown")
-        }
-        Some(state) => format!("gate: the run is already recorded as {state:?}"),
-        None => String::from("gate: the request is already recorded under this run id"),
-    }
+    Ok(
+        match runtime.status(tenant, run).map_err(ExecError::Gate)? {
+            Some(larry_contracts::state::RunState::OutcomeUnknown) => {
+                String::from("gate: the run was recovered from its journal as unknown")
+            }
+            Some(state) => format!("gate: the run is already recorded as {state:?}"),
+            None => String::from("gate: the request is already recorded under this run id"),
+        },
+    )
 }

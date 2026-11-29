@@ -679,7 +679,7 @@ fn sim_an_answered_run_retired_from_a_full_table_restores() -> Outcome {
             let restored = one_slot(runtime.into_journal(), ScriptedOwner::new())?;
             for byte in TENANTS {
                 assert_eq!(
-                    restored.projection().run_state(run(byte)),
+                    restored.status(tenant(byte), run(byte))?,
                     Some(RunState::Completed),
                     "seed {seed}: tenant {byte}"
                 );
