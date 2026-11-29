@@ -80,6 +80,7 @@ fn drive_with(
         ledger: &ledger,
         limits: CommandLimits::SHIPPED,
         task_id: "sim-turn",
+        tenant: "sim-turn-tenant",
         place: Place::Open(&work),
         redactor: settings.redactor(&ledger)?,
         template: None,

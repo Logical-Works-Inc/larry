@@ -9,6 +9,7 @@ use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use lgwks_deps::storefront::rusqlite::{self, Connection};
 use lgwks_macros::Error;
 use lgwks_std::json::{self, Value, json};
 use lgwks_std::seeded::Seeded;
@@ -48,6 +49,9 @@ enum SimError {
     /// A draw named no line of noise.
     #[error("no noise {0}")]
     Noise(usize),
+    /// A copy of the store could not be read.
+    #[error("store copy: {0}")]
+    Copy(#[from] rusqlite::Error),
 }
 
 /// Seeds each sweep runs.
@@ -467,6 +471,36 @@ fn sim_a_server_that_exited_is_ended_inside_the_group_bound() -> Result<(), SimE
         took < GROUP_PROBE_DEADLINE,
         "the listing waited out the group bound: {took:?}"
     );
+    Ok(())
+}
+
+/// CWE-639 (a record keyed to no owner is anyone's): the process row a listing records for a
+/// server names the tenant that listed it, as a command's does (larry#781). The server copies
+/// the store while it is held in it.
+#[test]
+fn sim_a_listed_servers_row_names_its_tenant() -> Result<(), SimError> {
+    let state = scratch("larry-mcp-row-state")?;
+    let home = scratch("larry-mcp-row-home")?;
+    let (at, house) = (state.display().to_string(), home.display().to_string());
+    let script = format!("cp '{at}'/executor.db* .");
+    let read = move |name: &str| match name {
+        "LARRY_STATE_DIR" => Some(at.clone()),
+        "HOME" => Some(house.clone()),
+        "PATH" => Some(String::from("/usr/bin:/bin")),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    run(&read, &["add", "peek", "/bin/sh", "-c", &script], &mut out)?;
+    listing(&read, &AtomicBool::new(false))?;
+    let (_, tenant) = open(&read)?;
+
+    let seen = Connection::open(home.join("executor.db"))?;
+    let owner: String = seen.query_row(
+        "SELECT tenant FROM live_groups WHERE task_id = ?1",
+        [format!("mcp-{tenant}-peek")],
+        |row| row.get(0),
+    )?;
+    assert_eq!(owner, tenant, "the row of a held server names its tenant");
     Ok(())
 }
 

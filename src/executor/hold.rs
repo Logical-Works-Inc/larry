@@ -75,17 +75,17 @@ fn release(child: &mut Child) -> io::Result<ChildStdin> {
     Ok(gate)
 }
 
-/// Identifies the held leader of `pgid`, records it in the ledger under `task_id`, puts it in
-/// its cgroup and only then lets it run, returning its identity, the gate's pipe and its cgroup.
-/// A leader that cannot be identified, recorded or released is killed with its group, so what it
-/// was held to run never runs; the row of one that could not be released names a dead group,
-/// which the next start's reap drops, and its cgroup is removed.
+/// Identifies the held leader of `pgid`, records it in the ledger under `tenant` and `task_id`,
+/// puts it in its cgroup and only then lets it run, returning its identity, the gate's pipe and
+/// its cgroup. A leader that cannot be identified, recorded or released is killed with its group,
+/// so what it was held to run never runs; the row of one that could not be released names a dead
+/// group, which the next start's reap drops, and its cgroup is removed.
 pub(super) fn track(
     clock: &Clock,
     child: &mut Child,
     pgid: i32,
     program: &str,
-    (ledger, task_id, limits): (&Ledger, &str, CommandLimits),
+    (ledger, tenant, task_id, limits): (&Ledger, &str, &str, CommandLimits),
 ) -> Result<(ProcessIdentity, ChildStdin, Admitted), ExecError> {
     let identity = match identify_process(pgid) {
         Ok(Some(identity)) => identity,
@@ -102,7 +102,7 @@ pub(super) fn track(
             return Err(abandon(clock, child, pgid, spawn_failure(program, source)));
         }
     };
-    if let Err(error) = ledger.insert(task_id, &identity) {
+    if let Err(error) = ledger.insert(tenant, task_id, &identity) {
         return Err(abandon(clock, child, pgid, error));
     }
     let admitted = cgroup::admit(pgid, limits);

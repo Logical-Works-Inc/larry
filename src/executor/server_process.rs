@@ -21,8 +21,9 @@ use crate::executor::rlimit::CommandLimits;
 use crate::executor::{ExecError, Ledger};
 
 /// Starts `argv` in `home` with PATH, HOME and LANG alone, under `limits` and, where the host
-/// delegates one, in a cgroup of its own, hands `talk` its input and its output, whose reads
-/// time out, then kills its group, whatever `talk` returned. Its standard error is dropped.
+/// delegates one, in a cgroup of its own, records its group under `tenant`, hands `talk` its
+/// input and its output, whose reads time out, then kills its group, whatever `talk` returned.
+/// Its standard error is dropped.
 ///
 /// # Errors
 ///
@@ -31,7 +32,7 @@ use crate::executor::{ExecError, Ledger};
 pub(in crate::executor) fn with_server<T>(
     argv: &[String],
     (home, path_env): (&Path, &str),
-    (clock, ledger, task_id, limits): (&Clock, &Ledger, &str, CommandLimits),
+    (clock, ledger, tenant, task_id, limits): (&Clock, &Ledger, &str, &str, CommandLimits),
     talk: impl FnOnce(ChildStdin, UnixStream) -> T,
 ) -> Result<T, ExecError> {
     let (mut command, program) = command_for(argv, Place::Server(home), path_env, limits)?;
@@ -50,7 +51,7 @@ pub(in crate::executor) fn with_server<T>(
             return Err(discard(&mut child, refusal));
         }
     };
-    let owner = (ledger, task_id, limits);
+    let owner = (ledger, tenant, task_id, limits);
     let (identity, input, admitted) = track(clock, &mut child, pgid, &program, owner)?;
     let said = talk(input, output);
     // The leader first: before `setsid` has made its group there is no group to signal. It is

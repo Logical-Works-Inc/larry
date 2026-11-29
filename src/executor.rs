@@ -64,6 +64,7 @@ use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
 pub(crate) use ledger::Ledger;
 pub use ledger::limits::command_limits;
+use ledger::reports::Claim;
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
 pub use rlimit::LimitError;
@@ -537,20 +538,40 @@ fn execute_prepared(
     watch: Watch<'_>,
 ) -> Result<Report, ExecError> {
     let (ledger, seal) = (&prepared.ledger, prepared.seal());
+    let tenant = prepared.tenant_text.as_str();
     let task_id = identity::run_id(task, &prepared.tenant)?;
     let task_digest = digest_hex(task.bytes());
+    // Every clock is made before the claim, so nothing between the claim and its
+    // settlement returns early with the row still held.
+    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    // The one clock the deadline reads, anchored like every executor clock (larry#268).
+    let deadline_clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let gate_clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
     // A task that names an idempotency key is the client's statement that a retry
     // of it is the same request, so a retry whose record the ledger already holds
     // is answered from that record and the body never runs a second time
-    // (larry#182 defect 3).
-    let resumable = task.idempotency_key().is_some();
-    if resumable && let Some(earlier) = ledger.report(&task_id, MAX_REPORT_BYTES)? {
-        let host = settings.host_key()?;
-        let key = keys::named_key(ledger, host, &prepared.tenant_text, &earlier)?;
-        return Report::parse(&earlier, &key);
+    // (larry#182 defect 3). The claim also holds the row the report is kept in, so
+    // a tenant at its quota is refused before anything runs (larry#781).
+    let mut made = None;
+    if task.idempotency_key().is_some() {
+        match ledger.claim_report(
+            tenant,
+            &task_id,
+            &task_digest,
+            prepared.limits,
+            clock.now(),
+            MAX_REPORT_BYTES,
+        )? {
+            Claim::Kept(earlier) => {
+                let host = settings.host_key()?;
+                let key = keys::named_key(ledger, host, tenant, &earlier)?;
+                return Report::parse(&earlier, &key);
+            }
+            Claim::Open { made: this_run } => made = Some(this_run),
+        }
     }
-    if task.has_model_commands() {
-        let report = Report::sealed(
+    let ran = if task.has_model_commands() {
+        Ok(Report::sealed(
             lgwks_std::json::json!({
                 "task_id": task_id,
                 "task_digest": task_digest,
@@ -560,46 +581,43 @@ fn execute_prepared(
             }),
             seal.key,
             seal.id,
-        );
-        if resumable {
-            ledger.keep_report(&task_id, &task_digest, report.bytes())?;
+        ))
+    } else {
+        let subject = gate::Subject {
+            required: gate::required_scopes(task),
+            path: repository,
+            bytes: task.bytes(),
+        };
+        let run = TaskRun {
+            task,
+            repository,
+            settings,
+            task_id: &task_id,
+            limits,
+            prepared,
+            watch,
+        };
+        let gate = gate::Gate {
+            settings,
+            task_id: &task_id,
+            task_digest: &task_digest,
+            tenant: prepared.tenant,
+            seal,
+            clock: gate_clock,
+        };
+        gate::admit_then(
+            subject,
+            gate,
+            || prepare_task(run, &deadline_clock),
+            |stage, commands| finish_task(run, stage, commands),
+        )
+    };
+    match made {
+        Some(made) => {
+            ledger.settle_report((tenant, &task_id, &task_digest), made, ran, clock.now())
         }
-        return Ok(report);
+        None => ran,
     }
-    let subject = gate::Subject {
-        required: gate::required_scopes(task),
-        path: repository,
-        bytes: task.bytes(),
-    };
-    // The one clock the deadline reads, anchored like every executor clock (larry#268).
-    let deadline_clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
-    let run = TaskRun {
-        task,
-        repository,
-        settings,
-        task_id: &task_id,
-        limits,
-        prepared,
-        watch,
-    };
-    let gate = gate::Gate {
-        settings,
-        task_id: &task_id,
-        task_digest: &task_digest,
-        tenant: prepared.tenant,
-        seal,
-        clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
-    };
-    let report = gate::admit_then(
-        subject,
-        gate,
-        || prepare_task(run, &deadline_clock),
-        |stage, commands| finish_task(run, stage, commands),
-    )?;
-    if resumable && report.carries_a_seal() {
-        ledger.keep_report(&task_id, &task_digest, report.bytes())?;
-    }
-    Ok(report)
 }
 
 /// The BLAKE3 digest of `bytes`, as 64 hex characters.

@@ -35,8 +35,8 @@ pub(crate) const STREAM_CHUNK: usize = 4_096;
 /// readers, so it must never wait on the command or another reader.
 pub(crate) type StreamCallback = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
-/// What one command's owner holds over it: cancellation, optional live output and the
-/// tenant's limits (larry#499).
+/// What one command's owner holds over it: cancellation, optional live output, the tenant's
+/// limits (larry#499) and the tenant its group is recorded under (larry#781).
 #[derive(Clone, Copy)]
 pub(crate) struct RunHooks<'a> {
     /// Whether the owner has cancelled the command.
@@ -45,6 +45,8 @@ pub(crate) struct RunHooks<'a> {
     stream: Option<&'a StreamCallback>,
     /// What the command may use.
     limits: CommandLimits,
+    /// The hex text of the tenant the command runs for.
+    tenant: &'a str,
 }
 
 impl<'a> RunHooks<'a> {
@@ -53,11 +55,13 @@ impl<'a> RunHooks<'a> {
         cancelled: &'a dyn Fn() -> bool,
         stream: Option<&'a StreamCallback>,
         limits: CommandLimits,
+        tenant: &'a str,
     ) -> Self {
         Self {
             cancelled,
             stream,
             limits,
+            tenant,
         }
     }
 }
@@ -275,7 +279,7 @@ pub(crate) fn run_command(
     };
     // The command waits behind its gate until its group is in the ledger (larry#645).
     // A command's input is empty, so the gate's pipe closes here: `_` binds nothing.
-    let owner = (ledger, task_id, hooks.limits);
+    let owner = (ledger, hooks.tenant, task_id, hooks.limits);
     let (identity, _, admitted) = track(&clock, &mut child, pgid, program, owner)?;
 
     let (status_sender, status_receiver) = mpsc::sync_channel::<io::Result<ExitStatus>>(1);

@@ -279,6 +279,8 @@ struct Host<'a> {
     home: &'a Path,
     /// The PATH a server is looked up and started with.
     path: &'a str,
+    /// The tenant that listed them, which each server's process row names.
+    tenant: &'a str,
     /// The tenant's limits, which every server starts under.
     limits: CommandLimits,
     /// Set to end every conversation.
@@ -297,7 +299,7 @@ fn probe(host: &Host<'_>, command: &[String], task: &str) -> Result<Tools, Down>
     let said = with_server(
         command,
         (host.home, host.path),
-        (&clock, &ledger, task, host.limits),
+        (&clock, &ledger, host.tenant, task, host.limits),
         |input, output| {
             let output = Bounded {
                 inner: output,
@@ -343,6 +345,7 @@ pub(crate) fn listing(
         state: &state,
         home: &home,
         path: &path,
+        tenant: &tenant,
         limits: ledger.command_limits(&tenant)?,
         cancelled,
     };

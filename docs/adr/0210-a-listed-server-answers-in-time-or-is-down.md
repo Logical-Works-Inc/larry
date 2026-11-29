@@ -1,16 +1,16 @@
 ---
 type: ADR
-title: "ADR 0209: a listed server answers in time or is down"
+title: "ADR 0210: a listed server answers in time or is down"
 description: /mcp starts each stored server behind the start gate, bounds what it may cost, and lists one that does not answer as down.
-resource: /docs/adr/0209-a-listed-server-answers-in-time-or-is-down.md
+resource: /docs/adr/0210-a-listed-server-answers-in-time-or-is-down.md
 tags: [larry, adr, mcp, executor, tui]
 generated: {by: claude-code, at: 2026-11-28}
-verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
+verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-29}
 status: accepted
 stale_after: 2027-05-28
 sources: [larry#685, MCP 2025-11-25 Lifecycle and stdio, MCP 2026-07-28]
 ---
-# ADR 0209: a listed server answers in time or is down
+# ADR 0210: a listed server answers in time or is down
 
 ## Status
 
@@ -27,8 +27,8 @@ anything without end, start children, or read what it inherits.
 - The listing runs off the frame's loop, one thread a server, at most 16. Leaving `larry`
   cancels it and joins it.
 - Each server starts behind the start gate of a command, with its standard input kept. Its
-  process group is a ledger row under a run lock, and is killed once the server is heard.
-  A listing first reaps the rows a killed listing left.
+  process group is a ledger row of the tenant under a run lock, and is killed once the
+  server is heard. A listing first reaps the rows a killed listing left.
 - It gets PATH, HOME and LANG alone and starts in the person's home, never the folder Larry
   works in. Its standard error is dropped. It is not confined: it runs with the person's
   authority, which is what `larry mcp add` asked for (ADR 0200).
