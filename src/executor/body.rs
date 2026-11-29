@@ -48,6 +48,7 @@ impl<'env> TaskRun<'env> {
             settings: self.settings,
             ledger: &self.prepared.ledger,
             task_id: self.task_id,
+            tenant: &self.prepared.tenant_text,
             deadline,
             limit: self.limits.timeout,
             command_limits: self.prepared.limits,
@@ -286,7 +287,12 @@ impl<'env> Effects<'env> {
                     timeout,
                     &prepared.ledger,
                     task_id,
-                    RunHooks::new(watch.cancelled, None, prepared.limits),
+                    RunHooks::new(
+                        watch.cancelled,
+                        None,
+                        prepared.limits,
+                        &prepared.tenant_text,
+                    ),
                 )?;
                 // A cancelled command's group is already reaped; a run cut short is never
                 // sealed.

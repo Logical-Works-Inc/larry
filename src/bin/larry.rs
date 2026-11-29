@@ -28,7 +28,7 @@ use governance_cli::{governance_once, tracker_once};
 mod eval_cli;
 use eval_cli::eval_once;
 
-/// `larry floor`, split out by responsibility (larry#711, ADR 0208).
+/// `larry floor`, split out by responsibility (larry#711, ADR 0210).
 #[path = "larry/floor_cli.rs"]
 mod floor_cli;
 use floor_cli::floor_run;

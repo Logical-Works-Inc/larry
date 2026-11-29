@@ -451,6 +451,7 @@ fn drive(
                         &|| cancel.load(Ordering::Acquire),
                         None,
                         CommandLimits::SHIPPED,
+                        "session-tenant",
                     ),
                 )
             };
@@ -578,7 +579,7 @@ fn sim_run_timeout_is_not_an_interrupt() -> TestResult {
             SHORT_TIMEOUT,
             &ledger,
             "sim-timeout",
-            RunHooks::new(&|| false, None, CommandLimits::SHIPPED),
+            RunHooks::new(&|| false, None, CommandLimits::SHIPPED, "session-tenant"),
         );
         let listed = ledger.live_tasks();
         let (state_path, work_path) = (state.to_path_buf(), work.to_path_buf());
@@ -674,6 +675,7 @@ fn panic_inside_run(seed: u64) -> Result<(), CancelSimError> {
                     },
                     None,
                     CommandLimits::SHIPPED,
+                    "session-tenant",
                 ),
             )
         };

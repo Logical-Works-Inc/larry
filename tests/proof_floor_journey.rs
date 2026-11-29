@@ -1,5 +1,5 @@
 //! Journeys of a receipt's proof and the repo's floor through the shipped binary (larry#701,
-//! larry#710, larry#711, ADR 0179, ADR 0208): an operator sets a floor with `larry floor`, a
+//! larry#710, larry#711, ADR 0179, ADR 0210): an operator sets a floor with `larry floor`, a
 //! delegated task runs through `larry exec` with the proof commands it names, and
 //! `larry verify` derives the sealed strength again.
 //!

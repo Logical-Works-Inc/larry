@@ -1,4 +1,4 @@
-//! `larry floor`, the proof floor of one repository's delegated runs (larry#711, ADR 0208).
+//! `larry floor`, the proof floor of one repository's delegated runs (larry#711, ADR 0210).
 //!
 //! `larry floor <repo>` prints the floor that binds the selected tenant there; `larry floor
 //! <repo> <mutants per 100 changed lines> <percent killed> <journeys>` sets it.
