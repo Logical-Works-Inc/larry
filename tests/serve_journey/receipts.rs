@@ -231,6 +231,15 @@ fn two_tenants_list_and_read_only_their_own_receipts_across_a_kill() -> TestResu
         posted, acme_list,
         "a list with no cursor is the newest page"
     );
+    let queried = get(
+        addr,
+        "/t/acme/receipts?after=soon.id",
+        Some(world.key("acme")?),
+    )?;
+    assert_eq!(
+        queried, acme_list,
+        "a query string picks no page: only the body does"
+    );
 
     only_its_tenant_reads(&world, addr, &first)?;
 
@@ -267,7 +276,10 @@ fn a_receipt_request_the_door_cannot_read_is_refused_typed() -> TestResult {
     let world = World::new(&["acme"])?;
     let serving = world.serve()?;
     let addr = serving.addr();
-    let cases: [(String, &str); 7] = [
+    let cases: [(String, &str); 9] = [
+        // A client that forgot to wrap its cursor, and one that sent a list.
+        (receipts_of("acme"), r#""7.id""#),
+        (receipts_of("acme"), r#"["7.id"]"#),
         (receipts_of("acme"), r#"{"after": 7}"#),
         (receipts_of("acme"), r#"{"after": ""}"#),
         (receipts_of("acme"), r#"{"after": "no-dot"}"#),

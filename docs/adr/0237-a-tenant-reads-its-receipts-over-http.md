@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0230: a tenant reads its receipts over HTTP"
+title: "ADR 0237: a tenant reads its receipts over HTTP"
 description: How larry serve lists and reads a tenant's kept sealed reports, and what it never shows.
-resource: /docs/adr/0230-a-tenant-reads-its-receipts-over-http.md
+resource: /docs/adr/0237-a-tenant-reads-its-receipts-over-http.md
 tags: [larry, adr, serve, executor, receipts, tenancy]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: journey red on the routes' absence then green; serve tests and clippy on the build box, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#836, larry#90, larry#835, ADR 0208, ADR 0228, CWE-639, CWE-203]
 ---
 
-# 0230: a tenant reads its receipts over HTTP
+# 0237: a tenant reads its receipts over HTTP
 
 Status: accepted, 2026-11-29 (larry#836, part 2 of larry#90).
 
@@ -22,7 +22,8 @@ A submit answered its sealed report once. A client could read it again only by s
 ## Decision
 
 - `GET /t/{tenant}/receipts` lists the newest 100. `POST` on the same path takes
-  `{"after": next}` for the page past it. `next` is `null` on the last page.
+  `{"after": next}` for the page past it. `next` is `null` on the last page. A body that is not
+  an object is `400 bad_request`: a bare cursor would otherwise read the newest page for ever.
 - `POST /t/{tenant}/receipts/read` takes `{"task_id"}` and answers the sealed bytes, which
   `larry verify` checks with no host. The app edge matches exact paths and drops the query string
   (READ, lgwks_bot 10.1.0 `app/serve.rs`), so the id and the place travel in the body.

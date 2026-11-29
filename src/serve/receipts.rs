@@ -1,5 +1,5 @@
 //! `GET` and `POST /t/{tenant}/receipts` and `POST /t/{tenant}/receipts/read`: a tenant
-//! lists and reads its own kept sealed reports (larry#836, ADR 0230).
+//! lists and reads its own kept sealed reports (larry#836, ADR 0237).
 //!
 //! Both are asks of the one [`super::submit`] door, run on its command pool, so a read
 //! holds no tenant's worker. The ledger's report rows are the record and are queried as
@@ -73,6 +73,15 @@ pub(super) fn list(env: &impl Fn(&str) -> Option<String>, tenant: &str, body: &[
         Ok(asked) => asked,
         Err(refused) => return refused,
     };
+    // A bare cursor or a list has no `after` member, so it would read the newest page
+    // again and again.
+    if !asked.is_null() && asked.as_object().is_none() {
+        return Answer::refused(
+            400,
+            "bad_request",
+            "a list takes {\"after\": next} or nothing",
+        );
+    }
     let after = match asked.get("after") {
         None | Some(&Value::Null) => None,
         Some(cursor) => match cursor.as_str().and_then(place) {

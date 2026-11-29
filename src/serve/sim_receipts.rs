@@ -39,7 +39,7 @@ const TENANTS: usize = 24;
 /// Asks held at once.
 const AT_ONCE: usize = 1_000;
 
-/// The receipts one page holds, as ADR 0230 states it, written here and not read from the
+/// The receipts one page holds, as ADR 0237 states it, written here and not read from the
 /// code under test.
 const PAGE: usize = 100;
 
