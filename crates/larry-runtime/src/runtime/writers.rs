@@ -148,9 +148,9 @@ where
         run: RunId,
         tenant: TenantId,
     ) -> Result<(), RuntimeError> {
-        // An evicted sealed run keeps its owner in the projection, so another
-        // tenant's command on it is still refused as trespass rather than
-        // answered as a closed run (larry#333).
+        // An evicted sealed run and a retired one keep their owner in the
+        // projection, so another tenant's command on either is still refused as
+        // trespass rather than answered as a closed run (larry#333, larry#489).
         let owner = self
             .runs
             .get(&run)

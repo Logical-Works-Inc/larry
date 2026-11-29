@@ -244,6 +244,15 @@ fn send<T: lgwks_std::json::serde::Serialize>(
     Ok(())
 }
 
+/// Tenant `byte` asks about its read and its human approves it.
+fn ask_and_approve(runtime: &mut TestRuntime, byte: u8) -> Outcome {
+    let ask = question(byte, worker(0xA0))?;
+    send(runtime, byte, asked(byte), CommandKind::Ask, &ask)?;
+    let seen = subject(byte, SCHEMA)?;
+    let reply = Answer::new(asked(byte), respondent(), seen, approve_read());
+    send(runtime, byte, answered(byte), CommandKind::Answer, &reply)
+}
+
 /// The journal the shipped runtime writes at `path`: every tenant asks, is approved and
 /// submits; two effects complete and [`OPEN`]'s stays unknown.
 fn honest(path: &Path) -> Outcome<Vec<Value>> {
@@ -254,17 +263,7 @@ fn honest(path: &Path) -> Outcome<Vec<Value>> {
     ]);
     let mut runtime = restarted(Journal::open(path, CAPACITY, &KEY)?, owner)?;
     for byte in TENANTS {
-        let ask = question(byte, worker(0xA0))?;
-        send(&mut runtime, byte, asked(byte), CommandKind::Ask, &ask)?;
-        let seen = subject(byte, SCHEMA)?;
-        let reply = Answer::new(asked(byte), respondent(), seen, approve_read());
-        send(
-            &mut runtime,
-            byte,
-            answered(byte),
-            CommandKind::Answer,
-            &reply,
-        )?;
+        ask_and_approve(&mut runtime, byte)?;
     }
     for byte in TENANTS {
         runtime.submit(work(byte)?)?;
@@ -654,6 +653,42 @@ fn sim_an_honest_journal_restores_and_restores_again() -> Outcome {
                 seen,
                 "world {world}: a torn tail is not a fact"
             );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// A runtime over `journal` whose run table holds one run.
+fn one_slot(journal: Journal, owner: ScriptedOwner) -> Outcome<TestRuntime> {
+    let allowed = [Scope::FileRead];
+    let mut config = settings(&allowed, &allowed, 100)?;
+    config.run_capacity = 1;
+    Ok(restore(config, owner, clock()?, journal)?)
+}
+
+/// larry#489 beside larry#486: a full run table retires an answered, sealed run with its
+/// question and answer, and the journal that is left restores, each answer judged again.
+#[test]
+fn sim_an_answered_run_retired_from_a_full_table_restores() -> Outcome {
+    for seed in 0..64 {
+        seeded(seed, || -> Outcome {
+            let owner = ScriptedOwner::scripted(TENANTS.map(|byte| succeeded(operation(byte))));
+            let mut runtime = one_slot(Journal::new(CAPACITY)?, owner)?;
+            for byte in TENANTS {
+                ask_and_approve(&mut runtime, byte)?;
+                runtime.submit(work(byte)?)?;
+                let report = runtime.tick()?;
+                assert_eq!(report.receipts().len(), 1, "seed {seed}: tenant {byte}");
+            }
+            let restored = one_slot(runtime.into_journal(), ScriptedOwner::new())?;
+            for byte in TENANTS {
+                assert_eq!(
+                    restored.projection().run_state(run(byte)),
+                    Some(RunState::Completed),
+                    "seed {seed}: tenant {byte}"
+                );
+            }
             Ok(())
         })?;
     }

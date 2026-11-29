@@ -42,6 +42,12 @@ pub enum RuntimeError {
         /// The configured entry ceiling.
         capacity: usize,
     },
+    /// The run finished and was retired: it never runs again (larry#489).
+    #[error("run {run} is retired; it takes no further command")]
+    RunRetired {
+        /// The retired run.
+        run: RunId,
+    },
     /// The run table is at capacity.
     #[error("run table is at capacity {capacity}")]
     RunLimitReached {
@@ -316,6 +322,7 @@ impl RuntimeError {
             | Self::UnsupportedEvent(_)
             | Self::UnsupportedDisposition(_)
             | Self::UnsupportedReconciliationAction(_)
+            | Self::RunRetired { .. }
             | Self::RunLimitReached { .. }
             | Self::ReadyWorkFull { .. }
             | Self::EffectLimitReached { .. }

@@ -196,6 +196,7 @@ where
         }
         if self.journal.command(command.id()).is_none() {
             self.ensure_admitted_tenant(run, command.tenant())?;
+            self.ensure_not_retired(run)?;
             // The pending set is bounded twice: the whole set by
             // `MAX_READY_WORK`, and one tenant by its share of that bound, so a
             // tenant past its share is refused while another still admits
@@ -270,6 +271,19 @@ where
             });
         }
         Ok(())
+    }
+
+    /// Refuses a command for a run the journal retired (larry#489).
+    fn ensure_not_retired(&self, run: RunId) -> Result<(), RuntimeError> {
+        if self.journal.retired().owner(run).is_some() {
+            return Err(RuntimeError::RunRetired { run });
+        }
+        Ok(())
+    }
+
+    /// The runs with a command admitted but not reduced.
+    pub(super) fn pending_runs(&self) -> BTreeSet<RunId> {
+        self.admitted.iter().map(|admitted| admitted.run).collect()
     }
 
     /// How many pending commands one tenant holds in the pending set.
@@ -499,7 +513,9 @@ where
         // is refused before its run moves, so no transition is journaled for an
         // effect that never exists, and the refusal is recorded beside the
         // durable acceptance so a restart reads it (larry#198, larry#371).
-        if self.live.contains_key(&proposal.operation()) {
+        if self.live.contains_key(&proposal.operation())
+            || self.journal.retired().reserved(proposal.operation())
+        {
             self.record_command_refused(
                 command_id,
                 tenant,
