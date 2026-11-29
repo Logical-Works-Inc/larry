@@ -10,7 +10,7 @@ use std::path::Path;
 use lgwks_std::sign::PublicKey;
 
 use super::journal_key::HostKey;
-use super::receipt::{ReceiptError, Verdict, key_id_of, parse_public_key, verify};
+use super::receipt::{Verdict, key_id_of, parse_public_key, verify};
 use super::{ExecError, Ledger, gate, state_dir};
 
 /// The state directory's store, opened (and created or migrated) under its lock: the
@@ -82,9 +82,7 @@ pub(super) fn named_key(
 
 /// The key id the report in `bytes` names.
 fn named_id(bytes: &[u8]) -> Result<i64, ExecError> {
-    let body = lgwks_std::json::from_slice::<lgwks_std::json::Value>(bytes)
-        .map_err(|cause| ExecError::Receipt(ReceiptError::Malformed(cause)))?;
-    key_id_of(&body).map_err(ExecError::Receipt)
+    key_id_of(bytes).map_err(ExecError::Receipt)
 }
 
 /// Provisions the tenant-owned executor ledger before a local or remote door runs.
