@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0194: a Messages route takes tool use"
+title: "ADR 0196: a Messages route takes tool use"
 description: "A terminal session on an anthropic-messages route offers its steps as tools, takes tool_use blocks back and answers with tool_result blocks through the one reply path."
-resource: /docs/adr/0194-a-messages-route-takes-tool-use.md
+resource: /docs/adr/0196-a-messages-route-takes-tool-use.md
 tags: [larry, adr, executor, model, tools]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-28}
@@ -11,7 +11,7 @@ stale_after: 2027-05-28
 sources: [larry#713, larry#511, "https://docs.anthropic.com/en/api/messages", CWE-20, CWE-770, ADR 0185]
 ---
 
-# ADR 0194: a Messages route takes tool use
+# ADR 0196: a Messages route takes tool use
 
 ## Status
 

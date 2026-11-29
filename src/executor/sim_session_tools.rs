@@ -16,7 +16,7 @@ use super::super::super::sim_gateway::{Reply, Scripted, TestResult};
 use super::super::{Approval, Stop};
 use super::{HOST_POLICY, Ran, member, session, session_in, session_of};
 
-/// The same sessions on an Anthropic Messages route (ADR 0194).
+/// The same sessions on an Anthropic Messages route (ADR 0196).
 #[path = "sim_session_tool_use.rs"]
 mod messages;
 
