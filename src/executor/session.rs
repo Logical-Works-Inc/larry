@@ -60,6 +60,10 @@ pub(crate) mod reply;
 pub(crate) const MAX_INSTRUCTION_BYTES: usize = 65_536;
 /// Largest model reply the session parses or keeps in the conversation, in bytes.
 pub(super) const MAX_REPLY_BYTES: usize = 8192;
+/// Largest reply that says a patch, in bytes: its `apply_patch` arguments or its
+/// whole `patch` object. A Messages request asks for at most 8,192 tokens, about
+/// this much text (larry#716, ADR 0219).
+pub(super) const MAX_PATCH_REPLY_BYTES: usize = 32_768;
 /// Largest command or summary one reply may carry, in bytes.
 const MAX_COMMAND_BYTES: usize = 4096;
 /// Bytes of a file the model is shown when it reads one (larry#586).
