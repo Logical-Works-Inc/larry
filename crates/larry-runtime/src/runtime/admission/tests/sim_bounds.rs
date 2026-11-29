@@ -402,7 +402,7 @@ fn minted_after_one_send(
         operation,
     );
     let mut runtime = memory(ScriptedOwner::new())?;
-    runtime.submit(command(
+    runtime.ack(command(
         admitted(CommandId::from_bytes, ids(4, seed)),
         CommandKind::Submit,
         &body,

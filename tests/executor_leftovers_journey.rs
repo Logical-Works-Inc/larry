@@ -29,11 +29,14 @@ mod larry_cli;
 mod larry_guard;
 #[path = "support/origin.rs"]
 mod origin;
+#[path = "support/read_grant.rs"]
+mod read_grant;
 
 use deadline::{await_fifo_writer, await_until};
 use larry_cli::{spawn_larry_args, stderr_of};
 use larry_guard::Larry;
 use origin::{TempDir, fixture};
+use read_grant::path_with;
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -122,7 +125,13 @@ fn a_child_that_left_the_group_and_holds_the_pipe_ends_the_run() -> TestResult {
     let script = detached_cat(scratch.path())?;
     let acceptance = format!(r#"[["sh","{}","{}"]]"#, script.display(), hold.display());
     let task = task_json(origin.path(), "HEAD", &acceptance);
-    let mut child = spawn_exec(state.path(), &task)?;
+    // The script and the fifo are only read, so the command stays confined (larry#498).
+    let path = path_with(scratch.path())?;
+    let env = [
+        ("LARRY_STATE_DIR", state.path().as_os_str()),
+        ("PATH", path.as_ref()),
+    ];
+    let mut child = spawn_larry_args(&["exec"], &env, task.as_bytes())?;
     // The holder opens the fifo's read end only once it runs in its own session; the writer here
     // is the test's control of it, held until the run has ended.
     let _writer = await_fifo_writer(&hold)?;

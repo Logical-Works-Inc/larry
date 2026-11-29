@@ -189,10 +189,6 @@ fn sim_an_acknowledged_admission_survives_a_crash_and_is_reduced_once() -> Outco
         let mut runtime = durable(ScriptedOwner::new(), &path)?;
         assert_eq!(runtime.ack(first.clone())?, CommandAcceptance::Initial);
         let len = runtime.journal().len();
-        // The control: a command only queued in memory is not acknowledged and
-        // does not survive, so the survival below is admission's sync.
-        let queued = admitted(CommandId::from_bytes, ids(5, seed));
-        runtime.submit(command(queued, CommandKind::Steer, &body)?)?;
         drop(runtime);
 
         let mut restored = durable(ScriptedOwner::new(), &path)?;
@@ -200,10 +196,6 @@ fn sim_an_acknowledged_admission_survives_a_crash_and_is_reduced_once() -> Outco
             restored.journal().len(),
             len,
             "seed {seed}: the ack is on disk"
-        );
-        assert!(
-            restored.journal().command(queued).is_none(),
-            "seed {seed}: no queue entry"
         );
         assert_eq!(
             pending(&restored),
@@ -399,10 +391,11 @@ fn a_foreign_tenant_cannot_admit_onto_a_pending_run() -> Outcome {
     Ok(())
 }
 
-/// E28/E47: a duplicate in the ready queue is reported and skipped, and the
-/// commands queued after it are still reduced in the same tick.
+/// E28/E47: a retry of a reduced command is answered as a duplicate and takes
+/// no pending slot, and the command admitted after it is reduced by the next
+/// tick.
 #[test]
-fn a_duplicate_in_the_ready_queue_does_not_stop_the_tick() -> Outcome {
+fn a_duplicate_retry_does_not_stop_the_next_command() -> Outcome {
     let tenant = admitted(TenantId::from_bytes, [1; 16]);
     let mut runtime = memory(ScriptedOwner::new())?;
     let first = command(
@@ -414,7 +407,7 @@ fn a_duplicate_in_the_ready_queue_does_not_stop_the_tick() -> Outcome {
             admitted(OperationId::from_bytes, [4; 16]),
         ),
     )?;
-    runtime.submit(first.clone())?;
+    runtime.ack(first.clone())?;
     assert_eq!(runtime.tick()?.admitted(), &[first.id()]);
     let next = command(
         admitted(CommandId::from_bytes, [5; 16]),
@@ -425,23 +418,25 @@ fn a_duplicate_in_the_ready_queue_does_not_stop_the_tick() -> Outcome {
             admitted(OperationId::from_bytes, [7; 16]),
         ),
     )?;
-    runtime.submit(first.clone())?;
-    runtime.submit(next.clone())?;
-    let tick = runtime.tick()?;
-    assert_eq!(tick.duplicates(), &[first.id()], "the retry is a duplicate");
     assert_eq!(
-        tick.admitted(),
+        runtime.ack(first)?,
+        CommandAcceptance::DuplicateReplay,
+        "the retry is a duplicate"
+    );
+    assert!(pending(&runtime).is_empty(), "a duplicate takes no slot");
+    runtime.ack(next.clone())?;
+    assert_eq!(
+        runtime.tick()?.admitted(),
         &[next.id()],
-        "the queue behind it still drains"
+        "the command behind it is reduced"
     );
     Ok(())
 }
 
-/// E28: a correction queued in memory is held while its run's effect is open,
-/// joins the pending set, and the next run's queued command still passes it in
-/// the same tick.
+/// E28: a correction is held while its run's effect is open, stays pending,
+/// and the next run's command passes it in the same tick.
 #[test]
-fn a_held_queued_correction_lets_the_next_run_pass() -> Outcome {
+fn a_held_correction_lets_the_next_run_pass() -> Outcome {
     let (run, other, tenant) = (
         admitted(RunId::from_bytes, [1; 16]),
         admitted(RunId::from_bytes, [2; 16]),
@@ -449,7 +444,7 @@ fn a_held_queued_correction_lets_the_next_run_pass() -> Outcome {
     );
     let work = admitted(OperationId::from_bytes, [4; 16]);
     let mut runtime = memory(ScriptedOwner::new())?;
-    runtime.submit(command(
+    runtime.ack(command(
         admitted(CommandId::from_bytes, [5; 16]),
         CommandKind::Submit,
         &work_body(run, tenant, work),
@@ -466,8 +461,8 @@ fn a_held_queued_correction_lets_the_next_run_pass() -> Outcome {
         CommandKind::Steer,
         &idle_body(other, tenant, idle),
     )?;
-    runtime.submit(held.clone())?;
-    runtime.submit(passing.clone())?;
+    runtime.ack(held.clone())?;
+    runtime.ack(passing.clone())?;
     assert_eq!(
         runtime.tick()?.admitted(),
         &[passing.id()],
@@ -627,63 +622,6 @@ fn sim_a_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once() -> Ou
         assert!(
             restored.tick()?.admitted().is_empty(),
             "seed {seed}: the second retry executes nothing"
-        );
-        drop(restored);
-        std::fs::remove_file(&path)?;
-    }
-    Ok(())
-}
-
-/// The same refusal reached through the ready queue, the path a `submit` takes:
-/// the queued retry is refused by the tick's own journal write, nothing runs,
-/// and a restore admits the journaled command once; a queued retry after that
-/// is a duplicate, not a second admission.
-#[test]
-fn sim_a_submit_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once() -> Outcome {
-    for seed in 0..64_u64 {
-        let (_guard, path, id, first) = seeded_submit(seed, "queuesync")?;
-        let settings = settings()?;
-        let journal = Journal::open(&path, settings.journal_capacity)?.lost_acknowledgement();
-        let mut runtime: Rt = restore(settings, ScriptedOwner::new(), clock(), journal)?;
-        let refused = runtime.ack(first.clone());
-        assert!(
-            matches!(refused, Err(RuntimeError::Durable(_))),
-            "seed {seed}: the admission returns the sync refusal: {refused:?}"
-        );
-        runtime.submit(first.clone())?;
-        let tick = runtime.tick();
-        assert!(
-            sync_refused(&tick),
-            "seed {seed}: the queued retry is refused by the tick: {tick:?}"
-        );
-        assert!(pending(&runtime).is_empty(), "seed {seed}: nothing pending");
-        assert!(
-            runtime.owner().dispatched().is_empty(),
-            "seed {seed}: the owner is never reached"
-        );
-        drop(runtime);
-
-        let mut restored = durable(ScriptedOwner::new(), &path)?;
-        assert_eq!(
-            restored.tick()?.admitted(),
-            &[id],
-            "seed {seed}: the restore admits the journaled command once"
-        );
-        assert_eq!(
-            accepted(restored.journal())?,
-            [id],
-            "seed {seed}: reduced once"
-        );
-        restored.submit(first)?;
-        let again = restored.tick()?;
-        assert_eq!(
-            again.duplicates(),
-            &[id],
-            "seed {seed}: a later retry is a duplicate"
-        );
-        assert!(
-            again.admitted().is_empty(),
-            "seed {seed}: never admitted twice"
         );
         drop(restored);
         std::fs::remove_file(&path)?;

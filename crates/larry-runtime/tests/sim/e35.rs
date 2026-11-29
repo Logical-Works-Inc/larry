@@ -1,6 +1,7 @@
 //! Deterministic E35 fault schedules over the public runtime API.
 
-use super::{TestResult, command, drain, expected, publish, read, subject, tenant};
+use super::{Client, TestResult, command, drain, expected, publish, read, subject, tenant};
+use larry_contracts::command::CommandAcceptance;
 use larry_contracts::ids::ContentDigest;
 use larry_runtime::consumer::{ConsumerLimits, CursorError, MAX_PAGE_BYTES};
 use std::collections::BTreeMap;
@@ -33,12 +34,12 @@ fn simulation(initial: u64, fault: u8) -> TestResult<ContentDigest> {
         };
         publish(&mut runtime, identity, target)?;
         if fault == 1 && advance(&mut random) & 3 == 0 {
-            runtime.submit(command(identity, target, 0)?)?;
             assert_eq!(
-                runtime.tick()?.duplicates().len(),
-                1,
+                runtime.submit(command(identity, target, 0)?)?,
+                CommandAcceptance::DuplicateReplay,
                 "duplicate publish is not a new fact"
             );
+            runtime.tick()?;
         }
         match read(&mut runtime, scope, &mut consumer, &mut seen) {
             Ok(_) => {}

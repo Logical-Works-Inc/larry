@@ -35,7 +35,7 @@ use larry_runtime::runtime::Runtime;
 use lgwks_bot::kernel::cap::Cap;
 use support::admitted::{self, admitted};
 use support::{
-    clock, command_id, epoch, operation, proposal, run, runtime, settings, submit, tenant,
+    Client, clock, command_id, epoch, operation, proposal, run, runtime, settings, submit, tenant,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -252,7 +252,8 @@ fn sim_display_boundary_refusals_name_their_cause() -> Outcome {
 
 // Source: E65 (the submitted command must equal the displayed one) and
 // CWE-639. A single appended byte is a changed command, never the approved
-// one: the submission is refused naming the command field.
+// one: a space, which decodes to the same proposal, is refused naming the
+// command field, and a byte that breaks the proposal is refused as codec.
 #[test]
 fn sim_tampered_command_is_not_the_displayed_one() -> Outcome {
     let tenant = tenant(4);
@@ -267,37 +268,46 @@ fn sim_tampered_command_is_not_the_displayed_one() -> Outcome {
     )?;
     let grant = display_grant(tenant, atomic::holder(), expiry)?;
     let shown = resolving.display(&submit_cmd, atomic::holder(), &[grant])?;
-    let tampered = Command::new(
-        submit_cmd.id(),
-        submit_cmd.tenant(),
-        submit_cmd.causal_parents().to_vec(),
-        CommandContent::new(
-            submit_cmd.content().kind(),
-            [submit_cmd.content().payload(), &b"x"[..]]
-                .concat()
-                .into_boxed_slice(),
-        ),
-    )?;
+    let appended = |byte: u8| {
+        Command::new(
+            submit_cmd.id(),
+            submit_cmd.tenant(),
+            submit_cmd.causal_parents().to_vec(),
+            CommandContent::new(
+                submit_cmd.content().kind(),
+                [submit_cmd.content().payload(), &[byte]]
+                    .concat()
+                    .into_boxed_slice(),
+            ),
+        )
+    };
+    let changed = resolving.submit_shown(appended(b' ')?, Some(shown.clone()));
     assert!(
         matches!(
-            resolving.submit_displayed(tampered, shown),
+            changed,
             Err(RuntimeError::Binding(BindingError::Changed {
                 field: BindingField::Command
             }))
         ),
-        "a tampered command is not the displayed one"
+        "a tampered command is not the displayed one: {changed:?}"
     );
+    let broken = resolving.submit_shown(appended(b'x')?, Some(shown));
+    assert!(
+        matches!(broken, Err(RuntimeError::Codec(_))),
+        "a broken proposal is refused: {broken:?}"
+    );
+    assert_eq!(resolving.journal().len(), 0, "a refusal journals nothing");
     Ok(())
 }
 
-// Source: E65 (no display, no authority). A reach with no display against a
-// resolving owner, and a target that appears only at the reach, are both
-// refused as missing display: the host never approved either effect.
+// Source: E65 (no display, no authority). A submission with no display against
+// a resolving owner is refused at the door, and a target that appears only at
+// the reach is refused there: the host never approved either effect.
 #[test]
 fn sim_unbound_reaches_are_refused_missing_display() -> Outcome {
     let tenant = tenant(4);
-    // An unbound reach against a resolving owner is refused: a display the
-    // host never made cannot become authority at the boundary.
+    // An unbound submission against a resolving owner is refused: a display
+    // the host never made cannot become authority.
     let mut unbound: Runtime<FoldProjection, AtomicOwner> = Runtime::new(
         settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
         AtomicOwner::new(9, 0),
@@ -311,16 +321,15 @@ fn sim_unbound_reaches_are_refused_missing_display() -> Outcome {
         1,
         ReconciliationStrategy::Queryable,
     );
-    unbound.submit(submit(command_id(43), &body)?)?;
-    let refused = unbound.tick()?;
+    let refused = unbound.submit(submit(command_id(43), &body)?);
     assert!(
-        refused
-            .refused()
-            .iter()
-            .any(|entry| matches!(entry.1, RuntimeError::Binding(BindingError::MissingDisplay))),
-        "an unbound reach is refused: {:?}",
-        refused.refused()
+        matches!(
+            refused,
+            Err(RuntimeError::Binding(BindingError::MissingDisplay))
+        ),
+        "an unbound submission is refused at the door: {refused:?}"
     );
+    assert_eq!(unbound.journal().len(), 0, "a refusal journals nothing");
 
     // A target that appears only at the reach is refused too: admission saw
     // no target, so the reach that found one has no display to check it

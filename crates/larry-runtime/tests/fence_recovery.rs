@@ -19,7 +19,7 @@ use larry_runtime::{FenceError, FenceRefusal, RevocationFence};
 use fence_kit::{open_retry_safe_effect, runtime_at, settings_at, work, work_in};
 use support::admitted::admitted;
 use support::{
-    TestRuntime, assert_state, command_id, operation, proposal, run, runtime, runtime_with,
+    Client, TestRuntime, assert_state, command_id, operation, proposal, run, runtime, runtime_with,
     settings, succeeded, tenant,
 };
 

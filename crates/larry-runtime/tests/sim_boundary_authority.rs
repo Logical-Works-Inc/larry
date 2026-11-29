@@ -192,7 +192,8 @@ fn lost_reply(tenant: u8, seed: u64) -> Outcome<Journal> {
         worker(tenant),
         &[grant(tenant, BudgetUnit::Requests, seed)?],
     )?;
-    runtime.submit_displayed(command, shown)?;
+    let own = offer(&runtime, tenant, worker(tenant));
+    runtime.submit_protocol(&own, command, Some(shown))?;
     runtime.tick()?;
     assert_eq!(
         runtime.owner().executed().len(),

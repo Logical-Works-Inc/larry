@@ -5,9 +5,8 @@
 #[path = "sim/e35.rs"]
 mod sim_e35;
 
-#[path = "../../../tests/support/admitted.rs"]
-mod admitted;
-use admitted::admitted;
+/// The client of the runtime's one ingress.
+mod support;
 
 use std::collections::BTreeMap;
 use std::time::SystemTime;
@@ -25,6 +24,8 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::FoldProjection;
 use larry_runtime::runtime::{Runtime, RuntimeSettings, restore};
+use support::Client;
+use support::admitted::admitted;
 
 /// Concrete runtime, driven exclusively through public entrypoints.
 type Subject = Runtime<FoldProjection, ScriptedOwner>;

@@ -32,7 +32,7 @@ use support::admitted;
 
 use sim_kit::Sim;
 use support::{
-    TestRuntime, assert_state, cancel, clock, command_id, epoch, operation, proposal, run,
+    Client, TestRuntime, assert_state, cancel, clock, command_id, epoch, operation, proposal, run,
     runtime_with, settings, submit, succeeded, tenant, unknown,
 };
 
@@ -88,8 +88,8 @@ fn refused(
 }
 
 /// larry#329 wedge 2: a second tenant's command for a run id the first tenant
-/// has open is a typed denial, and the first tenant's effect still reconciles
-/// in the same tick.
+/// has open is a typed denial at the door (larry#485), and the first tenant's
+/// effect still reconciles in the next tick.
 #[test]
 fn a_foreign_command_is_a_typed_denial_and_reconciliation_goes_on() -> Outcome {
     let mut rt = runtime(ScriptedOwner::scripted([unknown(operation(1))]), 100)?;
@@ -101,22 +101,22 @@ fn a_foreign_command_is_a_typed_denial_and_reconciliation_goes_on() -> Outcome {
     assert_state(rt.projection(), run(1), RunState::Reconciling)?;
 
     // Tenant 2 names tenant 1's run. The owner answers the open effect next.
-    let trespass = submit(command_id(2), &idle(1, 2, 2))?;
-    rt.submit(trespass)?;
-    let report = rt.tick()?;
+    let trespass = rt.submit(submit(command_id(2), &idle(1, 2, 2))?);
     assert!(
-        refused(&report, TickItem::Command(command_id(2)), |error| matches!(
-            error,
-            RuntimeError::RunTenantMismatch { got, .. } if *got == tenant(2)
-        )),
-        "the foreign command is a typed denial: {report:?}"
+        matches!(
+            trespass,
+            Err(RuntimeError::RunTenantMismatch { got, .. }) if got == tenant(2)
+        ),
+        "the foreign command is a typed denial: {trespass:?}"
     );
+    assert!(rt.journal().command(command_id(2)).is_none());
+    let report = rt.tick()?;
     assert_eq!(
         report.reconciled(),
         &[operation(1)],
         "the refusal skips no reconciliation for the run's owner"
     );
-    assert_eq!(report.refused().len(), 1, "exactly one denial recorded");
+    assert!(report.refused().is_empty(), "nothing foreign was admitted");
     Ok(())
 }
 
@@ -139,16 +139,16 @@ fn a_foreign_command_after_restore_is_a_typed_denial_and_the_tick_goes_on() -> O
         clock()?,
         rt.into_journal(),
     )?;
-    restored.submit(submit(command_id(4), &idle(3, 2, 4))?)?;
-    let report = restored.tick()?;
+    let foreign = restored.submit(submit(command_id(4), &idle(3, 2, 4))?);
     assert!(
-        refused(&report, TickItem::Command(command_id(4)), |error| matches!(
-            error,
-            RuntimeError::RunTenantMismatch { expected, got, .. }
-                if *expected == tenant(1) && *got == tenant(2)
-        )),
-        "the restored run keeps its tenant: {report:?}"
+        matches!(
+            foreign,
+            Err(RuntimeError::RunTenantMismatch { expected, got, .. })
+                if expected == tenant(1) && got == tenant(2)
+        ),
+        "the restored run keeps its tenant: {foreign:?}"
     );
+    let report = restored.tick()?;
     assert_eq!(
         report.reconciled(),
         &[operation(3)],
@@ -245,7 +245,7 @@ fn sim_a_tenants_bad_command_never_stops_another_tenants_effect() -> Outcome {
         )?)?;
         rt.tick()?;
         // A repeats a submission for its own non-draft run; B submits its own
-        // run behind it in the same ready queue.
+        // run behind it in the same pending set.
         rt.submit(submit(
             command_id(2),
             &work(1, 1, 2, 1, ReconciliationStrategy::Queryable),
@@ -281,14 +281,17 @@ fn sim_a_tenants_bad_command_never_stops_another_tenants_effect() -> Outcome {
 /// must read the refusal.
 #[test]
 fn a_refusal_only_tick_is_not_idle() -> Outcome {
-    let mut rt = runtime(ScriptedOwner::scripted([succeeded(operation(21))]), 100)?;
+    // Run 2's acceptance never folds, so its tick holds the refusal and
+    // nothing else.
+    let mut rt: Runtime<Diverging, ScriptedOwner> = Runtime::new(
+        settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
+        ScriptedOwner::new(),
+        clock()?,
+    )?;
     rt.submit(submit(
-        command_id(21),
-        &work(21, 1, 21, 1, ReconciliationStrategy::Queryable),
+        command_id(22),
+        &work(2, 1, 22, 1, ReconciliationStrategy::Queryable),
     )?)?;
-    assert_eq!(rt.tick()?.receipts().len(), 1, "the first run completes");
-
-    rt.submit(submit(command_id(22), &idle(21, 2, 22))?)?;
     let report = rt.tick()?;
     assert_eq!(report.refused().len(), 1, "one recorded denial");
     assert!(report.admitted().is_empty(), "nothing was admitted");
@@ -299,19 +302,43 @@ fn a_refusal_only_tick_is_not_idle() -> Outcome {
     Ok(())
 }
 
-/// The report names each denial exactly: a malformed command is a codec
-/// refusal against its command, and a second tenant's effect behind it in the
-/// same ready queue still dispatches.
+/// The report names each denial exactly: a reused operation id is a refusal
+/// against its command, and a second tenant's effect behind it in the same
+/// pending set still dispatches. A malformed command never gets that far: the
+/// door refuses it (larry#485).
 #[test]
 fn a_per_item_refusal_is_a_typed_entry_and_the_tick_goes_on() -> Outcome {
-    let mut rt = runtime(ScriptedOwner::scripted([succeeded(operation(12))]), 100)?;
+    let mut rt = runtime(
+        ScriptedOwner::scripted([unknown(operation(11)), succeeded(operation(12))]),
+        100,
+    )?;
     let malformed = Command::new(
-        command_id(11),
+        command_id(10),
         tenant(1),
         Vec::new(),
         CommandContent::new(CommandKind::Submit, Box::from(b"{".as_slice())),
     )?;
-    rt.submit(malformed)?;
+    let refused_at_the_door = rt.submit(malformed);
+    assert!(
+        matches!(refused_at_the_door, Err(RuntimeError::Codec(_))),
+        "the malformed command is refused: {refused_at_the_door:?}"
+    );
+    assert!(
+        rt.journal().command(command_id(10)).is_none(),
+        "the refused command was never admitted"
+    );
+
+    rt.submit(submit(
+        command_id(11),
+        &work(11, 1, 11, 1, ReconciliationStrategy::Queryable),
+    )?)?;
+    rt.tick()?;
+    // A new run that reuses the open effect's operation id, and a second
+    // tenant's work behind it.
+    rt.submit(submit(
+        command_id(13),
+        &work(13, 1, 11, 1, ReconciliationStrategy::Queryable),
+    )?)?;
     rt.submit(submit(
         command_id(12),
         &work(12, 2, 12, 1, ReconciliationStrategy::IdempotentRetrySafe),
@@ -320,10 +347,13 @@ fn a_per_item_refusal_is_a_typed_entry_and_the_tick_goes_on() -> Outcome {
     assert!(
         refused(
             &report,
-            TickItem::Command(command_id(11)),
-            |error| matches!(error, RuntimeError::Codec(_))
+            TickItem::Command(command_id(13)),
+            |error| matches!(
+                error,
+                RuntimeError::DuplicateOperation { operation: reused } if *reused == operation(11)
+            )
         ),
-        "the malformed command is named in the report: {report:?}"
+        "the reused operation is named in the report: {report:?}"
     );
     assert!(
         report
@@ -331,10 +361,6 @@ fn a_per_item_refusal_is_a_typed_entry_and_the_tick_goes_on() -> Outcome {
             .iter()
             .any(|receipt| receipt.operation() == operation(12) && receipt.tenant() == tenant(2)),
         "the effect behind the refusal still runs: {report:?}"
-    );
-    assert!(
-        rt.journal().command(command_id(11)).is_none(),
-        "the refused command was never admitted"
     );
     Ok(())
 }
@@ -479,7 +505,7 @@ fn sim_a_stale_display_refusal_survives_a_restart_as_a_journal_fact() -> Outcome
             &work(1, 1, 1, 1, ReconciliationStrategy::Queryable),
         )?;
         let shown = rt.display(&first, holder(), &[covering_grant(1)?])?;
-        rt.submit_displayed(first, shown)?;
+        rt.submit_shown(first, Some(shown))?;
         rt.tick()?;
 
         rt.submit(steer(command_id(3), 1, 1, 3)?)?;
@@ -489,7 +515,7 @@ fn sim_a_stale_display_refusal_survives_a_restart_as_a_journal_fact() -> Outcome
         )?;
         let second_id = second.id();
         let shown = rt.display(&second, holder(), &[covering_grant(1)?])?;
-        rt.submit_displayed(second, shown)?;
+        rt.submit_shown(second, Some(shown))?;
         let held = rt.tick()?;
         assert!(
             held.authorized().is_empty(),

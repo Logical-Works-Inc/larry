@@ -100,8 +100,8 @@ mod fence;
 pub use fence::{FenceError, FenceRefusal, RevocationFence};
 pub use runtime::instant::live_clock;
 
-/// Maximum ready-work descriptors before admission applies backpressure
-/// (Cell 05: 256 descriptors, no silent drop).
+/// Maximum admitted commands not yet reduced before the door applies
+/// backpressure (Cell 05: 256 descriptors, no silent drop).
 pub const MAX_READY_WORK: usize = 256;
 
 /// Maximum journal entries before an append is refused (Cell 05: bounded
@@ -147,8 +147,8 @@ pub(crate) const DEFAULT_ADMISSION_LEASE: std::time::Duration = std::time::Durat
 /// never stand in for a standing entitlement.
 pub(crate) const MAX_ADMISSION_LEASE: std::time::Duration = std::time::Duration::from_secs(3_600);
 
-/// Maximum ready commands one tick may admit, so a single tick is bounded
-/// work regardless of queue depth.
+/// Maximum pending commands one tick may reduce, so a single tick is bounded
+/// work regardless of how many are pending.
 pub const MAX_RUNS_PER_TICK: usize = 64;
 
 /// Maximum recorded effects per run.

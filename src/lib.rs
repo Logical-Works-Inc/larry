@@ -15,6 +15,7 @@ pub mod acp;
 #[cfg(test)]
 #[path = "../tests/support/admitted.rs"]
 pub(crate) mod admitted;
+mod diff_lines;
 pub mod eval;
 pub mod executor;
 mod faults;

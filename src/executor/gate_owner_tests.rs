@@ -14,6 +14,7 @@ use larry_runtime::error::RuntimeError;
 use larry_runtime::owner::EffectOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::FoldProjection;
+use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer};
 use larry_runtime::runtime::{Runtime, RuntimeSettings, TickItem};
 use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::clock::Clock;
@@ -326,7 +327,14 @@ fn foreign_tenant_refused_once(seed: u8) -> Result<(), Box<dyn std::error::Error
         0,
     )?;
     let shown = runtime.display(&command, holder, &[grant])?;
-    runtime.submit_displayed(command, shown)?;
+    let offer = ProtocolOffer::new(
+        foreign_tenant,
+        runtime.settings().protocol_range(),
+        BTreeSet::from([ProtocolCapability::SubmitCommand]),
+        true,
+        false,
+    );
+    runtime.submit_protocol(&offer, command, Some(shown))?;
     let report = runtime.tick()?;
     assert!(
         report.outcomes().is_empty(),

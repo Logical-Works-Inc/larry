@@ -11,7 +11,7 @@ mod support;
 use std::collections::BTreeSet;
 
 use larry_contracts::authority::{BudgetUnit, Scope};
-use larry_contracts::command::{Command, CommandContent, CommandKind};
+use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
@@ -23,13 +23,15 @@ use larry_runtime::journal::Journal;
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
+use larry_runtime::protocol::ProtocolError;
 use larry_runtime::runtime::{Runtime, RuntimeSettings, TickItem};
 
 use seed::step;
 use sim_kit::{Offer, Sim, offer_runs, read_work, reader, replay, work};
 use support::admitted::admitted;
 use support::{
-    TestRuntime, assert_state, command_id, operation, run, settings, submit, succeeded, unknown,
+    Client, TestRuntime, assert_state, command_id, operation, run, settings, submit, succeeded,
+    unknown,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -236,9 +238,9 @@ fn sim_bounds_per_tick_admission_gated() -> Outcome {
     })
 }
 
-/// Cell 05: 256 ready descriptors fill the queue; the 257th backpressures.
+/// Cell 05: 256 commands fill the pending set; the 257th backpressures.
 #[test]
-fn sim_bounds_ready_queue_backpressures() -> Outcome {
+fn sim_bounds_pending_set_backpressures() -> Outcome {
     replay(16_u64..18, |_| -> Sim<usize> {
         let mut runtime: TestRuntime = reader(ScriptedOwner::new(), 100_000)?;
         for identity in 0_u8..=255 {
@@ -246,12 +248,16 @@ fn sim_bounds_ready_queue_backpressures() -> Outcome {
             runtime.offer(identity, &body)?;
         }
         let extra = read_work(7, 0, ReconciliationStrategy::Queryable);
+        let full = runtime.submit(submit(command_id(7), &extra)?);
         assert!(
             matches!(
-                runtime.submit(submit(command_id(7), &extra)?),
-                Err(RuntimeError::ReadyWorkFull { .. })
+                full,
+                Err(RuntimeError::Protocol(ProtocolError::Overloaded {
+                    capacity: 256,
+                    ..
+                }))
             ),
-            "a full ready queue backpressures"
+            "a full pending set backpressures: {full:?}"
         );
         Ok(runtime.journal().len())
     })
@@ -586,10 +592,7 @@ fn sim_bounds_second_tick_reports_same_ceiling() -> Outcome {
         );
         let before = runtime.journal().len();
         let quiet = runtime.tick()?;
-        assert!(
-            quiet.admitted().is_empty() && quiet.duplicates().is_empty(),
-            "quiet tick admits nothing"
-        );
+        assert!(quiet.admitted().is_empty(), "quiet tick admits nothing");
         Ok(before)
     })
 }
@@ -688,12 +691,12 @@ fn sim_bounds_steer_resubmit_is_duplicate() -> Outcome {
         let mut runtime = steer_runtime(None)?;
         steer_publish(&mut runtime, 301, steer_tenant(1))?;
         let before = runtime.journal().len();
-        runtime.submit(steer_command(301, steer_tenant(1), 0)?)?;
         assert_eq!(
-            runtime.tick()?.duplicates(),
-            &[admitted(CommandId::from_bytes, 301_u128.to_be_bytes())],
+            runtime.submit(steer_command(301, steer_tenant(1), 0)?)?,
+            CommandAcceptance::DuplicateReplay,
             "steer resubmit dedupes"
         );
+        runtime.tick()?;
         assert_eq!(runtime.journal().len(), before, "duplicate records nothing");
         Ok((before, runtime.journal().len()))
     })

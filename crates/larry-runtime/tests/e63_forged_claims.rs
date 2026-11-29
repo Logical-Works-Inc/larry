@@ -1,12 +1,10 @@
 //! Seeded E63 proposals try to turn model-authored security claims into authority.
 
-#[path = "../../../tests/support/admitted.rs"]
-mod admitted;
+mod support;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use admitted::admitted;
 use larry_contracts::authority::{BudgetUnit, Scope};
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectOutcome, ReconciliationStrategy};
@@ -15,6 +13,8 @@ use larry_contracts::replay::{CapabilitySnapshot, DenialReason, PolicySnapshot, 
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::runtime::{Runtime, RuntimeSettings, TickReport};
+use support::Client;
+use support::admitted::admitted;
 
 type TestRuntime = Runtime<larry_runtime::projection::FoldProjection, ScriptedOwner>;
 

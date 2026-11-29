@@ -7,6 +7,7 @@
 mod support;
 
 use larry_contracts::authority::Scope;
+use larry_contracts::command::CommandAcceptance;
 use larry_contracts::effect::{ReconciliationStrategy, TerminalDisposition};
 use larry_contracts::replay::DenialReason;
 use larry_contracts::state::RunState;
@@ -15,8 +16,8 @@ use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::{EffectPhase, ProjectionBackend};
 
 use support::{
-    TestRuntime, assert_state, cancel, command_id, operation, proposal, run, runtime, runtime_with,
-    submit, succeeded, tenant, unknown,
+    Client, TestRuntime, assert_state, cancel, command_id, operation, proposal, run, runtime,
+    runtime_with, submit, succeeded, tenant, unknown,
 };
 
 /// A runtime whose owner reports one success for operation 1, under a policy
@@ -201,10 +202,12 @@ fn duplicate_submission_is_suppressed_by_identity() -> Result<(), Box<dyn std::e
     let first = rt.tick()?;
     assert_eq!(first.admitted(), &[command_id(1)]);
 
-    rt.submit(submit(command_id(1), &body)?)?;
+    assert_eq!(
+        rt.submit(submit(command_id(1), &body)?)?,
+        CommandAcceptance::DuplicateReplay
+    );
     let second = rt.tick()?;
 
-    assert_eq!(second.duplicates(), &[command_id(1)]);
     assert!(second.admitted().is_empty());
     assert_eq!(rt.owner().dispatched().len(), 1);
     assert_eq!(rt.remaining_budget(tenant(1)), 99);
@@ -469,7 +472,7 @@ fn a_full_journal_backpressures_admission() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// A queued command is not accepted until a tick admits it.
+/// A command the door journaled is not accepted until a tick reduces it.
 #[test]
 fn queuing_is_not_acceptance() -> Result<(), Box<dyn std::error::Error>> {
     let mut rt = runtime()?;
@@ -483,12 +486,15 @@ fn queuing_is_not_acceptance() -> Result<(), Box<dyn std::error::Error>> {
     );
     rt.submit(submit(command_id(1), &body)?)?;
 
-    assert_eq!(rt.journal().len(), 0);
+    // The command is durable (E28) and nothing has acted on it.
+    assert_eq!(rt.journal().len(), 1);
+    assert!(rt.journal().command(command_id(1)).is_some());
+    assert_eq!(rt.projection().run_state(run(1)), None);
     assert_eq!(rt.tick_count(), 0);
 
-    rt.tick()?;
+    let tick = rt.tick()?;
 
-    assert!(!rt.journal().is_empty());
+    assert_eq!(tick.admitted(), &[command_id(1)]);
     assert_eq!(rt.tick_count(), 1);
     Ok(())
 }
