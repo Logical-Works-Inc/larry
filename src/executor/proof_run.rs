@@ -85,7 +85,7 @@ impl Runner<'_> {
             RunHooks::new(self.watch.cancelled, None, self.command_limits, self.tenant),
         )?;
         // A cancelled command's group is already reaped; a run cut short is never sealed.
-        if result.interrupted() {
+        if result.interrupted() && (self.watch.cancelled)() {
             return Err(ExecError::Cancelled);
         }
         self.spent = self.deadline.after(capped, result.timed_out()).is_err();
