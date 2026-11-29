@@ -53,13 +53,15 @@ pub(in crate::executor) fn with_server<T>(
     let owner = (ledger, task_id, limits);
     let (identity, input, admitted) = track(clock, &mut child, pgid, &program, owner)?;
     let said = talk(input, output);
-    // The leader first: before `setsid` has made its group there is no group to signal.
+    // The leader first: before `setsid` has made its group there is no group to signal. It is
+    // reaped before its group is signalled: Darwin refuses a group of zombies with `EPERM`,
+    // and nothing else here would reap it (larry#131). Members left keep the group's id.
     let ended = child
         .kill()
+        .and_then(|()| child.wait())
         .map_err(ExecError::Reap)
-        .and_then(|()| settle_group(clock, pgid))
-        .and_then(|()| child.wait().map_err(ExecError::Reap))
-        .and_then(|_status| await_group_gone(clock, pgid));
+        .and_then(|_status| settle_group(clock, pgid))
+        .and_then(|()| await_group_gone(clock, pgid));
     // The cgroup is closed on every path, a failed end included (larry#499).
     let slice = admitted.close(clock, limits).report;
     ended?;

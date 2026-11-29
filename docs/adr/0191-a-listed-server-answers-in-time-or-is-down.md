@@ -34,6 +34,9 @@ anything without end, start children, or read what it inherits.
   authority, which is what `larry mcp add` asked for (ADR 0194).
 - It starts under the tenant's one command-limits row, rlimits and, where delegated, a cgroup
   (ADR 0181). A damaged row starts no server.
+- Once heard, the leader is killed and reaped, and only then is its group signalled and
+  awaited. Darwin refuses a group of zombies with `EPERM`: signalled first, ending a server
+  that had exited MEASURED 5.04 s on macOS, the whole group bound.
 - Bounds a server: 10 s, 64 lines of at most 1 MiB, 8 `tools/list` pages, a 512 byte cursor,
   256 tools and 128 characters a name. Past a count the row says there are more.
 - `initialize` of 2025-11-25 comes first. A server that refuses it is asked once the

@@ -20,6 +20,7 @@ use super::{
 use crate::executor::ExecError;
 use crate::executor::mcp_servers::{NONE_ADDED, ServerError, open, run};
 use crate::executor::recovery::{JOURNALS_DIR, RunLock};
+use crate::executor::run::GROUP_PROBE_DEADLINE;
 use crate::executor::sim_tree::scratch;
 use crate::mcp::wire::MAX_FRAME_BYTES;
 
@@ -449,6 +450,23 @@ fn seen_by_a_listed_server(script: &str, other: Option<&'static str>) -> Result<
 fn sim_a_listed_server_starts_under_the_tenants_limits() -> Result<(), SimError> {
     let seen = seen_by_a_listed_server("ulimit -n > seen", None)?;
     assert_eq!(seen.trim(), "4096", "the shipped open-files limit");
+    Ok(())
+}
+
+/// openvax/mhctools#620: Darwin refuses `killpg` on a group of zombies with `EPERM`. A server
+/// that has exited is therefore reaped before its group is signalled, or the end of its listing
+/// waits out the whole group bound (larry#685).
+#[test]
+fn sim_a_server_that_exited_is_ended_inside_the_group_bound() -> Result<(), SimError> {
+    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let started = clock.now();
+    let seen = seen_by_a_listed_server("echo done > seen", None)?;
+    let took = clock.now().saturating_sub(started);
+    assert_eq!(seen.trim(), "done", "the server ran and exited");
+    assert!(
+        took < GROUP_PROBE_DEADLINE,
+        "the listing waited out the group bound: {took:?}"
+    );
     Ok(())
 }
 
