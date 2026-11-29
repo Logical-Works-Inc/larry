@@ -436,7 +436,7 @@ fn draw(seed: u64, number: usize) -> Result<u64, std::num::TryFromIntError> {
 
 /// A disconnected or refusing owner admits nothing, so it must not use up the
 /// view: past a full history of such Continues a valid one is still queued
-/// (larry#846, ADR 0228).
+/// (larry#846, ADR 0233).
 #[test]
 fn sim_a_history_of_continues_never_admitted_still_queues_a_valid_one() -> TestResult {
     let flood = MAX_WORK_ITEMS.saturating_mul(2);

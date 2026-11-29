@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0228: a refused Continue gives up its slot"
+title: "ADR 0233: a refused Continue gives up its slot"
 description: Which Continue retry identities a full history may evict.
-resource: /docs/adr/0228-a-refused-continue-gives-up-its-slot.md
+resource: /docs/adr/0233-a-refused-continue-gives-up-its-slot.md
 tags: [larry, adr, contracts, workspace, retry, admission]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: the sim red on the source of main then green; the 122 contracts tests on the build box, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#846, larry#484, R44, E28]
 ---
 
-# 0228: a refused Continue gives up its slot
+# 0233: a refused Continue gives up its slot
 
 Status: accepted, 2026-11-29 (larry#846, part 1 of larry#484).
 
