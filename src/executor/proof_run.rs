@@ -4,8 +4,8 @@
 //! "Before" numbers are measured on a second clone of the base, nested under the run's own
 //! workspace so the run's sweep covers it and nothing it leaves enters the diff. Journeys,
 //! "after" numbers and the mutation run happen once the diff is taken, so their artifacts are
-//! not the change either. Each runs as an acceptance command does, under the same deadline and
-//! the same cancel.
+//! not the change either. Each runs as an acceptance command does, as its own gated effect
+//! (larry#770), under the same deadline and the same cancel.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -17,7 +17,7 @@ use lgwks_std::json::{self, Value, json};
 use super::ceiling::Deadline;
 use super::rlimit::CommandLimits;
 use super::run::{Place, RunHooks, run_command};
-use super::task::{Mutation, Number, ProofPlan};
+use super::task::{Mutation, ProofPlan};
 use super::{ExecError, Ledger, Settings, Task, Watch};
 use crate::governance::read::{ReadFault, read_bounded};
 use crate::mutants::{EntryFault, judged};
@@ -56,7 +56,11 @@ pub(super) struct Runner<'run> {
 impl Runner<'_> {
     /// Runs `argv` in `place` and returns its result, or `None` when the task's deadline was
     /// spent before it could start. A cancelled run is [`ExecError::Cancelled`].
-    fn run(&mut self, argv: &[String], place: Place<'_>) -> Result<Option<Value>, ExecError> {
+    pub(super) fn run(
+        &mut self,
+        argv: &[String],
+        place: Place<'_>,
+    ) -> Result<Option<Value>, ExecError> {
         self.watch.check()?;
         if self.spent {
             return Ok(None);
@@ -89,66 +93,10 @@ impl Runner<'_> {
         Ok(Some(result))
     }
 
-    /// Measures each number of `numbers` in `place`, in order.
-    pub(super) fn measure(
-        &mut self,
-        numbers: &[Number],
-        place: Place<'_>,
-    ) -> Result<Vec<Option<String>>, ExecError> {
-        let mut measured = Vec::with_capacity(numbers.len());
-        for number in numbers {
-            let result = self.run(&number.command, place)?;
-            measured.push(result.as_ref().and_then(number_of));
-        }
-        Ok(measured)
-    }
-
-    /// Runs the journeys, the "after" numbers and the mutation run over the changed `tree`, and
-    /// returns the report's proof member beside `before`.
-    pub(super) fn after(
-        &mut self,
-        plan: &ProofPlan,
-        before: &[Option<String>],
-        place: Place<'_>,
-        tree: &Path,
-    ) -> Result<Value, ExecError> {
-        let mut journeys = Vec::with_capacity(plan.journeys.len());
-        for journey in &plan.journeys {
-            if let Some(result) = self.run(journey, place)? {
-                journeys.push(result);
-            }
-        }
-        let after = self.measure(&plan.numbers, place)?;
-        let numbers: Vec<Value> = plan
-            .numbers
-            .iter()
-            .zip(before.iter().zip(after))
-            .map(|(number, (before, after))| {
-                json!({
-                    "claim": number.claim,
-                    "name": number.name,
-                    "command": number.command,
-                    "before": before,
-                    "after": after,
-                })
-            })
-            .collect();
-        let mutants = match plan.mutants {
-            Some(ref mutation) => self.mutate(mutation, place, tree)?,
-            None => Value::Null,
-        };
-        Ok(json!({
-            "mutants": mutants,
-            "journeys": journeys,
-            "numbers": numbers,
-            "claims": plan.claims,
-        }))
-    }
-
     /// Runs the mutation command and reads the outcomes file it wrote. A file that was there
     /// before the command is not its receipt. The command's exit status is not a gate: a
     /// mutation run exits non-zero when a mutant survives, which the outcomes say.
-    fn mutate(
+    pub(super) fn mutate(
         &mut self,
         mutation: &Mutation,
         place: Place<'_>,
@@ -179,6 +127,36 @@ impl Runner<'_> {
             Err(fault) => Ok(faulted(result, fault)),
         }
     }
+}
+
+/// The report's proof member for `plan`: what each journey, number and the mutation run left.
+pub(super) fn member(
+    plan: &ProofPlan,
+    before: &[Option<String>],
+    journeys: &[Value],
+    after: &[Option<String>],
+    mutants: &Value,
+) -> Value {
+    let numbers: Vec<Value> = plan
+        .numbers
+        .iter()
+        .zip(before.iter().zip(after))
+        .map(|(number, (before, after))| {
+            json!({
+                "claim": number.claim,
+                "name": number.name,
+                "command": number.command,
+                "before": before,
+                "after": after,
+            })
+        })
+        .collect();
+    json!({
+        "mutants": mutants,
+        "journeys": journeys,
+        "numbers": numbers,
+        "claims": plan.claims,
+    })
 }
 
 /// Why a mutation run proves nothing, sealed as the report's `fault`.
@@ -286,7 +264,7 @@ fn keep_tail(result: &mut Value, name: &str) {
 
 /// The number a command measured: it exited 0 inside its time and the last line it printed
 /// that is not blank is a decimal number.
-fn number_of(result: &Value) -> Option<String> {
+pub(super) fn number_of(result: &Value) -> Option<String> {
     if !super::receipt::passed(result) {
         return None;
     }

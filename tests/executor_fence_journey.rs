@@ -136,6 +136,32 @@ fn revoke_after_the_last_command_spawns_no_proof_command() -> TestResult {
     Ok(())
 }
 
+/// Each "before" measure is its own effect (larry#770): a withdrawal of the first runs no
+/// measure and no command, and the rejected report names the withdrawal and holds no proof.
+#[test]
+fn revoke_before_the_first_measure_runs_no_command() -> TestResult {
+    let members = r#"[["touch","ran"]],"proof":{"numbers":[{"claim":"speed","name":"n","command":["true"]}]}"#;
+    let output = run_commands(members, "revoke-before:0")?;
+    let report = report_of(&output)?;
+    assert_eq!(output.status.code(), Some(2), "{report}");
+    assert!(report.get("proof").is_none(), "{report}");
+    assert_eq!(
+        report
+            .get("results")
+            .and_then(lgwks_std::json::Value::as_array)
+            .map(Vec::len),
+        Some(0),
+        "{report}"
+    );
+    assert!(
+        denial_lines(&report)?
+            .iter()
+            .any(|line| line.contains("revoked by name")),
+        "{report}"
+    );
+    Ok(())
+}
+
 /// The most commands one task may carry all run and are accepted: the run's budget covers the
 /// task's effect and every command's (larry#768).
 #[test]

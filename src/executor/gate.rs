@@ -60,9 +60,10 @@ const TASK_COST: u64 = 1;
 
 /// The most effects one run submits: the task's own, one model call for each of
 /// the 64 files a brief may name, one for each of the 16 acceptance commands a
-/// document may carry, and one for the proof commands. It is the run's request
+/// document may carry, and one for each proof command (8 "before" measures, 16
+/// journeys, 8 "after" measures and the mutation run). It is the run's request
 /// budget and its fence's offline ceiling.
-const MAX_EFFECTS: u32 = 82;
+const MAX_EFFECTS: u32 = 114;
 
 /// The scopes the executor is capable of. The capability snapshot pins them,
 /// so the policy alone decides what a task may do.
