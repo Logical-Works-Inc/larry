@@ -2,6 +2,7 @@
 //! journal from wedging the runtime.
 
 use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 use larry_contracts::authority::Grant;
 use larry_contracts::effect::{EffectIntent, TerminalReceipt};
@@ -79,25 +80,47 @@ fn sim_a_journal_filled_by_admissions_still_finishes_every_admitted_command() ->
 }
 
 /// A hundred thousand runs of four tenants under a byte quota alone: the run
-/// table never fills, finished runs leave before the quota, and memory stays flat
-/// past the first ten thousand.
+/// table never fills, finished runs leave before the quota, memory stays flat
+/// past the first ten thousand, and so does the time a run takes (larry#800).
+/// Time is compared as the fastest 1,000 runs of the last 30,000 against the
+/// fastest of the first 30,000: the minimum is what a loaded host moves least.
 #[test]
 fn sim_a_hundred_thousand_runs_under_the_byte_quota_stay_flat() -> Sim {
     let mut runtime: TestRuntime =
         Runtime::new(narrow(65_536, 65_536)?, succeeding(1..=100_000), clock()?)?;
     let mut longest = 0_usize;
     let (mut early, mut peak) = (0_u64, 0_u64);
+    // How long each 1,000 runs took, the memory sample left out.
+    let mut spans: Vec<Duration> = Vec::with_capacity(100);
+    let mut began = Instant::now();
     for index in 1..=100_000_u64 {
         complete(&mut runtime, of_four(index)?, index)?;
         longest = longest.max(runtime.journal().len());
         assert!(runtime.projection().run_count() < 1_024, "run {index}");
         if index % 1_000 == 0 {
+            spans.push(began.elapsed());
             peak = peak.max(resident()?);
             if index == 10_000 {
                 early = peak;
             }
+            began = Instant::now();
         }
     }
+    let blocks: Vec<u128> = spans
+        .chunks(10)
+        .map(|block| block.iter().sum::<Duration>().as_millis())
+        .collect();
+    let first = spans.iter().take(30).min().ok_or("no early span")?;
+    let last = spans.iter().rev().take(30).min().ok_or("no late span")?;
+    writeln!(
+        std::io::stdout().lock(),
+        "byte quota: ms for each block of 10,000 runs {blocks:?}; fastest 1,000 runs \
+         {first:?} in the first 30,000 and {last:?} in the last 30,000"
+    )?;
+    assert!(
+        *last <= first.saturating_mul(2),
+        "1,000 runs took {first:?} early and {last:?} late: a run's cost grows with history"
+    );
     writeln!(
         std::io::stdout().lock(),
         "byte quota: longest journal {longest} entries; rss peak {early} KiB at 10,000 runs and \
@@ -113,6 +136,43 @@ fn sim_a_hundred_thousand_runs_under_the_byte_quota_stay_flat() -> Sim {
         runtime.status(of_four(1)?, run_of(1))?,
         Some(RunState::Completed)
     );
+    Ok(())
+}
+
+/// The view a retirement leaves behind answers every run as a fresh fold of the
+/// journal it retired into does, tenants and reservations included (larry#800).
+#[test]
+fn sim_the_view_after_retirements_answers_as_a_fresh_fold_does() -> Sim {
+    for seed in 0..8_u64 {
+        let bytes = 65_536_usize.saturating_add(usize::try_from(seed)?.saturating_mul(1_024));
+        let mut runtime: TestRuntime =
+            Runtime::new(narrow(65_536, bytes)?, succeeding(1..=200), clock()?)?;
+        let mut retirements = 0_u32;
+        for index in 1..=200_u64 {
+            let before = runtime.journal().len();
+            complete(&mut runtime, tenant(drawn(seed, index) % 4 + 1), index)?;
+            if runtime.journal().len() < before {
+                retirements += 1;
+            }
+            let mut fresh = FoldProjection::new(1_024);
+            fresh.rebuild(runtime.journal())?;
+            let view = runtime.projection();
+            assert_eq!(view.run_ids(), fresh.run_ids(), "seed {seed}: run {index}");
+            for run in (1..=index).map(run_of) {
+                assert_eq!(
+                    (view.run_state(run), view.run_tenant(run)),
+                    (fresh.run_state(run), fresh.run_tenant(run)),
+                    "seed {seed}: {run:?} after run {index}"
+                );
+            }
+            assert_eq!(
+                view.reserved_by_tenant(),
+                fresh.reserved_by_tenant(),
+                "seed {seed}: run {index}"
+            );
+        }
+        assert!(retirements > 0, "seed {seed}: nothing retired");
+    }
     Ok(())
 }
 
