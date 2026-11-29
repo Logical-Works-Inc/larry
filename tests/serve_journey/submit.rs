@@ -15,7 +15,7 @@ mod deadline;
 use std::error::Error;
 use std::io::{self, Write as _};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -43,7 +43,7 @@ const CLIENTS: usize = 16;
 const FRESH_EVERY: usize = 1_000;
 
 /// Keyed and provisioned tenants over one origin repository.
-struct World {
+pub(super) struct World {
     /// The host's state directory.
     state: TempDir,
     /// The repository every tenant may name.
@@ -57,7 +57,7 @@ struct World {
 
 impl World {
     /// A world in which each of `tenants` has a policy, the origin and a key.
-    fn new(tenants: &[&'static str]) -> Result<Self, Box<dyn Error>> {
+    pub(super) fn new(tenants: &[&'static str]) -> Result<Self, Box<dyn Error>> {
         let (state, origin) = origin::fixture()?;
         let dir = state.display().to_string();
         let mut keys = Vec::with_capacity(tenants.len());
@@ -83,9 +83,9 @@ impl World {
 
     /// The host over this world, on a free loopback port. Its journal key is kept in
     /// `outside`, so a run never writes under the home of whoever runs the suite.
-    fn serve(&self) -> Result<Serving, Box<dyn Error>> {
+    pub(super) fn serve(&self) -> Result<Serving, Box<dyn Error>> {
         let state = self.state.display().to_string();
-        let journal_key = self.outside.join("journal.key").display().to_string();
+        let journal_key = self.journal_key().display().to_string();
         Serving::start(&[
             ("LARRY_SERVE_ADDR", "127.0.0.1:0"),
             ("LARRY_STATE_DIR", state.as_str()),
@@ -93,8 +93,18 @@ impl World {
         ])
     }
 
+    /// The host's state directory.
+    pub(super) fn state_dir(&self) -> &Path {
+        &self.state
+    }
+
+    /// The file the host's key is kept in.
+    pub(super) fn journal_key(&self) -> PathBuf {
+        self.outside.join("journal.key")
+    }
+
     /// The bearer key of `tenant`.
-    fn key(&self, tenant: &str) -> Result<&str, Box<dyn Error>> {
+    pub(super) fn key(&self, tenant: &str) -> Result<&str, Box<dyn Error>> {
         self.keys
             .iter()
             .find(|held| held.0 == tenant)
@@ -113,7 +123,7 @@ impl World {
     }
 
     /// [`World::task`] under the protocol this host speaks.
-    fn document(&self, idempotency_key: &str, argv: &[&str]) -> Vec<u8> {
+    pub(super) fn document(&self, idempotency_key: &str, argv: &[&str]) -> Vec<u8> {
         offered(
             (1, 1),
             &["submit_command"],
@@ -122,7 +132,7 @@ impl World {
     }
 
     /// Submits `body` as `tenant`: the status and the answer's bytes.
-    fn submit(
+    pub(super) fn submit(
         &self,
         addr: SocketAddr,
         tenant: &str,
@@ -189,7 +199,7 @@ fn offered(versions: (u16, u16), capabilities: &[&str], task: &Value) -> Vec<u8>
 }
 
 /// The member `name` of the JSON `body`, as text.
-fn text_of(body: &str, name: &str) -> Result<String, Box<dyn Error>> {
+pub(super) fn text_of(body: &str, name: &str) -> Result<String, Box<dyn Error>> {
     let answer: Value = json::from_str(body)?;
     answer
         .get(name)
@@ -199,7 +209,7 @@ fn text_of(body: &str, name: &str) -> Result<String, Box<dyn Error>> {
 }
 
 /// The host's peak resident set in KiB: `VmHWM` where `/proc` has it, else the set now.
-fn peak_rss_kib(pid: u32) -> Result<u64, Box<dyn Error>> {
+pub(super) fn peak_rss_kib(pid: u32) -> Result<u64, Box<dyn Error>> {
     let path = format!("/proc/{pid}/status");
     if Path::new(&path).exists() {
         let status = std::fs::read_to_string(&path)?;

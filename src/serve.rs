@@ -17,6 +17,7 @@
 mod error;
 mod front;
 mod observe;
+mod receipts;
 mod submit;
 mod tls;
 
@@ -445,7 +446,7 @@ fn behind_front(
 
 /// `larry serve`: bind, register the stop and reload signals, `announce` the origin
 /// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
-/// and drain, submitted runs included; a run reads `env`. Each SIGHUP re-reads the key
+/// and drain, submitted runs included; a run and a receipt read use `env`. Each SIGHUP re-reads the key
 /// store and prints a reload line, each refused bearer and answered route one event line. With a certificate the
 /// origin is `https` and a stop prints one line counting how the TLS connections ended.
 ///

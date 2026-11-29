@@ -34,6 +34,8 @@ mod tls_client;
 mod events;
 #[path = "support/origin.rs"]
 mod origin;
+#[path = "serve_journey/receipts.rs"]
+mod receipts;
 #[path = "serve_journey/submit.rs"]
 mod submit;
 // The one temp guard of this binary: `origin` loads it and `serve_cli` takes it from here.

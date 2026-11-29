@@ -75,6 +75,19 @@ pub(crate) enum Claim {
     },
 }
 
+/// One kept report as a list names it (larry#836).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Kept {
+    /// The run's id.
+    pub(crate) task_id: String,
+    /// The digest of the task the run was of.
+    pub(crate) task_digest: String,
+    /// The sealed report's length.
+    pub(crate) bytes: i64,
+    /// When the report was kept, in milliseconds since the epoch.
+    pub(crate) kept_at_ms: i64,
+}
+
 /// The start of the window of `days` that ends at `now`, in milliseconds since the epoch.
 fn cutoff(now: i64, days: u64) -> Result<i64, ExecError> {
     let window = i64::try_from(days.saturating_mul(MILLIS_PER_DAY))?;
@@ -119,6 +132,76 @@ impl Ledger {
             }
             other => Ok(other),
         }
+    }
+
+    /// `tenant`'s kept reports from the newest, at most `limit` of them, and with `after`
+    /// (when it was kept, task id) only those before that place. The rows are the record
+    /// itself, so no second table can drift from them. A hold has no report yet and a row
+    /// from before tenants is nobody's, so neither is listed (larry#836, CWE-639).
+    pub(crate) fn kept_reports(
+        &self,
+        tenant: &str,
+        after: Option<(i64, &str)>,
+        limit: usize,
+    ) -> Result<Vec<Kept>, ExecError> {
+        let limit = i64::try_from(limit)?;
+        match after {
+            None => self.kept_rows(
+                "SELECT task_id, task_digest, bytes, kept_at FROM reports \
+                 WHERE tenant = ?1 AND held = 0 \
+                 ORDER BY kept_at DESC, task_id DESC LIMIT ?2",
+                rusqlite::params![tenant, limit],
+            ),
+            // The row-value comparison ranges the (tenant, kept_at) index, so a later page
+            // costs no more than the first.
+            Some((at, id)) => self.kept_rows(
+                "SELECT task_id, task_digest, bytes, kept_at FROM reports \
+                 WHERE tenant = ?1 AND held = 0 AND (kept_at, task_id) < (?3, ?4) \
+                 ORDER BY kept_at DESC, task_id DESC LIMIT ?2",
+                rusqlite::params![tenant, limit, at, id],
+            ),
+        }
+    }
+
+    /// The rows `query` selects, as a list names them.
+    fn kept_rows(
+        &self,
+        query: &str,
+        bound: &[&dyn rusqlite::ToSql],
+    ) -> Result<Vec<Kept>, ExecError> {
+        let mut statement = self.conn.prepare(query).map_err(ExecError::Sql)?;
+        let mapped = statement
+            .query_map(bound, |row| {
+                Ok(Kept {
+                    task_id: row.get(0)?,
+                    task_digest: row.get(1)?,
+                    bytes: row.get(2)?,
+                    kept_at_ms: row.get(3)?,
+                })
+            })
+            .map_err(ExecError::Sql)?;
+        mapped
+            .collect::<Result<Vec<Kept>, rusqlite::Error>>()
+            .map_err(ExecError::Sql)
+    }
+
+    /// The task digest and sealed bytes of `tenant`'s own kept report of `task_id`, and
+    /// `None` for any id the tenant keeps no report of: another tenant's, an unknown one, a
+    /// hold's and one from before tenants (larry#836, CWE-639).
+    pub(crate) fn kept_report(
+        &self,
+        tenant: &str,
+        task_id: &str,
+    ) -> Result<Option<(String, Vec<u8>)>, ExecError> {
+        self.conn
+            .query_row(
+                "SELECT task_digest, report FROM reports \
+                 WHERE task_id = ?1 AND tenant = ?2 AND held = 0",
+                rusqlite::params![task_id, tenant],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?)),
+            )
+            .optional()
+            .map_err(ExecError::Sql)
     }
 
     /// Claims the row `tenant`'s keyed run `task_id` keeps its report in, at `now` since

@@ -83,7 +83,10 @@ fn counts(tenant: &str, refusals: [u64; 2], answers: [u64; 3], reloads: [u64; 2]
     json!({
         "tenant": tenant,
         "auth_refused_total": { "missing_bearer": missing, "wrong_key": wrong },
-        "served_total": { "/healthz": health, "/whoami": whoami, "/metrics": read, "/tasks": 0 },
+        "served_total": {
+            "/healthz": health, "/whoami": whoami, "/metrics": read,
+            "/tasks": 0, "/receipts": 0, "/receipts/read": 0,
+        },
         "reload_total": { "ok": ok, "failed": failed },
         "events_dropped_total": 0,
     })

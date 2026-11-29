@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use lgwks_std::json::json;
 
+use super::receipts::{LIST_PATH as RECEIPTS_PATH, READ_PATH as RECEIPT_PATH};
 use super::submit::PATH as TASKS_PATH;
 use super::{HEALTH_PATH, MAX_TENANT_KEYS, METRICS_PATH, ServeError, WHOAMI_PATH, is_tenant};
 
@@ -52,6 +53,10 @@ pub(super) enum Route {
     Metrics,
     /// A submitted task.
     Tasks,
+    /// A list of the tenant's receipts.
+    Receipts,
+    /// A read of one of them.
+    Receipt,
 }
 
 impl Route {
@@ -62,6 +67,8 @@ impl Route {
             Self::Whoami => WHOAMI_PATH,
             Self::Metrics => METRICS_PATH,
             Self::Tasks => TASKS_PATH,
+            Self::Receipts => RECEIPTS_PATH,
+            Self::Receipt => RECEIPT_PATH,
         }
     }
 }
@@ -113,6 +120,10 @@ struct Tenant {
     metrics: u64,
     /// Submits answered, whatever the status.
     tasks: u64,
+    /// Receipt lists answered, whatever the status.
+    receipts: u64,
+    /// Receipt reads answered, whatever the status.
+    receipt: u64,
 }
 
 /// One line for the writer.
@@ -251,6 +262,8 @@ impl Observed {
             Route::Whoami => |own| &mut own.whoami,
             Route::Metrics => |own| &mut own.metrics,
             Route::Tasks => |own| &mut own.tasks,
+            Route::Receipts => |own| &mut own.receipts,
+            Route::Receipt => |own| &mut own.receipt,
         };
         let mut state = self.lock();
         self.count(&mut state, tenant, slot);
@@ -320,6 +333,8 @@ impl Observed {
                 WHOAMI_PATH: own.whoami,
                 METRICS_PATH: own.metrics,
                 TASKS_PATH: own.tasks,
+                RECEIPTS_PATH: own.receipts,
+                RECEIPT_PATH: own.receipt,
             },
             "reload_total": { "ok": state.reloads_ok, "failed": state.reloads_failed },
             "events_dropped_total": state.dropped,
