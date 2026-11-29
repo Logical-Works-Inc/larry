@@ -406,6 +406,16 @@ fn an_empty_state_directory_is_never_given_a_store_or_a_secret() -> TestResult {
         !missing.exists(),
         "larry verify creates no directory on an empty path"
     );
+    // A directory that is there and holds nothing is given nothing either.
+    for (door, input) in [("key", &b""[..]), ("verify", &report[..])] {
+        assert_refused(&run_as(&[door], empty.path(), "", input)?, "state");
+        let written = files_under(empty.path())?;
+        assert!(
+            written.is_empty(),
+            "larry {door} writes nothing into an empty state directory: {:?}",
+            written.keys()
+        );
+    }
     Ok(())
 }
 

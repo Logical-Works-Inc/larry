@@ -1,20 +1,22 @@
 //! `/init` through the shipped binary (larry#684): the proposed `AGENTS.md` is a diff
-//! in the pane, `n` writes nothing, `y` writes exactly it, no model is called, and a link at
-//! `AGENTS.md` is refused. Source: AGENTS.md (agents.md), git-apply(1), CWE-59 (link following).
+//! in the pane, `n` writes nothing, `y` writes exactly it, no model is called, and a link in the
+//! folder is refused. Source: AGENTS.md (agents.md), git-apply(1), CWE-59 (link following).
 
 use super::*;
 
-/// The scaffold of a folder holding one Rust crate.
-const RUST_SCAFFOLD: &str = "# AGENTS.md\n\n## Languages\n\n- Rust\n";
+/// The scaffold of a folder holding one locked Rust crate.
+const RUST_SCAFFOLD: &str = "# AGENTS.md\n\n## Languages\n\n- Rust\n\n## Build\n\n\
+                             - `cargo build --locked`\n\n## Test\n\n- `cargo test --locked`\n";
 
 /// The idle footer, painted only once the task has ended. A review's answer and its receipt are
 /// painted before that, and a `/init` or Ctrl+C sent in between answers a task still running.
 const SETTLED: &str = "enter send";
 
-/// A fixture folder that is also a Rust crate, committed.
+/// A fixture folder that is also a locked Rust crate, committed.
 fn crate_folder() -> Journey<(origin::TempDir, origin::TempDir)> {
     let (state, work) = fixture()?;
     std::fs::write(work.path().join("Cargo.toml"), "[package]\nname = \"a\"\n")?;
+    std::fs::write(work.path().join("Cargo.lock"), "version = 4\n")?;
     std::fs::create_dir_all(work.path().join("src"))?;
     std::fs::write(work.path().join("src/lib.rs"), "pub fn f() {}\n")?;
     origin::commit_all(work.path(), "crate")?;
@@ -37,8 +39,8 @@ fn tui_journey_init_writes_agents_md_only_after_yes() -> Journey {
             pty.wait_for(READY)?;
             pty.send("/init\r")?;
             pty.wait_for(REVIEW)?;
-            pty.wait_for("AGENTS.md  new  +5 -0")?;
-            pty.wait_for("+- Rust")?;
+            pty.wait_for("AGENTS.md  new  +13 -0")?;
+            pty.wait_for("+- `cargo test --locked`")?;
             assert!(!written.exists(), "written before the answer");
             pty.send("n")?;
             pty.wait_for("discarded")?;
@@ -159,8 +161,8 @@ fn tui_journey_init_reports_p50_p95_p99_and_rss() -> Journey {
     Ok(())
 }
 
-/// An `AGENTS.md` the person wrote keeps every line it has and gains only the section it lacks.
-/// A link at `AGENTS.md` is refused by name and the folder does not change.
+/// An `AGENTS.md` the person wrote keeps every line it has and gains only the sections it lacks.
+/// A link at `AGENTS.md` or at a manifest is refused by name and the folder does not change.
 #[test]
 fn tui_journey_init_keeps_an_existing_file_and_refuses_a_link() -> Journey {
     let (state, work) = crate_folder()?;
@@ -175,23 +177,29 @@ fn tui_journey_init_keeps_an_existing_file_and_refuses_a_link() -> Journey {
             pty.wait_for(READY)?;
             pty.send("/init\r")?;
             pty.wait_for(REVIEW)?;
-            pty.wait_for("AGENTS.md  changed  +4 -0")?;
+            pty.wait_for("AGENTS.md  changed  +8 -0")?;
             assert_eq!(std::fs::read_to_string(&file)?, mine);
             pty.send("y")?;
             pty.wait_for(APPLIED)?;
             pty.wait_for(SETTLED)?;
-            let added = "\n## Languages\n\n- Rust\n";
+            let added = "\n## Languages\n\n- Rust\n\n## Test\n\n- `cargo test --locked`\n";
             assert_eq!(std::fs::read_to_string(&file)?, format!("{mine}{added}"));
 
-            std::fs::remove_file(&file)?;
-            std::os::unix::fs::symlink("README", &file)?;
-            let before = tree_hash(folder)?;
-            pty.send("/init\r")?;
-            pty.wait_for("AGENTS.md is a symbolic link")?;
-            assert_eq!(tree_hash(folder)?, before, "a refusal changed the folder");
-            // The copy's removal tells of the link too (larry#515); the refusal is the last word.
-            let screen = pty.screen_text();
-            assert!(!screen.contains("\"workspace\""), "{screen}");
+            for name in ["package.json", "AGENTS.md"] {
+                let link = folder.join(name);
+                if link.exists() {
+                    std::fs::remove_file(&link)?;
+                }
+                std::os::unix::fs::symlink("README", &link)?;
+                let before = tree_hash(folder)?;
+                pty.send("/init\r")?;
+                pty.wait_for(&format!("{name} is a symbolic link"))?;
+                assert_eq!(tree_hash(folder)?, before, "a refusal changed the folder");
+                // The copy's removal tells of the link too (larry#515); the refusal is last.
+                let screen = pty.screen_text();
+                assert!(!screen.contains("\"workspace\""), "{screen}");
+                std::fs::remove_file(&link)?;
+            }
             Ok(())
         }),
     )?;

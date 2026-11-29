@@ -1,7 +1,8 @@
-//! What the admission gate runs for one task, effect by effect (larry#768): the clone, the
-//! "before" numbers and the reading of a brief's files are the task's own effect; each model call
-//! of the brief is its own (larry#769), as is each acceptance command; the proof commands are
-//! one; then the one seal (larry#439, larry#701).
+//! What the admission gate runs for one task, effect by effect (larry#768): the clones and the
+//! reading of a brief's files are the task's own effect; each "before" measure, each model call
+//! of the brief (larry#769), each acceptance command and each journey, "after" measure and
+//! mutation run (larry#770) is its own; then the one seal, which judges the repo's floor over
+//! the proof (larry#439, larry#701, larry#711).
 
 use std::path::Path;
 use std::rc::Rc;
@@ -9,8 +10,9 @@ use std::rc::Rc;
 use lgwks_bot::kernel::clock::Clock;
 use lgwks_std::json::{self, Value, json};
 
+use super::fence_control::Slot;
 use super::gate::steps::{Commands, Reach, Spec};
-use super::proof_run::Runner;
+use super::proof_run::{self, Runner};
 use super::seal::{SealedRun, seal_run};
 use super::workspace::Workspace;
 use super::{ExecError, Place, Prepared, Report, RunHooks, Settings, Task, Watch};
@@ -58,42 +60,61 @@ impl<'env> TaskRun<'env> {
     }
 }
 
+/// A clone commands run in, with their confinement, held by each effect's work until it is run
+/// or dropped unrun.
+#[derive(Clone)]
+struct Tree {
+    /// The clone.
+    workspace: Rc<Workspace>,
+    /// The confinement of its commands, `None` when the operator opened the task.
+    confine: Rc<Option<confine::Confine>>,
+}
+
+impl Tree {
+    /// `workspace` with the confinement its commands run under.
+    fn new(workspace: Workspace, confine: Option<confine::Confine>) -> Tree {
+        Tree {
+            workspace: Rc::new(workspace),
+            confine: Rc::new(confine),
+        }
+    }
+}
+
 /// What the task's own effect leaves for the effects after it.
 pub(super) struct Stage<'env> {
     /// The whole-task deadline, started before the clone.
     deadline: ceiling::Deadline<'env>,
-    /// The clone the commands run in.
-    workspace: Workspace,
-    /// The confinement of its commands, `None` when the operator opened the task.
-    confine: Option<confine::Confine>,
+    /// The clone the "before" numbers are measured on, when the task names a number. It is
+    /// nested under the change's clone, so it is declared, and so dropped, before it.
+    base: Option<Tree>,
+    /// The clone of the change, which every other command runs in.
+    tree: Tree,
     /// The brief read and ready for its model calls, when the task carries one.
     brief: Option<author::Authoring<'env>>,
-    /// The "before" numbers.
-    before: Vec<Option<String>>,
-    /// Whether the deadline is already spent.
-    spent: bool,
+    /// The repo's proof floor as the proof seals it, `null` when no root has one.
+    floor: Value,
     /// Whether the commands run confined.
     confined: bool,
     /// Whether they reach the network.
     network: bool,
 }
 
-/// Clones `run.repository` at the task's base, measures the "before" numbers and reads the
-/// brief's files when the task carries one; no model call is sent here. A deadline spent before
-/// the clone refuses typed. It runs at most once, inside the owner's bound reach of the task's
-/// own effect.
+/// Clones `run.repository` at the task's base, once more for the "before" numbers, and reads the
+/// brief's files when the task carries one; no model call is sent and no command is run here. A
+/// deadline spent before the clone refuses typed. It runs at most once, inside the owner's bound
+/// reach of the task's own effect.
 pub(super) fn prepare_task<'env>(
     run: TaskRun<'env>,
     clock: &'env Clock,
 ) -> Result<Stage<'env>, ExecError> {
     let TaskRun {
         task,
+        repository,
         settings,
         task_id,
         limits,
         prepared,
         watch,
-        ..
     } = run;
     let ledger = &prepared.ledger;
     let deadline = ceiling::Deadline::start(clock, limits);
@@ -108,6 +129,11 @@ pub(super) fn prepare_task<'env>(
     if confined {
         confine::supported(confine::Platform::host()).map_err(ExecError::Confine)?;
     }
+    // The repo's floor is read before anything runs: a store that cannot answer runs nothing.
+    let floor = match ledger.proof_floor(&prepared.tenant_text, repository)? {
+        Some(floor) => floor.to_json(),
+        None => Value::Null,
+    };
     let step = author::model_step(task, settings, ledger, task_id)?;
     deadline.cap(limits.timeout)?;
     let workspace = clone(run, task_id)?;
@@ -115,18 +141,15 @@ pub(super) fn prepare_task<'env>(
     // cache partition so no two tenants share a prompt prefix (larry#230).
     let partition = digest_hex(prepared.tenant_text.as_bytes());
     let redactor = settings.redactor(ledger)?;
-    let plan = task.proof_plan();
     // The "before" numbers are measured on their own clone of the base, nested under this
     // run's workspace, so nothing they leave enters the change.
-    let mut runner = run.runner(&deadline, false);
-    let before = if plan.numbers.is_empty() {
-        Vec::new()
+    let base = if task.proof_plan().numbers.is_empty() {
+        None
     } else {
         let base = clone(run, &format!("{task_id}/before"))?;
         let confine = confinement(settings, &base, confined, network)?;
-        runner.measure(&plan.numbers, place(confine.as_ref(), base.path()))?
+        Some(Tree::new(base, confine))
     };
-    let spent = runner.spent;
     // A clone in progress finishes first; a cancel then stops the run before the model.
     watch.check()?;
     let brief = step
@@ -135,22 +158,22 @@ pub(super) fn prepare_task<'env>(
     let confine = confinement(settings, &workspace, confined, network)?;
     Ok(Stage {
         deadline,
-        workspace,
-        confine,
+        base,
+        tree: Tree::new(workspace, confine),
         brief,
-        before,
-        spent,
+        floor,
         confined,
         network,
     })
 }
 
-/// Sends each model call of the brief as its own effect, runs each acceptance command as its
-/// own, then the proof commands as one, and returns the report with the staged diff, sealed
-/// under the tenant's key. The first effect the gate refuses ends the run: no later request
-/// leaves or command starts, and the report names the refusal and is rejected. A deadline spent seals a rejected report keeping every result, the cut command's
-/// with `timed_out: true`, and the spent deadline beside the results (larry#439). A run its
-/// `watch` cancels is [`ExecError::Cancelled`] with nothing sealed (larry#506).
+/// Runs the "before" measures, sends each model call of the brief, runs each acceptance command,
+/// then each proof command, every one its own effect, and returns the report with the staged
+/// diff, sealed under the tenant's key. The first effect the gate refuses ends the run: no later
+/// request leaves or command starts, and the report names the refusal and is rejected. A deadline
+/// spent seals a rejected report keeping every result, the cut command's with `timed_out: true`,
+/// and the spent deadline beside the results (larry#439). A run its `watch` cancels is
+/// [`ExecError::Cancelled`] with nothing sealed (larry#506).
 pub(super) fn finish_task<'env>(
     run: TaskRun<'env>,
     stage: Stage<'env>,
@@ -165,19 +188,17 @@ pub(super) fn finish_task<'env>(
     } = run;
     let Stage {
         deadline,
-        workspace,
-        confine,
+        base,
+        tree,
         brief,
-        before,
-        spent,
+        floor,
         confined,
         network,
     } = stage;
     let effects = Effects {
         run,
         deadline,
-        workspace: Rc::new(workspace),
-        confine: Rc::new(confine),
+        tree,
         // The digest names the same bytes admission checked, recomputed where the report
         // seals them.
         task_digest: digest_hex(task.bytes()),
@@ -185,23 +206,21 @@ pub(super) fn finish_task<'env>(
     let mut ran = Ran {
         results: Vec::with_capacity(task.acceptance().len()),
         denied: None,
-        spent,
+        spent: false,
     };
+    let before = effects.before(commands, base, &mut ran)?;
     let authored = brief
         .map(|brief| effects.author(commands, brief, &mut ran))
         .transpose()?;
-    // A refused model call ends the run before the first command.
-    if ran.denied.is_none() {
-        effects.acceptance(commands, &mut ran)?;
-    }
+    effects.acceptance(commands, &mut ran)?;
     // The change is what the brief and the acceptance commands left; the proof commands run
     // after it is taken, so what they write is not part of it.
-    let diff = effects.workspace.diff(task.base())?;
-    // A run the gate stopped measured nothing, so it seals no proof.
-    let proof = match ran.denied {
-        Some(_) => None,
-        None => effects.prove(commands, before, &mut ran)?,
-    };
+    let diff = effects.tree.workspace.diff(task.base())?;
+    // A run the gate stopped seals no proof.
+    let mut proof = None;
+    if ran.denied.is_none() {
+        proof = effects.prove(commands, &floor, &before, &mut ran)?;
+    }
     let tenant_seal = prepared.seal();
     Ok(seal_run(
         SealedRun {
@@ -227,10 +246,8 @@ struct Effects<'env> {
     run: TaskRun<'env>,
     /// The whole-task deadline.
     deadline: ceiling::Deadline<'env>,
-    /// The clone, held by each effect's work until it is run or dropped unrun.
-    workspace: Rc<Workspace>,
-    /// The confinement of its commands.
-    confine: Rc<Option<confine::Confine>>,
+    /// The clone of the change.
+    tree: Tree,
     /// The task document's digest, which every later effect binds to.
     task_digest: String,
 }
@@ -245,7 +262,46 @@ struct Ran {
     spent: bool,
 }
 
+/// One command of a proof plan: the name its effect is told by, where the host's fence action
+/// finds it, and its argv.
+struct Proving<'plan> {
+    /// What follows `<task>/proof/` in its effect's id.
+    name: String,
+    /// Where it stands among the run's effects.
+    slot: Slot,
+    /// The argv the task document names.
+    argv: &'plan [String],
+}
+
 impl<'env> Effects<'env> {
+    /// Measures each "before" number on `base`, each its own effect, and returns what each
+    /// printed. The clone goes when this returns, before the model or a command runs.
+    fn before(
+        &self,
+        commands: &mut Commands<'env, '_>,
+        base: Option<Tree>,
+        ran: &mut Ran,
+    ) -> Result<Vec<Option<String>>, ExecError> {
+        let Some(base) = base else {
+            return Ok(Vec::new());
+        };
+        let task = self.run.task;
+        let mut measured = Vec::new();
+        for (at, number) in task.proof_plan().numbers.iter().enumerate() {
+            let proving = Proving {
+                name: format!("before/{at}"),
+                slot: Slot::Before(at),
+                argv: &number.command,
+            };
+            let result =
+                self.proving(commands, ran, &base, &proving, move |runner, place, _| {
+                    runner.run(&number.command, place)
+                })?;
+            measured.push(result.as_ref().and_then(proof_run::number_of));
+        }
+        Ok(measured)
+    }
+
     /// Sends each model call of the brief in order, each its own effect bound to the bytes it
     /// sends, until one is refused, and returns the record of every file written.
     fn author(
@@ -258,6 +314,9 @@ impl<'env> Effects<'env> {
         let brief = Rc::new(brief);
         let mut records = Vec::new();
         for call in brief.calls() {
+            if ran.denied.is_some() {
+                break;
+            }
             watch.check()?;
             let named = json!({
                 "task": self.task_digest,
@@ -268,10 +327,7 @@ impl<'env> Effects<'env> {
             let held = Rc::clone(&brief);
             match commands.effect(spec, move || held.write(&call, watch))? {
                 Reach::Ran(record) => records.push(record),
-                Reach::Refused(line) => {
-                    ran.denied = Some(line);
-                    break;
-                }
+                Reach::Refused(line) => ran.denied = Some(line),
             }
         }
         Ok(records)
@@ -295,6 +351,9 @@ impl<'env> Effects<'env> {
         } = self.run;
         let total = task.acceptance().len();
         for (ordinal, argv) in task.acceptance().iter().enumerate() {
+            if ran.denied.is_some() {
+                break;
+            }
             // A command ends at its timeout, at the task's deadline, or when the run's owner
             // cancels (larry#242, larry#439, larry#506).
             watch.check()?;
@@ -311,11 +370,11 @@ impl<'env> Effects<'env> {
             let argv = task.argv_for(argv);
             let named = json!({"task": self.task_digest, "command": ordinal, "argv": argv});
             let spec = Spec::command(task_id, ordinal, command_scopes(task), binding(&named)?);
-            let (tree, confine) = (Rc::clone(&self.workspace), Rc::clone(&self.confine));
+            let tree = self.tree.clone();
             let reach = commands.effect(spec, move || {
                 let result = run_command(
                     &argv,
-                    place((*confine).as_ref(), tree.path()),
+                    place((*tree.confine).as_ref(), tree.workspace.path()),
                     &settings.path,
                     timeout,
                     &prepared.ledger,
@@ -354,44 +413,125 @@ impl<'env> Effects<'env> {
         Ok(())
     }
 
-    /// The report's proof member: the proof commands run as one effect, or `None` when the
-    /// gate refused it. A plan that starts no command records its claims and is no effect.
+    /// The report's proof member beside the repo's `floor`: each journey, each "after" measure
+    /// and the mutation run as its own effect, or `None` when the gate refused one. A plan that
+    /// starts no command records its claims.
     fn prove(
         &self,
         commands: &mut Commands<'env, '_>,
-        before: Vec<Option<String>>,
+        floor: &Value,
+        before: &[Option<String>],
         ran: &mut Ran,
     ) -> Result<Option<Value>, ExecError> {
-        let run = self.run;
-        let plan = run.task.proof_plan();
-        let (deadline, spent) = (self.deadline, ran.spent);
-        let (tree, confine) = (Rc::clone(&self.workspace), Rc::clone(&self.confine));
+        let task = self.run.task;
+        let plan = task.proof_plan();
+        // These commands are counted on from the acceptance commands, in the order they run.
+        let mut place = task.acceptance().len();
+        let mut next = move || {
+            let slot = Slot::Command(place);
+            place = place.saturating_add(1);
+            slot
+        };
+        let mut journeys = Vec::with_capacity(plan.journeys.len());
+        for (at, journey) in plan.journeys.iter().enumerate() {
+            let proving = Proving {
+                name: format!("journey/{at}"),
+                slot: next(),
+                argv: journey,
+            };
+            let result = self.proving(
+                commands,
+                ran,
+                &self.tree,
+                &proving,
+                move |runner, place, _| runner.run(journey, place),
+            )?;
+            journeys.extend(result);
+        }
+        let mut after = Vec::with_capacity(plan.numbers.len());
+        for (at, number) in plan.numbers.iter().enumerate() {
+            let proving = Proving {
+                name: format!("after/{at}"),
+                slot: next(),
+                argv: &number.command,
+            };
+            let result = self.proving(
+                commands,
+                ran,
+                &self.tree,
+                &proving,
+                move |runner, place, _| runner.run(&number.command, place),
+            )?;
+            after.push(result.as_ref().and_then(proof_run::number_of));
+        }
+        let mutants = match plan.mutants {
+            Some(ref mutation) => {
+                let proving = Proving {
+                    name: String::from("mutants"),
+                    slot: next(),
+                    argv: &mutation.command,
+                };
+                self.proving(
+                    commands,
+                    ran,
+                    &self.tree,
+                    &proving,
+                    move |runner, place, root| runner.mutate(mutation, place, root),
+                )?
+            }
+            None => Value::Null,
+        };
+        Ok(ran
+            .denied
+            .is_none()
+            .then(|| proof_run::member(plan, floor, before, &journeys, &after, &mutants)))
+    }
+
+    /// Drives the proof command `proving` over `tree` as its own effect. Once the deadline is
+    /// spent `work` starts nothing, so it is no effect; once the gate has refused an effect it is
+    /// not run at all.
+    fn proving<R: Default + 'env>(
+        &self,
+        commands: &mut Commands<'env, '_>,
+        ran: &mut Ran,
+        tree: &Tree,
+        proving: &Proving<'_>,
+        work: impl FnOnce(&mut Runner<'_>, Place<'_>, &Path) -> Result<R, ExecError> + 'env,
+    ) -> Result<R, ExecError> {
+        if ran.denied.is_some() {
+            return Ok(R::default());
+        }
+        let (run, deadline, spent) = (self.run, self.deadline, ran.spent);
+        run.watch.check()?;
+        let argv = run.task.argv_for(proving.argv);
+        let named = json!({"task": self.task_digest, "proof": proving.name, "argv": argv});
+        let tree = tree.clone();
         let work = move || {
             let mut runner = run.runner(&deadline, spent);
-            let place = place((*confine).as_ref(), tree.path());
-            let proof = runner.after(plan, &before, place, tree.path())?;
-            Ok((proof, runner.spent))
+            let root = tree.workspace.path();
+            let value = work(&mut runner, place((*tree.confine).as_ref(), root), root)?;
+            Ok((value, runner.spent))
         };
-        let reach = if plan.runs_commands() {
-            let named = json!({"task": self.task_digest});
+        let reach = if spent {
+            Reach::Ran(work()?)
+        } else {
             let spec = Spec::proof(
                 run.task_id,
-                run.task.acceptance().len(),
+                &proving.name,
+                proving.slot,
                 command_scopes(run.task),
                 binding(&named)?,
             );
             commands.effect(spec, work)?
-        } else {
-            Reach::Ran(work()?)
         };
         match reach {
-            Reach::Ran((proof, spent)) => {
+            Reach::Ran((value, spent)) => {
                 ran.spent = spent;
-                Ok(Some(proof))
+                Ok(value)
             }
             Reach::Refused(line) => {
                 ran.denied = Some(line);
-                Ok(None)
+                Ok(R::default())
             }
         }
     }
