@@ -285,7 +285,7 @@ where
 
     /// Refuses a command for a run the journal retired (larry#489).
     fn ensure_not_retired(&self, run: RunId) -> Result<(), RuntimeError> {
-        if self.journal.retired().owner(run).is_some() {
+        if self.journal.retired().owner(run)?.is_some() {
             return Err(RuntimeError::RunRetired { run });
         }
         Ok(())
@@ -544,9 +544,10 @@ where
         // is refused before its run moves, so no transition is journaled for an
         // effect that never exists, and the refusal is recorded beside the
         // durable acceptance so a restart reads it (larry#198, larry#371). The
-        // fold answers, as a closed effect holds no live entry (larry#809).
+        // fold answers, as a closed effect holds no live entry (larry#809), and
+        // the retired rows answer for runs that left the fold (larry#786).
         if self.projection.effect_run(proposal.operation()).is_some()
-            || self.journal.retired().reserved(proposal.operation())
+            || self.journal.retired().reserved(proposal.operation())?
         {
             self.record_command_refused(
                 command_id,

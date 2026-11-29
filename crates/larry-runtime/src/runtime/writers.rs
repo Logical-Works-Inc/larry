@@ -148,14 +148,19 @@ where
         run: RunId,
         tenant: TenantId,
     ) -> Result<(), RuntimeError> {
-        // An evicted sealed run and a retired one keep their owner in the
-        // projection, so another tenant's command on either is still refused as
-        // trespass rather than answered as a closed run (larry#333, larry#489).
-        let owner = self
+        // An evicted sealed run keeps its owner in the projection and a retired
+        // one in its row, so another tenant's command on either is still refused
+        // as trespass rather than answered as a closed run (larry#333,
+        // larry#489, larry#786).
+        let held = self
             .runs
             .get(&run)
             .map(|live| live.tenant)
             .or_else(|| self.projection.run_tenant(run));
+        let owner = match held {
+            Some(owner) => Some(owner),
+            None => self.journal.retired().owner(run)?,
+        };
         if let Some(expected) = owner
             && expected != tenant
         {
