@@ -5,8 +5,8 @@
 //! is served), §4.1.3 (deny by default) and §8.3.4 (sensitive data is identified
 //! and kept from places it need not reach), and CWE-200. Requirement proved: a
 //! task its policy does not cover is sealed as rejected with nothing run or sent,
-//! an unknown policy name is refused typed, and a brief holding the model key is
-//! never sent.
+//! an unknown policy name is refused typed, a brief holding the model key is
+//! never sent, and each model call of a brief is its own fenced effect (larry#769).
 
 use std::error::Error;
 use std::ffi::OsStr;
@@ -17,10 +17,13 @@ use std::process::Output;
 
 use lgwks_std::json::{self, Value};
 
+use crate::exec_cli::deadline::{PATIENCE, await_retrying};
 use crate::exec_cli::{
-    TestResult, assert_refused, denial_lines, fixture, flag_of, report_of, result_at,
+    TestResult, assert_refused, denial_lines, fixture, flag_of, report_of, result_at, run_exec,
     spawn_larry_args, task_json, text_of,
 };
+use crate::larry_guard::Larry;
+use crate::mock_model::{self, Config, Fault, Handle};
 use crate::tree_digest::tree_digest;
 
 /// The model key of the brief journeys.
@@ -218,6 +221,88 @@ fn exec_denies_every_command_when_the_policy_is_empty() -> TestResult {
         "an empty policy must leave the origin byte-identical"
     );
     Ok(())
+}
+
+/// Spawns `larry exec` of a brief naming three files, its model at `mock`, with `extra` set.
+fn three_file_brief(
+    state: &Path,
+    repo: &Path,
+    mock: &Handle,
+    extra: &[(&str, &OsStr)],
+) -> Result<Larry, Box<dyn Error>> {
+    let url = format!("http://{}/v1", mock.addr());
+    let task = brief_json(
+        repo,
+        "write the notes",
+        r#"["a.txt","b.txt","c.txt"]"#,
+        r#"[["touch","ran"]]"#,
+    );
+    let mut env: Vec<(&str, &OsStr)> = vec![
+        ("LARRY_STATE_DIR", state.as_os_str()),
+        ("LARRY_MODEL", OsStr::new("mock-model")),
+        ("LARRY_MODEL_KEY", OsStr::new(BRIEF_KEY)),
+        ("LARRY_MODEL_URL", OsStr::new(url.as_str())),
+    ];
+    env.extend_from_slice(extra);
+    spawn_larry_args(&["exec"], &env, task.as_bytes())
+}
+
+/// Each model call of a brief is its own effect (larry#769): a withdrawal at the second of
+/// three files sends the first request and no other, runs no command and seals a rejected
+/// report holding the first file alone.
+#[test]
+fn a_withdrawal_between_two_files_sends_no_further_request() -> TestResult {
+    let (state, origin) = fixture()?;
+    mock_model::run(Config::seeded(769), |mock| -> TestResult {
+        let withdraw = [("LARRY_FENCE_CONTROL", OsStr::new("revoke-model:1"))];
+        let child = three_file_brief(state.path(), origin.path(), mock, &withdraw)?;
+        let output = child.wait_with_output()?;
+        assert_eq!(output.status.code(), Some(2), "a stopped run is rejected");
+        let report = report_of(&output)?;
+        assert_eq!(mock.served(), 1, "no later request left: {report}");
+        assert!(
+            denial_lines(&report)?
+                .iter()
+                .any(|line| line.contains("revoked by name")),
+            "the sealed report names the withdrawal: {report}"
+        );
+        let diff = text_of(&report, "diff")?;
+        assert!(diff.contains("b/a.txt"), "the first file landed: {diff}");
+        assert!(
+            !diff.contains("b/b.txt") && !diff.contains("b/c.txt") && !diff.contains("b/ran"),
+            "nothing after the withdrawal: {diff}"
+        );
+        assert!(result_at(&report, 0).is_err(), "no command ran: {report}");
+        Ok(())
+    })
+}
+
+/// A kill -9 while the second model call waits for its reply: the next start recovers the
+/// journal the run left and sends nothing again.
+#[test]
+fn a_kill_between_two_model_calls_is_recovered_and_nothing_is_resent() -> TestResult {
+    let (state, origin) = fixture()?;
+    let mut config = Config::seeded(770);
+    config.script = vec![None, Some(Fault::Delay)];
+    mock_model::run(config, |mock| -> TestResult {
+        let mut child = three_file_brief(state.path(), origin.path(), mock, &[])?;
+        await_retrying("the second model call", PATIENCE, || {
+            Ok((mock.served() == 2).then_some(()))
+        })?;
+        child.kill()?;
+        child.wait()?;
+        mock.release_delayed();
+        assert_eq!(crate::journals(state.path(), "journal")?.len(), 1);
+        let next = task_json(origin.path(), "HEAD", r#"[["true"]]"#);
+        report_of(&run_exec(state.path(), &next, None)?)?;
+        assert_eq!(mock.served(), 2, "recovery sends nothing again");
+        assert_eq!(
+            crate::journals(state.path(), "recovered")?.len(),
+            1,
+            "the killed run's journal restored"
+        );
+        Ok(())
+    })
 }
 
 /// A policy name the executor does not know is refused before anything is read or

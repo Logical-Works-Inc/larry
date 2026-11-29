@@ -133,6 +133,18 @@ impl StubGateway {
         replies: Vec<Reply>,
         run: impl FnOnce() -> TestResult<R>,
     ) -> TestResult<(R, Vec<Value>)> {
+        self.serve_while_seeing(replies, |_| (), run)
+    }
+
+    /// [`Self::serve_while`], calling `seeing` with a request's place once it is read and before
+    /// it is answered, so a test looks at the run while it waits for that reply (larry#769).
+    pub(crate) fn serve_while_seeing<R>(
+        &self,
+        replies: Vec<Reply>,
+        seeing: impl Fn(usize) + Sync,
+        run: impl FnOnce() -> TestResult<R>,
+    ) -> TestResult<(R, Vec<Value>)> {
+        let seeing = &seeing;
         std::thread::scope(|owner| {
             let server = owner.spawn(|| {
                 let exhausted = std::iter::repeat_with(|| Reply::Refused {
@@ -147,7 +159,8 @@ impl StubGateway {
                     if self.done.load(Ordering::SeqCst) {
                         break;
                     }
-                    let Ok(request) = respond(&stream, &reply) else {
+                    let at = seen.len();
+                    let Ok(request) = respond(&stream, &reply, || seeing(at)) else {
                         break;
                     };
                     seen.push(request);
@@ -240,9 +253,9 @@ fn sim_the_gateway_wake_survives_a_server_that_hung_up_first() -> TestResult {
     Ok(())
 }
 
-/// Reads one HTTP request off `stream`, answers it as `reply` says and returns
-/// the request's JSON body.
-fn respond(stream: &TcpStream, reply: &Reply) -> io::Result<Value> {
+/// Reads one HTTP request off `stream`, calls `read`, answers it as `reply` says and
+/// returns the request's JSON body.
+fn respond(stream: &TcpStream, reply: &Reply, read: impl FnOnce()) -> io::Result<Value> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut content_length = 0_usize;
     loop {
@@ -264,6 +277,7 @@ fn respond(stream: &TcpStream, reply: &Reply) -> io::Result<Value> {
     drop(reader);
     let request = json::from_slice::<Value>(&body)
         .map_err(|cause| io::Error::new(io::ErrorKind::InvalidData, cause.to_string()))?;
+    read();
     let (status, document) = match *reply {
         Reply::Said(ref content) => (
             200,

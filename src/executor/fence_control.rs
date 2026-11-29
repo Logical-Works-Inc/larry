@@ -1,9 +1,9 @@
 //! The operator's host fence action and how its outcome reads (larry#215, ADR 0121).
 //!
 //! `LARRY_FENCE_CONTROL` names one authority action — revoke, advance or
-//! authenticate on the task's own effect, or revoke-after on a later one
-//! (larry#768) — applied after the admitted effect is durable and before
-//! `Runtime::tick` can reach the owner. A reach the fence or the journal
+//! authenticate on the task's own effect, or revoke-after (larry#768) or
+//! revoke-model (larry#769) on a later one — applied after the admitted effect
+//! is durable and before `Runtime::tick` can reach the owner. A reach the fence or the journal
 //! refuses is sealed with its cause, never with a bare denial, so the denial
 //! line stays the operator's whole evidence for what held the dispatch.
 
@@ -19,7 +19,19 @@ use super::ExecError;
 use super::gate::scope_name;
 
 /// The words `LARRY_FENCE_CONTROL` accepts, as a refusal names them.
-const EXPECTED: &str = "expected revoke, advance, revoke-after:<commands> or authenticate:<epoch>";
+const EXPECTED: &str = "expected revoke, advance, revoke-after:<commands>, revoke-model:<calls> or authenticate:<epoch>";
+
+/// Where one effect stands among a run's effects, which the host's fence action names.
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
+    /// The task's own effect.
+    Task,
+    /// The model call at this place in the brief.
+    Model(usize),
+    /// The effect after this many acceptance commands: the command there, or the proof
+    /// commands after the last.
+    Command(usize),
+}
 
 /// One operator-controlled fence action applied after durable admission and
 /// before the executor's owner reach.
@@ -30,6 +42,8 @@ pub(crate) enum FenceControl {
     /// Withdraw the effect that follows this many acceptance commands, once it is admitted:
     /// the command at that place, or the proof commands after the last.
     RevokeAfter(usize),
+    /// Withdraw the model call that follows this many calls, once it is admitted.
+    RevokeModel(usize),
     /// Move the fence to its next security epoch.
     Advance,
     /// Re-authenticate at the authority source's reported epoch.
@@ -57,13 +71,19 @@ pub(super) fn read(
     match (kind, argument) {
         ("revoke", "") => Ok(Some(FenceControl::Revoke)),
         ("advance", "") => Ok(Some(FenceControl::Advance)),
-        ("revoke-after", commands) => commands
-            .parse::<usize>()
-            .map(|commands| Some(FenceControl::RevokeAfter(commands)))
-            .map_err(|cause| ExecError::BadFenceControl {
-                value,
-                cause: cause.to_string(),
-            }),
+        ("revoke-after" | "revoke-model", place) => {
+            let control = match kind {
+                "revoke-model" => FenceControl::RevokeModel,
+                _ => FenceControl::RevokeAfter,
+            };
+            place
+                .parse::<usize>()
+                .map(|place| Some(control(place)))
+                .map_err(|cause| ExecError::BadFenceControl {
+                    value,
+                    cause: cause.to_string(),
+                })
+        }
         ("authenticate", epoch) => epoch
             .parse::<u64>()
             .map(|value| Some(FenceControl::Authenticate(SecurityEpoch::new(value))))
@@ -79,37 +99,40 @@ pub(super) fn read(
 }
 
 /// Applies one operator authority action after durable admission and before
-/// `Runtime::tick` reaches the external owner. `ordinal` is the effect's place
-/// after the task's own, `None` for the task's own.
+/// `Runtime::tick` reaches the external owner, when it names the effect at `slot`.
 pub(super) fn apply<O: EffectOwner>(
     runtime: &mut Runtime<FoldProjection, O>,
     control: FenceControl,
     operation: OperationId,
-    ordinal: Option<usize>,
+    slot: Slot,
 ) -> Result<(), RuntimeError> {
-    match (control, ordinal) {
-        (FenceControl::Revoke, None) => runtime
+    let withdrawn = match (control, slot) {
+        (FenceControl::Revoke, Slot::Task) => true,
+        (FenceControl::RevokeAfter(after), Slot::Command(place)) => place == after,
+        (FenceControl::RevokeModel(at), Slot::Model(place)) => place == at,
+        (FenceControl::Advance, Slot::Task) => {
+            return runtime
+                .fence_mut()
+                .advance_epoch()
+                .map(|_| ())
+                .map_err(RuntimeError::from);
+        }
+        (FenceControl::Authenticate(epoch), Slot::Task) => {
+            return runtime
+                .fence_mut()
+                .authenticate(epoch)
+                .map(|_| ())
+                .map_err(RuntimeError::from);
+        }
+        _ => false,
+    };
+    if withdrawn {
+        runtime
             .fence_mut()
             .revoke(operation)
-            .map(|_| ())
-            .map_err(RuntimeError::from),
-        (FenceControl::RevokeAfter(after), Some(place)) if place == after => runtime
-            .fence_mut()
-            .revoke(operation)
-            .map(|_| ())
-            .map_err(RuntimeError::from),
-        (FenceControl::Advance, None) => runtime
-            .fence_mut()
-            .advance_epoch()
-            .map(|_| ())
-            .map_err(RuntimeError::from),
-        (FenceControl::Authenticate(epoch), None) => runtime
-            .fence_mut()
-            .authenticate(epoch)
-            .map(|_| ())
-            .map_err(RuntimeError::from),
-        _ => Ok(()),
+            .map_err(RuntimeError::from)?;
     }
+    Ok(())
 }
 
 /// The sealed denial line for a tick that ran nothing: the first recorded
