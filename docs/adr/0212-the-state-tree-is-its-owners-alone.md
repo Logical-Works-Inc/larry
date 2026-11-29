@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0210: Larry's state tree is its owner's alone"
+title: "ADR 0212: Larry's state tree is its owner's alone"
 description: Why the executor makes and narrows each directory of its state tree to mode 0700, instead of setting a umask.
-resource: /docs/adr/0210-the-state-tree-is-its-owners-alone.md
+resource: /docs/adr/0212-the-state-tree-is-its-owners-alone.md
 tags: [larry, adr, security, tenants]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: journeys of the shipped binary under umask 000 and over a tree of mode 0777, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#782, larry#211, CWE-732, "umask(2)", "chmod(2)"]
 ---
 
-# 0210: The state tree is its owner's alone
+# 0212: The state tree is its owner's alone
 
 ## Status
 
