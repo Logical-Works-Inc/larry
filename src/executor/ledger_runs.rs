@@ -1,4 +1,4 @@
-//! The running tasks a person may withdraw from outside them (larry#772): one row per
+//! The running tasks a person may withdraw from outside them (larry#772, ADR 0221): one row per
 //! tenant and task, written while the run holds its lock and read before each of its effects,
 //! while each of its commands runs and once more as its report is sealed. A child module so the
 //! connection stays private to the ledger.

@@ -1,9 +1,10 @@
 //! The operator's host fence action and how its outcome reads (larry#215, ADR 0121).
 //!
 //! `LARRY_FENCE_CONTROL` names one authority action — revoke, advance or
-//! authenticate on the task's own effect, or revoke-after (larry#768) or
-//! revoke-model (larry#769) on a later one — applied after the admitted effect
-//! is durable and before `Runtime::tick` can reach the owner. A reach the fence or the journal
+//! authenticate on the task's own effect, or revoke-after (larry#768),
+//! revoke-model (larry#769) or revoke-before (larry#770) on a later one — applied
+//! after the admitted effect is durable and before `Runtime::tick` can reach the
+//! owner. A reach the fence or the journal
 //! refuses is sealed with its cause, never with a bare denial, so the denial
 //! line stays the operator's whole evidence for what held the dispatch.
 
@@ -19,7 +20,7 @@ use super::ExecError;
 use super::gate::scope_name;
 
 /// The words `LARRY_FENCE_CONTROL` accepts, as a refusal names them.
-const EXPECTED: &str = "expected revoke, advance, revoke-after:<commands>, revoke-model:<calls> or authenticate:<epoch>";
+const EXPECTED: &str = "expected revoke, advance, revoke-after:<commands>, revoke-model:<calls>, revoke-before:<measures> or authenticate:<epoch>";
 
 /// Where one effect stands among a run's effects, which the host's fence action names.
 #[derive(Clone, Copy)]
@@ -28,9 +29,11 @@ pub(super) enum Slot {
     Task,
     /// The model call at this place in the brief.
     Model(usize),
-    /// The effect after this many acceptance commands: the command there, or the proof
-    /// commands after the last.
+    /// The effect after this many acceptance commands: the command there, or after the last
+    /// the journeys, "after" measures and mutation run, counted on in the order they run.
     Command(usize),
+    /// The "before" measure at this place.
+    Before(usize),
 }
 
 /// One operator-controlled fence action applied after durable admission and
@@ -40,10 +43,12 @@ pub(crate) enum FenceControl {
     /// Withdraw the operation of the task being admitted.
     Revoke,
     /// Withdraw the effect that follows this many acceptance commands, once it is admitted:
-    /// the command at that place, or the proof commands after the last.
+    /// the command at that place, or the proof command that many after the last.
     RevokeAfter(usize),
     /// Withdraw the model call that follows this many calls, once it is admitted.
     RevokeModel(usize),
+    /// Withdraw the "before" measure that follows this many measures, once it is admitted.
+    RevokeBefore(usize),
     /// Move the fence to its next security epoch.
     Advance,
     /// Re-authenticate at the authority source's reported epoch.
@@ -71,9 +76,10 @@ pub(super) fn read(
     match (kind, argument) {
         ("revoke", "") => Ok(Some(FenceControl::Revoke)),
         ("advance", "") => Ok(Some(FenceControl::Advance)),
-        ("revoke-after" | "revoke-model", place) => {
+        ("revoke-after" | "revoke-model" | "revoke-before", place) => {
             let control = match kind {
                 "revoke-model" => FenceControl::RevokeModel,
+                "revoke-before" => FenceControl::RevokeBefore,
                 _ => FenceControl::RevokeAfter,
             };
             place
@@ -109,7 +115,8 @@ pub(super) fn apply<O: EffectOwner>(
     let withdrawn = match (control, slot) {
         (FenceControl::Revoke, Slot::Task) => true,
         (FenceControl::RevokeAfter(after), Slot::Command(place)) => place == after,
-        (FenceControl::RevokeModel(at), Slot::Model(place)) => place == at,
+        (FenceControl::RevokeModel(at), Slot::Model(place))
+        | (FenceControl::RevokeBefore(at), Slot::Before(place)) => place == at,
         (FenceControl::Advance, Slot::Task) => {
             return runtime
                 .fence_mut()

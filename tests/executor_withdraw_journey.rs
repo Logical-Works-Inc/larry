@@ -1,5 +1,5 @@
-//! Journeys for a person withdrawing a running task from outside it (larry#772), on the
-//! shipped binary: `larry exec` runs in one process and `larry withdraw` in another, over one
+//! Journeys for a person withdrawing a running task from outside it (larry#772, ADR
+//! 0221), on the shipped binary: `larry exec` runs in one process and `larry withdraw` in another, over one
 //! state directory.
 //!
 //! Source: POSIX process groups and signals (the running command's whole group dies) and the

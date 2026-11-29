@@ -1,4 +1,4 @@
-//! `larry withdraw`: a person stops a running task from outside it (larry#772).
+//! `larry withdraw`: a person stops a running task from outside it (larry#772, ADR 0221).
 
 use std::ffi::OsString;
 use std::process::ExitCode;
