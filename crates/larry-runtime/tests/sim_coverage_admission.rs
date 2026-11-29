@@ -31,6 +31,7 @@ use larry_runtime::protocol::{
     ProtocolVersionRange,
 };
 use larry_runtime::runtime::{Question, Runtime, Subject, restore};
+use support::admitted::admitted;
 use support::{
     Client, TestRuntime, assert_state, clock, command_id, epoch, operation, proposal, run, runtime,
     settings, submit, tenant,
@@ -110,14 +111,14 @@ fn sim_a_full_share_is_refused_at_the_door() -> Outcome {
         let idle = proposal(
             run,
             tenant,
-            OperationId::from_bytes(op_bytes),
+            admitted(OperationId::from_bytes, op_bytes),
             no_scopes,
             0,
             ReconciliationStrategy::Queryable,
         );
         runtime.submit_protocol(
             &submit_offer(tenant),
-            steer(CommandId::from_bytes(id_bytes), &idle)?,
+            steer(admitted(CommandId::from_bytes, id_bytes), &idle)?,
             None,
         )?;
     }
@@ -166,7 +167,7 @@ fn sim_run_at_effect_capacity_refuses_one_more() -> Outcome {
     for index in 0..64_u32 {
         let mut op_bytes = [5_u8; 16];
         op_bytes[..4].copy_from_slice(&index.to_be_bytes());
-        let operation = OperationId::from_bytes(op_bytes);
+        let operation = admitted(OperationId::from_bytes, op_bytes);
         let pinned = PinnedInputs::new(
             EffectRequest::new(
                 operation,
@@ -185,7 +186,7 @@ fn sim_run_at_effect_capacity_refuses_one_more() -> Outcome {
             ),
         );
         let intent = larry_contracts::effect::EffectIntent::new(
-            larry_contracts::ids::EffectId::from_bytes(op_bytes),
+            admitted(larry_contracts::ids::EffectId::from_bytes, op_bytes),
             operation,
             run,
             tenant,
@@ -253,7 +254,7 @@ fn sim_correction_holds_later_commands_until_settled() -> Outcome {
     let mut runtime = runtime()?;
     let tenant = tenant(6);
     let run = run(6);
-    let other = RunId::from_bytes([60; 16]);
+    let other = admitted(RunId::from_bytes, [60; 16]);
     let work = proposal(
         run,
         tenant,
@@ -374,8 +375,8 @@ fn sim_cross_tenant_pendings_refused_at_promote() -> Outcome {
 #[test]
 fn sim_answer_hold_passes_stop_control_but_holds_work() -> Outcome {
     let tenant = tenant(8);
-    let requester = WorkerId::from_bytes([0xA8; 16]);
-    let respondent = WorkerId::from_bytes([0xB8; 16]);
+    let requester = admitted(WorkerId::from_bytes, [0xA8; 16]);
+    let respondent = admitted(WorkerId::from_bytes, [0xB8; 16]);
     let run = run(8);
     let operation = operation(8);
     let body = proposal(
@@ -489,7 +490,7 @@ fn sim_garbage_payloads_are_refused_typed_and_write_nothing() -> Outcome {
         false,
         true,
     )
-    .authenticated(WorkerId::from_bytes([0xA9; 16]));
+    .authenticated(admitted(WorkerId::from_bytes, [0xA9; 16]));
     let refused_ask = runtime.submit_protocol(&offer, bad_ask, None);
     assert!(
         matches!(refused_ask, Err(RuntimeError::Codec(_))),
@@ -603,7 +604,7 @@ fn sim_full_journal_refuses_the_reconciliation_record() -> Outcome {
         ValiditySnapshot::new(validity),
     );
     let effect = larry_contracts::effect::EffectIntent::new(
-        larry_contracts::ids::EffectId::from_bytes([0x33; 16]),
+        admitted(larry_contracts::ids::EffectId::from_bytes, [0x33; 16]),
         operation,
         run,
         tenant,

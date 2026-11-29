@@ -36,6 +36,8 @@ mod held_group;
 mod http_wire;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
+#[path = "executor_journey/limits.rs"]
+mod limits;
 #[path = "executor_journey/lock.rs"]
 mod lock;
 #[path = "support/mock_model.rs"]

@@ -29,6 +29,13 @@ pub enum IdError {
     /// The text was not a canonical RFC 4122 UUID.
     #[error("malformed identifier text: {0}")]
     Parse(#[from] UuidParseError),
+    /// The nil UUID (RFC 9562 section 5.9): it names nothing, so two callers
+    /// could both claim it (larry#480).
+    #[error("identifier is the nil UUID, which names nothing")]
+    Nil,
+    /// The max UUID (RFC 9562 section 5.10), refused for the same reason.
+    #[error("identifier is the max UUID, which names nothing")]
+    Max,
 }
 
 /// Why a run-state transition was refused.

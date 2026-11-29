@@ -162,6 +162,7 @@ mod tests {
     use lgwks_bot::kernel::clock::Clock;
 
     use super::Proof;
+    use crate::admitted::admitted;
 
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -180,7 +181,7 @@ mod tests {
     ) -> Result<PinnedInputs, Box<dyn std::error::Error>> {
         Ok(PinnedInputs::new(
             EffectRequest::new(
-                OperationId::from_bytes([1; 16]),
+                admitted(OperationId::from_bytes, [1; 16]),
                 [Scope::FileRead].into_iter().collect(),
                 1,
                 BudgetUnit::Requests,

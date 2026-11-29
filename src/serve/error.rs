@@ -45,6 +45,14 @@ pub enum ServeError {
         /// The name that was refused.
         value: String,
     },
+    /// The tenant name spells the nil or max UUID, which names nobody
+    /// (larry#480).
+    #[error("serve: tenant name is refused: {cause}")]
+    ReservedTenant {
+        /// Which reserved value it spelt.
+        #[source]
+        cause: larry_contracts::error::IdError,
+    },
     /// The OS refused entropy for a new key; there is no weaker fallback.
     #[error("serve: key entropy: {0}")]
     Entropy(#[source] lgwks_std::random::EntropyError),

@@ -23,7 +23,7 @@ use lgwks_bot::rt::edge::EdgeStop;
 use lgwks_bot::rt::sync::CancellationToken;
 use lgwks_std::hash::Digest;
 
-use crate::executor::{ExecError, state_ledger};
+use crate::executor::{ExecError, admit_name, state_ledger};
 
 pub use error::ServeError;
 
@@ -171,10 +171,11 @@ impl Keys {
     /// The principal `token` names for `tenant`: the tenant, when the token hashes
     /// to [`Keys::stored`] in constant time and the tenant holds a key. The compare
     /// runs for an unknown tenant too, so the answer does not show which names hold
-    /// keys.
+    /// keys. A name that spells the nil or max UUID is no principal, whatever the
+    /// store holds for it (larry#480).
     fn admit(&self, tenant: &str, token: &str) -> Option<Principal> {
         let matched = lgwks_std::hash::blake3(token.as_bytes()).ct_eq(self.stored(tenant));
-        if matched && self.digests.contains_key(tenant) {
+        if matched && self.digests.contains_key(tenant) && admit_name(tenant).is_ok() {
             Principal::new(tenant)
         } else {
             None
@@ -228,6 +229,7 @@ fn check_tenant(name: &str) -> Result<(), ServeError> {
 /// # Errors
 ///
 /// [`ServeError::BadTenant`] for a name the edge would refuse,
+/// [`ServeError::ReservedTenant`] for one that spells the nil or max UUID,
 /// [`ServeError::Entropy`] when the OS has none, [`ServeError::KeysFull`] for a
 /// new tenant when the store holds [`MAX_TENANT_KEYS`] keys (a rotation still
 /// succeeds), and [`ServeError::Store`] when the store fails.
@@ -236,6 +238,9 @@ pub fn issue_key(
     tenant: &str,
 ) -> Result<String, ServeError> {
     check_tenant(tenant)?;
+    // Not part of `check_tenant`: a revoke must still remove a key an older
+    // build stored under such a name.
+    admit_name(tenant).map_err(|cause| ServeError::ReservedTenant { cause })?;
     let secret = lgwks_std::random::bytes::<KEY_BYTES>().map_err(ServeError::Entropy)?;
     let key = format!("{KEY_PREFIX}{}", lgwks_std::hex::encode(secret));
     let digest = lgwks_std::hash::blake3(key.as_bytes()).to_hex();
@@ -545,6 +550,25 @@ mod tests {
             "a near key is refused"
         );
         assert!(keys.admit("alpha", "").is_none(), "an empty key is refused");
+    }
+
+    /// A key an older build stored under a name that spells the nil or max UUID
+    /// admits nobody, its own key included, while its neighbour is still admitted.
+    #[test]
+    fn a_stored_nil_tenant_key_admits_nobody() {
+        let nil = "00000000-0000-0000-0000-000000000000";
+        let max = "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF";
+        let keys = keys_for(&[nil, max, "alpha"]);
+        for reserved in [nil, max] {
+            assert!(
+                keys.admit(reserved, &format!("lk_{reserved}")).is_none(),
+                "{reserved}: a reserved name is no principal"
+            );
+        }
+        assert!(
+            keys.admit("alpha", "lk_alpha").is_some(),
+            "a neighbour is still admitted"
+        );
     }
 
     #[test]

@@ -59,6 +59,7 @@ pub(super) fn run_task(
         task_id,
         deadline: &deadline,
         limit: limits.timeout,
+        command_limits: prepared.limits,
         spent: false,
         watch,
     };
@@ -100,7 +101,7 @@ pub(super) fn run_task(
             timeout,
             ledger,
             task_id,
-            RunHooks::new(watch.cancelled, None),
+            RunHooks::new(watch.cancelled, None, prepared.limits),
         )?;
         // A cancelled command's group is already reaped; a run cut short is never sealed.
         if result.interrupted() {
