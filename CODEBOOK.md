@@ -35,7 +35,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 
 | Module | Owns |
 |---|---|
-| `journal` | The bounded append-only authoritative record; `journal::durable` its `RecordJournal` file, group-committed (larry#75, ADR 0023) |
+| `journal` | The append-only authoritative record, bounded by entries and by held bytes; `journal::durable` its `RecordJournal` file, group-committed and compacted into a successor (larry#75, ADR 0023); `journal::retired` retirement, the tombstones, tenant watermarks and spend that still refuse a retired run (larry#489) |
 | `payload` | The typed bodies of the closed event vocabulary, including each outcome's dispatch count (larry#182, ADR 0036) |
 | `projection` | The fold, operation-to-run and receipt indexes, effect phases, each effect's recorded dispatch count and the replay report (larry#182, larry#216) |
 | `protocol` | E47 version and capability negotiation: the offer, its typed refusals |
@@ -54,7 +54,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 | `runtime::reconcile` | Stage 3 reconciliation and stage 4 cancellation |
 | `runtime::reach` | The one owner reach: the warrant, the checked `cap::Auth` proof and required capabilities, the handoff re-check, owner proof read, call and count (larry#76, #77, #461) |
 | `runtime::retry` | The retry decision on `lgwks_bot::retry` over `fence::effect_key` (larry#78, ADR 0017) |
-| `runtime::writers` | Every journal writer and the run-state `advance` |
+| `runtime::writers`, `runtime::retire` | Every journal writer and the run-state `advance`; `retire` picks the sealed runs a full table or a journal near a ceiling lets go (larry#489) |
 
 ## Root crate (the `larry` binary)
 

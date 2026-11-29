@@ -108,6 +108,14 @@ pub const MAX_JOURNAL_ENTRIES: usize = 65_536;
 /// Maximum runs the projection tracks.
 pub const MAX_TRACKED_RUNS: usize = 1_024;
 
+/// The default ceiling on the bytes the journal's retained entries hold
+/// (larry#489), the same size as one file generation's ceiling.
+pub(crate) const DEFAULT_JOURNAL_BYTES: usize = 67_108_864;
+
+/// The largest journal byte ceiling a host may set, refused past it the same way
+/// [`MAX_JOURNAL_CAPACITY`] is (larry#489).
+pub(crate) const MAX_JOURNAL_BYTE_CAPACITY: usize = 1_073_741_824;
+
 /// The largest journal entry ceiling a host may set: `RuntimeSettings::validate`
 /// refuses more with `BadSetting`, in `Runtime::new` and in `restore`, so no
 /// setting can name a bound the runtime cannot hold (larry#333).

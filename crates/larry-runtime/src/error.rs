@@ -42,6 +42,20 @@ pub enum RuntimeError {
         /// The configured entry ceiling.
         capacity: usize,
     },
+    /// The bytes the journal's retained entries hold are at their ceiling and
+    /// no sealed run is left to retire (larry#489).
+    #[error("journal is at its {ceiling}-byte ceiling; admission is backpressured")]
+    JournalBytesFull {
+        /// The configured byte ceiling.
+        ceiling: usize,
+    },
+    /// The run was sealed and retired, or is at or behind its tenant's
+    /// watermark: it never runs again (larry#489).
+    #[error("run {run} is retired; it takes no further command")]
+    RunRetired {
+        /// The retired run.
+        run: RunId,
+    },
     /// The run table is at capacity.
     #[error("run table is at capacity {capacity}")]
     RunLimitReached {
@@ -274,6 +288,7 @@ impl RuntimeError {
     pub(crate) const fn ends_the_tick(&self) -> bool {
         match *self {
             Self::JournalFull { .. }
+            | Self::JournalBytesFull { .. }
             | Self::Durable(_)
             | Self::DurableRepeat { .. }
             | Self::DurabilityShort { .. }
@@ -287,6 +302,7 @@ impl RuntimeError {
             | Self::UnsupportedEvent(_)
             | Self::UnsupportedDisposition(_)
             | Self::UnsupportedReconciliationAction(_)
+            | Self::RunRetired { .. }
             | Self::RunLimitReached { .. }
             | Self::ReadyWorkFull { .. }
             | Self::EffectLimitReached { .. }

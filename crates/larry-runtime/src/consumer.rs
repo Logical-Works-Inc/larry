@@ -10,12 +10,11 @@
 use std::collections::BTreeMap;
 use std::mem::size_of;
 
-use larry_contracts::event::CausalRef;
 use larry_contracts::ids::{ContentDigest, TenantId};
 use lgwks_macros::Error;
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
-use crate::journal::{Journal, JournalEntry};
+use crate::journal::{Journal, JournalEntry, held_bytes};
 use crate::runtime::Runtime;
 
 /// D25 maximum page item count.
@@ -120,7 +119,7 @@ pub struct ConsumerCursor {
     tenant: TenantId,
     /// Number of consumed entries belonging to this tenant.
     consumed: usize,
-    /// One-based global journal sequence of the last consumed entry, or zero.
+    /// Journal sequence of the last consumed entry, or zero.
     sequence: usize,
     /// Digest binding the entire consumed tenant prefix and global positions.
     prefix: ContentDigest,
@@ -160,7 +159,7 @@ impl Consumer {
 /// A fact borrowed directly from authoritative history, with a dedupe key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConsumerRecord<'a> {
-    /// Stable one-based position in the whole journal.
+    /// Stable journal sequence, from one; a retirement never reuses it.
     sequence: usize,
     /// The original recorded command or event; never a reconstructed payload.
     entry: &'a JournalEntry,
@@ -212,8 +211,10 @@ impl<'a> ConsumerPage<'a> {
 /// One derived entry descriptor. Total descriptors never exceed journal length.
 #[derive(Debug, Clone)]
 struct IndexedEntry {
-    /// Zero-based global journal offset.
+    /// Zero-based position among the retained entries.
     offset: usize,
+    /// Its journal sequence, which a retirement never changes.
+    sequence: usize,
     /// Cumulative tenant prefix digest including this entry.
     prefix: ContentDigest,
 }
@@ -228,13 +229,20 @@ pub(crate) struct ConsumerIndex {
     tenants: BTreeMap<TenantId, Vec<IndexedEntry>>,
     /// Journal entries already covered by descriptors.
     indexed: usize,
+    /// How many facts retired from each tenant's history before this index was
+    /// built; every retirement builds a new one.
+    shed: BTreeMap<TenantId, usize>,
 }
 
 impl ConsumerIndex {
     /// Rebuilds solely from authoritative entries after journal reopen.
-    pub(crate) fn rebuild(entries: &[JournalEntry]) -> Self {
+    pub(crate) fn rebuild(
+        entries: &[JournalEntry],
+        sequences: &[usize],
+        shed: &BTreeMap<TenantId, usize>,
+    ) -> Self {
         let mut index = Self::default();
-        index.sync_to(entries);
+        index.sync_to(entries, sequences, shed);
         index
     }
 
@@ -246,27 +254,39 @@ impl ConsumerIndex {
 
     /// Extends coverage to `entries.len()`, hashing only facts appended
     /// since the last sync.
-    pub(crate) fn sync_to(&mut self, entries: &[JournalEntry]) {
-        for entry in entries.iter().skip(self.indexed) {
+    pub(crate) fn sync_to(
+        &mut self,
+        entries: &[JournalEntry],
+        sequences: &[usize],
+        shed: &BTreeMap<TenantId, usize>,
+    ) {
+        self.shed.clone_from(shed);
+        for (entry, &sequence) in entries.iter().zip(sequences).skip(self.indexed) {
             let offset = self.indexed;
-            self.record(entry, offset);
+            self.record(entry, offset, sequence);
             self.indexed = offset.saturating_add(1);
         }
     }
 
     /// Adds one descriptor for an entry the sync has not covered yet.
-    fn record(&mut self, entry: &JournalEntry, offset: usize) {
+    fn record(&mut self, entry: &JournalEntry, offset: usize, sequence: usize) {
         let tenant = entry_tenant(entry);
+        let first = self.origin(tenant).prefix;
         let entries = self.tenants.entry(tenant).or_default();
         // A tenant's first fact chains from its explicit origin prefix.
         let previous = match entries.last() {
             Some(last) => last.prefix,
-            None => origin(tenant).prefix,
+            None => first,
         };
         let digest = entry_digest(entry);
-        let sequence = offset_bytes(offset);
-        let prefix = ContentDigest::over(&[previous.as_bytes(), &sequence, digest.as_bytes()]);
-        entries.push(IndexedEntry { offset, prefix });
+        // One less than the sequence: the same bytes as before any retirement.
+        let position = offset_bytes(sequence.saturating_sub(1));
+        let prefix = ContentDigest::over(&[previous.as_bytes(), &position, digest.as_bytes()]);
+        entries.push(IndexedEntry {
+            offset,
+            sequence,
+            prefix,
+        });
     }
 
     /// Looks up only the authenticated tenant's descriptors.
@@ -275,6 +295,39 @@ impl ConsumerIndex {
         match self.tenants.get(&tenant) {
             Some(entries) => entries,
             None => &[],
+        }
+    }
+
+    /// The explicit empty prefix of the tenant's retained history. Before any
+    /// retirement it is valid on every history for the tenant; each retirement
+    /// of the tenant's facts changes it, so an earlier cursor, whose chain
+    /// starts from the old one, is refused rather than skipping facts
+    /// (larry#489).
+    fn origin(&self, tenant: TenantId) -> ConsumerCursor {
+        let base = ContentDigest::over(&[b"larry-e35-v1", tenant.as_bytes()]);
+        let prefix = match self.shed.get(&tenant) {
+            Some(&count) => ContentDigest::over(&[base.as_bytes(), &offset_bytes(count)]),
+            None => base,
+        };
+        ConsumerCursor {
+            tenant,
+            consumed: 0,
+            sequence: 0,
+            prefix,
+        }
+    }
+
+    /// Pins the complete observed tenant head, including history identity.
+    fn head(&self, tenant: TenantId) -> ConsumerCursor {
+        let entries = self.entries(tenant);
+        match entries.last() {
+            Some(entry) => ConsumerCursor {
+                tenant,
+                consumed: entries.len(),
+                sequence: entry.sequence,
+                prefix: entry.prefix,
+            },
+            None => self.origin(tenant),
         }
     }
 }
@@ -294,31 +347,8 @@ fn offset_bytes(offset: usize) -> [u8; 8] {
     bytes
 }
 
-/// The explicit empty prefix is valid on any history for the named tenant.
-fn origin(tenant: TenantId) -> ConsumerCursor {
-    ConsumerCursor {
-        tenant,
-        consumed: 0,
-        sequence: 0,
-        prefix: ContentDigest::over(&[b"larry-e35-v1", tenant.as_bytes()]),
-    }
-}
-
-/// Pins the complete observed tenant head, including history identity.
-fn head(tenant: TenantId, entries: &[IndexedEntry]) -> ConsumerCursor {
-    match entries.last() {
-        Some(entry) => ConsumerCursor {
-            tenant,
-            consumed: entries.len(),
-            sequence: entry.offset.saturating_add(1),
-            prefix: entry.prefix,
-        },
-        None => origin(tenant),
-    }
-}
-
 /// Reads identity from the recorded envelope, never from the payload's claims.
-fn entry_tenant(entry: &JournalEntry) -> TenantId {
+pub(crate) fn entry_tenant(entry: &JournalEntry) -> TenantId {
     match *entry {
         JournalEntry::Command(ref command) => command.tenant(),
         JournalEntry::Event(ref event) => event.tenant(),
@@ -371,17 +401,7 @@ fn entry_digest(entry: &JournalEntry) -> ContentDigest {
 
 /// Conservatively includes the full decoded enum, parent storage and payload.
 fn decoded_size(entry: &JournalEntry) -> usize {
-    let (payload, parents) = match *entry {
-        JournalEntry::Command(ref command) => (
-            command.content().payload().len(),
-            command.causal_parents().len(),
-        ),
-        JournalEntry::Event(ref event) => (event.payload().len(), event.causal_parents().len()),
-    };
-    size_of::<JournalEntry>()
-        .saturating_add(size_of::<ConsumerRecord<'_>>())
-        .saturating_add(payload)
-        .saturating_add(parents.saturating_mul(size_of::<CausalRef>()))
+    held_bytes(entry).saturating_add(size_of::<ConsumerRecord<'_>>())
 }
 
 /// Authenticates the scope first, then validates all checkpoint fields.
@@ -399,10 +419,8 @@ fn validate<'a>(
         .checked_sub(1)
         .and_then(|index| entries.get(index));
     let valid = match expected {
-        Some(entry) => {
-            cursor.sequence == entry.offset.saturating_add(1) && cursor.prefix == entry.prefix
-        }
-        None => *cursor == origin(tenant),
+        Some(entry) => cursor.sequence == entry.sequence && cursor.prefix == entry.prefix,
+        None => *cursor == journal.consumer_index.origin(tenant),
     };
     if !valid {
         return Err(CursorError::StaleCursor);
@@ -428,17 +446,18 @@ where
         cursor: Option<ConsumerCursor>,
         limits: ConsumerLimits,
     ) -> Result<Consumer, CursorError> {
+        self.journal_mut().sync_consumer_index();
+        let index = &self.journal().consumer_index;
         // `None` is the documented full-replay request, starting at the origin.
         let cursor = match cursor {
             Some(cursor) => cursor,
-            None => origin(tenant),
+            None => index.origin(tenant),
         };
-        self.journal_mut().sync_consumer_index();
-        let entries = validate(self.journal(), tenant, &cursor)?;
+        validate(self.journal(), tenant, &cursor)?;
         Ok(Consumer {
             cursor,
             limits,
-            live_after: head(tenant, entries),
+            live_after: index.head(tenant),
             disconnected: false,
         })
     }
@@ -454,8 +473,8 @@ where
         consumer: &mut Consumer,
     ) -> Result<(), CursorError> {
         self.journal_mut().sync_consumer_index();
-        let entries = validate(self.journal(), tenant, &consumer.cursor)?;
-        consumer.live_after = head(tenant, entries);
+        validate(self.journal(), tenant, &consumer.cursor)?;
+        consumer.live_after = self.journal().consumer_index.head(tenant);
         consumer.disconnected = false;
         Ok(())
     }
@@ -464,7 +483,9 @@ where
     /// visible through the journal index, including facts from a partial tick.
     /// A page's immutable borrow linearizes it with respect to publishing.
     /// Persist the resulting cursor only after application; retry from the old
-    /// saved cursor on interruption. No journal fact is ever evicted here.
+    /// saved cursor on interruption. No journal fact is ever evicted here; a
+    /// cursor taken before a retirement of the tenant's facts is refused
+    /// `StaleCursor`, and a replay from the origin reads what is retained.
     /// The index extends to the head before the page is cut, so the page
     /// never misses an append the journal already holds (larry#215).
     ///
@@ -513,7 +534,7 @@ where
                 break;
             }
             cursor.consumed = cursor.consumed.saturating_add(1);
-            cursor.sequence = indexed.offset.saturating_add(1);
+            cursor.sequence = indexed.sequence;
             cursor.prefix = indexed.prefix;
             page.records.push(ConsumerRecord {
                 sequence: cursor.sequence,

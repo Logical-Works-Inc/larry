@@ -435,6 +435,14 @@ impl ProjectionBackend for FoldProjection {
         self.intents.clear();
         self.presented.clear();
         self.refusals.clear();
+        // Retired runs keep no entries, only what they spent (larry#489).
+        self.reserved.extend(
+            journal
+                .retired()
+                .spent()
+                .iter()
+                .map(|(tenant, spent)| (*tenant, *spent)),
+        );
         for entry in journal.entries() {
             if let JournalEntry::Event(ref event) = *entry {
                 self.apply(event)?;

@@ -56,6 +56,7 @@ pub(crate) mod instant;
 mod live;
 mod reach;
 mod reconcile;
+mod retire;
 mod retry;
 mod settings;
 mod writers;
@@ -262,7 +263,7 @@ where
         // bounded below it would refuse a run the runtime already tracks
         // (larry#212).
         let projection = P::with_capacity(settings.run_capacity);
-        let journal = Journal::new(settings.journal_capacity)?;
+        let journal = Journal::new(settings.journal_capacity)?.bounded(settings.journal_bytes);
         let fence = RevocationFence::new(settings.security_epoch, settings.offline_dispatch_bound)?;
         Ok(Self {
             journal,
@@ -388,6 +389,9 @@ where
     fn stages(&mut self) -> Result<TickReport, RuntimeError> {
         let at = sample(&self.clock)?;
         let mut report = TickReport::default();
+        // Room is made before admission, never in the middle of a run's own
+        // records (larry#489).
+        self.retire_if_due()?;
         self.promote_admitted(at, &mut report)?;
         self.pump_reconciliation(at, &mut report)?;
         self.pump_cancellation(&mut report)?;
@@ -591,7 +595,9 @@ where
     // exists to perform.
     let settings = settings.pinned();
     settings.validate()?;
-    let journal = journal.reopen(settings.journal_capacity)?;
+    let journal = journal
+        .reopen(settings.journal_capacity)?
+        .bounded(settings.journal_bytes);
 
     // The projection is rebuilt at the configured capacity, not `P::default()`:
     // a host set above 1,024 runs writes a journal its own default projection
@@ -610,7 +616,7 @@ where
     // than the source can recharge or revive authority. An empty journal is
     // a first start, with nothing to resume and nothing spent.
     let (epoch, bound) = (settings.security_epoch, settings.offline_dispatch_bound);
-    let fence = if journal.is_empty() {
+    let fence = if journal.is_fresh() {
         RevocationFence::new(epoch, bound)?
     } else {
         RevocationFence::restored(epoch, bound)?

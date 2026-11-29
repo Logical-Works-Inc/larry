@@ -23,17 +23,27 @@
 //! fact an owner or a caller saw is ever missing from the file; the next open
 //! replays it through the same acceptance rules. [`Journal::new`] stays
 //! memory-only, and a clone is always memory-only: the file has one writer.
+//!
+//! History does not cap a journal's life (larry#489, ADR 0186). A retired run's
+//! entries leave, and `retired::Retired` keeps what still refuses a replay of
+//! them. The journal is bounded twice, by entries and by the bytes they hold.
 
 use std::collections::BTreeMap;
+use std::mem::size_of;
 use std::path::Path;
 
 mod durable;
+pub(crate) mod retired;
 
 use larry_contracts::command::{Command, CommandAcceptance, accept};
-use larry_contracts::event::{Event, EventSequence, assign_sequence, validate_append};
+use larry_contracts::error::CommandError;
+use larry_contracts::event::{CausalRef, Event, EventSequence, assign_sequence, validate_append};
 use larry_contracts::ids::{CommandId, RunId};
+use lgwks_bot::kernel::journal::ContinuationPolicy;
 
 use crate::error::RuntimeError;
+use durable::Replayed;
+use retired::Retired;
 
 /// One recorded journal entry, in the order it was recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +53,20 @@ pub enum JournalEntry {
     Command(Command),
     /// A fact was recorded.
     Event(Event),
+}
+
+/// The memory `entry` holds: itself, its payload and its causal parents.
+pub(crate) fn held_bytes(entry: &JournalEntry) -> usize {
+    let (payload, parents) = match *entry {
+        JournalEntry::Command(ref command) => (
+            command.content().payload().len(),
+            command.causal_parents().len(),
+        ),
+        JournalEntry::Event(ref event) => (event.payload().len(), event.causal_parents().len()),
+    };
+    size_of::<JournalEntry>()
+        .saturating_add(payload)
+        .saturating_add(parents.saturating_mul(size_of::<CausalRef>()))
 }
 
 /// The authoritative, bounded, append-only record.
@@ -55,6 +79,10 @@ pub enum JournalEntry {
 pub struct Journal {
     /// Recorded facts in append order.
     entries: Vec<JournalEntry>,
+    /// Each retained fact's sequence, beside `entries`.
+    sequences: Vec<usize>,
+    /// The last sequence given out; it never goes back.
+    issued: usize,
     /// Accepted command identities mapped to entry offsets.
     command_index: BTreeMap<CommandId, usize>,
     /// Last accepted event sequence for each run.
@@ -64,6 +92,12 @@ pub struct Journal {
     pub(crate) consumer_index: crate::consumer::ConsumerIndex,
     /// Maximum retained entries.
     capacity: usize,
+    /// What the retained entries hold, in bytes.
+    bytes: usize,
+    /// Maximum retained bytes.
+    byte_ceiling: usize,
+    /// What still refuses the runs whose entries left.
+    retired: Retired,
     /// The file every entry reaches before the index, when opened durable.
     durable: Option<durable::Backing>,
     /// Set by the first refused [`Journal::sync`] (larry#209): the file's
@@ -82,10 +116,15 @@ impl Clone for Journal {
     fn clone(&self) -> Self {
         Self {
             entries: self.entries.clone(),
+            sequences: self.sequences.clone(),
+            issued: self.issued,
             command_index: self.command_index.clone(),
             last_sequence: self.last_sequence.clone(),
             consumer_index: self.consumer_index.clone(),
             capacity: self.capacity,
+            bytes: self.bytes,
+            byte_ceiling: self.byte_ceiling,
+            retired: self.retired.clone(),
             durable: None,
             refused: self.refused,
             #[cfg(test)]
@@ -112,18 +151,39 @@ impl Journal {
     /// [`RuntimeError::Sequence`] for an event out of order, and
     /// [`RuntimeError::JournalFull`] when the file holds more than `capacity`.
     pub fn open(path: &Path, capacity: usize) -> Result<Self, RuntimeError> {
+        Self::open_with(path, capacity, ContinuationPolicy::declared())
+    }
+
+    /// [`Journal::open`] with the file compacting at `policy`'s watermark.
+    fn open_with(
+        path: &Path,
+        capacity: usize,
+        policy: ContinuationPolicy,
+    ) -> Result<Self, RuntimeError> {
         let mut journal = Self::new(capacity)?;
-        let (backing, entries) = durable::Backing::open(path)?;
-        for (index, entry) in entries.into_iter().enumerate() {
-            match entry {
-                JournalEntry::Command(command) => {
+        let (backing, records) = durable::Backing::open(path, policy)?;
+        // Consecutive retirements are applied together, one pass over the
+        // entries for all of them.
+        let mut leaving = Vec::new();
+        for (index, record) in records.into_iter().enumerate() {
+            if !matches!(record, Replayed::Retired(..)) {
+                journal.take_retired(&mut leaving);
+            }
+            match record {
+                Replayed::Retired(run, kept) => leaving.push((run, kept)),
+                Replayed::Entry(JournalEntry::Command(command)) => {
                     if journal.accept_command(command)? != CommandAcceptance::Initial {
                         return Err(RuntimeError::DurableRepeat { index });
                     }
                 }
-                JournalEntry::Event(event) => journal.record(event)?,
+                Replayed::Entry(JournalEntry::Event(event)) => journal.record(event)?,
+                Replayed::Forgotten(tenant, run) => journal.retired.forget_through(tenant, run),
+                Replayed::Spent(tenant, amount) => journal.retired.spend(tenant, amount),
+                Replayed::Shed(tenant, count) => journal.retired.shed(tenant, count),
+                Replayed::Resume(issued) => journal.issued = issued,
             }
         }
+        journal.take_retired(&mut leaving);
         journal.durable = Some(backing);
         Ok(journal)
     }
@@ -245,10 +305,16 @@ impl Journal {
         }
         Ok(Self {
             entries: Vec::new(),
+            sequences: Vec::new(),
+            issued: 0,
             consumer_index: crate::consumer::ConsumerIndex::default(),
             command_index: BTreeMap::new(),
             last_sequence: BTreeMap::new(),
             capacity,
+            bytes: 0,
+            // The largest a host may set; a runtime applies its own.
+            byte_ceiling: crate::MAX_JOURNAL_BYTE_CAPACITY,
+            retired: Retired::default(),
             durable: None,
             refused: false,
             #[cfg(test)]
@@ -273,7 +339,11 @@ impl Journal {
         if capacity == 0 || capacity < self.entries.len() {
             return Err(RuntimeError::JournalFull { capacity });
         }
-        let consumer_index = crate::consumer::ConsumerIndex::rebuild(&self.entries);
+        let consumer_index = crate::consumer::ConsumerIndex::rebuild(
+            &self.entries,
+            &self.sequences,
+            self.retired.shed_counts(),
+        );
         Ok(Self {
             capacity,
             consumer_index,
@@ -356,15 +426,27 @@ impl Journal {
     /// # Errors
     ///
     /// Returns [`RuntimeError::Command`] for a same-identity/different-content
-    /// retry or a cross-tenant retry, [`RuntimeError::JournalFull`] when
-    /// the append would exceed the ceiling, and the refusal of
-    /// [`Journal::sync`] while an earlier sync is refused (larry#209). A
-    /// refused call moves nothing, not even for a retry of a journaled command.
+    /// retry or a cross-tenant retry, [`RuntimeError::RunRetired`] for the
+    /// identity of a retired run's command, [`RuntimeError::JournalFull`] or
+    /// [`RuntimeError::JournalBytesFull`] when the append would exceed a
+    /// ceiling, and the refusal of [`Journal::sync`] while an earlier sync is
+    /// refused (larry#209). A refused call moves nothing, not even for a retry
+    /// of a journaled command.
     pub fn accept_command(&mut self, command: Command) -> Result<CommandAcceptance, RuntimeError> {
         self.refuse_if_refused()?;
+        if let Some((run, expected)) = self.retired.command(command.id()) {
+            if expected != command.tenant() {
+                return Err(CommandError::TenantMismatch {
+                    command: command.id(),
+                    expected,
+                    got: command.tenant(),
+                }
+                .into());
+            }
+            return Err(RuntimeError::RunRetired { run });
+        }
         let acceptance = accept(self.command(command.id()), &command)?;
         if acceptance == CommandAcceptance::Initial {
-            self.reserve_one()?;
             let id = command.id();
             let index = self.entries.len();
             self.append_indexed(JournalEntry::Command(command))?;
@@ -378,47 +460,56 @@ impl Journal {
     /// # Errors
     ///
     /// Returns [`RuntimeError::Sequence`] when the candidate would introduce
-    /// a gap or reuse a number, and [`RuntimeError::JournalFull`] when the
-    /// append would exceed the ceiling.
+    /// a gap or reuse a number, and [`RuntimeError::JournalFull`] or
+    /// [`RuntimeError::JournalBytesFull`] when the append would exceed a
+    /// ceiling.
     pub fn record(&mut self, event: Event) -> Result<(), RuntimeError> {
         self.refuse_if_refused()?;
         let run = event.run();
         validate_append(self.last_sequence(run), event.sequence())?;
-        self.reserve_one()?;
         let sequence = event.sequence();
         self.append_indexed(JournalEntry::Event(event))?;
         self.last_sequence.insert(run, sequence);
         Ok(())
     }
 
-    /// Stages the accepted fact for the file first, when there is one, then
-    /// publishes the fact. Tenant descriptors extend on read, never here, so
-    /// the hot append path pays no hash per fact (larry#215, ADR 0121).
+    /// Checks both ceilings, stages the accepted fact for the file, when there
+    /// is one, then publishes the fact. Tenant descriptors extend on read,
+    /// never here, so the hot append path pays no hash per fact (larry#215,
+    /// ADR 0121).
     ///
     /// # Errors
     ///
+    /// [`RuntimeError::JournalFull`] at the entry ceiling,
+    /// [`RuntimeError::JournalBytesFull`] past the byte ceiling, and
     /// [`RuntimeError::Codec`] when the entry does not encode.
     fn append_indexed(&mut self, entry: JournalEntry) -> Result<(), RuntimeError> {
+        if self.is_full() {
+            return Err(RuntimeError::JournalFull {
+                capacity: self.capacity,
+            });
+        }
+        let bytes = self.bytes.saturating_add(held_bytes(&entry));
+        if bytes > self.byte_ceiling {
+            return Err(RuntimeError::JournalBytesFull {
+                ceiling: self.byte_ceiling,
+            });
+        }
         if let Some(backing) = self.durable.as_mut() {
             backing.stage(&entry)?;
         }
+        self.issued = self.issued.saturating_add(1);
+        self.sequences.push(self.issued);
         self.entries.push(entry);
+        self.bytes = bytes;
         Ok(())
     }
 
     /// Extends the tenant catch-up index to the journal head. Reads pay for
     /// exactly the facts appended since the last read, once.
     pub(crate) fn sync_consumer_index(&mut self) {
-        self.consumer_index.sync_to(&self.entries);
-    }
-
-    /// Refuses an append once the configured entry bound is reached.
-    fn reserve_one(&self) -> Result<(), RuntimeError> {
-        if self.is_full() {
-            return Err(RuntimeError::JournalFull {
-                capacity: self.capacity,
-            });
-        }
-        Ok(())
+        let shed = self.retired.shed_counts();
+        self.consumer_index
+            .sync_to(&self.entries, &self.sequences, shed);
     }
 }

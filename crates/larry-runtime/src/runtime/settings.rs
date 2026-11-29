@@ -23,9 +23,9 @@ use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapsh
 use crate::error::RuntimeError;
 use crate::protocol::{MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, ProtocolVersionRange};
 use crate::{
-    DEFAULT_ADMISSION_LEASE, MAX_ADMISSION_LEASE, MAX_DISPLAY_GRANTS, MAX_JOURNAL_CAPACITY,
-    MAX_JOURNAL_ENTRIES, MAX_PENDING_QUESTIONS, MAX_RUN_CAPACITY, MAX_RUNS_PER_TICK,
-    MAX_SKEW_BOUND, MAX_TENANTS, MAX_TRACKED_RUNS,
+    DEFAULT_ADMISSION_LEASE, DEFAULT_JOURNAL_BYTES, MAX_ADMISSION_LEASE, MAX_DISPLAY_GRANTS,
+    MAX_JOURNAL_BYTE_CAPACITY, MAX_JOURNAL_CAPACITY, MAX_JOURNAL_ENTRIES, MAX_PENDING_QUESTIONS,
+    MAX_RUN_CAPACITY, MAX_RUNS_PER_TICK, MAX_SKEW_BOUND, MAX_TENANTS, MAX_TRACKED_RUNS,
 };
 
 /// The runtime's configuration: the pinned snapshots and the bounds.
@@ -57,8 +57,13 @@ pub struct RuntimeSettings {
     pub offline_dispatch_bound: u32,
     /// The journal entry ceiling.
     pub journal_capacity: usize,
+    /// The ceiling on the bytes the journal's retained entries hold. Sealed
+    /// runs retire before it is reached; open work past it is refused
+    /// [`RuntimeError::JournalBytesFull`] (larry#489).
+    pub journal_bytes: usize,
     /// The run-table ceiling. The projection is built at the same capacity, so
-    /// a journal this runtime wrote is one a restore can always reopen.
+    /// a journal this runtime wrote is one a restore can always reopen. At the
+    /// ceiling, sealed terminal runs retire (larry#489).
     pub run_capacity: usize,
     /// How many ready commands one tick may admit.
     pub max_runs_per_tick: usize,
@@ -108,6 +113,7 @@ impl RuntimeSettings {
             security_epoch: SecurityEpoch::INITIAL,
             offline_dispatch_bound: crate::MAX_OFFLINE_DISPATCHES,
             journal_capacity: MAX_JOURNAL_ENTRIES,
+            journal_bytes: DEFAULT_JOURNAL_BYTES,
             run_capacity: MAX_TRACKED_RUNS,
             max_runs_per_tick: MAX_RUNS_PER_TICK,
             max_pending_questions: MAX_PENDING_QUESTIONS,
@@ -175,6 +181,12 @@ impl RuntimeSettings {
             self.journal_capacity,
             1,
             MAX_JOURNAL_CAPACITY,
+        )?;
+        in_range(
+            "journal_bytes",
+            self.journal_bytes,
+            1,
+            MAX_JOURNAL_BYTE_CAPACITY,
         )?;
         in_range("run_capacity", self.run_capacity, 1, MAX_RUN_CAPACITY)?;
         in_range("max_tenants", self.max_tenants, 1, MAX_TENANTS)?;

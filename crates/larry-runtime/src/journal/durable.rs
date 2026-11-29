@@ -11,17 +11,38 @@
 //! refused. A record holds an entry's parts and never its digests: replay
 //! rebuilds each entry through `Command::new` and `Event::new`, so a digest
 //! written into the file is re-derived, never trusted (E55).
+//!
+//! A retirement (larry#489) appends one record per run, so a replay drops that
+//! run's entries where the live journal dropped them. Once the file passes the
+//! store's continuation watermark and at least half of it is dead, it is sealed
+//! with `RecordJournal::continue_with` and what survives, the retired state and
+//! the open entries, is written into the successor. The seal counts those
+//! records. A successor holding fewer was cut by a crash before anything new
+//! was taken, so an open removes it and the predecessor, whose history is
+//! whole, is the journal again.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::event::{CausalRef, Event, EventKind, EventSequence};
 use larry_contracts::ids::{CommandId, RunId, TenantId};
-use lgwks_bot::kernel::journal::{DurabilityPromise, RecordJournal};
+use lgwks_bot::kernel::journal::{
+    ContinuationPolicy, DurabilityPromise, DurableAck, JournalError, RecordJournal,
+};
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
 use super::JournalEntry;
+use super::retired::{Retired, Tombstone};
 use crate::error::RuntimeError;
+
+/// The successors one open follows before it refuses, the store's own bound. A
+/// generation is written once per watermark of records, never once per run.
+const MAX_GENERATIONS: usize = 4_096;
+
+/// The most command identities one record carries, so a run with a long history
+/// still fits the store's frame.
+const COMMANDS_PER_RECORD: usize = 512;
 
 /// An entry's parts as the file holds them, borrowed from the entry so an
 /// append copies nothing it does not encode.
@@ -59,8 +80,8 @@ enum Written<'a> {
 }
 
 /// The same parts read back, owned, before the contract constructors validate
-/// them again.
-#[derive(Deserialize)]
+/// them again, plus the records a compaction carries.
+#[derive(Serialize, Deserialize)]
 #[serde(crate = "lgwks_std::json::serde")]
 enum Stored {
     /// An accepted command.
@@ -91,6 +112,68 @@ enum Stored {
         /// The payload bytes the kind interprets.
         payload: Vec<u8>,
     },
+    /// A compaction's seal: how many records it carries into the successor.
+    Checkpoint {
+        /// The records written after this one by the same compaction.
+        carried: usize,
+    },
+    /// The earlier command identities of a run retired by a later record. Alone
+    /// it retires nothing, so a torn retirement leaves the run whole.
+    RetiredPart {
+        /// The run.
+        run: RunId,
+        /// Some of its commands.
+        commands: Vec<CommandId>,
+    },
+    /// A retired run.
+    Retired {
+        /// The run.
+        run: RunId,
+        /// What is kept of it.
+        kept: Tombstone,
+    },
+    /// A tenant's watermark.
+    Forgotten {
+        /// The tenant.
+        tenant: TenantId,
+        /// Its highest forgotten run.
+        run: RunId,
+    },
+    /// What a tenant's retired runs spent.
+    Spent {
+        /// The tenant.
+        tenant: TenantId,
+        /// The sum.
+        amount: u64,
+    },
+    /// How many facts left a tenant's history.
+    Shed {
+        /// The tenant.
+        tenant: TenantId,
+        /// The count.
+        count: usize,
+    },
+    /// A gap a compaction carries: the next entry is numbered after `issued`.
+    Resume {
+        /// The last sequence given out before it.
+        issued: usize,
+    },
+}
+
+/// One record as a replay reads it.
+pub(super) enum Replayed {
+    /// A command or event the index takes.
+    Entry(JournalEntry),
+    /// A retired run.
+    Retired(RunId, Tombstone),
+    /// A tenant's watermark.
+    Forgotten(TenantId, RunId),
+    /// A tenant's retired spend.
+    Spent(TenantId, u64),
+    /// How many of a tenant's facts left before a compaction.
+    Shed(TenantId, usize),
+    /// The last sequence given out so far.
+    Resume(usize),
 }
 
 /// The encoded record for `entry`.
@@ -115,22 +198,21 @@ fn encode(entry: &JournalEntry) -> Result<Vec<u8>, RuntimeError> {
     Ok(lgwks_std::json::to_vec(&written)?)
 }
 
-/// The entry `bytes` hold, rebuilt through the contract constructors.
-fn decode(bytes: &[u8]) -> Result<JournalEntry, RuntimeError> {
-    let stored: Stored = lgwks_std::json::from_slice(bytes)?;
-    Ok(match stored {
+/// The entry `stored` holds, rebuilt through the contract constructors.
+fn rebuild(stored: Stored) -> Result<Option<Replayed>, RuntimeError> {
+    Ok(Some(match stored {
         Stored::Command {
             id,
             tenant,
             parents,
             kind,
             payload,
-        } => JournalEntry::Command(Command::new(
+        } => Replayed::Entry(JournalEntry::Command(Command::new(
             id,
             tenant,
             parents,
             CommandContent::new(kind, payload.into_boxed_slice()),
-        )?),
+        )?)),
         Stored::Event {
             tenant,
             run,
@@ -138,29 +220,148 @@ fn decode(bytes: &[u8]) -> Result<JournalEntry, RuntimeError> {
             parents,
             kind,
             payload,
-        } => JournalEntry::Event(Event::new(
+        } => Replayed::Entry(JournalEntry::Event(Event::new(
             tenant,
             run,
             sequence,
             parents,
             kind,
             payload.into_boxed_slice(),
-        )?),
-    })
+        )?)),
+        Stored::Retired { run, kept } => Replayed::Retired(run, kept),
+        Stored::Forgotten { tenant, run } => Replayed::Forgotten(tenant, run),
+        Stored::Spent { tenant, amount } => Replayed::Spent(tenant, amount),
+        Stored::Shed { tenant, count } => Replayed::Shed(tenant, count),
+        Stored::Resume { issued } => Replayed::Resume(issued),
+        // The seal states a count and holds no fact, and a part is joined to
+        // its run's record before it is rebuilt.
+        Stored::Checkpoint { .. } | Stored::RetiredPart { .. } => return Ok(None),
+    }))
+}
+
+/// Every replayed record, in order, each retired run's parts joined to it.
+fn replayed(records: Vec<Stored>) -> Result<Vec<Replayed>, RuntimeError> {
+    let mut parts: BTreeMap<RunId, Vec<CommandId>> = BTreeMap::new();
+    let mut out = Vec::with_capacity(records.len());
+    for record in records {
+        match record {
+            Stored::RetiredPart { run, commands } => {
+                parts.entry(run).or_default().extend(commands);
+            }
+            Stored::Retired { run, mut kept } => {
+                if let Some(mut commands) = parts.remove(&run) {
+                    commands.append(&mut kept.commands);
+                    kept.commands = commands;
+                }
+                out.push(Replayed::Retired(run, kept));
+            }
+            other => out.extend(rebuild(other)?),
+        }
+    }
+    Ok(out)
+}
+
+/// Appends the records of one retired run to `out`, its record last.
+fn retirement(
+    out: &mut Vec<Vec<u8>>,
+    run: RunId,
+    kept: &Tombstone,
+    spent: u64,
+) -> Result<(), RuntimeError> {
+    let mut chunks = kept.commands.chunks(COMMANDS_PER_RECORD);
+    let last = match chunks.next_back() {
+        Some(last) => last.to_vec(),
+        None => Vec::new(),
+    };
+    for part in chunks {
+        out.push(lgwks_std::json::to_vec(&Stored::RetiredPart {
+            run,
+            commands: part.to_vec(),
+        })?);
+    }
+    let kept = Tombstone {
+        tenant: kept.tenant,
+        commands: last,
+        operations: kept.operations.clone(),
+        spent,
+    };
+    out.push(lgwks_std::json::to_vec(&Stored::Retired { run, kept })?);
+    Ok(())
+}
+
+/// The records of `retired`, then of `entries`, as a compaction carries them.
+/// `numbered` is each entry's sequence and the last one given out, so the
+/// successor numbers every fact as the predecessor did.
+fn carry(
+    retired: &Retired,
+    entries: &[JournalEntry],
+    numbered: (&[usize], usize),
+) -> Result<Vec<Vec<u8>>, RuntimeError> {
+    let mut carried = Vec::new();
+    for (&tenant, &count) in retired.shed_counts() {
+        carried.push(lgwks_std::json::to_vec(&Stored::Shed { tenant, count })?);
+    }
+    for (&tenant, &run) in retired.watermarks() {
+        carried.push(lgwks_std::json::to_vec(&Stored::Forgotten { tenant, run })?);
+    }
+    for (&tenant, &amount) in retired.spent() {
+        carried.push(lgwks_std::json::to_vec(&Stored::Spent { tenant, amount })?);
+    }
+    // The totals above hold every spend, so a carried run adds none.
+    for (&run, kept) in retired.runs() {
+        retirement(&mut carried, run, kept, 0)?;
+    }
+    let (sequences, issued) = numbered;
+    let mut last = 0_usize;
+    for (entry, &sequence) in entries.iter().zip(sequences) {
+        let before = sequence.saturating_sub(1);
+        if before != last {
+            carried.push(lgwks_std::json::to_vec(&Stored::Resume { issued: before })?);
+        }
+        carried.push(encode(entry)?);
+        last = sequence;
+    }
+    if issued != last {
+        carried.push(lgwks_std::json::to_vec(&Stored::Resume { issued })?);
+    }
+    Ok(carried)
+}
+
+/// Whether every acknowledgment of `acks` survives a process crash.
+fn promised(acks: &[DurableAck]) -> Result<(), RuntimeError> {
+    if let Some(short) = acks
+        .iter()
+        .find(|ack| !ack.promise().meets(DurabilityPromise::ProcessCrash))
+    {
+        return Err(RuntimeError::DurabilityShort {
+            promised: short.promise(),
+        });
+    }
+    Ok(())
+}
+
+/// The records of `store`, decoded.
+fn read(store: &RecordJournal<Vec<u8>>) -> Result<Vec<Stored>, RuntimeError> {
+    let mut records = Vec::with_capacity(store.committed());
+    for item in store.replay()? {
+        records.push(lgwks_std::json::from_slice(item?.record())?);
+    }
+    Ok(records)
 }
 
 /// The open journal file behind a [`super::Journal`].
 #[derive(Debug)]
 pub(super) struct Backing {
-    /// The file, locked to this handle for its whole life.
+    /// The live generation, locked to this handle for its whole life.
     store: RecordJournal<Vec<u8>>,
     /// Records the index took that the file has not synced yet, in order.
     staged: Vec<Vec<u8>>,
 }
 
 impl Backing {
-    /// Opens the file at `path` and returns it with every entry it holds, in
-    /// commit order, each rebuilt through its contract constructor.
+    /// Opens the journal at `path`, following its compactions to the live
+    /// generation, and returns it with every record it holds, in commit order,
+    /// each entry rebuilt through its contract constructor.
     ///
     /// # Errors
     ///
@@ -168,14 +369,38 @@ impl Backing {
     /// writer, committed bytes that break the chain, a ceiling, the device),
     /// and [`RuntimeError::Codec`] or [`RuntimeError::Ordering`] for a record
     /// that does not rebuild.
-    pub(super) fn open(path: &Path) -> Result<(Self, Vec<JournalEntry>), RuntimeError> {
-        let store = RecordJournal::<Vec<u8>>::open(path)?;
-        let mut entries = Vec::with_capacity(store.committed());
-        for item in store.replay()? {
-            entries.push(decode(item?.record())?);
+    pub(super) fn open(
+        path: &Path,
+        policy: ContinuationPolicy,
+    ) -> Result<(Self, Vec<Replayed>), RuntimeError> {
+        let mut here = path.to_path_buf();
+        let mut before: Option<PathBuf> = None;
+        for _ in 0..MAX_GENERATIONS {
+            let store = match RecordJournal::<Vec<u8>>::open_continuing(&here, policy) {
+                Err(JournalError::Superseded { path: next }) => {
+                    before = Some(std::mem::replace(&mut here, PathBuf::from(next)));
+                    continue;
+                }
+                store => store?,
+            };
+            let records = read(&store)?;
+            // A carry a crash cut short took nothing the predecessor lacks.
+            if let Some(&Stored::Checkpoint { carried }) = records.first()
+                && records.len() <= carried
+                && let Some(previous) = before.take()
+            {
+                drop(store);
+                std::fs::remove_file(&here).map_err(JournalError::Storage)?;
+                here = previous;
+                continue;
+            }
+            let staged = Vec::new();
+            return Ok((Self { store, staged }, replayed(records)?));
         }
-        let staged = Vec::new();
-        Ok((Self { store, staged }, entries))
+        Err(JournalError::Superseded {
+            path: here.display().to_string(),
+        }
+        .into())
     }
 
     /// Encodes `entry` and stages it behind every record staged before it.
@@ -187,6 +412,45 @@ impl Backing {
     pub(super) fn stage(&mut self, entry: &JournalEntry) -> Result<(), RuntimeError> {
         self.staged.push(encode(entry)?);
         Ok(())
+    }
+
+    /// Stages the retirement of `run`.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::Codec`] when a record does not encode.
+    pub(super) fn stage_retired(
+        &mut self,
+        run: RunId,
+        kept: &Tombstone,
+    ) -> Result<(), RuntimeError> {
+        retirement(&mut self.staged, run, kept, kept.spent)
+    }
+
+    /// Stages `tenant`'s watermark moving to `run`.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::Codec`] when the record does not encode.
+    pub(super) fn stage_forgotten(
+        &mut self,
+        tenant: TenantId,
+        run: RunId,
+    ) -> Result<(), RuntimeError> {
+        self.staged
+            .push(lgwks_std::json::to_vec(&Stored::Forgotten { tenant, run })?);
+        Ok(())
+    }
+
+    /// Whether the file is past the store's continuation watermark.
+    pub(super) fn near_ceiling(&self) -> bool {
+        self.store.watermark().is_due()
+    }
+
+    /// Whether a compaction pays: the file is past its watermark and at least
+    /// half of its records are not among the `live` ones.
+    pub(super) fn due(&self, live: usize) -> bool {
+        self.near_ceiling() && self.store.committed() >= live.saturating_mul(2)
     }
 
     /// How many staged records the file has not synced.
@@ -214,15 +478,38 @@ impl Backing {
         let acks = self.store.compare_and_append_all(tail, &self.staged)?;
         // The store took them: staging them again would write them twice.
         self.staged.clear();
-        if let Some(short) = acks
-            .iter()
-            .find(|ack| !ack.promise().meets(DurabilityPromise::ProcessCrash))
-        {
-            return Err(RuntimeError::DurabilityShort {
-                promised: short.promise(),
-            });
-        }
-        Ok(())
+        promised(&acks)
+    }
+
+    /// Continues into a successor holding `retired` and `entries`, which must
+    /// already include everything synced. The predecessor keeps the history.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::Codec`] when a record does not encode, and the store's
+    /// refusal to seal or to append.
+    pub(super) fn compact(
+        &mut self,
+        retired: &Retired,
+        entries: &[JournalEntry],
+        numbered: (&[usize], usize),
+    ) -> Result<(), RuntimeError> {
+        let carried = carry(retired, entries, numbered)?;
+        let seal = lgwks_std::json::to_vec(&Stored::Checkpoint {
+            carried: carried.len(),
+        })?;
+        // `None` only for a handle opened without a policy, which `open` never
+        // makes.
+        let Some(mut next) = self.store.continue_with(&seal)? else {
+            return Err(JournalError::Storage(std::io::Error::other(
+                "the journal was not opened to continue",
+            ))
+            .into());
+        };
+        let tail = next.tail();
+        let acks = next.compare_and_append_all(tail, &carried)?;
+        self.store = next;
+        promised(&acks)
     }
 
     /// Whether opening took back an append a killed writer never finished.
@@ -234,7 +521,7 @@ impl Backing {
 
 #[cfg(test)]
 #[path = "../../../../tests/support/temp_dir.rs"]
-mod temp_dir;
+pub(super) mod temp_dir;
 
 #[cfg(test)]
 mod tests {
@@ -245,13 +532,21 @@ mod tests {
     use lgwks_bot::kernel::journal::{JournalError, RecordJournal};
 
     use super::super::Journal;
-    use super::{JournalEntry, decode, encode};
+    use super::{JournalEntry, Replayed, encode, rebuild};
     use crate::error::RuntimeError;
 
     /// Fallible test outcome.
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
     use super::temp_dir::TempDir;
+
+    /// The entry `bytes` hold.
+    fn decode(bytes: &[u8]) -> Result<JournalEntry, RuntimeError> {
+        match rebuild(lgwks_std::json::from_slice(bytes)?)? {
+            Some(Replayed::Entry(entry)) => Ok(entry),
+            _ => Err(RuntimeError::DurableRepeat { index: 0 }),
+        }
+    }
 
     /// One command and one event over identities derived from `seed`.
     fn pair(seed: u8) -> Result<[JournalEntry; 2], RuntimeError> {

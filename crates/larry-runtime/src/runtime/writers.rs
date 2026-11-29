@@ -150,12 +150,14 @@ where
     ) -> Result<(), RuntimeError> {
         // An evicted sealed run keeps its owner in the projection, so another
         // tenant's command on it is still refused as trespass rather than
-        // answered as a closed run (larry#333).
+        // answered as a closed run (larry#333). A retired run keeps it in the
+        // journal's tombstone (larry#489).
         let owner = self
             .runs
             .get(&run)
             .map(|live| live.tenant)
-            .or_else(|| self.projection.run_tenant(run));
+            .or_else(|| self.projection.run_tenant(run))
+            .or_else(|| self.journal.retired().owner(run));
         if let Some(expected) = owner
             && expected != tenant
         {
