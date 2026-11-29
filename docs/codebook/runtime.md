@@ -1,0 +1,44 @@
+---
+type: Codebook
+title: Larry codebook, runtime
+description: The runtime part of CODEBOOK.md.
+resource: /docs/codebook/runtime.md
+tags: [larry, codebook, modules]
+generated: {by: claude-code, at: 2026-11-29}
+verified: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
+status: public-alpha
+stale_after: 2026-12-06
+sources: [/CODEBOOK.md, larry#763]
+---
+
+# Larry codebook: runtime
+
+## crates/larry-runtime (the deterministic tick)
+
+| Module | Owns |
+|---|---|
+| `journal` | The bounded append-only authoritative record; `journal::durable` its `RecordJournal` file, group-committed (larry#75, ADR 0023) |
+| `payload` | The typed bodies of the closed event vocabulary, including each outcome's dispatch count (larry#182, ADR 0036) |
+| `projection` | The fold, operation-to-run and receipt indexes, effect phases, each effect's recorded dispatch count and the replay report (larry#182, larry#216) |
+| `protocol` | E47 version and capability negotiation: the offer, its typed refusals |
+| `gate` | Admission and the `cap::Auth` proof every mutating reach presents (larry#77, ADR 0018) |
+| `fence` (private) | Dispatch-time freshness on one `lgwks_bot::broker` environment, and `effect_key`, the one key an intent derives (larry#76, ADR 0024); `fence::sim_broker` the seeded sims of a broker with no environment, a withdrawal racing the mint and the closing report (larry#664) |
+| `owner` | The effect-owner trait; each mutating call carries and re-reads the checked `cap::Auth` with its exact required capabilities; unbound support is explicit; test doubles under `fixture` only (ADR 0120) |
+| `consumer` | Bounded, tenant-scoped journal catch-up with explicit resync (E35), explicitly unshipped until `larry serve` owns a durable runtime journal route; the index extends on read, never on append (ADR 0121) |
+| `error` | Every refused runtime operation |
+| `runtime` | `TickReport`, stage 2 (admit, reserve, dispatch), indexed cancellation and per-tenant run counts, `restore`; `runtime::settings` the `RuntimeSettings` every capacity, payload ceiling, skew bound, attempt bound, protocol range and lease, with their Cell 05 defaults and the one validation `Runtime::new` and `restore` apply (larry#212, ADR 0056, larry#216) |
+| `runtime::instant` | The tick's one pinned instant and the live clock's epoch anchor (`live_clock`): `lgwks_bot::clock` read as time since the Unix epoch (larry#74, #182) |
+| `runtime::admission` | E28 durable admission before the acknowledgement, the pending set, safe-boundary promotion, nothing in memory before the sync (ADR 0025, ADR 0036); a submission naming no scope refused before a write, or before its run moves when a restore held it pending (larry#476) |
+| `runtime::approval` | E30 durable questions and answers, the question book folded from the journal, the approval gate (ADR 0027) |
+| `runtime::display`, `runtime::boundary` | E65 display and admission on the real command path; `boundary` the grant a displayed effect was admitted under and its presenter, journaled with the intent and judged with the current policy before every mutating reach (larry#477) |
+| `runtime::ingress` | `submit_protocol`, the one way a command enters the runtime: negotiate, tenant check and bounded backoff, then durable admission (E47, larry#485, ADR 0184) |
+| `runtime::live` | Run and effect witnesses the journal does not carry |
+| `runtime::reconcile` | Stage 3 reconciliation and stage 4 cancellation |
+| `runtime::reach` | The one owner reach: the warrant, the checked `cap::Auth` proof and required capabilities, the handoff re-check, owner proof read, call and count (larry#76, #77, #461) |
+| `runtime::retry` | The retry decision on `lgwks_bot::retry` over `fence::effect_key` (larry#78, ADR 0017) |
+| `runtime::writers` | Every journal writer and the run-state `advance` |
+
+## Invariants the module map carries
+
+- Only `runtime::reconcile` completes a cancellation, and only with no owned effect open (ADR 0001).
+- Only `runtime::writers` appends events, and every event folds the projection after it; commands enter by `Journal::accept_command`; `tick`, `runtime::reach` and `Runtime::admit` are the only syncs. `runtime::live` witnesses are private to `runtime`; `restore` rebuilds them from the journal.

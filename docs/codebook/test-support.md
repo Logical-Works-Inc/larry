@@ -1,0 +1,18 @@
+---
+type: Codebook
+title: Larry codebook, shared test support
+description: The shared test support part of CODEBOOK.md.
+resource: /docs/codebook/test-support.md
+tags: [larry, codebook, modules]
+generated: {by: claude-code, at: 2026-11-29}
+verified: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
+status: public-alpha
+stale_after: 2026-12-06
+sources: [/CODEBOOK.md, larry#763]
+---
+
+# Larry codebook: shared test support
+
+## Invariants the module map carries
+
+- Shared test fixtures live in `tests/support`, `tests/sim_kit` and `tests/fence_kit`, each with a test that exercises every helper: `support/origin.rs` the journeys' origin repository and its one `git_command` builder that keeps every test git call off the host (larry#269), `support/ps.rs` the probe's `ps` RSS sample, `support/mcp_task.rs` the operator session behind `larry_submit_task`, `support/larry_cli.rs` the `larry` child, `support/larry_guard.rs` the one guard every started `larry` is held by, killed and reaped on drop (larry#573), `support/stdin_feed.rs` the one stdin write that takes a broken pipe as the child having stopped reading, included by `larry_cli.rs` and `eval_arm.rs` (larry#444), `support/larry_child.rs` the long-running stdio child (`larry mcp`, `larry acp`), `support/serve_cli.rs` `larry serve`, `support/route_cli.rs` `larry route` and its state directory, `support/route_key.rs` the key variable name a tenant's tag gives (larry#328), `support/exec_cli.rs` `larry exec`, `larry verify` and `larry key` with their sealed report, `support/held_group.rs` the held command a kill -9 leaves running and the ledger row count, `support/read_grant.rs` the `PATH` that lets a confined command read its fixture's fifo (larry#498), `support/governed_tree.rs` the governed tree copy and the one `larry` run over it (larry#340), `support/deadline.rs` one failure deadline and the event waits that use it (larry#268), `support/http_wire.rs` the bounded HTTP/1.1 framing of the mock, `support/mock_model.rs` the seeded mock endpoint serving the chat, messages and responses paths with kind-shaped replies, recording each request's credential, `support/eval_arm.rs` the `larry eval` arm, its card and its origin listing (larry#399), `support/admitted.rs` the fixture identifier built from fixed bytes through the fallible constructor, shared by the three packages' tests (larry#480), `support/json_at.rs` the one RFC 6901 pointer read whose missing member is a typed `Missing` (also included by path into `src/lib.rs` for the unit tests, larry#341), `support/acp_agent.rs` the `larry acp` driver, `support/sealed_report.rs` the sealed report's flags and denials, `support/tree_digest.rs` the work tree's BLAKE3 digest a confinement journey compares (larry#324), `support/tui_queue.rs` the queue and `/stop` journeys included by `e2e_journey` to keep one PTY target (larry#262), `support/scratch_base.rs` the one rule for where a test scratch sits and the ceiling on each test git call, taken by `support/temp_dir.rs` and `executor::sim_tree` (larry#595), `support/mutants_case.rs` the honest judged-run tree and the `larry mutants verdict` run both mutants journeys start from (larry#565); the in-crate `sim_*` modules share the test-only `sim_error::SimError` (`src/sim_error.rs`), whose variants a caller can match; every seed sweep runs on the test-only `sim_lanes` (`src/sim_lanes.rs`, also included by path into `tests/sim_exec_gate.rs` and `tests/sim_model_client.rs`): at most 8 scoped lanes (cap 16) for a sweep that waits, one lane for a CPU-bound one, contiguous chunks, outputs in seed order, a panicked lane named by `LaneError` (larry#246).
