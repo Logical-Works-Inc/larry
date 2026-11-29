@@ -117,6 +117,47 @@ blocker = "lgwks_bot's app edge serves no TLS (logicalworks-crates#1042) and lgw
 cost = { cold_build_s = 18.91, crates = 14, binary_bytes = 55432026, measured = "2026-11-29", command = "Oracle aarch64, 4 cores, load 9.4 to 10.1, rustc 1.100.0, RUSTC_WRAPPER empty, fresh CARGO_TARGET_DIR, Larry's locked versions, features ring,std,tls12: cargo build --locked of an empty crate (median 0.27 s) and of the same crate with only this edge (median 19.18 s), 3 alternated rounds; packages from cargo tree --locked -e normal,build; rlib bytes under target/debug" }
 review = "2027-02-01"
 
+# The code mode sandbox (larry#828, ADR 0228).
+[[approved]]
+crate = "wasmi"
+tier = "boundary"
+version = "=2.0.4"
+license = "MIT OR Apache-2.0"
+owner = "larry-demo"
+capability = "code-sandbox"
+source = "registry"
+allowed_consumers = "larry-demo"
+allowed_kinds = "normal"
+reason = "interprets the pinned QuickJS WASI module that runs a program the model wrote, with fuel, a memory limit and resumable calls, so every bound is enforced outside the program (CWE-400, CWE-674, CWE-668). No lgwks_* crate runs untrusted code. Estate gap: Logical-Works-Inc/logicalworks-crates#1183; retire this row when it closes."
+approved_by = "rust-guard GAP law (Director 2026-11-03): any reproducible, advisory-free OSS crate cited to an open gap issue"
+approved_on = "2026-11-29"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1183"
+[approved.retire]
+replacement = "std::process"
+blocker = "No lgwks crate runs untrusted code under bounds (logicalworks-crates#1183), and std::process stands in because the check admits no estate path from here (logicalworks-crates#1153)."
+cost = { cold_build_s = 45.32, crates = 9, binary_bytes = 90706880, measured = "2026-11-29", command = "Oracle aarch64, 4 cores, load 12 to 14, rustc 1.100.0, RUSTC_WRAPPER empty, fresh CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR, lock resolved 2026-11-29, features std,stable,validate,auto-dispatch: cargo build --locked of an empty crate (median 0.66 s) and of the same crate with only this edge (median 45.98 s), 3 alternated rounds; packages from cargo tree -e normal,build; rlib bytes under the build dir" }
+review = "2027-02-01"
+
+[[approved]]
+crate = "ruzstd"
+tier = "boundary"
+version = "=0.9.1"
+license = "MIT"
+owner = "larry-demo"
+capability = "embedded-module-unpack"
+source = "registry"
+allowed_consumers = "larry-demo"
+allowed_kinds = "normal"
+reason = "unpacks the QuickJS module, embedded zstd-compressed (461 KB for 1.5 MB); clippy's large_include_file refuses the raw module and no lgwks_* crate decompresses zstd. Estate gap: Logical-Works-Inc/logicalworks-crates#1183; retire this row when it closes."
+approved_by = "rust-guard GAP law (Director 2026-11-03): any reproducible, advisory-free OSS crate cited to an open gap issue"
+approved_on = "2026-11-29"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1183"
+[approved.retire]
+replacement = "std::io"
+blocker = "No lgwks crate decompresses zstd (logicalworks-crates#1183), and std::io stands in because the check admits no estate path from here (logicalworks-crates#1153)."
+cost = { cold_build_s = 2.31, crates = 1, binary_bytes = 6643194, measured = "2026-11-29", command = "Oracle aarch64, 4 cores, load 12 to 14, rustc 1.100.0, RUSTC_WRAPPER empty, fresh CARGO_TARGET_DIR and CARGO_BUILD_BUILD_DIR, lock resolved 2026-11-29, feature std: cargo build --locked of an empty crate (median 0.66 s) and of the same crate with only this edge (median 2.97 s), 3 alternated rounds; packages from cargo tree -e normal,build; rlib bytes under the build dir" }
+review = "2027-02-01"
+
 # ── bevy_ecs: SUPERSEDED, NOT AN EDGE ────────────────────────────────────────
 #
 # The Director's 2026-09-20 direction ("work on the lowest invariant, the

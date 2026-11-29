@@ -19,7 +19,7 @@ sources:
 # Cargo sweep
 
 Read 2026-11-26. Rule (Director 2026-10-24, 2026-11-03): estate first (`std`, `lgwks_std`, `lgwks_bot`,
-`lgwks_ast`, `lgwks_deps`, all at their newest release: 5.1.0, 10.0.3, 6.1.1, 8.0.0 on 2026-11-28); Loco.rs where the estate
+`lgwks_ast`, `lgwks_deps`, all at their newest release: 5.1.0, 10.1.0, 6.1.1, 8.0.0 on 2026-11-29); Loco.rs where the estate
 owns nothing; any other crate only with a `gap` issue on its manifest line. Labels: MEASURED, READ, DOC.
 
 ## Measured with cargo (MEASURED, stable toolchain, load average 4 to 6)
@@ -66,7 +66,7 @@ printed `elapsed_seconds=124.94 peak_rss_kib=682440` on Toronto with the box cac
 | Row-level tenancy | **planned (#89)**: Loco `multi-tenancy`, Postgres RLS backstop | developer discipline alone |
 | MCP stdio (Face 3) | forge-mcp server ported onto `lgwks_std::json` | `rmcp`: 62 crates for JSON-RPC we own |
 | MCP remote, Streamable HTTP and OAuth (Face 2) | `rmcp` | stdio port: carries no transport or OAuth |
-| Sandboxed execution | Nova (crates#846) | forge stations: interim, Apple `container` only |
+| Sandboxed execution | Nova (crates#846); code mode (a program the model wrote, larry#828, ADR 0228): `wasmi` over the pinned quickjs-ng module and `ruzstd`, gap crates#1183, +10 crates, cold +45.3 s and +2.3 s | forge stations: interim, Apple `container` only; for code mode `rquickjs` (its interrupt misses long built-ins), `boa_engine` (memory growth aborts), `wasmtime` (111 crates, 1.8 s start) |
 | Terminal commands, interim kernel confinement (larry#243, ADR 0046) | host `sandbox-exec` (macOS), `setpriv --landlock` (Linux), gap crates#1075 | host-wide `model.command`: refused |
 | Executor process groups, orphan reaping (larry#85) | `lgwks_std::process` | processkit: kill-on-drop dies with its owner under kill -9 |
 | Workspace directory mode reset before removal (larry#334, #366) | `lgwks_std::fs::capability::Dir` holds the walk; `rustix` =1.1.6 `openat`/`chmodat` until the estate adds a mode-reset call, gap crates#1113 | `std::fs::set_permissions` by path: follows a link swapped in after the check (CWE-367, CWE-59) |

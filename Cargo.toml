@@ -48,11 +48,12 @@ rust-version = "1.100"
 lgwks_std = { version = "=5.1.0", default-features = false }
 # The runtime's owner (larry#68). Defaults off; each member names its features. larry-runtime
 # takes `wire`. The larry package takes `edge` (the `lgwks_bot::app` HTTP edge of `larry serve`,
-# ADR 0021), which pulls `script` and with it the ECS world, and `signal` for its drain. 10.0.3
-# is the newest release; 10.0.2 made one Darwin temp scan per machine (crates#1130); 10.0.0 raised the Landlock allowlist to 4,096 rules (crates#1114), and
-# 8.3.0 (larry#187) added `RecordJournal::admits` and `RecordProjection::admit` (crates#898, #905,
+# ADR 0021), which pulls `script` and with it the ECS world, and `signal` for its drain. 10.1.0
+# is the newest release and adds `App::observe`, one call per answer the edge writes (crates#1177),
+# which larry#504 wires; 10.0.2 made one Darwin temp scan per machine (crates#1130); 10.0.0
+# raised the Landlock allowlist to 4,096 rules (crates#1114), and 8.3.0 (larry#187) added `RecordJournal::admits` and `RecordProjection::admit` (crates#898, #905,
 # #906), which larry#90 builds on.
-lgwks_bot = { version = "=10.0.3", default-features = false }
+lgwks_bot = { version = "=10.1.0", default-features = false }
 # The dependency-admission storefront. The larry package opts into `sqlite`; the
 # published storefront owns that dependency and its transitive admission. 8.0.0 is the newest
 # release and re-exports rusqlite 0.43; 7.2.0 (larry#189) set the ledger's `sqlite::open` and
@@ -108,6 +109,13 @@ unicode-width = "=0.2.3"  # gap: Logical-Works-Inc/logicalworks-crates#1067
 # already in the lock through `lgwks_std`'s HTTP client, so this adds no crate. Retire when the edge
 # serves TLS.
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }  # gap: Logical-Works-Inc/logicalworks-crates#1179; licence OR misread: logicalworks-crates#1181
+# The code mode sandbox (larry#828, ADR 0228): an interpreter that meters every instruction runs the
+# pinned QuickJS module in assets/quickjs/, so fuel, wall time and memory bound a program that no
+# native engine's interrupt reaches. No estate crate runs untrusted code.
+wasmi = { version = "=2.0.4", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }  # gap: Logical-Works-Inc/logicalworks-crates#1183
+# Unpacks the QuickJS module, embedded zstd-compressed (0.5 MB for 1.5 MB), at the first run of a
+# process.
+ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }  # gap: Logical-Works-Inc/logicalworks-crates#1183
 
 [target.'cfg(unix)'.dependencies]
 # The executor's workspace sweep resets directory modes through held descriptors (larry#366).

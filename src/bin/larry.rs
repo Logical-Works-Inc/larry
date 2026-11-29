@@ -38,6 +38,11 @@ use floor_cli::floor_run;
 mod withdraw_cli;
 use withdraw_cli::withdraw_run;
 
+/// `larry code`, the code mode sandbox from a shell (larry#828, ADR 0228).
+#[path = "larry/code_cli.rs"]
+mod code_cli;
+use code_cli::code_run;
+
 /// `larry serve`, split out by responsibility with its keys and roots (ADR 0054).
 #[path = "larry/serve_cli.rs"]
 mod serve_cli;
@@ -125,7 +130,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 17] = [
+static COMMANDS: [Subcommand; 18] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -233,6 +238,12 @@ static COMMANDS: [Subcommand; 17] = [
         summary: "`withdraw [<task_id>]` lists your running tasks or withdraws one",
         env: "LARRY_STATE_DIR, LARRY_TENANT",
         run: withdraw_run,
+    },
+    Subcommand {
+        name: "code",
+        summary: "`code [--seed N]` runs a program from stdin in the bounded code sandbox",
+        env: NO_ENV,
+        run: code_run,
     },
     Subcommand {
         name: "serve",
