@@ -26,6 +26,8 @@ mod journey;
 mod larry_cli;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
+#[path = "e2e_journey/mcp.rs"]
+mod mcp;
 #[path = "support/mock_model.rs"]
 mod mock_model;
 #[path = "support/origin.rs"]

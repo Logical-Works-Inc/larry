@@ -55,7 +55,7 @@ where
                 *count = count.saturating_sub(1);
             }
         }
-        self.questions = approval::Book::rebuild(&self.journal);
+        self.questions = approval::Book::rebuild(&self.journal)?;
         Ok(())
     }
 
