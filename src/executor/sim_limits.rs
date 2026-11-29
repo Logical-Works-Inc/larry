@@ -82,7 +82,7 @@ fn run(
         Duration::from_secs(120),
         ledger,
         "limits-sim",
-        RunHooks::new(&|| false, None, limits),
+        RunHooks::new(&|| false, None, limits, "limits-tenant"),
     )?)
 }
 
@@ -320,7 +320,14 @@ fn sim_a_store_at_the_earlier_steps_gains_the_limit_row() -> TestResult {
     command_limits(environment(&state, "ada"), &[])?;
     let database =
         lgwks_deps::sqlite::open(&state.join("executor.db")).map_err(ExecError::Ledger)?;
-    database.execute_batch("DROP TABLE tenant_command_limits; PRAGMA user_version = 14;")?;
+    // The steps past the fourteenth are undone, so the next open runs each of them again.
+    database.execute_batch(
+        "DROP TABLE tenant_command_limits; DROP INDEX reports_tenant; DROP TABLE report_usage; \
+         DROP TRIGGER report_added; DROP TRIGGER report_filled; DROP TRIGGER report_removed; \
+         ALTER TABLE reports DROP COLUMN tenant; ALTER TABLE reports DROP COLUMN bytes; \
+         ALTER TABLE reports DROP COLUMN kept_at; ALTER TABLE reports DROP COLUMN held; \
+         ALTER TABLE live_groups DROP COLUMN tenant; PRAGMA user_version = 14;",
+    )?;
     let read = command_limits(environment(&state, "ada"), &[])?;
     assert_eq!(read, CommandLimits::SHIPPED.listed());
     Ok(())
