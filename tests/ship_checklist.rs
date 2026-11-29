@@ -210,6 +210,29 @@ fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The `/init` decision is ticked with its own pull request (larry#704): its first number
+/// went to another change that merged before it, and two decisions never share a number.
+#[test]
+fn the_init_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0180): PR #707,"),
+        "the ADR 0180 entry names PR #707"
+    );
+    Ok(())
+}
+
+/// The TLS decision is ticked with its own pull request (larry#505).
+#[test]
+fn the_tls_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0192): PR #762,"),
+        "the ADR 0192 entry names PR #762"
+    );
+    Ok(())
+}
+
 #[test]
 fn an_adr_past_the_floor_with_no_line_is_named_and_an_older_one_is_not() {
     let sample = "- [x] #1 a fix (ADR 0092): PR #2. #3 another (ADR 0094).";

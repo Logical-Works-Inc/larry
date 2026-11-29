@@ -1570,6 +1570,7 @@ dependencies = [
  "lgwks_macros",
  "lgwks_std",
  "rustix",
+ "rustls",
  "unicode-width",
 ]
 

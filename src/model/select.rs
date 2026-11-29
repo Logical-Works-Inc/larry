@@ -5,10 +5,12 @@
 //! runs, so the same task over the same table seals the same choice and a
 //! replay answers from the record without scoring again.
 //!
-//! The order is fixed: an explicit route always wins, then the residency rule
-//! (`LARRY_RESIDENCY`) and the budget filter out what the task must not reach,
-//! and only the survivors are ranked. Without a ranker (a build without the
-//! `rerank` feature) the eligible default wins and the record says so.
+//! The order is fixed: an explicit route always wins, then the residency rules
+//! (`LARRY_RESIDENCY` and the tenant's stored policy) and the budget filter out
+//! what the task must not reach, and only the survivors are ranked. A named
+//! route outside the stored policy is refused by name, never replaced
+//! (larry#743). Without a ranker (a build without the `rerank` feature) the
+//! eligible default wins and the record says so.
 
 use lgwks_std::json::{Map, Value, json};
 
@@ -54,13 +56,15 @@ impl Method {
     }
 }
 
-/// The tenant's residency rule: the countries a task's data may be processed
-/// in, or nothing when the operator set no constraint.
+/// The tenant's residency rules: the countries the operator's `LARRY_RESIDENCY`
+/// allows and the countries the tenant stored. A route must pass both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Residency {
-    /// The allowed countries; empty constrains nothing, so every route is
-    /// eligible.
+    /// The operator's countries; empty constrains nothing.
     allowed: Vec<String>,
+    /// The tenant's stored policy (`larry route residency`); empty constrains
+    /// nothing.
+    stored: Vec<String>,
 }
 
 impl Residency {
@@ -76,11 +80,13 @@ impl Residency {
         let Some(text) = read(RESIDENCY_VARIABLE) else {
             return Ok(Self {
                 allowed: Vec::new(),
+                stored: Vec::new(),
             });
         };
         if text.trim().is_empty() {
             return Ok(Self {
                 allowed: Vec::new(),
+                stored: Vec::new(),
             });
         }
         let mut allowed = Vec::new();
@@ -93,17 +99,45 @@ impl Residency {
                 allowed.push(code.to_owned());
             }
         }
-        Ok(Self { allowed })
+        Ok(Self {
+            allowed,
+            stored: Vec::new(),
+        })
+    }
+
+    /// These rules with the tenant's stored policy, so it filters beside
+    /// `LARRY_RESIDENCY` before the choice (larry#743).
+    pub(crate) fn with_stored(mut self, stored: Vec<String>) -> Self {
+        self.stored = stored;
+        self
     }
 
     /// Whether `route` may process this tenant's data: every route when no
-    /// rule constrains the tenant, else only a route declaring an allowed
-    /// country. A route that declares no country is outside every constraint.
+    /// rule constrains the tenant, else only a route declaring a country each
+    /// set rule allows. A route that declares no country is outside every
+    /// constraint.
     pub(crate) fn admits(&self, route: &Route) -> bool {
-        self.allowed.is_empty()
+        let operator_admits = self.allowed.is_empty()
             || route
                 .residency()
-                .is_some_and(|code| self.allowed.iter().any(|one| one == code))
+                .is_some_and(|code| self.allowed.iter().any(|one| one == code));
+        operator_admits && self.turned_away(route).is_none()
+    }
+
+    /// The stored policy's refusal of `route`, worded as `route resolve` words it.
+    fn turned_away(&self, route: &Route) -> Option<RouteError> {
+        route.residency_refusal(&self.stored)
+    }
+}
+
+/// The refusal when no route survives an unnamed choice: the stored policy's own,
+/// naming the default (else the environment route) it turned away, else no
+/// eligible route.
+fn none_eligible(table: &Table, environment: Option<&Route>, residency: &Residency) -> RouteError {
+    let first = table.lookup(None).or(environment);
+    match first.and_then(|route| residency.turned_away(route)) {
+        Some(refusal) => refusal,
+        None => RouteError::NoEligibleRoute,
     }
 }
 
@@ -125,9 +159,9 @@ pub(crate) enum Budget {
     },
 }
 
-/// The inputs the filters read before any ranking: the residency rule, the
-/// budget and the ranking deadline. Parsed once per selection from the
-/// operator environment, so the ranker never sees what the filters removed.
+/// The inputs the filters read before any ranking: the residency rules, the
+/// budget and the ranking deadline. Read once per selection, so the ranker
+/// never sees what the filters removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Policy {
     /// The countries a task's data may be processed in.
@@ -282,21 +316,23 @@ fn rank_seconds(read: &impl Fn(&str) -> Option<String>) -> Result<u64, RouteErro
 }
 
 /// Chooses the route a task that names `named` (or none) sends its model
-/// calls to. An explicit name resolves exactly as before and always wins: no
-/// filter and no ranker runs for it. Without a name, the stored routes the
-/// tenant may not use (another tenant's key variable), the residency rule and
-/// the budget filter first; then the survivors rank by meaning when `scorer`
-/// runs, the sole survivor wins directly, and without a scorer the eligible
-/// default (else the eligible environment route) wins. No eligible route is
-/// [`RouteError::NoEligibleRoute`], except an empty table with no environment
-/// route, which stays [`RouteError::NoRoute`].
+/// calls to. An explicit name resolves exactly as the resolver does and always
+/// wins: no filter and no ranker runs for it, and the stored residency policy
+/// refuses it by name. Without a name, the stored routes the tenant may not use
+/// (another tenant's key variable), both residency rules and the budget filter
+/// first; then the survivors rank by meaning when `scorer` runs, the sole
+/// survivor wins directly, and without a scorer the eligible default (else the
+/// eligible environment route) wins. No eligible route is the stored policy's
+/// refusal of the default (else the environment route) when it turned that one
+/// away, else [`RouteError::NoEligibleRoute`], except an empty table with no
+/// environment route, which stays [`RouteError::NoRoute`].
 ///
 /// # Errors
 ///
 /// [`RouteError`] for an unknown name, a damaged default, a malformed ranking
-/// knob, no eligible route, a ranking with no text to score, or a ranker that
-/// is unavailable or breaks its contract; a scorer failure never falls back
-/// to a silent pick.
+/// knob, a route outside the stored residency policy, no eligible route, a
+/// ranking with no text to score, or a ranker that is unavailable or breaks its
+/// contract; a scorer failure never falls back to a silent pick.
 pub(crate) fn select(
     tenant: &str,
     table: &Table,
@@ -315,6 +351,9 @@ pub(crate) fn select(
     if named.is_some() {
         return match resolve(tenant, table, named, environment) {
             Ok(route) => {
+                if let Some(refusal) = policy.residency.turned_away(&route) {
+                    return Err(refusal);
+                }
                 let method = if route.id() == ENV_ROUTE {
                     Method::Environment
                 } else {
@@ -356,9 +395,8 @@ pub(crate) fn select(
             Some(route) if policy.residency.admits(&route) && policy.budget.admits(&route) => {
                 Ok(Selection::decided(route, Method::Environment, pin))
             }
-            Some(_) => Err(RouteError::NoEligibleRoute),
             None if table.routes().is_empty() => Err(RouteError::NoRoute),
-            None => Err(RouteError::NoEligibleRoute),
+            refused => Err(none_eligible(table, refused.as_ref(), &policy.residency)),
         };
     }
     if eligible.len() == 1 {
@@ -390,8 +428,8 @@ pub(crate) fn select(
 ///
 /// # Errors
 ///
-/// [`RouteError::NoEligibleRoute`] when no default and no environment route
-/// can take the task without a scorer; [`RouteError::NoRanker`] when the
+/// When no default and no environment route can take the task without a
+/// scorer, the refusal `none_eligible` words; [`RouteError::NoRanker`] when the
 /// scorer fails, the query is missing, or a score is missing or not finite.
 fn rank(
     table: &Table,
@@ -424,7 +462,7 @@ fn rank(
         {
             return Err(RouteError::NoRoute);
         }
-        return Err(RouteError::NoEligibleRoute);
+        return Err(none_eligible(table, environment, &policy.residency));
     };
     // The scorer runs only here, so a missing query is refused typed rather
     // than ranked empty: without text there is nothing to score by meaning.

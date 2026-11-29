@@ -13,7 +13,7 @@ use larry_contracts::authority::Scope;
 use larry_contracts::command::CommandAcceptance;
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::ids::ContentDigest;
-use larry_runtime::journal::{Journal, JournalEntry};
+use larry_runtime::journal::{Journal, JournalEntry, JournalKey};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::runtime::{TickReport, restore};
@@ -67,6 +67,9 @@ pub(crate) fn trace(journal: &Journal) -> ContentDigest {
         },
     )
 }
+
+/// The key every durable journal of a simulation is tagged under.
+pub(crate) const JOURNAL_KEY: JournalKey = JournalKey::new([5; 32]);
 
 /// A journal file for `name` and `seed` inside a fresh shared guard directory, absent
 /// when the drive starts so both replays of a seed start from nothing. The caller
@@ -271,6 +274,10 @@ fn sim_kit_replay_and_trace_contract() -> Sim<()> {
     // a refusal: the durable suites depend on both halves of this.
     let (_guard, path) = fresh_journal("kit", 0)?;
     assert!(!path.exists(), "a fresh journal path names no file yet");
+    assert!(
+        Journal::open(&path, 8, &JOURNAL_KEY)?.is_empty(),
+        "a new journal file holds nothing"
+    );
     remove(&path)?;
     remove(&path)?;
     Ok(())
