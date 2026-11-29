@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::mem::size_of;
 
 use larry_contracts::event::CausalRef;
-use larry_contracts::ids::{ContentDigest, TenantId};
+use larry_contracts::ids::{ContentDigest, DigestKind, TenantId};
 use lgwks_macros::Error;
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
@@ -280,9 +280,12 @@ impl ConsumerIndex {
             None => first,
         };
         let digest = entry_digest(entry);
-        // One less than the sequence: the same bytes as before any retirement.
+        // One less than the sequence: a retirement never changes what a fact chains.
         let position = offset_bytes(sequence.saturating_sub(1));
-        let prefix = ContentDigest::over(&[previous.as_bytes(), &position, digest.as_bytes()]);
+        let prefix = ContentDigest::of(
+            DigestKind::ConsumerPrefix,
+            &[previous.as_bytes(), &position, digest.as_bytes()],
+        );
         entries.push(IndexedEntry {
             offset,
             sequence,
@@ -305,10 +308,12 @@ impl ConsumerIndex {
     /// starts from the old one, is refused rather than skipping facts
     /// (larry#489).
     fn origin(&self, tenant: TenantId) -> ConsumerCursor {
-        let base = ContentDigest::over(&[b"larry-e35-v1", tenant.as_bytes()]);
         let prefix = match self.shed.get(&tenant) {
-            Some(&count) => ContentDigest::over(&[base.as_bytes(), &offset_bytes(count)]),
-            None => base,
+            Some(&count) => ContentDigest::of(
+                DigestKind::ConsumerOrigin,
+                &[tenant.as_bytes(), &offset_bytes(count)],
+            ),
+            None => ContentDigest::of(DigestKind::ConsumerOrigin, &[tenant.as_bytes()]),
         };
         ConsumerCursor {
             tenant,
@@ -358,11 +363,12 @@ pub(crate) fn entry_tenant(entry: &JournalEntry) -> TenantId {
 
 /// Binds record identity and causal metadata as well as its content digest.
 fn entry_digest(entry: &JournalEntry) -> ContentDigest {
+    let hashed = |parts: &[&[u8]]| ContentDigest::of(DigestKind::ConsumerEntry, parts);
     let (mut digest, parents) = match *entry {
         JournalEntry::Command(ref command) => {
-            let payload = ContentDigest::over(&[command.content().payload()]);
+            let payload = hashed(&[command.content().payload()]);
             (
-                ContentDigest::over(&[
+                hashed(&[
                     b"command",
                     command.id().as_bytes(),
                     command.tenant().as_bytes(),
@@ -375,9 +381,9 @@ fn entry_digest(entry: &JournalEntry) -> ContentDigest {
             )
         }
         JournalEntry::Event(ref event) => {
-            let payload = ContentDigest::over(&[event.payload()]);
+            let payload = hashed(&[event.payload()]);
             (
-                ContentDigest::over(&[
+                hashed(&[
                     b"event",
                     event.tenant().as_bytes(),
                     event.run().as_bytes(),
@@ -391,7 +397,7 @@ fn entry_digest(entry: &JournalEntry) -> ContentDigest {
         }
     };
     for parent in parents {
-        digest = ContentDigest::over(&[
+        digest = hashed(&[
             digest.as_bytes(),
             parent.run.as_bytes(),
             &parent.sequence.value().to_be_bytes(),

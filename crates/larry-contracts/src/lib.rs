@@ -12,7 +12,9 @@
 //! Module map:
 //!
 //! - [`ids`] — newtype identifiers over lgwks_std UUIDs and BLAKE3 content
-//!   digests; distinct kinds are not interchangeable.
+//!   digests; distinct kinds are not interchangeable. A digest frames each part
+//!   under its kind's domain and is written `v2:`; one written before that is
+//!   checked the old way.
 //! - [`state`] — the finite run-state algebra and its single total, pure
 //!   transition function (Cell 04).
 //! - [`event`] — recorded events: gap-free per-run sequencing, causal
