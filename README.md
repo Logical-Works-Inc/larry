@@ -67,7 +67,7 @@ expiry is never consent.
 ## Install
 
 ```sh
-cargo install --git https://github.com/Logical-Works-Inc/larry --tag v0.1.0 --locked
+cargo install --git https://github.com/Logical-Works-Inc/larry --tag v0.2.0 --locked
 ```
 `larry mcp` reads `LARRY_STATE_DIR` and a route: add one per tenant, for example a local 9router gateway.
 A route names the variable that holds its key: `LARRY_KEY_<TAG>_<NAME>`, where `<TAG>` is your state
