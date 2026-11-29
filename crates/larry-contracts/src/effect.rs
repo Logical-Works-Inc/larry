@@ -104,6 +104,28 @@ pub enum ReconciliationAction {
     Observe,
 }
 
+/// What an [`EffectIntent`] holds, in memory and on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
+struct EffectIntentFields {
+    /// The local effect record identity.
+    id: EffectId,
+    /// Operation ID presented to the external endpoint.
+    operation: OperationId,
+    /// Run that reserved the effect.
+    run: RunId,
+    /// Tenant owning the effect.
+    tenant: TenantId,
+    /// Declared reconciliation metadata (R72).
+    strategy: ReconciliationStrategy,
+    /// Authority generation of the reservation.
+    admission_epoch: SecurityEpoch,
+    /// Exact displayed target; absent only for effect-free lifecycle fixtures.
+    #[cfg_attr(feature = "serde", serde(default))]
+    binding: Option<crate::binding::EffectBinding>,
+}
+
 /// A reserved, recorded intent to perform one external effect.
 ///
 /// Written before dispatch (Cell 04: reserve budget and write intent) so
@@ -118,29 +140,70 @@ pub enum ReconciliationAction {
 /// The epoch is supplied by the runtime's dispatch fence, never by the
 /// proposal being admitted — a command cannot declare the security facts of
 /// its own admission (D42, E63).
+///
+/// A holder reads every field and writes none, so an intent cannot be moved to
+/// another tenant or authority generation after it is built (CWE-471, larry#483).
+///
+/// ```
+/// # use larry_contracts::authority::SecurityEpoch;
+/// # use larry_contracts::effect::{EffectIntent, ReconciliationStrategy};
+/// # use larry_contracts::ids::{EffectId, OperationId, RunId, TenantId};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let intent = EffectIntent::new(
+/// #     EffectId::from_bytes([1; 16])?,
+/// #     OperationId::from_bytes([2; 16])?,
+/// #     RunId::from_bytes([3; 16])?,
+/// #     TenantId::from_bytes([4; 16])?,
+/// #     ReconciliationStrategy::Queryable,
+/// #     SecurityEpoch::INITIAL,
+/// # );
+/// let mut held = intent;
+/// assert_eq!(held.tenant(), TenantId::from_bytes([4; 16])?);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// ```compile_fail
+/// # use larry_contracts::authority::SecurityEpoch;
+/// # use larry_contracts::effect::{EffectIntent, ReconciliationStrategy};
+/// # use larry_contracts::ids::{EffectId, OperationId, RunId, TenantId};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let intent = EffectIntent::new(
+/// #     EffectId::from_bytes([1; 16])?,
+/// #     OperationId::from_bytes([2; 16])?,
+/// #     RunId::from_bytes([3; 16])?,
+/// #     TenantId::from_bytes([4; 16])?,
+/// #     ReconciliationStrategy::Queryable,
+/// #     SecurityEpoch::INITIAL,
+/// # );
+/// let mut held = intent;
+/// held.tenant = TenantId::from_bytes([5; 16])?;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
-#[non_exhaustive]
-pub struct EffectIntent {
-    /// The local effect record identity.
-    pub id: EffectId,
-    /// The stable operation ID presented to the external endpoint; reused
-    /// verbatim on every reconciliation attempt.
-    pub operation: OperationId,
-    /// The run the effect belongs to.
-    pub run: RunId,
-    /// The tenant the effect belongs to.
-    pub tenant: TenantId,
-    /// The declared unified reconciliation metadata (R72).
-    pub strategy: ReconciliationStrategy,
-    /// The authority generation this reservation was admitted under
-    /// (R87, D48). An effect is dispatchable only while it is still at that
-    /// generation; see `larry_runtime::fence`.
-    pub admission_epoch: SecurityEpoch,
-    /// Exact displayed target; absent only for effect-free lifecycle fixtures.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub binding: Option<crate::binding::EffectBinding>,
+#[cfg_attr(feature = "serde", serde(from = "EffectIntentFields"))]
+pub struct EffectIntent(EffectIntentFields);
+
+/// A decode builds the intent through the constructor, as every other holder does.
+#[cfg(feature = "serde")]
+impl From<EffectIntentFields> for EffectIntent {
+    fn from(stored: EffectIntentFields) -> Self {
+        let intent = Self::new(
+            stored.id,
+            stored.operation,
+            stored.run,
+            stored.tenant,
+            stored.strategy,
+            stored.admission_epoch,
+        );
+        match stored.binding {
+            Some(binding) => intent.with_binding(binding),
+            None => intent,
+        }
+    }
 }
 
 impl EffectIntent {
@@ -155,7 +218,7 @@ impl EffectIntent {
         strategy: ReconciliationStrategy,
         admission_epoch: SecurityEpoch,
     ) -> Self {
-        Self {
+        Self(EffectIntentFields {
             id,
             operation,
             run,
@@ -163,19 +226,58 @@ impl EffectIntent {
             strategy,
             admission_epoch,
             binding: None,
-        }
+        })
     }
     /// Attaches the display identity before the reservation is recorded.
     #[must_use]
     pub const fn with_binding(mut self, binding: crate::binding::EffectBinding) -> Self {
-        self.binding = Some(binding);
+        self.0.binding = Some(binding);
         self
+    }
+
+    /// The local effect record identity.
+    #[must_use]
+    pub const fn id(&self) -> EffectId {
+        self.0.id
+    }
+
+    /// The stable operation ID presented to the external endpoint; reused
+    /// verbatim on every reconciliation attempt.
+    #[must_use]
+    pub const fn operation(&self) -> OperationId {
+        self.0.operation
+    }
+
+    /// The run the effect belongs to.
+    #[must_use]
+    pub const fn run(&self) -> RunId {
+        self.0.run
+    }
+
+    /// The tenant the effect belongs to.
+    #[must_use]
+    pub const fn tenant(&self) -> TenantId {
+        self.0.tenant
+    }
+
+    /// The declared unified reconciliation metadata (R72).
+    #[must_use]
+    pub const fn strategy(&self) -> ReconciliationStrategy {
+        self.0.strategy
+    }
+
+    /// The authority generation this reservation was admitted under
+    /// (R87, D48). An effect is dispatchable only while it is still at that
+    /// generation; see `larry_runtime::fence`.
+    #[must_use]
+    pub const fn admission_epoch(&self) -> SecurityEpoch {
+        self.0.admission_epoch
     }
 
     /// The immutable display identity, when this is a resolved external effect.
     #[must_use]
     pub const fn binding(&self) -> Option<&crate::binding::EffectBinding> {
-        self.binding.as_ref()
+        self.0.binding.as_ref()
     }
 }
 
@@ -468,23 +570,22 @@ mod tests {
     }
 
     fn intent(strategy: ReconciliationStrategy) -> EffectIntent {
-        EffectIntent {
-            id: admitted(EffectId::from_bytes, [0x33; 16]),
-            operation: op(9),
-            run: run(),
-            tenant: tenant(),
+        EffectIntent::new(
+            admitted(EffectId::from_bytes, [0x33; 16]),
+            op(9),
+            run(),
+            tenant(),
             strategy,
-            admission_epoch: SecurityEpoch::INITIAL,
-            binding: None,
-        }
+            SecurityEpoch::INITIAL,
+        )
     }
 
     #[test]
     fn intents_are_reserved_before_dispatch_with_a_stable_operation_id() {
         let reserved = intent(ReconciliationStrategy::Queryable);
-        assert_eq!(reserved.operation, op(9));
-        assert_eq!(reserved.run, run());
-        assert_eq!(reserved.tenant, tenant());
+        assert_eq!(reserved.operation(), op(9));
+        assert_eq!(reserved.run(), run());
+        assert_eq!(reserved.tenant(), tenant());
     }
 
     #[test]
@@ -551,7 +652,7 @@ mod tests {
         // Compensation would be recorded as a new intent with its own
         // operation ID, never as a rewrite of the original effect.
         let compensation = intent(ReconciliationStrategy::AlwaysCompensate);
-        assert_ne!(compensation.operation, outcome.operation());
+        assert_ne!(compensation.operation(), outcome.operation());
     }
 
     #[test]

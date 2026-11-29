@@ -111,12 +111,12 @@ fn strategy_tag(strategy: ReconciliationStrategy) -> u8 {
 /// [`RuntimeError::EffectIdentity`] naming the all-zero `tenant`, `run` or
 /// `operation`, or `admission_epoch` when it is `u64::MAX`.
 pub(crate) fn effect_key(intent: &EffectIntent, attempts: u8) -> Result<EffectKey, RuntimeError> {
-    let operation = intent.operation;
+    let operation = intent.operation();
     // The tenant is not a key field, but an all-zero one is an uninitialised
     // identity and still names no effect.
-    bot_id(intent.tenant.as_bytes(), operation, "tenant")?;
+    bot_id(intent.tenant().as_bytes(), operation, "tenant")?;
     let identity = EffectIdentity::new(
-        BotRunId::new(bot_id(intent.run.as_bytes(), operation, "run")?),
+        BotRunId::new(bot_id(intent.run().as_bytes(), operation, "run")?),
         ENVIRONMENT,
         FlowRevision::new(lgwks_std::hash::blake3(FLOW)),
     );
@@ -124,22 +124,26 @@ pub(crate) fn effect_key(intent: &EffectIntent, attempts: u8) -> Result<EffectKe
         operation,
         field: "attempt",
     })?;
-    let epoch = generation(intent.admission_epoch).ok_or(RuntimeError::EffectIdentity {
+    let epoch = generation(intent.admission_epoch()).ok_or(RuntimeError::EffectIdentity {
         operation,
         field: "admission_epoch",
     })?;
     let mut hasher = lgwks_std::hash::Hasher::new();
     hasher.update(ACTION);
-    hasher.update(intent.operation.as_bytes());
-    hasher.update(intent.run.as_bytes());
-    hasher.update(intent.tenant.as_bytes());
-    hasher.update(&[strategy_tag(intent.strategy)]);
+    hasher.update(intent.operation().as_bytes());
+    hasher.update(intent.run().as_bytes());
+    hasher.update(intent.tenant().as_bytes());
+    hasher.update(&[strategy_tag(intent.strategy())]);
     match intent.binding() {
         Some(binding) => hasher.update(binding.digest().as_bytes()),
         None => hasher.update(&[0_u8]),
     };
     Ok(identity.key(
-        ActionId::new(bot_id(intent.operation.as_bytes(), operation, "operation")?),
+        ActionId::new(bot_id(
+            intent.operation().as_bytes(),
+            operation,
+            "operation",
+        )?),
         AttemptId::new(attempt),
         ActionDigest::new(hasher.finalize()),
         epoch,
@@ -282,14 +286,14 @@ fn refused(error: &BrokerError) -> FenceError {
 fn fenced(error: &BrokerError, intent: &EffectIntent) -> FenceRefusal {
     match *error {
         BrokerError::Revoked { .. } => FenceRefusal::Revoked {
-            operation: intent.operation,
+            operation: intent.operation(),
         },
         BrokerError::Superseded { current, .. } => FenceRefusal::StaleEpoch {
-            admitted: intent.admission_epoch,
+            admitted: intent.admission_epoch(),
             current: security(current),
         },
         BrokerError::NeverIssued { current, .. } => FenceRefusal::NeverIssued {
-            admitted: intent.admission_epoch,
+            admitted: intent.admission_epoch(),
             current: security(current),
         },
         BrokerError::OfflineExposureExhausted { bound, .. } => {

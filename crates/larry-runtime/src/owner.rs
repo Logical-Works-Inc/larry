@@ -212,8 +212,8 @@ pub mod fixture {
             required: &[Cap],
         ) -> Result<EffectOutcome, BindingError> {
             read_proof(credential, required)?;
-            self.dispatched.push(request.operation);
-            Ok(self.next(request.operation))
+            self.dispatched.push(request.operation());
+            Ok(self.next(request.operation()))
         }
     }
 
@@ -253,8 +253,8 @@ pub mod fixture {
         }
 
         fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
-            self.reconciled.push(intent.operation);
-            self.next(intent.operation)
+            self.reconciled.push(intent.operation());
+            self.next(intent.operation())
         }
 
         fn deduplication_window(&self, _intent: &EffectIntent) -> Option<Duration> {

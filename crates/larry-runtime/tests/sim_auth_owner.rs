@@ -65,9 +65,9 @@ impl Laps {
             return Err(BindingError::Expired);
         }
         larry_runtime::owner::validate_proof(proof, required)?;
-        self.sent.push((request.tenant, request.operation));
+        self.sent.push((request.tenant(), request.operation()));
         Ok(EffectOutcome::Unknown {
-            operation: request.operation,
+            operation: request.operation(),
         })
     }
 }
@@ -99,7 +99,7 @@ impl EffectOwner for Laps {
 
     fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
         EffectOutcome::Unknown {
-            operation: intent.operation,
+            operation: intent.operation(),
         }
     }
 

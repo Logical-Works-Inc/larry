@@ -21,7 +21,7 @@ use std::time::Duration;
 use larry_contracts::authority::Scope;
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{
-    EffectOutcome, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
+    EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
 };
 use larry_contracts::event::EventKind;
 use larry_contracts::ids::{CommandId, ContentDigest, TenantId, WorkerId};
@@ -310,18 +310,31 @@ fn forge_outcome(history: &mut Vec<Value>, forgery: Forgery, byte: u8, other: u8
         return records::append_event(history, index, run(byte));
     }
     let claim: OutcomePayload = records::body(records::at(history, index)?, "Event")?;
-    let mut intent = claim.intent;
+    let held = claim.intent;
+    let mut named = held.operation();
+    let mut strategy = held.strategy();
     let mut outcome = claim.outcome;
     if matches!(forgery, Forgery::OutcomeIntent) {
-        intent.strategy = ReconciliationStrategy::AlwaysCompensate;
+        strategy = ReconciliationStrategy::AlwaysCompensate;
     } else {
-        let named = if matches!(forgery, Forgery::OutcomeForeign) {
+        named = if matches!(forgery, Forgery::OutcomeForeign) {
             operation(other)
         } else {
             operation(0x77)
         };
-        intent.operation = named;
         outcome = EffectOutcome::Succeeded { operation: named };
+    }
+    // A holder cannot write a field of an intent, so the forger constructs one.
+    let mut intent = EffectIntent::new(
+        held.id(),
+        named,
+        held.run(),
+        held.tenant(),
+        strategy,
+        held.admission_epoch(),
+    );
+    if let Some(binding) = held.binding() {
+        intent = intent.with_binding(*binding);
     }
     let claim = OutcomePayload::new(intent, outcome, claim.dispatches);
     records::set_body(records::at(history, index)?, "Event", &claim)

@@ -204,7 +204,7 @@ impl EffectOwner for Unseen {
 
     fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
         EffectOutcome::Unknown {
-            operation: intent.operation,
+            operation: intent.operation(),
         }
     }
 }
@@ -306,7 +306,7 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
         let runs = Rc::new(Cell::new(0_u32));
         let asked = intent(4, tenant);
         let (step, slot) = Step::new(
-            asked.operation,
+            asked.operation(),
             b"larry.executor/v1",
             b"task".to_vec(),
             body(succeeds, Rc::clone(&runs)),
@@ -317,7 +317,7 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
             epoch: SecurityEpoch::INITIAL,
             next: Rc::new(RefCell::new(Some(step))),
         };
-        let operation = asked.operation;
+        let operation = asked.operation();
         let unknown = EffectOutcome::Unknown { operation };
         assert_eq!(
             owner.dispatch_bound(
@@ -371,7 +371,7 @@ fn an_unresolvable_repo_path_is_a_binding_error_and_nothing_runs() {
     let runs = Rc::new(Cell::new(0_u32));
     let asked = intent(6, tenant);
     let (step, _slot) = Step::new(
-        asked.operation,
+        asked.operation(),
         b"larry.executor/v1",
         b"task".to_vec(),
         body(false, Rc::clone(&runs)),

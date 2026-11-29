@@ -125,7 +125,7 @@ impl EffectOwner for TaskOwner<'_> {
         _at: SystemTime,
     ) -> Result<EffectOutcome, BindingError> {
         validate_proof(proof, required)?;
-        if intent.tenant != self.tenant {
+        if intent.tenant() != self.tenant {
             return Err(BindingError::Changed {
                 field: larry_contracts::binding::BindingField::Command,
             });
@@ -133,27 +133,27 @@ impl EffectOwner for TaskOwner<'_> {
         // The work is taken before it runs, so a second reach never re-runs it, and a
         // reach for any other operation never runs it at all.
         let work = match self.next.borrow_mut().as_mut() {
-            Some(step) if step.operation == intent.operation => step.work.take(),
+            Some(step) if step.operation == intent.operation() => step.work.take(),
             _ => None,
         };
         let Some(work) = work else {
             return Ok(EffectOutcome::Unknown {
-                operation: intent.operation,
+                operation: intent.operation(),
             });
         };
         Ok(match work() {
             true => EffectOutcome::Succeeded {
-                operation: intent.operation,
+                operation: intent.operation(),
             },
             false => EffectOutcome::Failed {
-                operation: intent.operation,
+                operation: intent.operation(),
             },
         })
     }
 
     fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
         EffectOutcome::Unknown {
-            operation: intent.operation,
+            operation: intent.operation(),
         }
     }
 }
