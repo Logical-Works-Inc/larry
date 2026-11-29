@@ -56,6 +56,7 @@ pub(crate) mod instant;
 mod live;
 mod reach;
 mod reconcile;
+mod retire;
 mod retry;
 mod settings;
 mod writers;
@@ -70,6 +71,7 @@ pub use approval::{Answer, Decision, Question, QuestionError, Subject};
 pub use display::DisplayedEffect;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::time::SystemTime;
 
 use lgwks_bot::kernel::clock::Clock;
 
@@ -78,7 +80,7 @@ use larry_contracts::effect::{
 };
 use larry_contracts::event::EventKind;
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
-use larry_contracts::replay::DenialReason;
+use larry_contracts::replay::{DenialReason, ValiditySnapshot};
 use larry_contracts::state::{RunState, TransitionEvent};
 
 use crate::error::RuntimeError;
@@ -225,10 +227,10 @@ pub struct Runtime<P, O> {
     /// Budget not yet reserved by recorded intents, one counter per tenant
     /// (larry#208).
     ///
-    /// A tenant enters when one of its runs is tracked, so the map holds no
-    /// more tenants than the run table's capacity, and one tenant's spend
-    /// never refuses another tenant's effect. `restore` seeds a counter for
-    /// every tenant a recorded intent spent from.
+    /// A tenant enters when one of its runs is tracked and keeps its counter
+    /// after its runs retire, so no budget returns (larry#489), and one
+    /// tenant's spend never refuses another tenant's effect. `restore` seeds a
+    /// counter for every tenant a recorded intent spent from.
     budgets: BTreeMap<TenantId, u64>,
     /// Tenant ownership of tracked runs.
     runs: BTreeMap<RunId, RunLive>,
@@ -262,7 +264,7 @@ where
         // bounded below it would refuse a run the runtime already tracks
         // (larry#212).
         let projection = P::with_capacity(settings.run_capacity);
-        let journal = Journal::new(settings.journal_capacity)?;
+        let journal = Journal::new(settings.journal_capacity)?.within(settings.journal_bytes)?;
         let fence = RevocationFence::new(settings.security_epoch, settings.offline_dispatch_bound)?;
         Ok(Self {
             journal,
@@ -330,6 +332,26 @@ where
         &mut self.fence
     }
 
+    /// Starts a new admission lease at the clock's reading and returns the instant it ends: one
+    /// configured lease past now, under the same skew allowance. The host calls it before each
+    /// further effect it submits on a runtime that already admitted work, so an effect is judged
+    /// from when it is asked for and a long earlier effect never leaves it expired (larry#768).
+    /// An effect already admitted keeps the lease it was judged under.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::ClockOutOfRange`] when the platform cannot hold the reading or the sum.
+    pub fn renew_validity(&mut self) -> Result<SystemTime, RuntimeError> {
+        let at = sample(&self.clock)?;
+        let until =
+            at.checked_add(self.settings.lease)
+                .ok_or_else(|| RuntimeError::ClockOutOfRange {
+                    elapsed: self.clock.now(),
+                })?;
+        self.settings.validity = ValiditySnapshot::with_skew(until, self.settings.skew_bound);
+        Ok(until)
+    }
+
     /// Consumes the runtime and returns its journal.
     ///
     /// The journal is the whole state, so holding it is holding the runtime.
@@ -388,6 +410,9 @@ where
     fn stages(&mut self) -> Result<TickReport, RuntimeError> {
         let at = sample(&self.clock)?;
         let mut report = TickReport::default();
+        // Room is made before admission, never in the middle of a run's own
+        // records (larry#489).
+        self.retire_if_due()?;
         self.promote_admitted(at, &mut report)?;
         self.pump_reconciliation(at, &mut report)?;
         self.pump_cancellation(&mut report)?;
@@ -573,9 +598,12 @@ fn restored_run_tables<P: ProjectionBackend>(
 ///
 /// # Errors
 ///
-/// Returns [`RuntimeError::Codec`] or [`RuntimeError::FoldDivergence`] from
-/// the rebuild, and [`RuntimeError::RunNotTracked`] for a run the projection
-/// tracks but recorded no tenant for.
+/// Returns [`RuntimeError::Codec`], [`RuntimeError::FoldDivergence`],
+/// [`RuntimeError::ForgedRecord`], [`RuntimeError::ReceiptAlreadyPublished`] or
+/// [`RuntimeError::ForgedAnswer`] from the rebuild, before the runtime exists,
+/// [`RuntimeError::RunNotTracked`] for a run the projection tracks but
+/// recorded no tenant for, and [`RuntimeError::JournalFull`] or
+/// [`RuntimeError::JournalBytesFull`] for a history past either ceiling.
 pub fn restore<P, O>(
     settings: RuntimeSettings,
     owner: O,
@@ -591,7 +619,9 @@ where
     // exists to perform.
     let settings = settings.pinned();
     settings.validate()?;
-    let journal = journal.reopen(settings.journal_capacity)?;
+    let journal = journal
+        .reopen(settings.journal_capacity)?
+        .within(settings.journal_bytes)?;
 
     // The projection is rebuilt at the configured capacity, not `P::default()`:
     // a host set above 1,024 runs writes a journal its own default projection
@@ -603,14 +633,14 @@ where
     let pending = admission::recover(&journal)?;
     // Questions and answers are commands, so the book is a fold over the
     // journal in order, never the dead process's memory (E30).
-    let questions = approval::Book::rebuild(&journal);
+    let questions = approval::Book::rebuild(&journal)?;
     // The fence is live state the journal does not hold, so a runtime resuming
     // recorded history counts its whole offline allowance spent until the host
     // reaches the authority source (E71): neither a restart nor settings older
     // than the source can recharge or revive authority. An empty journal is
     // a first start, with nothing to resume and nothing spent.
     let (epoch, bound) = (settings.security_epoch, settings.offline_dispatch_bound);
-    let fence = if journal.is_empty() {
+    let fence = if journal.is_fresh() {
         RevocationFence::new(epoch, bound)?
     } else {
         RevocationFence::restored(epoch, bound)?

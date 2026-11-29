@@ -11,15 +11,23 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use larry_contracts::authority::Scope;
+use larry_contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
 use larry_contracts::binding::PayloadHasher;
 use larry_contracts::command::{Command, CommandContent, CommandKind};
-use larry_contracts::effect::{EffectOutcome, ReconciliationStrategy};
+use larry_contracts::effect::{
+    EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
+};
 use larry_contracts::event::{Event, EventKind, EventSequence};
-use larry_contracts::ids::{CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId};
+use larry_contracts::ids::{
+    CommandId, ContentDigest, EffectId, OperationId, RunId, TenantId, WorkerId,
+};
+use larry_contracts::replay::{
+    self, BudgetSnapshot, CapabilitySnapshot, EffectRequest, PinnedInputs, PolicySnapshot,
+    ReplayRecord, ValiditySnapshot,
+};
 use larry_runtime::journal::Journal;
 use larry_runtime::owner::fixture::ScriptedOwner;
-use larry_runtime::payload::{CommandAcceptedPayload, ReceiptPayload};
+use larry_runtime::payload::{IntentPayload, OutcomePayload, ReceiptPayload};
 use larry_runtime::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
 
 use support::admitted::admitted;
@@ -40,6 +48,9 @@ fn wide(index: usize, lead: u8) -> [u8; 16] {
 fn bench_settings() -> Result<RuntimeSettings, Box<dyn std::error::Error>> {
     let mut configured = settings(&[Scope::FileRead], &[Scope::FileRead], 1_000_000)?;
     configured.journal_capacity = 1_000_000;
+    // The histories under measure hold about 100 MiB decoded (larry#764): none
+    // may leave for room while a hot path is timed over it.
+    configured.journal_bytes = 1 << 30;
     configured.run_capacity = 65_536;
     configured.max_runs_per_tick = 256;
     Ok(configured)
@@ -76,30 +87,20 @@ fn idle_command(index: usize, tenant_id: TenantId) -> Result<Command, Box<dyn st
     )
 }
 
-fn accepted_event(
-    tenant_id: TenantId,
-    run_id: RunId,
-    command: CommandId,
-    kind: CommandKind,
-    sequence: EventSequence,
-) -> Result<Event, Box<dyn std::error::Error>> {
-    let payload = CommandAcceptedPayload::new(command, run_id, kind);
-    Ok(Event::new(
-        tenant_id,
-        run_id,
-        sequence,
-        Vec::new(),
-        EventKind::CommandAccepted,
-        lgwks_std::json::to_vec(&payload)?.into_boxed_slice(),
-    )?)
-}
-
 fn restore_journal(
     journal: Journal,
     owner: ScriptedOwner,
 ) -> Result<TestRuntime, Box<dyn std::error::Error>> {
     let settings = bench_settings()?;
-    let mut restored = restore(settings, owner, clock()?, journal)?;
+    let entries = journal.len();
+    let started = Instant::now();
+    let mut restored: TestRuntime = restore(settings, owner, clock()?, journal)?;
+    let line = format!(
+        "open-work-bench metric=restore entries={entries} us={:.1} peak_rss_kib={}\n",
+        started.elapsed().as_secs_f64() * 1_000_000.0,
+        rss_kib()?,
+    );
+    std::io::stderr().lock().write_all(line.as_bytes())?;
     let epoch = restored.fence().epoch()?;
     restored.fence_mut().authenticate(epoch)?;
     Ok(restored)
@@ -168,44 +169,99 @@ fn human(tenant_id: TenantId) -> larry_runtime::protocol::ProtocolOffer {
     .authenticated(worker(1))
 }
 
+/// `size` questions, each asked and rejected through the protocol door: a restore
+/// judges every answer by the principal the door recorded for it (larry#486).
 fn settled_questions(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>> {
-    let mut journal = Journal::new(1_000_000)?;
+    let mut configured = bench_settings()?;
+    configured.max_tenants = 1;
+    let mut asking: TestRuntime =
+        larry_runtime::runtime::Runtime::new(configured, ScriptedOwner::new(), clock()?)?;
     let tenant_id = tenant(1);
+    let offer = human(tenant_id);
     for index in 0..size {
         let (ask, subject) = question_command(index, tenant_id)?;
-        let run_id = admitted(RunId::from_bytes, wide(index, 11));
-        let ask_event = accepted_event(
-            tenant_id,
-            run_id,
-            ask.id(),
-            CommandKind::Ask,
-            EventSequence::FIRST,
-        )?;
-        journal.accept_command(ask)?;
-        journal.record(ask_event)?;
-        let answer = Answer::new(
-            admitted(CommandId::from_bytes, wide(index, 14)),
-            worker(1),
-            subject,
-            Decision::Reject,
-        );
+        let answer = Answer::new(ask.id(), worker(1), subject, Decision::Reject);
         let answer = command(
             admitted(CommandId::from_bytes, wide(index, 15)),
             tenant_id,
             CommandKind::Answer,
             lgwks_std::json::to_vec(&answer)?,
         )?;
-        let answer_event = accepted_event(
+        asking.submit_protocol(&offer, ask, None)?;
+        asking.submit_protocol(&offer, answer, None)?;
+        if index.saturating_add(1).is_multiple_of(BATCH) {
+            asking.tick()?;
+        }
+    }
+    asking.tick()?;
+    restore_journal(asking.into_journal(), ScriptedOwner::new())
+}
+
+/// The records one succeeded and closed effect leaves: its reservation, the
+/// owner's answer and the receipt, each of which the next must match (larry#486).
+fn closed_effect(
+    journal: &mut Journal,
+    tenant_id: TenantId,
+    run_id: RunId,
+    operation: OperationId,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let scopes: BTreeSet<Scope> = [Scope::FileRead].into_iter().collect();
+    let observed_at = std::time::SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(1_700_000_000))
+        .ok_or("benchmark instant overflow")?;
+    let valid_until = observed_at
+        .checked_add(Duration::from_secs(3_600))
+        .ok_or("benchmark validity overflow")?;
+    let intent = EffectIntent::new(
+        admitted(EffectId::from_bytes, *operation.as_bytes()),
+        operation,
+        run_id,
+        tenant_id,
+        ReconciliationStrategy::Queryable,
+        SecurityEpoch::INITIAL,
+    );
+    let pinned = PinnedInputs::new(
+        EffectRequest::new(
+            operation,
+            scopes.clone(),
+            1,
+            BudgetUnit::Requests,
+            observed_at,
+        )?,
+        PolicySnapshot::new(1, scopes.clone()),
+        BudgetSnapshot::new(1_000_000, BudgetUnit::Requests),
+        CapabilitySnapshot::new(scopes),
+        ValiditySnapshot::new(valid_until),
+    );
+    let authorized = ReplayRecord::new(pinned, replay::Decision::Authorized);
+    let outcome = EffectOutcome::Succeeded { operation };
+    let receipt =
+        TerminalReceipt::publish(operation, run_id, tenant_id, TerminalDisposition::Succeeded);
+    let records = [
+        (
+            EventKind::EffectIntentRecorded,
+            lgwks_std::json::to_vec(&IntentPayload::new(intent, authorized))?,
+        ),
+        (
+            EventKind::EffectOutcomeRecorded,
+            lgwks_std::json::to_vec(&OutcomePayload::new(intent, outcome, 1))?,
+        ),
+        (
+            EventKind::TerminalReceiptPublished,
+            lgwks_std::json::to_vec(&ReceiptPayload::new(receipt))?,
+        ),
+    ];
+    for (sequence, (kind, payload)) in (0_u64..).zip(records) {
+        journal.record(Event::new(
             tenant_id,
             run_id,
-            answer.id(),
-            CommandKind::Answer,
-            EventSequence::new(1),
-        )?;
-        journal.accept_command(answer)?;
-        journal.record(answer_event)?;
+            EventSequence::new(sequence),
+            Vec::new(),
+            kind,
+            payload.into_boxed_slice(),
+        )?)?;
     }
-    restore_journal(journal, ScriptedOwner::new())
+    Ok(())
 }
 
 fn receipts(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>> {
@@ -214,21 +270,7 @@ fn receipts(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>> {
     for index in 0..size {
         let run_id = admitted(RunId::from_bytes, wide(index, 21));
         let operation = admitted(OperationId::from_bytes, wide(index, 22));
-        let receipt = larry_contracts::effect::TerminalReceipt::publish(
-            operation,
-            run_id,
-            tenant_id,
-            larry_contracts::effect::TerminalDisposition::Succeeded,
-        );
-        let event = Event::new(
-            tenant_id,
-            run_id,
-            EventSequence::FIRST,
-            Vec::new(),
-            EventKind::TerminalReceiptPublished,
-            lgwks_std::json::to_vec(&ReceiptPayload::new(receipt))?.into_boxed_slice(),
-        )?;
-        journal.record(event)?;
+        closed_effect(&mut journal, tenant_id, run_id, operation)?;
     }
     let outcomes: Vec<_> = (0..SAMPLES)
         .map(|index| {

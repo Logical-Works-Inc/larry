@@ -600,6 +600,44 @@ fn sim_oversized_document_is_refused() -> SimResult {
     Ok(())
 }
 
+/// A module row lives in its organ's part and the codebook is read as one document: the index
+/// holds no row, so a pull request that adds one edits a part (larry#763). Source: the green
+/// pull requests #700, #707, #719, #725 and #752, each made stale by another's row in the one
+/// file at its line limit.
+#[test]
+fn sim_a_row_in_a_codebook_part_is_read_as_the_codebook() -> SimResult {
+    let base = loaded()?;
+    let index = text_of(&base, "CODEBOOK.md")?;
+    let whole = whole_of(&base, "CODEBOOK.md")?;
+    for row in [
+        "\n| `ids` |",
+        "\n| `runtime::ingress` |",
+        "\n| `executor::author` |",
+        "\n| `governance::documents` |",
+        "\n| `eval::set` |",
+        "\n| `src/main.rs` |",
+        "\n| `serve`, `serve::error`, `serve::observe`, `serve::tls`, `serve::front` |",
+    ] {
+        assert!(!index.contains(row), "the index holds no row: {row:?}");
+        assert!(whole.contains(row), "a part's row is read: {row:?}");
+    }
+    each_seed(SEEDS, |seed| {
+        let row = format!("| `seeded::module_{seed}` | Owns case {seed} |");
+        let mut documents = base.clone();
+        documents.set("docs/codebook/seeded.md", format!("{row}\n"));
+        assert!(
+            documents.whole("CODEBOOK.md").contains(&row),
+            "seed {seed}: a new part is read"
+        );
+        assert!(
+            !documents.whole("log.md").contains(&row),
+            "seed {seed}: no other document reads it"
+        );
+        Ok(())
+    })?;
+    Ok(())
+}
+
 /// Ports `test_docs_tree_undefined_reference_is_rejected`, for every prefix: a stray ID in any
 /// docs-tree document is named exactly.
 #[test]

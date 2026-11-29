@@ -1,13 +1,13 @@
 //! The ledger of process groups a run has started and not yet settled, the
-//! receipt signing key and the tenant's model routes, in `<state>/executor.db`
-//! (larry#85, larry#86, larry#201).
+//! receipt keys' public halves and the tenant's model routes, in
+//! `<state>/executor.db` (larry#85, larry#86, larry#201, larry#501).
 
 use std::fs::File;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use lgwks_bot::kernel::clock::Clock;
-use lgwks_deps::storefront::rusqlite::{self, OptionalExtension};
+use lgwks_deps::storefront::rusqlite;
 use lgwks_std::process::{ProcessIdentity, reap_orphaned_group};
 
 use super::ExecError;
@@ -29,16 +29,9 @@ const KEY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS receipt_key(id INTEGER PRIM
 const TENANT_KEY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tenant_keys(tenant TEXT PRIMARY KEY, \
     digest TEXT NOT NULL CHECK (length(digest) = 64));";
 
-/// Owner-only mode for the store and its write-ahead files: the seed is the key.
+/// Owner-only mode for the store and its write-ahead files: they hold every
+/// tenant's reports and transcripts.
 const OWNER_ONLY: u32 = 0o600;
-
-/// Schema of the sealed-report table, version 4 (larry#182 defect 3): one row per
-/// keyed run id, holding the report exactly as it was printed. A client retry
-/// whose key derives that id is answered from this row, so the body never runs a
-/// second time. The row is the run's own evidence, so it is never overwritten by
-/// a later run of the same id.
-const REPORT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS reports(task_id TEXT PRIMARY KEY, \
-    task_digest TEXT NOT NULL, report BLOB NOT NULL);";
 
 /// The store's file names under the state directory, the database first.
 const STORE_FILES: [&str; 3] = ["executor.db", "executor.db-wal", "executor.db-shm"];
@@ -61,7 +54,7 @@ impl Ledger {
     /// a waiter leaves the core to the holder (larry#398 removed the lock loop that
     /// spun beside it).
     ///
-    /// The store holds the receipt key, so it is created owner-only before SQLite
+    /// The store holds tenant records, so it is created owner-only before SQLite
     /// opens it (SQLite gives the write-ahead files the database's mode), and a
     /// store left wider by an earlier release is narrowed on every open.
     ///
@@ -86,17 +79,19 @@ impl Ledger {
         // (larry#205, #534); the tenant key step appends as 10
         // (larry#211 part B) and the residency step as 11 (larry#203). The TUI
         // session table appends as 12 (larry#256), the model budgets as 13
-        // (larry#672), the patch undo records as 14 (larry#640) and the command
-        // limits as 15 (larry#499). Reports and live groups keep their shape
-        // here; their tenant columns land in part C.
+        // (larry#672), the patch undo records as 14 (larry#640), the command
+        // limits as 15 (larry#499), the receipt signer rows as 16 (larry#501)
+        // and the added MCP servers as 17 (larry#685). The tenant columns of
+        // reports and live groups and the report quota entries append as 18
+        // (larry#781).
         lgwks_deps::sqlite::migrate(
             &conn,
-            15,
+            18,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
                 TENANT_KEY_SCHEMA,
-                REPORT_SCHEMA,
+                reports::REPORT_SCHEMA,
                 routes::ROUTE_SCHEMA,
                 policy::POLICY_SCHEMA,
                 policy::REPO_ROOT_SCHEMA,
@@ -108,6 +103,9 @@ impl Ledger {
                 budgets::BUDGET_SCHEMA,
                 patches::PATCH_SCHEMA,
                 limits::LIMITS_SCHEMA,
+                receipts::SIGNERS_SCHEMA,
+                mcp::MCP_SCHEMA,
+                reports::OWNED_SCHEMA,
             ],
         )
         .map_err(ExecError::Ledger)?;
@@ -190,62 +188,17 @@ impl Ledger {
         Ok(removed > 0)
     }
 
-    /// The sealed report `task_id` already recorded, if this state directory holds
-    /// one no longer than `limit` bytes. A keyed run id a retry derives reads its
-    /// earlier run's report here, so the body is never dispatched twice (larry#182).
-    ///
-    /// # Errors
-    ///
-    /// [`ExecError::Sql`] when the statement fails, and [`ExecError::Receipt`] when
-    /// the recorded bytes are longer than `limit`, refused rather than truncated.
-    pub(crate) fn report(&self, task_id: &str, limit: usize) -> Result<Option<Vec<u8>>, ExecError> {
-        let row = self
-            .conn
-            .query_row(
-                "SELECT report FROM reports WHERE task_id = ?1",
-                rusqlite::params![task_id],
-                |row| row.get::<_, Vec<u8>>(0),
-            )
-            .optional()
-            .map_err(ExecError::Sql)?;
-        match row {
-            Some(recorded) if recorded.len() > limit => {
-                Err(ExecError::Receipt(super::ReceiptError::TooLarge {
-                    len: recorded.len(),
-                }))
-            }
-            other => Ok(other),
-        }
-    }
-
-    /// Records `report` as `task_id`'s evidence, unless that id already holds one:
-    /// the first run's record is the run, and a later row under one id would be a
-    /// second claim about one request (larry#182 defect 3).
-    pub(crate) fn keep_report(
-        &self,
-        task_id: &str,
-        task_digest: &str,
-        report: &[u8],
-    ) -> Result<(), ExecError> {
-        self.conn
-            .execute(
-                "INSERT OR IGNORE INTO reports (task_id, task_digest, report) VALUES (?1, ?2, ?3)",
-                rusqlite::params![task_id, task_digest, report],
-            )
-            .map_err(ExecError::Sql)?;
-        Ok(())
-    }
-
-    /// Records a group that a task has started.
+    /// Records a group that a task of `tenant` has started.
     pub(crate) fn insert(
         &self,
+        tenant: &str,
         task_id: &str,
         identity: &ProcessIdentity,
     ) -> Result<(), ExecError> {
         self.conn
             .execute(
-                "INSERT INTO live_groups (task_id, pid, started) VALUES (?1, ?2, ?3)",
-                rusqlite::params![task_id, identity.pid(), identity.started()],
+                "INSERT INTO live_groups (tenant, task_id, pid, started) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![tenant, task_id, identity.pid(), identity.started()],
             )
             .map_err(ExecError::Sql)?;
         Ok(())
@@ -377,6 +330,11 @@ impl Ledger {
 #[path = "ledger_limits.rs"]
 pub(super) mod limits;
 
+/// A tenant's kept reports and their quota (larry#781), a child module so the connection
+/// stays private.
+#[path = "ledger_reports.rs"]
+pub(super) mod reports;
+
 /// The model budgets every door of the state directory spends from (larry#672).
 #[path = "ledger_budgets.rs"]
 mod budgets;
@@ -389,6 +347,10 @@ pub(crate) mod sessions;
 #[path = "ledger_patches.rs"]
 mod patches;
 
+/// The MCP servers a tenant added (larry#685).
+#[path = "ledger_mcp.rs"]
+pub(super) mod mcp;
+
 /// The route table's reads and writes (larry#201), a child module so the
 /// connection stays private to the ledger.
 #[path = "ledger_routes.rs"]
@@ -398,10 +360,14 @@ mod routes;
 #[path = "ledger_policy.rs"]
 mod policy;
 
-/// The stored default tenant, the tenant selection and the per-tenant receipt
-/// keys (larry#211 part B), a child module so the connection stays private.
+/// The stored default tenant and the tenant selection (larry#211 part B), a child
+/// module so the connection stays private.
 #[path = "ledger_tenant.rs"]
 mod tenant;
+
+/// Each tenant's receipt signing keys, derived and never stored (larry#501).
+#[path = "ledger_receipts.rs"]
+mod receipts;
 
 /// Seeded adversarial simulations of the report rows a keyed retry answers from
 /// (larry#182 defect 3).
@@ -412,8 +378,6 @@ mod sim;
 /// Ledger tests: a dead leader and a damaged row are both settled.
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use larry_contracts::authority::Scope;
     use lgwks_deps::storefront::rusqlite;
     use lgwks_std::process::ProcessIdentity;
@@ -445,7 +409,7 @@ mod tests {
         let directory = scratch_directory()?;
         let ledger = Ledger::open(&directory)?;
         let dead = ProcessIdentity::new(DEAD_PID, PLATFORM_START)?;
-        ledger.insert("task-a", &dead)?;
+        ledger.insert("tenant", "task-a", &dead)?;
         assert_eq!(
             ledger.live_tasks()?,
             vec!["task-a".to_owned()],
@@ -456,7 +420,7 @@ mod tests {
             ledger.live_tasks()?.is_empty(),
             "removal empties the ledger"
         );
-        ledger.insert("task-b", &dead)?;
+        ledger.insert("tenant", "task-b", &dead)?;
         ledger.conn.execute(
             "INSERT INTO live_groups (task_id, pid, started) VALUES (?1, ?2, ?3)",
             rusqlite::params!["task-c", DEAD_PID, "zzz"],
@@ -484,7 +448,7 @@ mod tests {
             .spawn()?;
         let pid = i32::try_from(running.id())?;
         let identity = lgwks_std::process::identify_process(pid)?.ok_or("the group vanished")?;
-        ledger.insert("task-held", &identity)?;
+        ledger.insert("tenant", "task-held", &identity)?;
         let clock = larry_runtime::live_clock()?;
         let settled = ledger.reap(&clock, |task| Ok(task == "task-held"));
         let group_up = lgwks_std::process::process_group_exists(pid);
@@ -519,7 +483,7 @@ mod tests {
             .spawn()?;
         let pid = i32::try_from(survivor.id())?;
         let stranger = ProcessIdentity::new(pid, PLATFORM_START)?;
-        ledger.insert("task-s", &stranger)?;
+        ledger.insert("tenant", "task-s", &stranger)?;
         let clock = larry_runtime::live_clock()?;
         let settled = ledger.reap(&clock, |_task| Ok(false));
         let group_up = lgwks_std::process::process_group_exists(pid);
@@ -614,27 +578,28 @@ mod tests {
         let directory = scratch_directory()?;
         let ledger = Ledger::open(&directory)?;
         let report = [7_u8; 16];
-        ledger.keep_report("run-a", "digest-a", &report)?;
+        let now = std::time::Duration::from_secs(1);
+        ledger.keep_report("tenant", "run-a", "digest-a", &report, now)?;
         assert_eq!(
-            ledger.report("run-a", report.len())?,
+            ledger.report("tenant", "run-a", report.len())?,
             Some(report.to_vec()),
             "a report exactly at the bound is read whole"
         );
         assert!(
             matches!(
-                ledger.report("run-a", report.len().saturating_sub(1)),
+                ledger.report("tenant", "run-a", report.len().saturating_sub(1)),
                 Err(crate::executor::ExecError::Receipt(_))
             ),
             "a report one byte past the bound is refused, never truncated"
         );
         assert_eq!(
-            ledger.report("run-b", report.len())?,
+            ledger.report("tenant", "run-b", report.len())?,
             None,
             "an id with no record reads as none"
         );
-        ledger.keep_report("run-a", "digest-b", &[9_u8; 8])?;
+        ledger.keep_report("tenant", "run-a", "digest-b", &[9_u8; 8], now)?;
         assert_eq!(
-            ledger.report("run-a", report.len())?,
+            ledger.report("tenant", "run-a", report.len())?,
             Some(report.to_vec()),
             "the first record under one id is the run"
         );
@@ -681,77 +646,6 @@ mod tests {
                 "every concurrent first open succeeds"
             );
         }
-        Ok(())
-    }
-
-    /// Executors racing their first receipt on one fresh state directory all sign
-    /// under the tenant's key id 1, a reopen keeps it, the store is owner-only, and another
-    /// directory (another tenant) holds another key (larry#86, larry#211).
-    #[test]
-    fn sim_racing_first_uses_share_one_signing_key() -> Result<(), Box<dyn std::error::Error>> {
-        /// Racers per round: past the two executors the journeys start together.
-        const RACERS: usize = 16;
-        /// Rounds, each on a fresh directory.
-        const ROUNDS: usize = 8;
-        let mut keys_per_round: Vec<[u8; 32]> = Vec::with_capacity(ROUNDS);
-        for _round in 0..ROUNDS {
-            let directory = scratch_directory()?;
-            let barrier = std::sync::Barrier::new(RACERS);
-            let drawn = std::thread::scope(|scope| {
-                let racers: Vec<_> = (0..RACERS)
-                    .map(|_racer| {
-                        scope.spawn(|| {
-                            barrier.wait();
-                            Ledger::open(&directory)
-                                .and_then(|ledger| {
-                                    let tenant = ledger.dir_tenant(&directory)?;
-                                    let tenant = lgwks_std::hex::encode(tenant.as_bytes());
-                                    ledger
-                                        .signing_key_for(&tenant)
-                                        .map(|(_, key)| key.public_key().to_bytes())
-                                })
-                                .map_err(|error| error.to_string())
-                        })
-                    })
-                    .collect();
-                racers
-                    .into_iter()
-                    .map(|racer| match racer.join() {
-                        Ok(outcome) => outcome,
-                        Err(_panicked) => Err("a racer panicked".to_owned()),
-                    })
-                    .collect::<Result<Vec<[u8; 32]>, String>>()
-            })?;
-            let first = *drawn.first().ok_or("every round draws a key")?;
-            assert!(
-                drawn.iter().all(|key| *key == first),
-                "every racer on one directory signs under one key"
-            );
-            let reopened = Ledger::open(&directory)?;
-            let tenant = reopened.dir_tenant(&directory)?;
-            let tenant = lgwks_std::hex::encode(tenant.as_bytes());
-            let (id, _) = reopened.signing_key_for(&tenant)?;
-            assert_eq!(id, 1, "the first seal mints key id 1");
-            let kept = reopened.signing_key_for(&tenant)?.1.public_key().to_bytes();
-            assert_eq!(kept, first, "a reopen keeps the stored key");
-            let mode = std::fs::metadata(directory.join("executor.db"))?
-                .permissions()
-                .mode();
-            assert_eq!(
-                mode & 0o777,
-                0o600,
-                "the store holding the seed is owner-only"
-            );
-            keys_per_round.push(first);
-        }
-        let mut distinct = keys_per_round.clone();
-        distinct.sort_unstable();
-        distinct.dedup();
-        assert_eq!(
-            distinct.len(),
-            ROUNDS,
-            "each state directory draws its own key"
-        );
         Ok(())
     }
 }

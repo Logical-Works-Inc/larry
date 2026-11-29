@@ -26,6 +26,7 @@ use larry_contracts::replay::{EffectRequest, ReplayRecord};
 use larry_contracts::state::{RunState, transition};
 
 use crate::error::RuntimeError;
+use crate::journal::retired::Sealed;
 use crate::journal::{Journal, JournalEntry};
 use crate::payload::{
     CommandAcceptedPayload, CommandRefusal, CommandRefusedPayload, JournaledIntent, OutcomePayload,
@@ -73,9 +74,12 @@ pub trait ProjectionBackend {
     ///
     /// # Errors
     ///
-    /// Returns [`RuntimeError::Codec`] for an undecodable payload and
+    /// Returns [`RuntimeError::Codec`] for an undecodable payload,
     /// [`RuntimeError::FoldDivergence`] when a recorded transition disagrees
-    /// with the pure algebra.
+    /// with the pure algebra or the folded state, and
+    /// [`RuntimeError::ForgedRecord`] or
+    /// [`RuntimeError::ReceiptAlreadyPublished`] when an outcome or receipt
+    /// claims what the records before it do not support (larry#486).
     fn rebuild(&mut self, journal: &Journal) -> Result<(), RuntimeError>;
 
     /// Folds one recorded fact into the view.
@@ -85,7 +89,8 @@ pub trait ProjectionBackend {
     /// Same conditions as [`ProjectionBackend::rebuild`].
     fn apply(&mut self, event: &Event) -> Result<(), RuntimeError>;
 
-    /// The current state of `run`.
+    /// The current state of `run`; a retired run answers the state it ended
+    /// in (larry#489).
     fn run_state(&self, run: RunId) -> Option<RunState>;
 
     /// The tenant `run` was recorded under, as the *event* carried it.
@@ -224,13 +229,28 @@ impl RunView {
     }
 }
 
+/// Refuses the event's record, before any of it is applied, when `holds` is false.
+fn claim(event: &Event, holds: bool, claim: &'static str) -> Result<(), RuntimeError> {
+    if holds {
+        Ok(())
+    } else {
+        Err(RuntimeError::ForgedRecord {
+            run: event.run(),
+            claim,
+        })
+    }
+}
+
 /// The deterministic fold implementation of [`ProjectionBackend`].
 #[derive(Debug, Clone)]
 pub struct FoldProjection {
     /// Run views keyed in deterministic identity order.
     runs: BTreeMap<RunId, RunView>,
-    /// The operation-to-run witness used by the tick's hot effect lookups.
-    operation_runs: BTreeMap<OperationId, RunId>,
+    /// What each retired run still answers; it holds no view (larry#489).
+    sealed: BTreeMap<RunId, Sealed>,
+    /// The run that reserved each operation, used by the tick's hot effect
+    /// lookups, and the intent it reserved, which its later records must match.
+    operation_runs: BTreeMap<OperationId, (RunId, EffectIntent)>,
     /// Terminal receipts in recorded order.
     receipts: Vec<TerminalReceipt>,
     /// Receipt identities for constant-size hot duplicate checks.
@@ -261,6 +281,7 @@ impl FoldProjection {
     pub fn new(capacity: usize) -> Self {
         Self {
             runs: BTreeMap::new(),
+            sealed: BTreeMap::new(),
             operation_runs: BTreeMap::new(),
             receipts: Vec::new(),
             receipt_operations: BTreeSet::new(),
@@ -294,16 +315,23 @@ impl FoldProjection {
         &self.refusals
     }
 
-    /// Folds one command-accepted record.
+    /// Folds one command-accepted record, which names the run that holds it
+    /// (larry#486).
     fn fold_command_accepted(&mut self, event: &Event) -> Result<(), RuntimeError> {
         let payload: CommandAcceptedPayload = lgwks_std::json::from_slice(event.payload())?;
-        let view = self.entry(payload.run, event)?;
+        claim(
+            event,
+            payload.run == event.run(),
+            "an acceptance naming another run",
+        )?;
+        let view = self.entry(event.run(), event)?;
         view.commands = view.commands.saturating_add(1);
         Ok(())
     }
 
     /// Folds one state-transition record, re-deriving the transition from the
-    /// pure algebra rather than trusting the recorded target.
+    /// pure algebra rather than trusting the recorded target, and from the state
+    /// the run is folded to rather than the one the record claims (larry#486).
     fn fold_state_transition(&mut self, event: &Event) -> Result<(), RuntimeError> {
         let payload: TransitionPayload = lgwks_std::json::from_slice(event.payload())?;
         let rederived = transition(payload.from, payload.event)?;
@@ -312,6 +340,18 @@ impl FoldProjection {
                 run: event.run(),
                 recorded: payload.to,
                 rederived,
+            });
+        }
+        // A retired run holds no view, and its last state still binds a record.
+        let held = match self.run_state(event.run()) {
+            Some(state) => state,
+            None => RunState::Draft,
+        };
+        if payload.from != held {
+            return Err(RuntimeError::FoldDivergence {
+                run: event.run(),
+                recorded: payload.from,
+                rederived: held,
             });
         }
         let view = self.entry(event.run(), event)?;
@@ -327,9 +367,15 @@ impl FoldProjection {
         if self.operation_runs.contains_key(&operation) {
             return Err(RuntimeError::DuplicateOperation { operation });
         }
+        claim(
+            event,
+            payload.intent.run == event.run(),
+            "a reservation naming another run",
+        )?;
         let view = self.entry(event.run(), event)?;
         view.effects.insert(operation, EffectPhase::Reserved);
-        self.operation_runs.insert(operation, event.run());
+        self.operation_runs
+            .insert(operation, (event.run(), payload.intent));
         // The cost is charged to the tenant the recorded event named, never to
         // the tenant the intent declared (D42, larry#208).
         let spent = self.reserved.entry(event.tenant()).or_insert(0);
@@ -343,10 +389,37 @@ impl FoldProjection {
         Ok(())
     }
 
-    /// Folds one observed-outcome record.
+    /// The intent the event's own run reserved `operation` under.
+    fn reservation(
+        &self,
+        event: &Event,
+        operation: OperationId,
+    ) -> Result<EffectIntent, RuntimeError> {
+        match self.operation_runs.get(&operation) {
+            Some(&(run, intent)) if run == event.run() => Ok(intent),
+            _ => Err(RuntimeError::ForgedRecord {
+                run: event.run(),
+                claim: "an effect the run never reserved",
+            }),
+        }
+    }
+
+    /// Folds one observed-outcome record: of an effect this run reserved, under
+    /// the intent it reserved, and not yet closed (larry#486).
     fn fold_outcome(&mut self, event: &Event) -> Result<(), RuntimeError> {
         let payload: OutcomePayload = lgwks_std::json::from_slice(event.payload())?;
         let operation = payload.outcome.operation();
+        let reserved = self.reservation(event, operation)?;
+        claim(
+            event,
+            payload.intent == reserved,
+            "an outcome under another intent than the reserved one",
+        )?;
+        claim(
+            event,
+            !self.receipt_operations.contains(&operation),
+            "an outcome after the effect's receipt",
+        )?;
         let view = self.entry(event.run(), event)?;
         // The attempt number travels with the outcome, so the count a restart
         // spends is a fold over recorded facts, never live state (larry#182).
@@ -363,20 +436,44 @@ impl FoldProjection {
         Ok(())
     }
 
-    /// Folds one receipt record.
+    /// Folds one receipt record: of an effect this run reserved, naming this run
+    /// and tenant, with the disposition the recorded outcome resolves to
+    /// (larry#486).
     fn fold_receipt(&mut self, event: &Event) -> Result<(), RuntimeError> {
         let payload: ReceiptPayload = lgwks_std::json::from_slice(event.payload())?;
         let operation = payload.receipt.operation();
-        if !self.receipt_operations.insert(operation) {
+        if self.receipt_operations.contains(&operation) {
             return Err(RuntimeError::ReceiptAlreadyPublished { operation });
         }
-        let view = self.entry(payload.receipt.run(), event)?;
-        view.effects.insert(
+        claim(
+            event,
+            payload.receipt.run() == event.run(),
+            "a receipt naming another run",
+        )?;
+        claim(
+            event,
+            payload.receipt.tenant() == event.tenant(),
+            "a receipt naming another tenant",
+        )?;
+        let reserved = self.reservation(event, operation)?;
+        let resolved = match self.effect_phase(operation) {
+            Some(EffectPhase::Observed { outcome }) => {
+                terminal_disposition(outcome, reserved.strategy)
+            }
+            _ => None,
+        };
+        claim(
+            event,
+            resolved == Some(payload.receipt.disposition()),
+            "a receipt its recorded outcome does not resolve to",
+        )?;
+        self.entry(event.run(), event)?.effects.insert(
             operation,
             EffectPhase::Reconciled {
                 disposition: payload.receipt.disposition(),
             },
         );
+        self.receipt_operations.insert(operation);
         self.receipts.push(payload.receipt);
         Ok(())
     }
@@ -386,6 +483,11 @@ impl FoldProjection {
     /// it from the journal (larry#371).
     fn fold_command_refused(&mut self, event: &Event) -> Result<(), RuntimeError> {
         let payload: CommandRefusedPayload = lgwks_std::json::from_slice(event.payload())?;
+        claim(
+            event,
+            payload.run == event.run(),
+            "a refusal naming another run",
+        )?;
         self.entry(event.run(), event)?;
         self.refusals.push((payload.command, payload.reason));
         Ok(())
@@ -435,6 +537,16 @@ impl ProjectionBackend for FoldProjection {
         self.intents.clear();
         self.presented.clear();
         self.refusals.clear();
+        // Retired runs keep no entries, only what they still answer and what
+        // they spent (larry#489).
+        self.sealed.clone_from(journal.retired().runs());
+        self.reserved.extend(
+            journal
+                .retired()
+                .spent()
+                .iter()
+                .map(|(tenant, spent)| (*tenant, *spent)),
+        );
         for entry in journal.entries() {
             if let JournalEntry::Event(ref event) = *entry {
                 self.apply(event)?;
@@ -456,11 +568,17 @@ impl ProjectionBackend for FoldProjection {
     }
 
     fn run_state(&self, run: RunId) -> Option<RunState> {
-        self.runs.get(&run).map(|view| view.state)
+        match self.runs.get(&run) {
+            Some(view) => Some(view.state),
+            None => self.sealed.get(&run).map(|sealed| sealed.state),
+        }
     }
 
     fn run_tenant(&self, run: RunId) -> Option<TenantId> {
-        self.runs.get(&run).and_then(RunView::tenant)
+        match self.runs.get(&run) {
+            Some(view) => view.tenant,
+            None => self.sealed.get(&run).map(|sealed| sealed.tenant),
+        }
     }
 
     fn run_count(&self) -> usize {
@@ -468,14 +586,13 @@ impl ProjectionBackend for FoldProjection {
     }
 
     fn effect_phase(&self, operation: OperationId) -> Option<EffectPhase> {
-        self.operation_runs
-            .get(&operation)
-            .and_then(|run| self.runs.get(run))
+        self.effect_run(operation)
+            .and_then(|run| self.runs.get(&run))
             .and_then(|view| view.effects.get(&operation).copied())
     }
 
     fn effect_run(&self, operation: OperationId) -> Option<RunId> {
-        self.operation_runs.get(&operation).copied()
+        self.operation_runs.get(&operation).map(|&(run, _)| run)
     }
 
     fn dispatches(&self, operation: OperationId) -> u8 {

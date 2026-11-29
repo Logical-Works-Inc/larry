@@ -148,9 +148,9 @@ where
         run: RunId,
         tenant: TenantId,
     ) -> Result<(), RuntimeError> {
-        // An evicted sealed run keeps its owner in the projection, so another
-        // tenant's command on it is still refused as trespass rather than
-        // answered as a closed run (larry#333).
+        // An evicted sealed run and a retired one keep their owner in the
+        // projection, so another tenant's command on either is still refused as
+        // trespass rather than answered as a closed run (larry#333, larry#489).
         let owner = self
             .runs
             .get(&run)
@@ -269,6 +269,14 @@ where
         dispatches: u8,
     ) -> Result<(), RuntimeError> {
         let tenant = self.tenant_of(run)?;
+        // An owner's answer about another operation is never journaled: the fold
+        // refuses such a record, and a restart could not open the journal.
+        if outcome.operation() != intent.operation {
+            return Err(RuntimeError::ForgedRecord {
+                run,
+                claim: "an owner answer for another operation",
+            });
+        }
         let payload = OutcomePayload::new(intent, outcome, dispatches);
         let bytes = lgwks_std::json::to_vec(&payload)?;
         self.record_event(tenant, run, EventKind::EffectOutcomeRecorded, bytes)
