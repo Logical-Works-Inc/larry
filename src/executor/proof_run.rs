@@ -131,9 +131,11 @@ impl Runner<'_> {
     }
 }
 
-/// The report's proof member for `plan`: what each journey, number and the mutation run left.
+/// The report's proof member for `plan`: what each journey, number and the mutation run left,
+/// beside the repo's `floor`, which the seal judges over them (larry#711).
 pub(super) fn member(
     plan: &ProofPlan,
+    floor: &Value,
     before: &[Option<String>],
     journeys: &[Value],
     after: &[Option<String>],
@@ -154,6 +156,7 @@ pub(super) fn member(
         })
         .collect();
     json!({
+        "floor": floor,
         "mutants": mutants,
         "journeys": journeys,
         "numbers": numbers,

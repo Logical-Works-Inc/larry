@@ -234,6 +234,13 @@ fn a_report_quota_citation_names_the_decision_by_its_held_number() -> TestResult
     )
 }
 
+/// The proof floor decision moved off 0208 when the report quota took that number
+/// (larry#711).
+#[test]
+fn a_proof_floor_citation_names_the_decision_by_its_held_number() -> TestResult {
+    cited_by_held_number("-a-repo-sets-a-proof-floor.md", &["larry#711, ADR "])
+}
+
 /// Fails when a source, the codebook or the invariants cite the decision in the file ending
 /// in `slug`, as one of `prefixes` and a number, by a number that file does not hold.
 fn cited_by_held_number(slug: &str, prefixes: &[&str]) -> TestResult {

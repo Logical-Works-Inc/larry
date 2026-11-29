@@ -1,7 +1,8 @@
 //! What the admission gate runs for one task, effect by effect (larry#768): the clones and the
 //! reading of a brief's files are the task's own effect; each "before" measure, each model call
 //! of the brief (larry#769), each acceptance command and each journey, "after" measure and
-//! mutation run (larry#770) is its own; then the one seal (larry#439, larry#701).
+//! mutation run (larry#770) is its own; then the one seal, which judges the repo's floor over
+//! the proof (larry#439, larry#701, larry#711).
 
 use std::path::Path;
 use std::rc::Rc;
@@ -90,6 +91,8 @@ pub(super) struct Stage<'env> {
     tree: Tree,
     /// The brief read and ready for its model calls, when the task carries one.
     brief: Option<author::Authoring<'env>>,
+    /// The repo's proof floor as the proof seals it, `null` when no root has one.
+    floor: Value,
     /// Whether the commands run confined.
     confined: bool,
     /// Whether they reach the network.
@@ -106,12 +109,12 @@ pub(super) fn prepare_task<'env>(
 ) -> Result<Stage<'env>, ExecError> {
     let TaskRun {
         task,
+        repository,
         settings,
         task_id,
         limits,
         prepared,
         watch,
-        ..
     } = run;
     let ledger = &prepared.ledger;
     let deadline = ceiling::Deadline::start(clock, limits);
@@ -126,6 +129,11 @@ pub(super) fn prepare_task<'env>(
     if confined {
         confine::supported(confine::Platform::host()).map_err(ExecError::Confine)?;
     }
+    // The repo's floor is read before anything runs: a store that cannot answer runs nothing.
+    let floor = match ledger.proof_floor(&prepared.tenant_text, repository)? {
+        Some(floor) => floor.to_json(),
+        None => Value::Null,
+    };
     let step = author::model_step(task, settings, ledger, task_id)?;
     deadline.cap(limits.timeout)?;
     let workspace = clone(run, task_id)?;
@@ -153,6 +161,7 @@ pub(super) fn prepare_task<'env>(
         base,
         tree: Tree::new(workspace, confine),
         brief,
+        floor,
         confined,
         network,
     })
@@ -182,6 +191,7 @@ pub(super) fn finish_task<'env>(
         base,
         tree,
         brief,
+        floor,
         confined,
         network,
     } = stage;
@@ -209,7 +219,7 @@ pub(super) fn finish_task<'env>(
     // A run the gate stopped seals no proof.
     let mut proof = None;
     if ran.denied.is_none() {
-        proof = effects.prove(commands, &before, &mut ran)?;
+        proof = effects.prove(commands, &floor, &before, &mut ran)?;
     }
     let tenant_seal = prepared.seal();
     Ok(seal_run(
@@ -403,12 +413,13 @@ impl<'env> Effects<'env> {
         Ok(())
     }
 
-    /// The report's proof member: each journey, each "after" measure and the mutation run as its
-    /// own effect, or `None` when the gate refused one. A plan that starts no command records its
-    /// claims.
+    /// The report's proof member beside the repo's `floor`: each journey, each "after" measure
+    /// and the mutation run as its own effect, or `None` when the gate refused one. A plan that
+    /// starts no command records its claims.
     fn prove(
         &self,
         commands: &mut Commands<'env, '_>,
+        floor: &Value,
         before: &[Option<String>],
         ran: &mut Ran,
     ) -> Result<Option<Value>, ExecError> {
@@ -473,7 +484,7 @@ impl<'env> Effects<'env> {
         Ok(ran
             .denied
             .is_none()
-            .then(|| proof_run::member(plan, before, &journeys, &after, &mutants)))
+            .then(|| proof_run::member(plan, floor, before, &journeys, &after, &mutants)))
     }
 
     /// Drives the proof command `proving` over `tree` as its own effect. Once the deadline is
