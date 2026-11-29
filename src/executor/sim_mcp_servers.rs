@@ -73,7 +73,18 @@ fn sim_a_store_with_command_limits_gains_the_mcp_servers() -> Result<(), SimErro
     }
     let before = lgwks_deps::sqlite::open(&state.join("executor.db")).map_err(ExecError::Ledger)?;
     before
-        .execute_batch("DROP TABLE mcp_servers; PRAGMA user_version = 16;")
+        .execute_batch(
+            // The later step 18 (larry#781) goes too, so every step past 16 runs again.
+            "DROP TABLE mcp_servers; DROP INDEX reports_tenant; DROP TABLE report_usage; \
+             DROP TRIGGER report_added; DROP TRIGGER report_filled; DROP TRIGGER report_removed; \
+             ALTER TABLE reports DROP COLUMN tenant; ALTER TABLE reports DROP COLUMN bytes; \
+             ALTER TABLE reports DROP COLUMN kept_at; ALTER TABLE reports DROP COLUMN held; \
+             ALTER TABLE live_groups DROP COLUMN tenant; \
+             ALTER TABLE tenant_command_limits DROP COLUMN report_rows; \
+             ALTER TABLE tenant_command_limits DROP COLUMN report_mib; \
+             ALTER TABLE tenant_command_limits DROP COLUMN report_days; \
+             PRAGMA user_version = 16;",
+        )
         .map_err(ExecError::Sql)?;
     drop(before);
 

@@ -73,7 +73,7 @@ fn sim_a_command_deadline_past_the_timeline_runs_nothing() -> TestResult {
         Duration::MAX,
         &ledger,
         "task",
-        RunHooks::new(&never, None, ROW),
+        RunHooks::new(&never, None, ROW, "faults-tenant"),
     ))?;
     assert_eq!(message, "the command deadline overflowed");
     assert!(!dir.join("ran").exists(), "the refused command ran");
@@ -125,7 +125,7 @@ fn sim_a_child_that_vanished_before_identification_is_killed_and_reaped() -> Tes
         &mut child,
         DEAD_PID,
         "sleep",
-        (&ledger, "task", ROW),
+        (&ledger, "faults-tenant", "task", ROW),
     ))?;
     assert_eq!(
         (program.as_str(), message.as_str()),
@@ -147,7 +147,7 @@ fn sim_a_child_that_cannot_be_released_is_killed_and_reaped() -> TestResult {
     let clock = larry_runtime::live_clock()?;
     let mut child = sleeper()?;
     let pid = i32::try_from(child.id())?;
-    let owner = (&ledger, "task", ROW);
+    let owner = (&ledger, "faults-tenant", "task", ROW);
     let refused = spawn_refusal(track(&clock, &mut child, pid, "sleep", owner))?;
     assert_eq!(
         refused,
@@ -179,7 +179,8 @@ fn sim_a_group_that_cannot_be_settled_is_reported_and_the_child_still_dies() -> 
     let ledger = Ledger::open(&dir)?;
     let clock = larry_runtime::live_clock()?;
     let mut child = sleeper()?;
-    let refused = track(&clock, &mut child, 0, "sleep", (&ledger, "task", ROW));
+    let owner = (&ledger, "faults-tenant", "task", ROW);
+    let refused = track(&clock, &mut child, 0, "sleep", owner);
     let Err(ExecError::Cleanup { cause, step, fault }) = refused else {
         return Err(format!("not a cleanup refusal: {refused:?}").into());
     };
@@ -268,13 +269,8 @@ fn sim_a_leader_another_waiter_reaped_is_a_typed_cleanup_failure() -> TestResult
     let ledger = Ledger::open(&dir)?;
     let clock = larry_runtime::live_clock()?;
     let mut child = reaped_elsewhere()?;
-    let Err(refused) = track(
-        &clock,
-        &mut child,
-        DEAD_PID,
-        "sleep",
-        (&ledger, "task", ROW),
-    ) else {
+    let held = (&ledger, "faults-tenant", "task", ROW);
+    let Err(refused) = track(&clock, &mut child, DEAD_PID, "sleep", held) else {
         return Err("a vanished leader was tracked".into());
     };
     let (step, kept, errno) = cleanup_refusal(refused)?;
@@ -343,7 +339,7 @@ fn sim_a_killed_leader_that_cannot_be_reaped_is_a_typed_cleanup_failure() -> Tes
     let ledger = Ledger::open(&dir)?;
     let clock = larry_runtime::live_clock()?;
     let mut child = sleeper()?;
-    let held = (&ledger, "task", ROW);
+    let held = (&ledger, "faults-tenant", "task", ROW);
     let Err(refused) = track(&clock, &mut child, DEAD_PID, "sleep", held) else {
         return Err("a vanished leader was tracked".into());
     };
