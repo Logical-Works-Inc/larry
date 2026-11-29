@@ -108,6 +108,8 @@ pub(super) struct Turn<'a> {
     pub(super) limits: CommandLimits,
     /// The run's identity.
     pub(super) task_id: &'a str,
+    /// The tenant every command group is recorded under (larry#781).
+    pub(super) tenant: &'a str,
     /// Where every step happens: the directory itself, or its confined copy.
     pub(super) place: Place<'a>,
     /// What is kept from the model: every observation passes through it before
@@ -398,7 +400,12 @@ impl Turn<'_> {
             self.settings.timeout,
             self.ledger,
             self.task_id,
-            RunHooks::new(&|| self.observer.cancelled(), stream.as_ref(), self.limits),
+            RunHooks::new(
+                &|| self.observer.cancelled(),
+                stream.as_ref(),
+                self.limits,
+                self.tenant,
+            ),
         );
         self.observer.stream_dropped();
         let result = result?;

@@ -157,14 +157,15 @@ impl EffectOwner for AtomicOwner {
             .resolved()
             .verify(&current)?;
         // The validated resolved value itself is executed, never a second lookup.
-        self.executed.push((bound.tenant, bound.operation, current));
+        self.executed
+            .push((bound.tenant(), bound.operation(), current));
         Ok(if self.lose_reply {
             EffectOutcome::Unknown {
-                operation: bound.operation,
+                operation: bound.operation(),
             }
         } else {
             EffectOutcome::Succeeded {
-                operation: bound.operation,
+                operation: bound.operation(),
             }
         })
     }
@@ -180,13 +181,13 @@ impl EffectOwner for AtomicOwner {
         self.observations = u64::MAX;
         validate_proof(credential, required)?;
         Ok(EffectOutcome::Unknown {
-            operation: legacy.operation,
+            operation: legacy.operation(),
         })
     }
 
     fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
         EffectOutcome::Succeeded {
-            operation: intent.operation,
+            operation: intent.operation(),
         }
     }
 

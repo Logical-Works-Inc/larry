@@ -18,7 +18,7 @@ use crate::sim_error::SimError;
 #[path = "../../tests/support/scratch_base.rs"]
 mod scratch_base;
 pub(crate) use scratch_base::bound_git;
-use scratch_base::guard_base;
+use scratch_base::{guard_base, memory_base};
 
 /// Names scratch directories apart inside one test process.
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -187,6 +187,38 @@ fn sim_tree_a_leftover_at_an_old_name_never_reaches_a_fresh_scratch() -> Result<
     drop(stale);
     assert!(!path.exists(), "the leftover outlived its guard");
     Ok(())
+}
+
+/// A scratch is made in memory only for the temp dir nobody chose, and only on a mount that can
+/// hold one: every other mount table keeps the configured directory (larry#789).
+#[test]
+fn a_default_temp_dir_sends_a_guard_to_memory() {
+    let host = "tmpfs /dev/shm tmpfs rw,nosuid,nodev,inode64 0 0\n";
+    let sized = |options: &str| format!("tmpfs /dev/shm tmpfs {options} 0 0\n");
+    let docker = "shm /dev/shm tmpfs rw,nosuid,nodev,noexec,relatime,size=65536k 0 0\n";
+    let shadowed = format!("{host}{}", sized("rw,size=65536k"));
+    let cases = [
+        ("/tmp", host.to_owned(), true),
+        ("/tmp", sized("rw,size=1048576k"), true),
+        ("/tmp", sized("rw,size=1048575k"), false),
+        ("/tmp", docker.to_owned(), false),
+        ("/tmp", sized("rw,noexec"), false),
+        ("/tmp", sized("ro"), false),
+        ("/tmp", sized("rw,size=lots"), false),
+        ("/tmp", "/dev/sda /dev/shm ext4 rw 0 0\n".to_owned(), false),
+        ("/tmp", "tmpfs /run tmpfs rw 0 0\n".to_owned(), false),
+        ("/tmp", String::new(), false),
+        ("/tmp", shadowed, false),
+        ("/mnt/fast", host.to_owned(), false),
+    ];
+    for (configured, mounts, memory) in cases {
+        let expected = if memory { "/dev/shm" } else { configured };
+        assert_eq!(
+            memory_base(PathBuf::from(configured), &mounts),
+            Path::new(expected),
+            "{configured} with {mounts:?}"
+        );
+    }
 }
 
 /// A file that grows after a reader checked its length (CWE-367): it holds a few bytes when

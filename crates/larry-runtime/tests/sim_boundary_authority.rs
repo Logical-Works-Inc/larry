@@ -31,7 +31,7 @@ use larry_runtime::error::RuntimeError;
 use larry_runtime::journal::{Journal, JournalEntry};
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::FoldProjection;
-use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer};
+use larry_runtime::protocol::{PrincipalIssuer, ProtocolCapability, ProtocolOffer};
 use larry_runtime::runtime::{Runtime, RuntimeSettings, TickReport, restore};
 use lgwks_bot::kernel::clock::Clock;
 use lgwks_std::json::Value;
@@ -168,16 +168,22 @@ fn other(tenant: u8) -> u8 {
     if tenant == first { second } else { first }
 }
 
-/// The offer of a headless client the host authenticated as `principal`.
-fn offer(runtime: &TestRuntime, tenant: u8, principal: WorkerId) -> ProtocolOffer {
+/// The offer of a headless client `issuer` authenticated as `principal`.
+fn offer(
+    issuer: &PrincipalIssuer,
+    runtime: &TestRuntime,
+    tenant: u8,
+    principal: WorkerId,
+) -> ProtocolOffer {
+    let tenant = admitted(TenantId::from_bytes, [tenant; 16]);
     ProtocolOffer::new(
-        admitted(TenantId::from_bytes, [tenant; 16]),
+        tenant,
         runtime.settings().protocol_range(),
         BTreeSet::from([ProtocolCapability::SubmitCommand]),
         true,
         false,
     )
-    .authenticated(principal)
+    .authenticated(issuer.authenticate(tenant, principal))
 }
 
 /// The journal of one displayed effect of `tenant` whose reply was lost, so a
@@ -192,7 +198,8 @@ fn lost_reply(tenant: u8, seed: u64) -> Outcome<Journal> {
         worker(tenant),
         &[grant(tenant, BudgetUnit::Requests, seed)?],
     )?;
-    let own = offer(&runtime, tenant, worker(tenant));
+    let issuer = runtime.principal_issuer()?;
+    let own = offer(&issuer, &runtime, tenant, worker(tenant));
     runtime.submit_protocol(&own, command, Some(shown))?;
     runtime.tick()?;
     assert_eq!(
@@ -338,6 +345,7 @@ fn refused_before_the_retry(edit: Edit, named: &str) -> Outcome {
 fn a_foreign_holder_is_refused_at_the_boundary() -> Outcome {
     for seed in 0..SEEDS {
         let mut runtime = fresh(seed, AtomicOwner::new(seed, 0))?;
+        let issuer = runtime.principal_issuer()?;
         for tenant in order(seed) {
             let command = command(tenant, seed)?;
             let shown = runtime.display(
@@ -346,7 +354,7 @@ fn a_foreign_holder_is_refused_at_the_boundary() -> Outcome {
                 &[grant(tenant, BudgetUnit::Requests, seed)?],
             )?;
             let before = (runtime.journal().len(), runtime.owner().executed().len());
-            let foreign = offer(&runtime, tenant, worker(other(tenant)));
+            let foreign = offer(&issuer, &runtime, tenant, worker(other(tenant)));
             let refused = runtime.submit_protocol(&foreign, command.clone(), Some(shown.clone()));
             assert!(
                 matches!(
@@ -364,7 +372,7 @@ fn a_foreign_holder_is_refused_at_the_boundary() -> Outcome {
                 before,
                 "seed {seed} tenant {tenant}: nothing was recorded or sent"
             );
-            let own = offer(&runtime, tenant, worker(tenant));
+            let own = offer(&issuer, &runtime, tenant, worker(tenant));
             runtime.submit_protocol(&own, command, Some(shown))?;
             runtime.tick()?;
             assert_eq!(

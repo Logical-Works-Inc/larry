@@ -67,7 +67,7 @@ where
                 continue;
             };
             report.reconciled.push(operation);
-            let run = live.intent.run;
+            let run = live.intent.run();
             // `live` was copied before the reach, so the witness is re-read
             // from the table the reach updated: a retry that actually happened
             // has set it, and a reach the fence refused has not.
@@ -110,7 +110,7 @@ where
         Ok(
             match live
                 .intent
-                .strategy
+                .strategy()
                 .reconciliation_action(self.settings.max_effect_attempts)
             {
                 larry_contracts::effect::ReconciliationAction::RetryBounded { max_attempts } => {
@@ -121,7 +121,7 @@ where
                     // unresolved rather than being dispatched after the stop
                     // (larry#332).
                     let cancelling =
-                        self.projection.run_state(live.intent.run) == Some(RunState::Cancelling);
+                        self.projection.run_state(live.intent.run()) == Some(RunState::Cancelling);
                     let step = if cancelling {
                         Retry::Spend
                     } else {
@@ -232,7 +232,7 @@ where
         // effect deliberately.
         match live
             .intent
-            .strategy
+            .strategy()
             .reconciliation_action(self.settings.max_effect_attempts)
         {
             larry_contracts::effect::ReconciliationAction::RetryBounded { max_attempts } => {
@@ -283,9 +283,9 @@ where
 
         for run in cancelling {
             let still_open = self.live.values().any(|live| {
-                live.intent.run == run
+                live.intent.run() == run
                     && matches!(
-                        self.projection.effect_phase(live.intent.operation),
+                        self.projection.effect_phase(live.intent.operation()),
                         Some(EffectPhase::Reserved | EffectPhase::Observed { .. })
                     )
             });

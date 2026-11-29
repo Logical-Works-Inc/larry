@@ -409,6 +409,92 @@ fn an_empty_state_directory_is_never_given_a_store_or_a_secret() -> TestResult {
     Ok(())
 }
 
+/// Runs `larry exec` in `state` as `tenant` under the operator's confinement
+/// opt-out, so a command can mark a file outside its tree and a refused run is
+/// seen to have run nothing.
+fn exec_open_as(state: &Path, tenant: &str, task: &str) -> Result<Output, Box<dyn Error>> {
+    let env = [
+        ("LARRY_STATE_DIR", state.as_os_str()),
+        ("LARRY_TENANT", OsStr::new(tenant)),
+        ("LARRY_EXEC_OPEN", OsStr::new("1")),
+    ];
+    Ok(spawn_larry_args(&["exec"], &env, task.as_bytes())?.wait_with_output()?)
+}
+
+/// A task keyed `key` whose command appends `word` to `marks` and then prints `bytes`
+/// bytes, which its sealed report keeps.
+fn keyed_marking(repo: &Path, key: &str, marks: &Path, word: &str, bytes: u32) -> String {
+    let script = format!(
+        "echo {word} >> {}; head -c {bytes} /dev/zero",
+        marks.display()
+    );
+    lgwks_std::json::json!({
+        "repo": repo.to_string_lossy(),
+        "base": "HEAD",
+        "idempotency_key": key,
+        "acceptance": [["sh", "-c", script]],
+    })
+    .to_string()
+}
+
+/// Sets `tenant`'s limit `word` with `larry limits`.
+fn limits_as(state: &Path, tenant: &str, word: &str) -> TestResult {
+    let output = run_as(&["limits", word], state, tenant, b"")?;
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{tenant} {word}: {}",
+        stderr_of(&output)
+    );
+    Ok(())
+}
+
+/// A tenant at its row or byte quota is refused typed before anything runs, its kept
+/// record still answers a retry, another tenant on the same state directory runs, and a
+/// raised quota admits again (larry#781; the IETF idempotency-key draft lets a server
+/// bound how long and how much it keeps, CWE-770).
+#[test]
+fn a_tenant_at_its_report_quota_is_refused_and_the_others_run() -> TestResult {
+    let (state, origin) = fixture()?;
+    let (state, repo) = (state.path(), origin.path());
+    let scratch = TempDir::new()?;
+    let marks = scratch.path().join("marks");
+    provision_as(state, "alpha", repo)?;
+    provision_as(state, "beta", repo)?;
+    limits_as(state, "alpha", "report_rows=1")?;
+
+    let first = keyed_marking(repo, "first", &marks, "alpha", 1);
+    let ran = exec_open_as(state, "alpha", &first)?;
+    assert_eq!(ran.status.code(), Some(0), "{}", stderr_of(&ran));
+    let second = keyed_marking(repo, "second", &marks, "alpha-again", 1);
+    assert_refused(&exec_open_as(state, "alpha", &second)?, "report_rows");
+    let replayed = exec_open_as(state, "alpha", &first)?;
+    assert_eq!(
+        replayed.status.code(),
+        Some(0),
+        "a kept record answers at quota: {}",
+        stderr_of(&replayed)
+    );
+    assert_eq!(replayed.stdout, ran.stdout, "the retry is the kept report");
+
+    let beta = keyed_marking(repo, "first", &marks, "beta", 2_000_000);
+    limits_as(state, "beta", "report_mib=1")?;
+    let ran = exec_open_as(state, "beta", &beta)?;
+    assert_eq!(ran.status.code(), Some(0), "{}", stderr_of(&ran));
+    let over = keyed_marking(repo, "second", &marks, "beta-again", 1);
+    assert_refused(&exec_open_as(state, "beta", &over)?, "report_mib");
+    assert_eq!(
+        fs::read_to_string(&marks)?,
+        "alpha\nbeta\n",
+        "a refused run ran no command, and each tenant's first ran once"
+    );
+
+    limits_as(state, "alpha", "report_rows=2")?;
+    let raised = exec_open_as(state, "alpha", &second)?;
+    assert_eq!(raised.status.code(), Some(0), "{}", stderr_of(&raised));
+    Ok(())
+}
+
 /// One directory through relative, absolute and symlink paths is one tenant:
 /// the same keyed task maps to the same run id, the same key verifies it, and
 /// a root provisioned through one spelling authorizes the other two (larry#211).

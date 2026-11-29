@@ -109,6 +109,30 @@ fn sources(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     Ok(out)
 }
 
+/// The directory of the codebook's parts (larry#763).
+const CODEBOOK_PARTS: &str = "docs/codebook";
+/// More parts than this is a codebook the check refuses to read whole.
+const MAX_CODEBOOK_PARTS: usize = 64;
+
+/// The codebook as one document: its index and every part, in name order.
+fn codebook(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut parts = Vec::new();
+    for entry in fs::read_dir(root.join(CODEBOOK_PARTS))? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "md") {
+            if parts.len() == MAX_CODEBOOK_PARTS {
+                return Err(
+                    format!("{CODEBOOK_PARTS} holds more than {MAX_CODEBOOK_PARTS}").into(),
+                );
+            }
+            parts.push(path);
+        }
+    }
+    parts.sort();
+    parts.insert(0, root.join("CODEBOOK.md"));
+    Ok(parts)
+}
+
 /// The four-digit numbers `text` cites after `ADR `.
 fn citations(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -151,12 +175,15 @@ fn every_adr_number_names_one_document() -> TestResult {
         .filter_map(|adr| adr_number(&adr.0).map(str::to_owned))
         .collect();
     let mut missing = Vec::new();
+    let mut governed = codebook(root)?;
+    governed.push(root.join("INVARIANTS.md"));
     // The ship checklist too: this decision moved from 0192 to 0195 (larry#755).
-    for document in ["INVARIANTS.md", "CODEBOOK.md", "docs/product/SHIP.md"] {
-        let text = fs::read_to_string(root.join(document))?;
+    governed.push(root.join("docs/product/SHIP.md"));
+    for document in governed {
+        let text = fs::read_to_string(&document)?;
         for number in citations(&text) {
             if !held.contains(&number) {
-                missing.push(format!("{document} cites ADR {number}"));
+                missing.push(format!("{} cites ADR {number}", document.display()));
             }
         }
     }
@@ -191,32 +218,48 @@ fn every_adr_number_names_one_document() -> TestResult {
 /// holds the old number for another decision.
 #[test]
 fn a_proof_comment_cites_the_receipt_decision_by_its_held_number() -> TestResult {
+    cited_by_held_number(
+        "-a-receipt-seals-its-journeys-and-numbers.md",
+        &["larry#701, ADR ", "larry#710, ADR "],
+    )
+}
+
+/// The report quota decision moved from 0204 while open pull requests held that number
+/// (larry#781). Once one of them lands, the first check passes a citation left behind.
+#[test]
+fn a_report_quota_citation_names_the_decision_by_its_held_number() -> TestResult {
+    cited_by_held_number(
+        "-kept-reports-have-a-tenant-quota.md",
+        &["larry#781, ADR ", "larry#781, CWE-770, ADR "],
+    )
+}
+
+/// Fails when a source, the codebook or the invariants cite the decision in the file ending
+/// in `slug`, as one of `prefixes` and a number, by a number that file does not hold.
+fn cited_by_held_number(slug: &str, prefixes: &[&str]) -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let receipt = adrs(root)?
+    let held = adrs(root)?
         .iter()
-        .find(|adr| {
-            adr.0
-                .ends_with("-a-receipt-seals-its-journeys-and-numbers.md")
-        })
+        .find(|adr| adr.0.ends_with(slug))
         .and_then(|adr| adr_number(&adr.0).map(str::to_owned))
-        .ok_or("no receipt decision")?;
+        .ok_or("no decision under that slug")?;
     let mut documents = sources(root)?;
-    documents.push(root.join("CODEBOOK.md"));
+    documents.extend(codebook(root)?);
     documents.push(root.join("INVARIANTS.md"));
     let mut stale = Vec::new();
     for document in documents {
         let text = fs::read_to_string(&document)?;
-        for issue in ["larry#701, ADR ", "larry#710, ADR "] {
-            for after in text.split(issue).skip(1) {
-                if !after.starts_with(receipt.as_str()) {
-                    stale.push(format!("{} after {issue}", document.display()));
+        for prefix in prefixes {
+            for after in text.split(prefix).skip(1) {
+                if !after.starts_with(held.as_str()) {
+                    stale.push(format!("{} after {prefix}", document.display()));
                 }
             }
         }
     }
     assert!(
         stale.is_empty(),
-        "the receipt decision is ADR {receipt}; another number is cited in: {stale:?}"
+        "the decision {slug} is ADR {held}; another number is cited in: {stale:?}"
     );
     Ok(())
 }
