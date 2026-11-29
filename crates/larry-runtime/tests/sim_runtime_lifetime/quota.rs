@@ -2,7 +2,10 @@
 //! journal from wedging the runtime.
 
 use std::cell::Cell;
-use std::time::{Duration, Instant};
+use std::time::Instant;
+
+/// The seeds the counted lifetime runs under, each drawing its tenants and quota.
+const SEEDS: u64 = 2;
 
 use larry_contracts::authority::Grant;
 use larry_contracts::effect::{EffectIntent, TerminalReceipt};
@@ -79,63 +82,104 @@ fn sim_a_journal_filled_by_admissions_still_finishes_every_admitted_command() ->
     Ok(())
 }
 
+/// The most facts open work leaves in the journal when a retirement folds it: in
+/// a drive that finishes each run before the next, one command waiting.
+const OPEN_FACTS: usize = 1;
+
+/// The most runs the quota's journal holds, so the most one retirement can let
+/// go or the view can answer, however many runs came before.
+const QUOTA_RUNS: usize = 64;
+
 /// A hundred thousand runs of four tenants under a byte quota alone: the run
 /// table never fills, finished runs leave before the quota, memory stays flat
-/// past the first ten thousand, and so does the time a run takes (larry#800).
-/// Time is compared as the fastest 1,000 runs of the last 30,000 against the
-/// fastest of the first 30,000: the minimum is what a loaded host moves least.
+/// past the first ten thousand, and so does the work of a retirement (larry#800).
+/// In every block of 10,000 runs each retirement folds only what is open, lets go
+/// no more than the quota holds, and the view answers no run it does not track.
+/// The work is counted, never timed: the block times are only printed.
 #[test]
 fn sim_a_hundred_thousand_runs_under_the_byte_quota_stay_flat() -> Sim {
-    let mut runtime: TestRuntime =
-        Runtime::new(narrow(65_536, 65_536)?, succeeding(1..=100_000), clock()?)?;
-    let mut longest = 0_usize;
-    let (mut early, mut peak) = (0_u64, 0_u64);
-    // How long each 1,000 runs took, the memory sample left out.
-    let mut spans: Vec<Duration> = Vec::with_capacity(100);
-    let mut began = Instant::now();
-    for index in 1..=100_000_u64 {
-        complete(&mut runtime, of_four(index)?, index)?;
-        longest = longest.max(runtime.journal().len());
-        assert!(runtime.projection().run_count() < 1_024, "run {index}");
-        if index % 1_000 == 0 {
-            spans.push(began.elapsed());
-            peak = peak.max(resident()?);
-            if index == 10_000 {
-                early = peak;
+    for seed in 0..SEEDS {
+        let bytes = 65_536_usize.saturating_add(usize::try_from(seed)?.saturating_mul(16_384));
+        let holder = |index| tenant(drawn(seed, index) % 4 + 1);
+        let mut runtime: Runtime<Probed, ScriptedOwner> =
+            Runtime::new(narrow(65_536, bytes)?, succeeding(1..=100_000), clock()?)?;
+        let mut longest = 0_usize;
+        let (mut early, mut peak) = (0_u64, 0_u64);
+        let mut blocks: Vec<(Touched, usize)> = Vec::with_capacity(10);
+        let mut millis: Vec<u128> = Vec::with_capacity(10);
+        let mut began = Instant::now();
+        TOUCHED.with(Cell::take);
+        for index in 1..=100_000_u64 {
+            runtime.submit(command(holder(index), index)?)?;
+            let report = runtime.tick()?;
+            assert_eq!(report.receipts().len(), 1, "seed {seed}: run {index}");
+            longest = longest.max(runtime.journal().len());
+            if index % 1_000 == 0 {
+                peak = peak.max(resident()?);
+                if index == 10_000 {
+                    early = peak;
+                }
             }
-            began = Instant::now();
+            if index % 10_000 == 0 {
+                millis.push(began.elapsed().as_millis());
+                let view = runtime.projection();
+                let answered = (1..=index)
+                    .filter(|&run| view.run_state(run_of(run)).is_some())
+                    .count();
+                assert_eq!(
+                    answered,
+                    view.run_count(),
+                    "seed {seed}: at run {index} the view answers runs it does not track"
+                );
+                blocks.push((TOUCHED.with(Cell::take), answered));
+                began = Instant::now();
+            }
         }
+        writeln!(
+            std::io::stdout().lock(),
+            "byte quota, seed {seed}: ms for each block of 10,000 runs {millis:?} (not asserted)"
+        )?;
+        assert_eq!(blocks.len(), 10, "seed {seed}");
+        let (first, _) = *blocks.first().ok_or("no block")?;
+        assert!(first.retirements > 0, "seed {seed}: nothing retired");
+        for (block, &(touched, answered)) in blocks.iter().enumerate() {
+            writeln!(
+                std::io::stdout().lock(),
+                "byte quota, seed {seed}, block {block}: {touched:?}, {answered} runs answered"
+            )?;
+            // Bounded by what is open and what one quota holds.
+            assert!(
+                touched.folded <= OPEN_FACTS
+                    && touched.kept <= OPEN_FACTS
+                    && touched.left <= QUOTA_RUNS
+                    && answered <= QUOTA_RUNS,
+                "seed {seed}, block {block}: {touched:?}, {answered} answered"
+            );
+            // Flat: the last block's retirements are the first block's, one
+            // more or less for where a block's edge falls.
+            assert!(
+                (touched.folded, touched.kept, touched.left)
+                    == (first.folded, first.kept, first.left)
+                    && touched.retirements.abs_diff(first.retirements) <= 1,
+                "seed {seed}, block {block}: {touched:?} against {first:?}"
+            );
+        }
+        writeln!(
+            std::io::stdout().lock(),
+            "byte quota, seed {seed}: longest journal {longest} entries; rss peak {early} KiB at \
+             10,000 runs and {peak} KiB at 100,000"
+        )?;
+        assert!(longest <= 1_000, "the journal held {longest} entries");
+        assert!(
+            peak.saturating_sub(early) <= FLAT_KIB,
+            "rss grew from {early} KiB to {peak} KiB over 90,000 runs"
+        );
+        assert_eq!(runtime.owner().dispatched().len(), 100_000);
+        assert_eq!(
+            runtime.status(holder(1), run_of(1))?,
+            Some(RunState::Completed)
+        );
     }
-    let blocks: Vec<u128> = spans
-        .chunks(10)
-        .map(|block| block.iter().sum::<Duration>().as_millis())
-        .collect();
-    let first = spans.iter().take(30).min().ok_or("no early span")?;
-    let last = spans.iter().rev().take(30).min().ok_or("no late span")?;
-    writeln!(
-        std::io::stdout().lock(),
-        "byte quota: ms for each block of 10,000 runs {blocks:?}; fastest 1,000 runs \
-         {first:?} in the first 30,000 and {last:?} in the last 30,000"
-    )?;
-    assert!(
-        *last <= first.saturating_mul(2),
-        "1,000 runs took {first:?} early and {last:?} late: a run's cost grows with history"
-    );
-    writeln!(
-        std::io::stdout().lock(),
-        "byte quota: longest journal {longest} entries; rss peak {early} KiB at 10,000 runs and \
-         {peak} KiB at 100,000"
-    )?;
-    assert!(longest <= 1_000, "the journal held {longest} entries");
-    assert!(
-        peak.saturating_sub(early) <= FLAT_KIB,
-        "rss grew from {early} KiB to {peak} KiB over 90,000 runs"
-    );
-    assert_eq!(runtime.owner().dispatched().len(), 100_000);
-    assert_eq!(
-        runtime.status(of_four(1)?, run_of(1))?,
-        Some(RunState::Completed)
-    );
     Ok(())
 }
 
@@ -348,17 +392,33 @@ fn sim_a_journal_file_at_its_byte_quota_refuses_and_holds_its_size() -> Sim {
     Ok(())
 }
 
+/// What the retirements since the last take touched, the most of any one.
+#[derive(Debug, Clone, Copy, Default)]
+struct Touched {
+    /// How many folded the journal again.
+    retirements: u32,
+    /// Facts folded.
+    folded: usize,
+    /// Run views kept.
+    kept: usize,
+    /// Run views let go.
+    left: usize,
+}
+
 thread_local! {
     /// Whether the next fold of a whole history fails, as a process that dies
     /// between dropping retired entries and rebuilding its view would.
     static INTERRUPT: Cell<bool> = const { Cell::new(false) };
+    /// What [`Probed`] counted on this thread.
+    static TOUCHED: Cell<Touched> = Cell::default();
 }
 
-/// The fold, interrupted when [`INTERRUPT`] says so.
+/// The fold, counted into [`TOUCHED`] and interrupted when [`INTERRUPT`] says so.
+/// A runtime that restores nothing folds a whole journal only to retire.
 #[derive(Debug, Default)]
-struct Interrupted(FoldProjection);
+struct Probed(FoldProjection);
 
-impl ProjectionBackend for Interrupted {
+impl ProjectionBackend for Probed {
     fn with_capacity(capacity: usize) -> Self {
         Self(FoldProjection::new(capacity))
     }
@@ -371,7 +431,19 @@ impl ProjectionBackend for Interrupted {
                 rederived: RunState::Draft,
             });
         }
-        self.0.rebuild(journal)
+        let held = self.0.run_count();
+        self.0.rebuild(journal)?;
+        let kept = self.0.run_count();
+        TOUCHED.with(|cell| {
+            let seen = cell.get();
+            cell.set(Touched {
+                retirements: seen.retirements.saturating_add(1),
+                folded: seen.folded.max(journal.len()),
+                kept: seen.kept.max(kept),
+                left: seen.left.max(held.saturating_sub(kept)),
+            });
+        });
+        Ok(())
     }
 
     fn apply(&mut self, event: &Event) -> Result<(), RuntimeError> {
@@ -443,7 +515,7 @@ fn sim_a_compaction_interrupted_half_way_restores_every_sealed_answer() -> Sim {
     for seed in 0..8_u64 {
         let holder = tenant(1);
         let first = seed.saturating_mul(1_000).saturating_add(1);
-        let mut runtime: Runtime<Interrupted, ScriptedOwner> = Runtime::new(
+        let mut runtime: Runtime<Probed, ScriptedOwner> = Runtime::new(
             narrow(65_536, 16_384)?,
             succeeding(first..first + 500),
             clock()?,

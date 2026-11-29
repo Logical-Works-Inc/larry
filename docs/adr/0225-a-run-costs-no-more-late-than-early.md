@@ -1,11 +1,11 @@
 ---
 type: ADR
 title: "ADR 0225: a run costs no more late in a long runtime than early"
-description: How the runtime sims hold a retirement to the cost of what leaves, and why no retire method was added.
+description: How the runtime sims hold a retirement to the work of what is open, and why no retire method was added.
 resource: /docs/adr/0225-a-run-costs-no-more-late-than-early.md
 tags: [larry, adr, runtime, retirement, projection, sim]
 generated: {by: claude-code, at: 2026-11-29}
-verified: {by: claude-code, method: the timed sim red on the source of main before larry#786 and green after it, on the Oracle box, 2026-11-29}
+verified: {by: claude-code, method: the counted sim red on the source of main before larry#786 and green after it, on the Oracle box, 2026-11-29}
 status: accepted
 stale_after: 2027-05-29
 sources: [larry#800, larry#786, larry#415]
@@ -23,27 +23,34 @@ it removed.
 
 ## Decision
 
-- The 100,000-run byte-quota sim times each 1,000 runs and prints each block of 10,000.
-- The fastest 1,000 runs of the last 30,000 take at most twice the fastest of the first 30,000. The
-  minimum is what a loaded host moves least. No fixed time is asserted.
+- The 100,000-run byte-quota sim counts the work of each retirement and asserts no time.
+- A test-only `ProjectionBackend` wraps the fold on the real retirement path. It counts the facts
+  folded, the run views kept and the run views let go.
+- In each of ten blocks of 10,000 runs, for each seed: a retirement folds and keeps at most one,
+  lets go at most 64 runs, and its counts equal the first block's.
+- At the end of each block the view answers exactly the runs it tracks, of every run so far.
+- The block times are printed as information.
 - A second sim compares the view after each run with a fresh fold of the same journal, 8 seeds.
 - The projection keeps `rebuild` as its one way to follow a retirement: it folds what is still open.
 
 ## Consequences
 
-- MEASURED on the Oracle box, the sim alone: the ten blocks took 1,063 to 6,744 ms and the fastest
-  1,000 runs 75.7 ms early and 396.0 ms late before ADR 0220; 1,668 to 2,243 ms, 169.6 ms and
-  135.8 ms after it.
-- MEASURED with 34 other sims on the same cores: 186.3 ms early and 142.8 ms late.
-- A host that doubles its load for the last 30,000 runs and holds it there would turn the sim red.
+- MEASURED on the Oracle box, 2 seeds of 100,000 runs: after ADR 0220 a retirement folds 0 facts
+  and keeps 0 views in each block. Before it, the view answered 10,000 runs at run 10,000 while it
+  tracked 4, and the sim failed there.
+- The counts do not depend on the host or its load.
+- The rows a retirement writes are not counted: the runtime has no counter for them. One row set
+  follows each run let go.
 - A restore still folds the whole open history.
-- Reverse when the sim is red on an unchanged tree; then count the rows a retirement reads instead.
+- Reverse when a retirement gets slower with history and these counts stay flat; then count the rows.
 
 ## Rejected
 
+- A bound on elapsed time, first a fixed time and then late blocks at twice early ones: it measures
+  the host, and a host that doubles its load fails an unchanged tree.
 - `ProjectionBackend::retire` that removes only the leaving runs: after ADR 0220 the view holds no
   retired answer, so it would be a second way to build the same view.
-- A fixed time per block: it measures the host, not the runtime.
+- A row counter in the runtime: a public probe with no product caller.
 
 ## Falsifiers
 
