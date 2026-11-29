@@ -16,15 +16,19 @@ const MAX_STREAMED_CALLS: usize = 16;
 pub(super) fn chat_turn(turn: &Message) -> Value {
     match turn.link {
         Link::Plain => json!({ "role": turn.role.as_str(), "content": turn.content }),
-        Link::Called(ref call) => json!({
-            "role": turn.role.as_str(),
-            "content": null,
-            "tool_calls": [{
-                "id": call.id,
-                "type": "function",
-                "function": { "name": call.name, "arguments": call.arguments },
-            }],
-        }),
+        Link::Called(ref calls) => {
+            let calls: Vec<Value> = calls
+                .iter()
+                .map(|call| {
+                    json!({
+                        "id": call.id,
+                        "type": "function",
+                        "function": { "name": call.name, "arguments": call.arguments },
+                    })
+                })
+                .collect();
+            json!({ "role": turn.role.as_str(), "content": null, "tool_calls": calls })
+        }
         Link::Answered(ref id) => {
             json!({ "role": "tool", "tool_call_id": id, "content": turn.content })
         }
@@ -78,22 +82,45 @@ pub(super) fn called(choice: &Value) -> Called {
     }
 }
 
-/// One turn as the Messages shape carries it: text, the `tool_use` block of the
-/// model's call, or the `tool_result` block that answers it.
-pub(super) fn messages_turn(turn: &Message) -> Value {
-    let content = match turn.link {
-        Link::Plain => json!(turn.content),
-        Link::Called(ref call) => json!([{
-            "type": "tool_use",
-            "id": call.id,
-            "name": call.name,
-            "input": input_of(&call.arguments),
-        }]),
-        Link::Answered(ref id) => {
-            json!([{ "type": "tool_result", "tool_use_id": id, "content": turn.content }])
-        }
-    };
-    json!({ "role": turn.role.as_str(), "content": content })
+/// The Messages list of `turns`, none of them a system turn: text, the
+/// `tool_use` blocks of the model's calls, and the `tool_result` blocks that
+/// answer them, which ride together in one user turn as the API requires.
+pub(super) fn messages_turns<'m>(turns: impl Iterator<Item = &'m Message>) -> Vec<Value> {
+    let mut list = Vec::new();
+    let mut results = Vec::new();
+    for turn in turns {
+        let content = match turn.link {
+            Link::Answered(ref id) => {
+                results.push(
+                    json!({ "type": "tool_result", "tool_use_id": id, "content": turn.content }),
+                );
+                continue;
+            }
+            Link::Plain => json!(turn.content),
+            Link::Called(ref calls) => Value::Array(calls.iter().map(use_block).collect()),
+        };
+        close_results(&mut list, &mut results);
+        list.push(json!({ "role": turn.role.as_str(), "content": content }));
+    }
+    close_results(&mut list, &mut results);
+    list
+}
+
+/// Ends the user turn of the results gathered so far, when there are any.
+fn close_results(list: &mut Vec<Value>, results: &mut Vec<Value>) {
+    if !results.is_empty() {
+        list.push(json!({ "role": "user", "content": std::mem::take(results) }));
+    }
+}
+
+/// The `tool_use` block of one call.
+fn use_block(call: &ToolCall) -> Value {
+    json!({
+        "type": "tool_use",
+        "id": call.id,
+        "name": call.name,
+        "input": input_of(&call.arguments),
+    })
 }
 
 /// A call's arguments as the object its block carried. Only a call whose

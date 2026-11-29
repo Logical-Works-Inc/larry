@@ -103,15 +103,16 @@ fn anthropic_body(model: &str, temperature: Option<f64>, messages: &[Message]) -
 
 /// The members of an Anthropic Messages request.
 fn anthropic_members(model: &str, temperature: Option<f64>, messages: &[Message]) -> Map {
-    let mut system: Vec<&str> = Vec::new();
-    let mut turns: Vec<Value> = Vec::new();
-    for turn in messages {
-        if turn.role == super::Role::System {
-            system.push(turn.content.as_str());
-        } else {
-            turns.push(tools::messages_turn(turn));
-        }
-    }
+    let system: Vec<&str> = messages
+        .iter()
+        .filter(|turn| turn.role == super::Role::System)
+        .map(|turn| turn.content.as_str())
+        .collect();
+    let turns = tools::messages_turns(
+        messages
+            .iter()
+            .filter(|turn| turn.role != super::Role::System),
+    );
     let mut object = body_base(model, temperature);
     object.insert(String::from("max_tokens"), json!(ADAPTER_MAX_TOKENS));
     object.insert(String::from("messages"), Value::Array(turns));

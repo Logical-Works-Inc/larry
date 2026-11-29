@@ -28,14 +28,20 @@ use crate::model::{
 };
 
 /// Observations kept whole at the tail; older ones keep their status line only.
+/// The newest reply's are all kept, however many calls it made.
 const KEEP_OBSERVED: usize = 4;
 /// Exchanges never folded: the newest stays whole, so the model sees its last step.
 const KEEP_EXCHANGES: usize = 1;
-/// Most exchanges kept unfolded.
+/// Most exchanges of one step each kept unfolded.
 const MAX_EXCHANGES: usize = 120;
 /// Exchanges a fold past [`MAX_EXCHANGES`] leaves, so that fold runs once in 24
 /// steps rather than on every step.
 const LOW_EXCHANGES: usize = 96;
+/// Most turns kept unfolded: a reply and each result that answered it is one
+/// (ADR 0191).
+const MAX_TURNS: usize = 2 * MAX_EXCHANGES;
+/// Turns a fold past [`MAX_TURNS`] leaves.
+const LOW_TURNS: usize = 2 * LOW_EXCHANGES;
 /// Most lines the record keeps; older lines are counted, never kept.
 const MAX_RECORD_LINES: usize = 64;
 /// Bytes of a command or a refusal one record line keeps.
@@ -61,12 +67,12 @@ const REFUSED_ASK: &str =
 const REFUSED_CALL: &str = ". Call exactly one tool.";
 
 const _: () = assert!(
-    MAX_MESSAGES.checked_sub(4 + 2 * MAX_EXCHANGES).is_some(),
-    "the head, the record and every unfolded exchange fit the client's message bound"
+    MAX_MESSAGES.checked_sub(4 + MAX_TURNS).is_some(),
+    "the head, the record and every unfolded turn fit the client's message bound"
 );
 const _: () = assert!(
-    matches!(MAX_EXCHANGES.checked_sub(LOW_EXCHANGES), Some(1..)),
-    "a fold past the exchange bound leaves fewer than the bound"
+    matches!(MAX_TURNS.checked_sub(LOW_TURNS), Some(1..)),
+    "a fold past the turn bound leaves fewer than the bound"
 );
 
 /// `parts` quarters of `whole`, rounded down.
@@ -207,8 +213,8 @@ fn one_line(text: &str) -> String {
 pub(super) enum Said {
     /// Its text.
     Text(String),
-    /// A call of a tool that parsed into a step.
-    Called(ToolCall),
+    /// Its calls of tools, each answered by one turn.
+    Called(Vec<ToolCall>),
 }
 
 impl From<String> for Said {
@@ -222,18 +228,29 @@ impl Said {
     fn len(&self) -> usize {
         match *self {
             Self::Text(ref text) => text.len(),
-            Self::Called(ref call) => call.name.len().saturating_add(call.arguments.len()),
+            Self::Called(ref calls) => calls.iter().fold(0, |bytes: usize, call| {
+                bytes
+                    .saturating_add(call.name.len())
+                    .saturating_add(call.arguments.len())
+            }),
         }
     }
 }
 
-/// One model reply and the user turn that answered it.
+/// One model reply and the turns that answered it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Exchange {
     /// The reply as the conversation keeps it.
     reply: Said,
-    /// What answered it.
-    answer: Answer,
+    /// What answered it: one turn, or one for each call in order.
+    answers: Vec<Answer>,
+}
+
+impl Exchange {
+    /// The turns it adds to a request.
+    fn turns(&self) -> usize {
+        self.answers.len().saturating_add(1)
+    }
 }
 
 /// What auto-compaction did in one session; sealed in its report.
@@ -327,10 +344,22 @@ impl Conversation {
 
     /// Appends `reply` and the turn that answered it.
     pub(super) fn push(&mut self, reply: impl Into<Said>, answer: Answer) {
+        self.push_batch(reply, vec![answer]);
+    }
+
+    /// Appends `reply` and the turns that answered its calls, one for each in order.
+    pub(super) fn push_batch(&mut self, reply: impl Into<Said>, answers: Vec<Answer>) {
         self.exchanges.push_back(Exchange {
             reply: reply.into(),
-            answer,
+            answers,
         });
+    }
+
+    /// The turns the unfolded exchanges add to a request.
+    fn turns(&self) -> usize {
+        self.exchanges.iter().fold(0, |turns: usize, exchange| {
+            turns.saturating_add(exchange.turns())
+        })
     }
 
     /// The next request as `client` encodes it now.
@@ -357,7 +386,7 @@ impl Conversation {
     /// [`Overflow::Irreducible`] when even the compacted request is over the window.
     pub(super) fn prepare(&mut self, client: &ModelClient) -> Result<Request, Overflow> {
         let mut request = self.encoded(client);
-        if request.bytes() > quarters(self.window, 3) || self.exchanges.len() > MAX_EXCHANGES {
+        if request.bytes() > quarters(self.window, 3) || self.turns() > MAX_TURNS {
             request = self.compact(client, quarters(self.window, 2));
         }
         if request.bytes() > self.window {
@@ -389,7 +418,11 @@ impl Conversation {
     /// drops the oldest record lines, each stage only while still over.
     fn compact(&mut self, client: &ModelClient, target: usize) -> Request {
         self.tally.runs = self.tally.runs.saturating_add(1);
-        self.clear(KEEP_OBSERVED);
+        let newest = match self.exchanges.back() {
+            Some(last) => last.answers.len(),
+            None => 0,
+        };
+        self.clear(KEEP_OBSERVED.max(newest));
         let mut request = self.encoded(client);
         // A pass re-measures what the last one left: the first fold also adds
         // the record turn, which its estimate cannot see. A pass that shortens
@@ -420,11 +453,16 @@ impl Conversation {
     /// Clears the output of every observation but the newest `keep`.
     fn clear(&mut self, keep: usize) {
         let mut kept = 0_usize;
-        for exchange in self.exchanges.iter_mut().rev() {
+        let answers = self
+            .exchanges
+            .iter_mut()
+            .rev()
+            .flat_map(|exchange| exchange.answers.iter_mut().rev());
+        for answer in answers {
             if let Answer::Observed {
                 output: ref mut output @ Some(_),
                 ..
-            } = exchange.answer
+            } = *answer
             {
                 if kept < keep {
                     kept = kept.saturating_add(1);
@@ -436,33 +474,36 @@ impl Conversation {
         }
     }
 
-    /// Folds the oldest exchanges into the record until their bytes cover
-    /// `excess` and, past [`MAX_EXCHANGES`], until [`LOW_EXCHANGES`] remain.
+    /// Folds the oldest exchanges into the record, one line for each step, until
+    /// their bytes cover `excess` and, past [`MAX_TURNS`], until at most
+    /// [`LOW_TURNS`] remain.
     fn fold(&mut self, excess: usize) {
-        let low = if self.exchanges.len() > MAX_EXCHANGES {
-            LOW_EXCHANGES
+        let mut held = self.turns();
+        let low = if held > MAX_TURNS {
+            LOW_TURNS
         } else {
-            MAX_EXCHANGES
+            MAX_TURNS
         };
         let mut saved = 0_usize;
-        while self.exchanges.len() > KEEP_EXCHANGES
-            && (saved < excess || self.exchanges.len() > low)
-        {
+        while self.exchanges.len() > KEEP_EXCHANGES && (saved < excess || held > low) {
             let Some(oldest) = self.exchanges.pop_front() else {
                 break;
             };
-            let line = oldest.answer.record_line();
-            let spent = oldest
-                .reply
-                .len()
-                .saturating_add(oldest.answer.text_len())
-                .saturating_add(TURN_FRAMING);
-            saved = saved.saturating_add(spent.saturating_sub(line.len()));
-            self.record.push_back(line);
-            if self.record.len() > MAX_RECORD_LINES {
-                self.record.pop_front();
+            held = held.saturating_sub(oldest.turns());
+            let mut spent = oldest.reply.len();
+            for answer in &oldest.answers {
+                let line = answer.record_line();
+                spent = spent
+                    .saturating_add(answer.text_len())
+                    .saturating_add(TURN_FRAMING)
+                    .saturating_sub(line.len());
+                self.record.push_back(line);
+                if self.record.len() > MAX_RECORD_LINES {
+                    self.record.pop_front();
+                }
+                self.tally.folded = self.tally.folded.saturating_add(1);
             }
-            self.tally.folded = self.tally.folded.saturating_add(1);
+            saved = saved.saturating_add(spent);
         }
     }
 
@@ -506,29 +547,38 @@ impl Conversation {
             messages.push(Message::new(Role::User, CONTINUE));
         }
         for exchange in &self.exchanges {
-            let answer = match exchange.answer {
-                Answer::Refused { ref fault } => {
-                    let ask = if self.offers_tools() {
-                        REFUSED_CALL
-                    } else {
-                        REFUSED_ASK
-                    };
-                    format!("{REFUSED}{fault}{ask}")
-                }
-                Answer::Observed { .. } => exchange.answer.text(),
-            };
             match exchange.reply {
                 Said::Text(ref text) => {
                     messages.push(Message::new(Role::Assistant, text.clone()));
-                    messages.push(Message::new(Role::User, answer));
+                    for answer in &exchange.answers {
+                        messages.push(Message::new(Role::User, self.shown(answer)));
+                    }
                 }
-                Said::Called(ref call) => {
-                    messages.push(Message::called(call.clone()));
-                    messages.push(Message::answered(&call.id, answer));
+                Said::Called(ref calls) => {
+                    messages.push(Message::called(calls.clone()));
+                    for (call, answer) in calls.iter().zip(&exchange.answers) {
+                        messages.push(Message::answered(&call.id, self.shown(answer)));
+                    }
                 }
             }
         }
         messages
+    }
+
+    /// The text of the turn `answer` is sent back in: a refused reply is asked
+    /// again in the protocol the session speaks.
+    fn shown(&self, answer: &Answer) -> String {
+        match *answer {
+            Answer::Refused { ref fault } => {
+                let ask = if self.offers_tools() {
+                    REFUSED_CALL
+                } else {
+                    REFUSED_ASK
+                };
+                format!("{REFUSED}{fault}{ask}")
+            }
+            Answer::Observed { .. } => answer.text(),
+        }
     }
 }
 

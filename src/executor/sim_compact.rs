@@ -497,6 +497,85 @@ fn sim_compaction_request_bytes_p50_p95_p99() -> TestResult {
     Ok(())
 }
 
+/// A session of replies that call up to 16 tools each (ADR 0191) stays within
+/// the client's message bound and its window, counts every step it folds, and
+/// keeps all of the newest reply's results while older ones are cleared.
+#[test]
+fn sim_batches_stay_in_the_message_bound_and_the_newest_stays_whole() -> TestResult {
+    let model = client(65_536)?;
+    let (mut wide, mut folded, mut cleared) = (0_usize, 0_usize, 0_usize);
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed.wrapping_add(7 << 32));
+        let mut conversation =
+            Conversation::new(SYSTEM, String::from("task"), model.request_bound());
+        let mut pushed = 0_usize;
+        for index in 0..48_usize {
+            let size = upto(&mut rng, 16)?.saturating_add(1);
+            let calls = (0..size)
+                .map(|at| ToolCall {
+                    id: format!("call-{index}-{at}"),
+                    name: String::from("shell"),
+                    arguments: String::from("{}"),
+                })
+                .collect();
+            let mut answers = Vec::with_capacity(size);
+            for at in 0..size {
+                answers.push(Answer::Observed {
+                    step: pushed.saturating_add(at),
+                    command: format!("echo {index} {at}"),
+                    status: String::from("exit status 0"),
+                    output: Some("o".repeat(upto(&mut rng, 400)?)),
+                });
+            }
+            conversation.push_batch(Said::Called(calls), answers);
+            pushed = pushed.saturating_add(size);
+            let runs = conversation.tally.runs;
+            let request = conversation.prepare(&model)?;
+            assert!(request.messages() <= MAX_MESSAGES, "seed {seed} {index}");
+            assert!(
+                request.bytes() <= conversation.window,
+                "seed {seed} {index}"
+            );
+            let newest = conversation.exchanges.back().ok_or("a newest reply")?;
+            let whole = newest
+                .answers
+                .iter()
+                .filter(|answer| {
+                    matches!(
+                        **answer,
+                        Answer::Observed {
+                            output: Some(_),
+                            ..
+                        }
+                    )
+                })
+                .count();
+            assert_eq!(whole, size, "seed {seed} {index}: the newest stays whole");
+            let held = conversation
+                .exchanges
+                .iter()
+                .fold(0_usize, |held, exchange| {
+                    held.saturating_add(exchange.answers.len())
+                });
+            assert_eq!(
+                conversation.tally.folded.saturating_add(held),
+                pushed,
+                "seed {seed} {index}: every step is held or counted"
+            );
+            if size > super::KEEP_OBSERVED && conversation.tally.runs > runs {
+                wide = wide.saturating_add(1);
+            }
+        }
+        folded = folded.saturating_add(conversation.tally.folded);
+        cleared = cleared.saturating_add(conversation.tally.cleared);
+    }
+    assert!(
+        wide > 0 && folded > 0 && cleared > 0,
+        "a compaction met a wide newest reply: {wide} {folded} {cleared}"
+    );
+    Ok(())
+}
+
 /// The fold's estimate counts a kept reply's bytes: a text reply's own, a
 /// call's name and arguments (OpenAI chat `tool_calls`).
 #[test]
@@ -509,7 +588,16 @@ fn sim_a_kept_call_counts_its_name_and_arguments() -> TestResult {
             name: String::from("shell"),
             arguments: "a".repeat(size),
         };
-        assert_eq!(Said::Called(call).len(), size.saturating_add(5), "{seed}");
+        assert_eq!(
+            Said::Called(vec![call.clone()]).len(),
+            size.saturating_add(5),
+            "{seed}"
+        );
+        assert_eq!(
+            Said::Called(vec![call.clone(), call]).len(),
+            size.saturating_add(5).saturating_mul(2),
+            "{seed}: every call of a batch"
+        );
         assert_eq!(Said::from("b".repeat(size)).len(), size, "{seed}");
     }
     Ok(())
