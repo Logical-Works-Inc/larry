@@ -27,7 +27,7 @@ use lgwks_bot::kernel::gate::GrantSet;
 use lgwks_macros::Error;
 use lgwks_std::seeded::Seeded;
 
-use super::super::owner::TaskOwner;
+use super::super::owner::{Step, TaskOwner};
 use crate::admitted::admitted;
 use crate::executor::fence_control::{FenceControl, read, report_line};
 use crate::executor::receipt::seeded_key;
@@ -46,6 +46,7 @@ fn spelled(value: Option<&str>) -> String {
     match read(&environment) {
         Ok(None) => "none".to_owned(),
         Ok(Some(FenceControl::Revoke)) => "revoke".to_owned(),
+        Ok(Some(FenceControl::RevokeAfter(commands))) => format!("revoke after {commands}"),
         Ok(Some(FenceControl::Advance)) => "advance".to_owned(),
         Ok(Some(FenceControl::Authenticate(epoch))) => format!("authenticate {}", epoch.value()),
         Err(ExecError::BadFenceControl { value, cause }) => format!("refused {value:?}: {cause}"),
@@ -57,8 +58,19 @@ fn spelled(value: Option<&str>) -> String {
 /// anything else fails closed naming the value and the cause (CWE-20, larry#215, ADR 0121).
 #[test]
 fn sim_every_spelling_of_the_fence_action_reads_or_fails_closed() {
-    const EXPECTED: &str = "expected revoke, advance or authenticate:<epoch>";
+    const EXPECTED: &str =
+        "expected revoke, advance, revoke-after:<commands> or authenticate:<epoch>";
     for (value, want) in [
+        ("revoke-after:0", "revoke after 0".to_owned()),
+        ("revoke-after:16", "revoke after 16".to_owned()),
+        (
+            "revoke-after:-1",
+            "refused \"revoke-after:-1\": invalid digit found in string".to_owned(),
+        ),
+        (
+            "revoke-after",
+            format!("refused \"revoke-after\": {EXPECTED}"),
+        ),
         ("revoke", "revoke".to_owned()),
         ("advance", "advance".to_owned()),
         ("revoke:", "revoke".to_owned()),
@@ -288,16 +300,19 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
     let at = SystemTime::UNIX_EPOCH;
     for succeeds in [true, false] {
         let runs = Rc::new(Cell::new(0_u32));
-        let slot = Rc::new(RefCell::new(None));
+        let asked = intent(4, tenant);
+        let (step, slot) = Step::new(
+            asked.operation,
+            b"larry.executor/v1",
+            b"task".to_vec(),
+            body(succeeds, Rc::clone(&runs)),
+        );
         let mut owner = TaskOwner {
             repo: Path::new("/"),
             tenant,
             epoch: SecurityEpoch::INITIAL,
-            task_bytes: b"task",
-            run: Some(body(succeeds, Rc::clone(&runs))),
-            slot: Rc::clone(&slot),
+            next: Rc::new(RefCell::new(Some(step))),
         };
-        let asked = intent(4, tenant);
         let operation = asked.operation;
         let unknown = EffectOutcome::Unknown { operation };
         assert_eq!(
@@ -350,15 +365,19 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
 fn an_unresolvable_repo_path_is_a_binding_error_and_nothing_runs() {
     let tenant = admitted(TenantId::from_bytes, [6; 16]);
     let runs = Rc::new(Cell::new(0_u32));
+    let asked = intent(6, tenant);
+    let (step, _slot) = Step::new(
+        asked.operation,
+        b"larry.executor/v1",
+        b"task".to_vec(),
+        body(false, Rc::clone(&runs)),
+    );
     let mut owner = TaskOwner {
         repo: Path::new("/larry/no/such/repository"),
         tenant,
         epoch: SecurityEpoch::new(3),
-        task_bytes: b"task",
-        run: Some(body(false, Rc::clone(&runs))),
-        slot: Rc::new(RefCell::new(None)),
+        next: Rc::new(RefCell::new(Some(step))),
     };
-    let asked = intent(6, tenant);
     let refused = Err(BindingError::Unresolved {
         field: BindingField::Resource,
         kind: std::io::ErrorKind::NotFound,

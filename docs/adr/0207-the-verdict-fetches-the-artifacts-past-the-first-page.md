@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0200: Larry's mutation verdict fetches the artifacts past the first page"
+title: "ADR 0207: Larry's mutation verdict fetches the artifacts past the first page"
 description: Why larry mutants verdict asks gh for the artifacts a cut download left out, instead of the workflow paging the list itself.
-resource: /docs/adr/0200-the-verdict-fetches-the-artifacts-past-the-first-page.md
+resource: /docs/adr/0207-the-verdict-fetches-the-artifacts-past-the-first-page.md
 tags: [larry, adr, ci, mutation]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: the_verdict_fetches_the_artifacts_past_the_first_page red then green; gh run download of one second-page artifact of run 45502499188, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#463, larry#462, actions/download-artifact v4.3.0, cli/cli ListArtifacts]
 ---
 
-# 0200: The verdict fetches the artifacts past the first page
+# 0207: The verdict fetches the artifacts past the first page
 
 Status: accepted, 2026-11-29 (larry#463). Amends ADR 0098.
 
