@@ -19,7 +19,7 @@ use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::ids::{CommandId, ContentDigest, RunId, TenantId, WorkerId};
 use larry_contracts::replay::DenialReason;
 use larry_runtime::error::RuntimeError;
-use larry_runtime::journal::Journal;
+use larry_runtime::journal::{Journal, JournalKey};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::protocol::{
@@ -41,6 +41,9 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 /// Seconds every question here stays open unless a case says otherwise.
 const OPEN_SECS: u64 = 600;
+
+/// The key every journal file here is tagged under.
+const JOURNAL_KEY: JournalKey = JournalKey::new([30; 32]);
 
 fn worker(byte: u8) -> WorkerId {
     admitted(WorkerId::from_bytes, [byte; 16])
@@ -668,7 +671,7 @@ fn reopen(
     owner: ScriptedOwner,
 ) -> Result<TestRuntime, Box<dyn std::error::Error>> {
     let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
-    let journal = Journal::open(path, settings.journal_capacity)?;
+    let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
     let mut rt: TestRuntime = restore(settings, owner, clock()?, journal)?;
     let epoch_now = rt.fence().epoch()?;
     rt.fence_mut().authenticate(epoch_now)?;

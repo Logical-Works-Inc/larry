@@ -303,6 +303,20 @@ pub enum ExecError {
     /// is never reported as dead (larry#334).
     #[error("exec journal: {0}")]
     Journal(#[source] RuntimeError),
+    /// The host's journal key could not be used, so no run journal is read or
+    /// written (larry#487) and no receipt key is derived (larry#501).
+    #[error("exec journal key (LARRY_JOURNAL_KEY_FILE): {0}")]
+    JournalKey(#[from] super::KeyFault),
+    /// A receipt key row this host's key did not write: the state was copied
+    /// from another host, or the row was changed or moved (larry#501).
+    #[error(
+        "receipt key {key_id} was not made under this host's key (LARRY_JOURNAL_KEY_FILE): \
+         bring the key file that made it, or run `larry key rotate`"
+    )]
+    ForeignReceiptKey {
+        /// The id of the refused row.
+        key_id: i64,
+    },
     /// A terminal session was refused before anything ran (larry#93).
     #[error("session: {0}")]
     Session(#[source] SessionError),

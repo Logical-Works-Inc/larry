@@ -164,9 +164,20 @@ fn abandon(child: &mut std::process::Child, error: ExecError) -> ExecError {
     }
 }
 
-/// Every entry of the folder `origin`, relative and sorted: git's listing when `origin`
-/// is a git work tree, else a walk.
-fn listing(git: &Git<'_>, origin: &Path, limits: Limits) -> Result<Vec<PathBuf>, ExecError> {
+/// The `ls-files` flags that name every file the person sees.
+const SEEN: [&str; 3] = ["--cached", "--others", "--exclude-standard"];
+
+/// The `ls-files` flags that name the files git tracks.
+const TRACKED: [&str; 1] = ["--cached"];
+
+/// Every entry of the folder `origin`, relative and sorted: git's listing of `which` when
+/// `origin` is a git work tree, else a walk.
+fn listing(
+    git: &Git<'_>,
+    origin: &Path,
+    limits: Limits,
+    which: &[&str],
+) -> Result<Vec<PathBuf>, ExecError> {
     let probe = git.output(
         Some(origin),
         &guarded(&[OsStr::new("rev-parse"), OsStr::new("--is-inside-work-tree")]),
@@ -191,16 +202,9 @@ fn listing(git: &Git<'_>, origin: &Path, limits: Limits) -> Result<Vec<PathBuf>,
     if String::from_utf8_lossy(&probe.stdout).trim() != "true" {
         return walk(origin, limits);
     }
-    let mut command = git.command(
-        Some(origin),
-        &guarded(&[
-            OsStr::new("ls-files"),
-            OsStr::new("-z"),
-            OsStr::new("--cached"),
-            OsStr::new("--others"),
-            OsStr::new("--exclude-standard"),
-        ]),
-    );
+    let mut arguments = vec![OsStr::new("ls-files"), OsStr::new("-z")];
+    arguments.extend(which.iter().map(OsStr::new));
+    let mut command = git.command(Some(origin), &guarded(&arguments));
     command.stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = command.spawn().map_err(spawn_error)?;
     let Some(stdout) = child.stdout.take() else {
@@ -503,7 +507,7 @@ impl Workspace {
             ],
         )?;
         super::require(init, "init")?;
-        let entries = listing(&workspace.git(), origin, limits)?;
+        let entries = listing(&workspace.git(), origin, limits, &SEEN)?;
         let copied = copy_entries(origin, &workspace.tree, &entries, limits)?;
         super::require(
             workspace.bound(&[OsStr::new("add"), OsStr::new("-A")])?,
@@ -523,6 +527,16 @@ impl Workspace {
         ]);
         super::require(workspace.bound(&arguments)?, "commit")?;
         Ok((workspace, copied))
+    }
+
+    /// The files of the folder `origin` a person sees: those the snapshot lists.
+    pub(crate) fn seen(&self, origin: &Path) -> Result<Vec<PathBuf>, ExecError> {
+        listing(&self.git(), origin, Limits::STANDARD, &SEEN)
+    }
+
+    /// The files git tracks in the folder `origin`; every file of one that is no repository.
+    pub(crate) fn tracked(&self, origin: &Path) -> Result<Vec<PathBuf>, ExecError> {
+        listing(&self.git(), origin, Limits::STANDARD, &TRACKED)
     }
 
     /// The id of the commit HEAD names now. Read once, right after the base commit and

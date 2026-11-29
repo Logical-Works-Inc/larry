@@ -324,7 +324,11 @@ fn sim_driver_start_with_refused_settings_runs_nothing_and_says_why() -> TestRes
     let effects = app.handle(Input::Key(Key::Enter));
     assert_eq!(effects, vec![Effect::Start(String::from("build it"))]);
     assert!(app.busy(), "the frame waits on the session it asked for");
-    let worker = start(&mut app, &refused, String::from("build it"), &root);
+    let worker = start(&mut app, &refused, |_| {
+        Err(std::io::Error::other(
+            "refused settings reached the session thread",
+        ))
+    });
     assert!(worker.is_none(), "no session starts");
     assert!(!app.busy(), "the frame is idle again");
     assert_eq!(

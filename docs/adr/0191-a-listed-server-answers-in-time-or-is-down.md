@@ -14,7 +14,7 @@ sources: [larry#685, MCP 2025-11-25 Lifecycle and stdio, MCP 2026-07-28]
 
 ## Status
 
-Accepted. Follows ADR 0194.
+Accepted. Follows ADR 0200.
 
 ## Context
 
@@ -31,7 +31,7 @@ anything without end, start children, or read what it inherits.
   A listing first reaps the rows a killed listing left.
 - It gets PATH, HOME and LANG alone and starts in the person's home, never the folder Larry
   works in. Its standard error is dropped. It is not confined: it runs with the person's
-  authority, which is what `larry mcp add` asked for (ADR 0194).
+  authority, which is what `larry mcp add` asked for (ADR 0200).
 - It starts under the tenant's one command-limits row, rlimits and, where delegated, a cgroup
   (ADR 0181). A damaged row starts no server.
 - Once heard, the leader is killed and reaped, and only then is its group signalled and

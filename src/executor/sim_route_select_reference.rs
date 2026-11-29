@@ -1,7 +1,8 @@
 //! The seeded reference model of the choice on a build with no ranker (larry#635):
 //! every drawn world's choice, or its exact refusal, against one written from ADR 0039,
 //! ADR 0117 and ADR 0131. Source: CWE-636 (failing open). Requirement proved: a filter
-//! or a fallback never picks a route the tenant's rules refuse.
+//! or a fallback never picks a route the tenant's rules refuse, and both residency rules
+//! filter before the choice (larry#202, larry#743).
 
 use std::collections::BTreeSet;
 
@@ -60,13 +61,18 @@ fn world(rng: &mut Seeded) -> Result<World, SimError> {
 }
 
 /// The reference winner without a ranker, with its declared country, written from
-/// ADR 0039 and ADR 0131: a name wins; else the rule filters, a sole survivor wins,
-/// else the surviving default, else the surviving environment route.
+/// ADR 0039, ADR 0117 and ADR 0131: a name wins; else both residency rules filter, a
+/// sole survivor wins, else the surviving default, else the surviving environment route.
 fn winner(
     world: &World,
     named: Option<&str>,
 ) -> Result<(&'static str, Option<&'static str>, &'static str), RouteError> {
-    let admits = |country: Option<&str>| world.rule.is_none_or(|rule| country == Some(rule));
+    let admits = |country: Option<&str>| {
+        [world.rule, world.policy]
+            .into_iter()
+            .flatten()
+            .all(|allowed| country == Some(allowed))
+    };
     // The environment is read only when the name, or the default, is not stored.
     let stored = named
         .or(world.default)
@@ -111,16 +117,36 @@ fn winner(
     }
 }
 
-/// The reference choice: the winner, then the tenant's stored policy (ADR 0117).
+/// The refusal of `id`, declaring `country`, when the stored policy turns it away.
+fn refused(world: &World, id: &str, country: Option<&str>) -> Option<RouteError> {
+    let allowed = world.policy.filter(|&allowed| country != Some(allowed))?;
+    Some(RouteError::ResidencyNotAllowed {
+        route: id.to_owned(),
+        residency: country.map(str::to_owned),
+        allowed: vec![allowed.to_owned()],
+    })
+}
+
+/// The reference choice (ADR 0117): a name that wins is refused by the stored policy;
+/// when no route survives an unnamed choice, the refusal names the default, or with no
+/// default the environment route, that the policy turned away.
 fn reference(world: &World, named: Option<&str>) -> Choice {
-    let (id, country, method) = winner(world, named)?;
-    match world.policy {
-        Some(allowed) if country != Some(allowed) => Err(RouteError::ResidencyNotAllowed {
-            route: id.to_owned(),
-            residency: country.map(str::to_owned),
-            allowed: vec![allowed.to_owned()],
-        }),
-        _ => Ok((id.to_owned(), method.to_owned())),
+    match winner(world, named) {
+        Ok((id, country, method)) => match refused(world, id, country) {
+            Some(refusal) => Err(refusal),
+            None => Ok((id.to_owned(), method.to_owned())),
+        },
+        Err(RouteError::NoEligibleRoute) => {
+            let first = match world.default {
+                Some(default) => world.routes.iter().find(|&&(id, _)| id == default).copied(),
+                None => world.environment.map(|country| ("env", country)),
+            };
+            match first.and_then(|(id, country)| refused(world, id, country)) {
+                Some(refusal) => Err(refusal),
+                None => Err(RouteError::NoEligibleRoute),
+            }
+        }
+        Err(refusal) => Err(refusal),
     }
 }
 

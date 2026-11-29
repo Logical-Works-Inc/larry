@@ -34,6 +34,9 @@ script to `exit 0`, or delete the step that read the base ref, and pass itself.
   unknown artifact, an extra file, a malformed or oversized file, a failed or missing plan or
   shard job, and outcomes that are not exactly one per planned mutant. Each refusal exits 1;
   a run under the floor or judged apart exits 2.
+- Amended 2026-11-29 (larry#519): an architecture with planned mutants and none caught or
+  missed has no score. It fails (exit 2) with `no viable mutant: unviable N, timeout M`. Before,
+  it passed with nothing proved. A plan of no mutants still passes.
 - The verdict is Rust because the repository holds no shell source (Director 2026-10-13).
 
 Rejected: `pull_request_target` with a checkout of the head. It runs pull request code with the

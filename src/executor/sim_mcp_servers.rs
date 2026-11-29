@@ -56,9 +56,10 @@ fn refusal(read: &impl Fn(&str) -> Option<String>, words: &[&str]) -> String {
     }
 }
 
-/// A store left by the build that shipped the command limits (fifteen steps, no server table)
-/// gains the table on its next open, and each tenant keeps the limits it had. The steps are
-/// positional, so a server step put before the limits step would never run on such a store.
+/// A store left by the build before this one (sixteen steps: command limits and receipt
+/// signer rows, no server table) gains the table on its next open, and each tenant keeps the
+/// limits it had. The steps are positional, so a server step put before the sixteenth would
+/// never run on such a store.
 #[test]
 fn sim_a_store_with_command_limits_gains_the_mcp_servers() -> Result<(), SimError> {
     let state = scratch("larry-mcp-migrate")?;
@@ -72,7 +73,7 @@ fn sim_a_store_with_command_limits_gains_the_mcp_servers() -> Result<(), SimErro
     }
     let before = lgwks_deps::sqlite::open(&state.join("executor.db")).map_err(ExecError::Ledger)?;
     before
-        .execute_batch("DROP TABLE mcp_servers; PRAGMA user_version = 15;")
+        .execute_batch("DROP TABLE mcp_servers; PRAGMA user_version = 16;")
         .map_err(ExecError::Sql)?;
     drop(before);
 

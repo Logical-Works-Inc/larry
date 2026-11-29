@@ -36,7 +36,7 @@ use super::worker::{Decision, Ended, Event};
 /// Most transcript entries kept; the oldest goes first.
 pub(crate) const MAX_ENTRIES: usize = 512;
 /// What `/help` prints.
-const HELP: [&str; 10] = [
+const HELP: [&str; 11] = [
     "Enter sends the task. Ctrl+J adds a new line. Enter while working queues the next turn (8).",
     "Larry asks before each command: y runs it, a runs it and stops asking, n declines.",
     "Esc stops a task. PgUp and PgDn scroll. Ctrl+C on an empty box quits.",
@@ -45,6 +45,7 @@ const HELP: [&str; 10] = [
     "/fork copies this session; /fork 1 copies a listed one. /rename <name> names it.",
     "/export [file] writes this session as Markdown here. /recap sums it up.",
     "/ps lists background commands with their last lines. /stop ends them.",
+    "/init proposes an AGENTS.md for this folder as a diff; y writes it.",
     "/mcp lists your MCP servers and their tools. `larry mcp add` adds one.",
     "/quit leaves Larry; with background commands running it asks first.",
 ];
@@ -125,6 +126,8 @@ pub(crate) enum Effect {
     Session(SessionCommand),
     /// Write the session to this file of the folder, the default name when empty.
     Export(String),
+    /// Propose an `AGENTS.md` for the folder (larry#684).
+    Init,
     /// Ask each stored MCP server for its tools.
     Mcp,
 }
@@ -154,6 +157,7 @@ fn driven(text: &str) -> Option<Effect> {
         "/fork" => Effect::Session(SessionCommand::Fork(rest)),
         "/rename" => Effect::Session(SessionCommand::Rename(rest)),
         "/export" => Effect::Export(rest),
+        "/init" => Effect::Init,
         _ => return None,
     })
 }
@@ -455,15 +459,20 @@ impl App {
             return vec![Effect::Quit];
         }
         if let Some(next) = self.pending.pop_next() {
-            self.push(Entry::User(next.clone()));
-            self.phase = Phase::Working(None);
-            self.started = self.now;
-            self.said = None;
-            self.scroll = 0;
-            self.pane.begin();
+            self.begin(next.clone());
             return vec![Effect::Start(next)];
         }
         Vec::new()
+    }
+
+    /// A task starts: `line` is what the person sent, and the pane starts over.
+    fn begin(&mut self, line: String) {
+        self.push(Entry::User(line));
+        self.phase = Phase::Working(None);
+        self.started = self.now;
+        self.said = None;
+        self.scroll = 0;
+        self.pane.begin();
     }
 
     /// One key.
@@ -587,6 +596,10 @@ impl App {
             return Vec::new();
         }
         self.composer.take();
+        // `/init` is a task of its own: Esc stops it and the frame waits on its review.
+        if effect == Effect::Init {
+            self.begin(String::from("/init"));
+        }
         vec![effect]
     }
 
@@ -662,12 +675,7 @@ impl App {
             self.unknown_command(&text);
             return Vec::new();
         }
-        self.push(Entry::User(text.clone()));
-        self.phase = Phase::Working(None);
-        self.started = self.now;
-        self.said = None;
-        self.scroll = 0;
-        self.pane.begin();
+        self.begin(text.clone());
         vec![Effect::Start(text)]
     }
 }
