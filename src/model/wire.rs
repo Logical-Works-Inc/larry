@@ -62,39 +62,64 @@ fn openai_members(model: &str, temperature: Option<f64>, messages: &[Message]) -
     object
 }
 
-/// A chat-completions request that offers `offered` as function tools, one call
-/// to a reply (larry#715 runs several).
+/// A request of `kind` that offers `offered` as tools, one call to a reply
+/// (larry#715 runs several). The Responses shape has no tool members yet
+/// (larry#714), so it keeps its plain body.
 pub(super) fn tool_request_body(
+    kind: Kind,
     model: &str,
     temperature: Option<f64>,
     messages: &[Message],
     offered: &[Tool],
 ) -> Vec<u8> {
-    let mut object = openai_members(model, temperature, messages);
-    object.insert(String::from("tools"), tools::declared(offered));
-    object.insert(String::from("parallel_tool_calls"), json!(false));
+    let object = match kind {
+        Kind::OpenAiChat => {
+            let mut object = openai_members(model, temperature, messages);
+            object.insert(String::from("tools"), tools::declared(offered));
+            object.insert(String::from("parallel_tool_calls"), json!(false));
+            object
+        }
+        Kind::AnthropicMessages => {
+            let mut object = anthropic_members(model, temperature, messages);
+            object.insert(String::from("tools"), tools::declared_inputs(offered));
+            object.insert(
+                String::from("tool_choice"),
+                json!({"type": "auto", "disable_parallel_tool_use": true}),
+            );
+            object
+        }
+        Kind::OpenAiResponses => return responses_body(model, temperature, messages),
+    };
     Value::Object(object).to_string().into_bytes()
 }
 
 /// The Anthropic Messages shape: system turns ride as `system`, the rest as
 /// `messages`, and `max_tokens` is always present because the API requires it.
 fn anthropic_body(model: &str, temperature: Option<f64>, messages: &[Message]) -> Vec<u8> {
-    let mut system: Vec<&str> = Vec::new();
-    let mut turns: Vec<Value> = Vec::new();
-    for turn in messages {
-        if turn.role == super::Role::System {
-            system.push(turn.content.as_str());
-        } else {
-            turns.push(json!({ "role": turn.role.as_str(), "content": turn.content }));
-        }
-    }
+    Value::Object(anthropic_members(model, temperature, messages))
+        .to_string()
+        .into_bytes()
+}
+
+/// The members of an Anthropic Messages request.
+fn anthropic_members(model: &str, temperature: Option<f64>, messages: &[Message]) -> Map {
+    let system: Vec<&str> = messages
+        .iter()
+        .filter(|turn| turn.role == super::Role::System)
+        .map(|turn| turn.content.as_str())
+        .collect();
+    let turns = tools::messages_turns(
+        messages
+            .iter()
+            .filter(|turn| turn.role != super::Role::System),
+    );
     let mut object = body_base(model, temperature);
     object.insert(String::from("max_tokens"), json!(ADAPTER_MAX_TOKENS));
     object.insert(String::from("messages"), Value::Array(turns));
     if !system.is_empty() {
         object.insert(String::from("system"), json!(system.join("\n\n")));
     }
-    Value::Object(object).to_string().into_bytes()
+    object
 }
 
 /// The OpenAI Responses shape: the turns ride as `input`, with the same roles
@@ -127,18 +152,20 @@ pub(super) fn parse_completion(kind: Kind, body: &[u8]) -> Result<Completion, Mo
     let text = std::str::from_utf8(body).map_err(ModelError::NotUtf8)?;
     match kind {
         Kind::OpenAiChat => parse_chat(text, false),
-        Kind::AnthropicMessages => parse_anthropic(text),
+        Kind::AnthropicMessages => parse_anthropic(text, false),
         Kind::OpenAiResponses => parse_responses(text),
     }
 }
 
-/// Read the reply to a chat request that offered tools: it may finish with
-/// `tool_calls` and carry no content (ADR 0185).
-pub(super) fn parse_called(body: &[u8]) -> Result<Completion, ModelError> {
-    parse_chat(
-        std::str::from_utf8(body).map_err(ModelError::NotUtf8)?,
-        true,
-    )
+/// Read the reply to a request of `kind` that offered tools: it may finish by
+/// calling one and carry no text (ADR 0185, ADR 0196).
+pub(super) fn parse_called(kind: Kind, body: &[u8]) -> Result<Completion, ModelError> {
+    let text = std::str::from_utf8(body).map_err(ModelError::NotUtf8)?;
+    match kind {
+        Kind::OpenAiChat => parse_chat(text, true),
+        Kind::AnthropicMessages => parse_anthropic(text, true),
+        Kind::OpenAiResponses => parse_responses(text),
+    }
 }
 
 /// One OpenAI chat-completions reply, to a request that did or did not offer tools.
@@ -172,9 +199,11 @@ fn parse_chat(text: &str, offered: bool) -> Result<Completion, ModelError> {
     })
 }
 
-/// One Anthropic Messages reply: the `text` blocks joined, refused unless
-/// `stop_reason` says the model ended its turn, with the input/output counts.
-fn parse_anthropic(text: &str) -> Result<Completion, ModelError> {
+/// One Anthropic Messages reply, to a request that did or did not offer tools:
+/// the `text` blocks joined and, when tools were offered, the call its
+/// `tool_use` blocks make. Refused unless `stop_reason` says the model ended its
+/// turn, or stopped to use an offered tool. Carries the input/output counts.
+fn parse_anthropic(text: &str, offered: bool) -> Result<Completion, ModelError> {
     let document = json::from_str::<Value>(text.trim()).map_err(|cause| ModelError::NotJson {
         column: cause.column(),
     })?;
@@ -182,7 +211,7 @@ fn parse_anthropic(text: &str) -> Result<Completion, ModelError> {
         .get("stop_reason")
         .and_then(Value::as_str)
         .ok_or(ModelError::Malformed("the reply has no stop reason"))?;
-    if !matches!(reason, "end_turn" | "stop_sequence") {
+    if !(matches!(reason, "end_turn" | "stop_sequence") || (offered && reason == "tool_use")) {
         return Err(ModelError::Unfinished {
             reason: bounded(reason, MAX_CODE_CHARS),
         });
@@ -202,10 +231,15 @@ fn parse_anthropic(text: &str) -> Result<Completion, ModelError> {
             );
         }
     }
+    let called = if offered {
+        tools::used(reason, blocks)
+    } else {
+        Called::Nothing
+    };
     Ok(Completion {
         content,
         usage: anthropic_usage(&document),
-        called: Called::Nothing,
+        called,
     })
 }
 

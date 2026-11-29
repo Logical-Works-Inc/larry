@@ -20,6 +20,7 @@
 //! surface the proof will attach to.
 
 use std::collections::BTreeSet;
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use crate::authority::{BudgetUnit, Scope};
@@ -316,17 +317,49 @@ pub fn capability(scope: Scope) -> Cap {
     Cap::new(name)
 }
 
+/// The grant sets built so far, one per distinct set of scopes, indexed by its scope
+/// bits: six scopes form 64 sets. A set is a pure function of its scopes and names no
+/// tenant, so every snapshot holding the same scopes reads the same one (larry#482).
+static GRANT_SETS: [OnceLock<GrantSet>; 64] = [const { OnceLock::new() }; 64];
+
+/// One bit per scope.
+const fn bit(scope: Scope) -> usize {
+    match scope {
+        Scope::FileRead => 1,
+        Scope::FileWrite => 2,
+        Scope::NetworkEgress => 4,
+        Scope::ProcessSpawn => 8,
+        Scope::ModelInvoke => 16,
+        Scope::ModelCommand => 32,
+    }
+}
+
+/// The grant set of `granted`, built on its first use.
+fn grant_set(granted: &BTreeSet<Scope>) -> Option<&'static GrantSet> {
+    let index = granted.iter().fold(0, |index, &scope| index | bit(scope));
+    GRANT_SETS.get(index).map(|built| {
+        built.get_or_init(|| {
+            granted.iter().fold(GrantSet::empty(), |grants, &scope| {
+                grants.grant(capability(scope))
+            })
+        })
+    })
+}
+
 /// The first required scope (in sorted order) that `granted` does not cover, judged by
-/// lgwks_bot's `GrantSet::admit`, so coverage has one owner (larry#77).
+/// lgwks_bot's `GrantSet::admit`, so coverage has one owner (larry#77). One scope is
+/// asked at a time, so an admitted effect allocates nothing.
 fn first_uncovered(required: &BTreeSet<Scope>, granted: &BTreeSet<Scope>) -> Option<Scope> {
-    let grants = granted.iter().fold(GrantSet::empty(), |grants, &scope| {
-        grants.grant(capability(scope))
-    });
-    let caps: Vec<Cap> = required.iter().map(|&scope| capability(scope)).collect();
-    grants
-        .admit(&caps)
-        .err()
-        .and_then(|refusal| refused_scope(required, &refusal))
+    // No set for these scopes is no coverage (larry#476).
+    let Some(grants) = grant_set(granted) else {
+        return required.iter().copied().next();
+    };
+    required.iter().find_map(|&scope| {
+        grants
+            .admit(std::slice::from_ref(&capability(scope)))
+            .err()
+            .and_then(|refusal| refused_scope(required, &refusal))
+    })
 }
 
 /// The scope a refusal of `required` is reported against. A deficit that names a required

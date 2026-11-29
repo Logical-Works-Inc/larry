@@ -1,10 +1,11 @@
-//! The tool members of the chat-completions shape (ADR 0185): the tools a
-//! request offers, the turns that carry a call and its result, and the calls a
-//! reply makes, whole or in stream chunks. Pure functions over JSON.
+//! The tool members of the chat-completions shape (ADR 0185) and of the
+//! Anthropic Messages shape (ADR 0196): the tools a request offers, the turns
+//! that carry a call and its result, and the calls a reply makes, whole or, for
+//! chat, in stream chunks. Pure functions over JSON.
 
 use std::collections::BTreeMap;
 
-use lgwks_std::json::{Value, json};
+use lgwks_std::json::{self, Value, json};
 
 use super::super::{Called, Link, Message, Tool, ToolCall};
 
@@ -15,15 +16,19 @@ const MAX_STREAMED_CALLS: usize = 16;
 pub(super) fn chat_turn(turn: &Message) -> Value {
     match turn.link {
         Link::Plain => json!({ "role": turn.role.as_str(), "content": turn.content }),
-        Link::Called(ref call) => json!({
-            "role": turn.role.as_str(),
-            "content": null,
-            "tool_calls": [{
-                "id": call.id,
-                "type": "function",
-                "function": { "name": call.name, "arguments": call.arguments },
-            }],
-        }),
+        Link::Called(ref calls) => {
+            let calls: Vec<Value> = calls
+                .iter()
+                .map(|call| {
+                    json!({
+                        "id": call.id,
+                        "type": "function",
+                        "function": { "name": call.name, "arguments": call.arguments },
+                    })
+                })
+                .collect();
+            json!({ "role": turn.role.as_str(), "content": null, "tool_calls": calls })
+        }
         Link::Answered(ref id) => {
             json!({ "role": "tool", "tool_call_id": id, "content": turn.content })
         }
@@ -75,6 +80,101 @@ pub(super) fn called(choice: &Value) -> Called {
         },
         _ => Called::Several(calls.len()),
     }
+}
+
+/// The Messages list of `turns`, none of them a system turn: text, the
+/// `tool_use` blocks of the model's calls, and the `tool_result` blocks that
+/// answer them, which ride together in one user turn as the API requires.
+pub(super) fn messages_turns<'m>(turns: impl Iterator<Item = &'m Message>) -> Vec<Value> {
+    let mut list = Vec::new();
+    let mut results = Vec::new();
+    for turn in turns {
+        let content = match turn.link {
+            Link::Answered(ref id) => {
+                results.push(
+                    json!({ "type": "tool_result", "tool_use_id": id, "content": turn.content }),
+                );
+                continue;
+            }
+            Link::Plain => json!(turn.content),
+            Link::Called(ref calls) => Value::Array(calls.iter().map(use_block).collect()),
+        };
+        close_results(&mut list, &mut results);
+        list.push(json!({ "role": turn.role.as_str(), "content": content }));
+    }
+    close_results(&mut list, &mut results);
+    list
+}
+
+/// Ends the user turn of the results gathered so far, when there are any.
+fn close_results(list: &mut Vec<Value>, results: &mut Vec<Value>) {
+    if !results.is_empty() {
+        list.push(json!({ "role": "user", "content": std::mem::take(results) }));
+    }
+}
+
+/// The `tool_use` block of one call.
+fn use_block(call: &ToolCall) -> Value {
+    json!({
+        "type": "tool_use",
+        "id": call.id,
+        "name": call.name,
+        "input": input_of(&call.arguments),
+    })
+}
+
+/// A call's arguments as the object its block carried. Only a call whose
+/// arguments parsed is ever sent back, so text that does not parse goes as a
+/// string, which the gateway refuses by name.
+fn input_of(arguments: &str) -> Value {
+    match json::from_str::<Value>(arguments) {
+        Ok(input) => input,
+        Err(_unparsed) => json!(arguments),
+    }
+}
+
+/// The Messages `tools` member: each of `tools` with its arguments' schema.
+pub(super) fn declared_inputs(tools: &[Tool]) -> Value {
+    Value::Array(
+        tools
+            .iter()
+            .map(|tool| {
+                json!({
+                    "name": tool.name,
+                    "description": tool.description,
+                    "input_schema": tool.parameters,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// What a Messages reply's blocks call. A reply that stopped for `tool_use` and
+/// holds no such block is torn.
+pub(super) fn used(stop_reason: &str, blocks: &[Value]) -> Called {
+    let uses: Vec<&Value> = blocks
+        .iter()
+        .filter(|block| text(block, &["type"]) == Some("tool_use"))
+        .collect();
+    match *uses.as_slice() {
+        [] if stop_reason == "tool_use" => Called::Torn,
+        [] => Called::Nothing,
+        [one] => match one_use(one) {
+            Some(call) => Called::One(call),
+            None => Called::Torn,
+        },
+        _ => Called::Several(uses.len()),
+    }
+}
+
+/// One `tool_use` block with its id, name and input, or `None` when one is
+/// missing.
+fn one_use(block: &Value) -> Option<ToolCall> {
+    Some(ToolCall {
+        id: text(block, &["id"])?.to_owned(),
+        name: text(block, &["name"])?.to_owned(),
+        arguments: block.get("input")?.to_string(),
+    })
 }
 
 /// The text of the member at `path` under `value`.

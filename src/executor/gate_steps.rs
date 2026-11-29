@@ -1,9 +1,10 @@
 //! One external effect of a run is one gated effect on the run's runtime
 //! (larry#768): its own run id, display, intent, fence check and outcome in the
-//! journal. The task's own effect (clone and model write), each acceptance
-//! command and the proof commands each go through [`Commands::effect`], so the
-//! work runs only inside the owner's bound reach for that operation, and a
-//! withdrawal between two effects stops the second before it spawns.
+//! journal. The task's own effect (the clone), each model call of its brief
+//! (larry#769), each acceptance command and each proof command (larry#770) goes
+//! through [`Commands::effect`], so the work runs only inside the owner's bound
+//! reach for that operation, and a withdrawal between two effects stops the second
+//! before anything leaves or spawns.
 
 use std::collections::BTreeSet;
 
@@ -24,7 +25,7 @@ use larry_runtime::runtime::Runtime;
 
 use super::owner::{Finished, Next, Step, TaskOwner};
 use super::{EXECUTOR_CAPABILITIES, ExecError, TASK_COST, first_missing, identity, scope_name};
-use crate::executor::fence_control::{self, FenceControl};
+use crate::executor::fence_control::{self, FenceControl, Slot};
 use crate::faults::{Fault, Faults};
 
 /// What one effect is admitted as.
@@ -37,8 +38,8 @@ pub(in crate::executor) struct Spec {
     adapter: &'static [u8],
     /// The bytes its payload binds to.
     bytes: Vec<u8>,
-    /// Its place among the effects after the task's own, which is `None`.
-    ordinal: Option<usize>,
+    /// Where it stands among the run's effects.
+    slot: Slot,
 }
 
 impl Spec {
@@ -49,7 +50,19 @@ impl Spec {
             scopes,
             adapter: b"larry.executor/v1",
             bytes,
-            ordinal: None,
+            slot: Slot::Task,
+        }
+    }
+
+    /// The brief's model call at `at`, bound to the task digest and the bytes it sends. It
+    /// invokes a model over the network and writes the reply as a file.
+    pub(in crate::executor) fn model(task_id: &str, at: usize, bytes: Vec<u8>) -> Spec {
+        Spec {
+            id: format!("{task_id}/model/{at}"),
+            scopes: BTreeSet::from([Scope::ModelInvoke, Scope::NetworkEgress, Scope::FileWrite]),
+            adapter: b"larry.executor.model/v1",
+            bytes,
+            slot: Slot::Model(at),
         }
     }
 
@@ -65,23 +78,25 @@ impl Spec {
             scopes,
             adapter: b"larry.executor.command/v1",
             bytes,
-            ordinal: Some(ordinal),
+            slot: Slot::Command(ordinal),
         }
     }
 
-    /// The proof commands, which come after the last of `commands` acceptance commands.
+    /// The proof command `name` (a "before" or "after" measure, a journey or the mutation
+    /// run), standing at `slot`.
     pub(in crate::executor) fn proof(
         task_id: &str,
-        commands: usize,
+        name: &str,
+        slot: Slot,
         scopes: BTreeSet<Scope>,
         bytes: Vec<u8>,
     ) -> Spec {
         Spec {
-            id: format!("{task_id}/proof"),
+            id: format!("{task_id}/proof/{name}"),
             scopes,
             adapter: b"larry.executor.proof/v1",
             bytes,
-            ordinal: Some(commands),
+            slot,
         }
     }
 }
@@ -145,7 +160,7 @@ impl<'env> Commands<'env, '_> {
         };
         let (step, finished) = Step::new(operation, spec.adapter, spec.bytes, work);
         *self.next.borrow_mut() = Some(step);
-        let reached = self.submit(ids, &spec.scopes, spec.ordinal, &finished);
+        let reached = self.submit(ids, &spec.scopes, spec.slot, &finished);
         // The step goes with the effect it was set for: one never reached is dropped unrun.
         self.next.borrow_mut().take();
         reached
@@ -156,7 +171,7 @@ impl<'env> Commands<'env, '_> {
         &mut self,
         ids: Ids,
         required: &BTreeSet<Scope>,
-        ordinal: Option<usize>,
+        slot: Slot,
         finished: &Finished<R>,
     ) -> Result<Reach<R>, ExecError> {
         // Each effect is judged under its own admission lease, from the instant it is asked
@@ -220,7 +235,7 @@ impl<'env> Commands<'env, '_> {
             Err(other) => return Err(ExecError::Gate(other)),
         };
         if let Some(control) = self.fence_control {
-            fence_control::apply(self.runtime, control, ids.operation, ordinal)?;
+            fence_control::apply(self.runtime, control, ids.operation, slot)?;
         }
         // A duplicate is this request already recorded under this one run id (E28,
         // larry#182 defect 3). The work must not run again, so the caller is answered

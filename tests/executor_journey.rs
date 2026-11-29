@@ -50,6 +50,8 @@ mod read_grant;
 mod record_window;
 #[path = "support/executor_residency_journey.rs"]
 mod residency;
+#[path = "executor_journey/state_modes.rs"]
+mod state_modes;
 #[path = "support/tree_digest.rs"]
 mod tree_digest;
 use std::error::Error;
