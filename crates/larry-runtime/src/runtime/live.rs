@@ -3,7 +3,7 @@
 
 use std::time::SystemTime;
 
-use larry_contracts::effect::EffectIntent;
+use larry_contracts::effect::{EffectIntent, TerminalDisposition};
 use larry_contracts::ids::TenantId;
 use lgwks_bot::kernel::effect::EffectKey;
 
@@ -14,7 +14,18 @@ pub(super) struct RunLive {
     pub(super) tenant: TenantId,
 }
 
-/// An effect the runtime has reserved.
+/// Whether a disposition ends an effect for good, so it leaves the live table.
+/// A permanent unknown does not: it stays unresolved and holds a correction.
+pub(super) const fn closes(disposition: TerminalDisposition) -> bool {
+    matches!(
+        disposition,
+        TerminalDisposition::Succeeded
+            | TerminalDisposition::Failed
+            | TerminalDisposition::Compensated
+    )
+}
+
+/// An effect the runtime has reserved and not closed for good (larry#809).
 #[derive(Debug, Clone)]
 pub(super) struct LiveEffect {
     /// Durable reservation associated with this live witness.

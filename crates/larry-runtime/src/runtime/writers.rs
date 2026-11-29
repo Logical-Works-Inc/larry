@@ -310,6 +310,11 @@ where
             EventKind::TerminalReceiptPublished,
             bytes,
         )?;
+        // Only once the receipt is recorded: a refused record leaves the effect
+        // open (larry#809).
+        if super::live::closes(disposition) {
+            self.live.remove(&intent.operation());
+        }
         report.receipts.push(receipt);
         Ok(())
     }
