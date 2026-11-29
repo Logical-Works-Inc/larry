@@ -38,7 +38,7 @@ const MAX_EXCHANGES: usize = 120;
 /// steps rather than on every step.
 const LOW_EXCHANGES: usize = 96;
 /// Most turns kept unfolded: a reply and each result that answered it is one
-/// (ADR 0210).
+/// (ADR 0211).
 const MAX_TURNS: usize = 2 * MAX_EXCHANGES;
 /// Turns a fold past [`MAX_TURNS`] leaves.
 const LOW_TURNS: usize = 2 * LOW_EXCHANGES;

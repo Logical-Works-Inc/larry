@@ -63,12 +63,12 @@ where
     ) -> Result<(), RuntimeError> {
         let held = self
             .live
-            .get(&intent.operation)
+            .get(&intent.operation())
             .and_then(|live| live.boundary.as_ref());
         if let Some(held) = held {
             let request = &held.request;
             let claim = EffectClaim::new(
-                intent.tenant,
+                intent.tenant(),
                 held.holder,
                 request.required_scopes(),
                 Budget::new(request.cost(), request.unit()),
@@ -77,7 +77,7 @@ where
             validate_at_effect_boundary(&held.grant, &claim, &policy, at)?;
         } else if intent.binding().is_some() {
             return Err(AuthorityError::GrantNotRecorded {
-                operation: intent.operation,
+                operation: intent.operation(),
             }
             .into());
         }

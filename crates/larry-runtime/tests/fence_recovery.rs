@@ -65,7 +65,7 @@ fn e63_a_proposal_cannot_declare_its_own_tenant() -> Result<(), Box<dyn std::err
         rt.projection()
             .intents()
             .first()
-            .map(|intent| intent.tenant),
+            .map(|intent| intent.tenant()),
         Some(tenant(1)),
         "the durable intent carries the run's recorded tenant, not the body's claim"
     );
