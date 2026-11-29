@@ -506,6 +506,7 @@ fn sim_a_group_the_ledger_cannot_record_is_killed() -> TestResult {
             &never,
             None,
             crate::executor::rlimit::CommandLimits::SHIPPED,
+            "group-tenant",
         ),
     );
     match outcome {

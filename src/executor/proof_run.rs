@@ -41,6 +41,8 @@ pub(super) struct Runner<'run> {
     pub(super) ledger: &'run Ledger,
     /// The run's id.
     pub(super) task_id: &'run str,
+    /// The tenant each process group is recorded under (larry#781).
+    pub(super) tenant: &'run str,
     /// The whole-task deadline.
     pub(super) deadline: &'run Deadline<'run>,
     /// The longest one command may run.
@@ -80,7 +82,7 @@ impl Runner<'_> {
             timeout,
             self.ledger,
             self.task_id,
-            RunHooks::new(self.watch.cancelled, None, self.command_limits),
+            RunHooks::new(self.watch.cancelled, None, self.command_limits, self.tenant),
         )?;
         // A cancelled command's group is already reaped; a run cut short is never sealed.
         if result.interrupted() {
