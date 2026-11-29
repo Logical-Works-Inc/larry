@@ -68,6 +68,18 @@ pub enum ExecError {
         /// The deadline, in milliseconds.
         deadline_ms: u64,
     },
+    /// The tenant's kept reports are at its row or byte quota, so this keyed task
+    /// claimed no row and nothing ran (larry#781).
+    #[error(
+        "exec this tenant's kept reports are at {name}={limit}, so nothing ran: raise it \
+         with `larry limits {name}=N` or let report_days expire older ones"
+    )]
+    ReportQuota {
+        /// The quota entry that is full: `report_rows` or `report_mib`.
+        name: &'static str,
+        /// Its value.
+        limit: u64,
+    },
     /// A command limit was refused: a `larry limits` word or a stored row outside its
     /// bounds. Nothing was written and nothing ran (larry#499).
     #[error("exec {0}")]
