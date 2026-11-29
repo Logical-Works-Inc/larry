@@ -15,9 +15,10 @@
 //! Each task's runtime journal is durable (larry#75, ADR 0023): the file
 //! `journals/<task>.journal` under the state directory takes every entry
 //! before the runtime does, and goes once the task returns. A file a killed
-//! executor left is recovered by `executor::recovery` before anything new
-//! runs, and a keyed retry is answered from that evidence instead of running
-//! the body again (larry#182 defect 3).
+//! executor left is recovered by `executor::recovery` at a host's first start,
+//! or by the keyed retry of that run on a host already started (larry#500),
+//! and the retry is answered from that evidence instead of running the body
+//! again (larry#182 defect 3).
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -42,7 +43,7 @@ use super::Task;
 use super::identity;
 use super::ledger::runs::Withdrawal;
 use super::private_tree;
-use super::recovery::{JOURNALS_DIR, RunLock, journal_path, recovered_evidence};
+use super::recovery::{JOURNALS_DIR, RunLock, journal_path, recovered_evidence, settle_own};
 use crate::faults::{Fault, Faults};
 
 /// The owner boundary: one step of a run as one external effect. `super` admits
@@ -408,6 +409,9 @@ pub(super) struct Record<'a> {
     pub(super) tenant: &'a str,
     /// The clock the row is aged by.
     pub(super) clock: &'a Clock,
+    /// Whether this host swept at an earlier start, so a journal a sibling left for this run
+    /// since then is settled here, under the lock (larry#500).
+    pub(super) settle_own: bool,
 }
 
 /// Admits `subject`, runs `run` as the run's first effect, then hands what it
@@ -493,6 +497,12 @@ fn under_lock<'env, T: 'env>(
         }
         if !locked {
             return Err(ExecError::StillRunning);
+        }
+        if record.settle_own {
+            let key = settings.host_key()?.for_start(&settings.state_dir)?;
+            let (faults, state, policy) =
+                (settings.faults(), &settings.state_dir, &settings.policy);
+            settle_own(faults, state, policy, &key, task_id)?;
         }
     }
     if let Some(line) = recovered_evidence(&settings.state_dir, task_id)? {

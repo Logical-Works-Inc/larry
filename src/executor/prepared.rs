@@ -4,6 +4,7 @@
 use larry_contracts::ids::TenantId;
 use lgwks_std::sign::SecretKey;
 
+use super::journal_key::HostKey;
 use super::rlimit::CommandLimits;
 use super::{ExecError, Ledger, Seal, Settings, recovery, sweep};
 
@@ -21,6 +22,8 @@ pub(crate) struct Prepared {
     pub(crate) seal_key: SecretKey,
     /// The tenant's row: what every command of this run may use (larry#499).
     pub(super) limits: CommandLimits,
+    /// Whether this start was the host's first, so it swept and recovered every leftover.
+    pub(super) swept_here: bool,
 }
 
 impl Prepared {
@@ -36,10 +39,12 @@ impl Prepared {
 }
 
 /// What every run does first: opens the ledger and the tenant's receipt key, reaps the process
-/// groups a killed executor left, undoes the patches it left half written, sweeps dead
-/// workspaces, and settles every journal it left before anything new runs (larry#75). A run is live while a
-/// process holds its journal's lock, so no sweep and no recovery reaps a concurrent
-/// run's evidence, and neither asks for a process id (larry#182 defect 3).
+/// groups a killed executor left and undoes the patches it left half written. The host's first
+/// start also sweeps dead workspaces and settles every journal left before anything new runs
+/// (larry#75); its later starts read neither, so a task's start does not grow with leftover
+/// state (larry#500). A run is live while a process holds its journal's lock, so no sweep and
+/// no recovery reaps a concurrent run's evidence, and neither asks for a process id
+/// (larry#182 defect 3).
 ///
 /// The key is minted here, on the run path, at most key id 1 on first use: the
 /// read-only lookups behind `larry key` and `larry verify` never mint (larry#211).
@@ -61,6 +66,33 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     // A patch a dead run left half written is given back before anything new
     // reads or runs in its folder (larry#640).
     super::patch::undo::recover(&ledger, state)?;
+    // Held across the sweep, so a run beside the first start waits until the leftovers are
+    // settled; a start that fails leaves it unset and the next one tries again (larry#500).
+    // The flag is one bool written last, so a holder that died left it as it was.
+    let mut swept = match settings.swept.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    let swept_here = !*swept;
+    if swept_here {
+        settle_leftovers(settings, &ledger, host)?;
+        *swept = true;
+    }
+    drop(swept);
+    Ok(Prepared {
+        ledger,
+        tenant,
+        tenant_text,
+        seal_id,
+        seal_key,
+        limits,
+        swept_here,
+    })
+}
+
+/// Sweeps the dead workspaces and recovers the journals a killed executor left.
+fn settle_leftovers(settings: &Settings, ledger: &Ledger, host: &HostKey) -> Result<(), ExecError> {
+    let state = settings.state_dir.as_path();
     let policy = &settings.policy;
     let faults = settings.faults();
     // The key was read before any journal is, so one that cannot be used refuses
@@ -79,12 +111,5 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     {
         key.end_adoption()?;
     }
-    Ok(Prepared {
-        ledger,
-        tenant,
-        tenant_text,
-        seal_id,
-        seal_key,
-        limits,
-    })
+    Ok(())
 }
