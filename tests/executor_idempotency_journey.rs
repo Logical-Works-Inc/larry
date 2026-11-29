@@ -351,6 +351,11 @@ fn a_keyed_retry_beside_a_live_run_is_refused_as_still_running() -> TestResult {
     )?;
     let release = await_fifo_writer(&hold)?;
     assert_refused(&run_counted(state.path(), &document)?, "still running");
+    assert_eq!(
+        journal_entries(state.path())?,
+        1,
+        "the refused retry leaves the live run's journal alone"
+    );
     drop(release);
     let finished = first.wait_with_output()?;
     assert!(
