@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::{Confine, Platform, layout, run_confined, shell};
+use super::{Confine, Platform, confined, layout, reach, run_confined, shell};
 use crate::executor::sim_tree::{path_env, tree_digest};
 use crate::sim_error::SimError;
 
@@ -53,7 +53,8 @@ fn sim_confine_macos_refuses_a_launch_service_lookup() -> TestResult {
     let path = path_env()?;
     let (root, state, tree, tmp) = layout("mach", "w")?;
     let before = beside_origin(&root)?;
-    let confine = Confine::new(Platform::Macos, &state, &tree, &tmp)?;
+    // The grant opens the host resolver's services and still no other.
+    let confine = Confine::new(Platform::Macos, &state, &tree, &tmp, reach(true))?;
     let argv = [
         String::from("/usr/bin/notifyutil"),
         String::from("-p"),
@@ -89,7 +90,7 @@ fn sim_confine_macos_refuses_the_launchers() -> TestResult {
     let path = path_env()?;
     let (root, state, tree, tmp) = layout("launch", "w")?;
     let before = beside_origin(&root)?;
-    let confine = Confine::new(Platform::Macos, &state, &tree, &tmp)?;
+    let confine = confined(Platform::Macos, &state, &tree, &tmp)?;
     for launcher in LAUNCHERS {
         let argv: Vec<String> = launcher.iter().map(|word| String::from(*word)).collect();
         let refused = run_confined(&confine, &argv, &path, &tmp)?;
@@ -127,7 +128,7 @@ fn sim_confine_macos_refuses_a_signal_outside_the_group() -> TestResult {
         .process_group(0)
         .spawn()?;
     let pid = victim.id();
-    let confine = Confine::new(Platform::Macos, &state, &tree, &tmp)?;
+    let confine = confined(Platform::Macos, &state, &tree, &tmp)?;
     let attempted = run_confined(&confine, &shell(&format!("kill -TERM {pid}")), &path, &tmp)?;
     let said = String::from_utf8_lossy(&attempted.stderr).into_owned();
     // The victim is judged before it is cleaned up: a killed group would report the
@@ -208,15 +209,22 @@ fn serve_once(
     }
 }
 
-/// The profile allows the host resolver's launch services by `global-name` (larry#326
-/// review): a name lookup on macOS goes through `com.apple.mDNSResponder`, and
-/// `com.apple.dnssd.service` is the browse service a resolver may reach first, while every
-/// other launch service stays refused. Apple's sandbox profile language orders rules, and
-/// the last one that matches decides, so the allow follows the deny.
+/// With a network grant the profile allows the host resolver's launch services by
+/// `global-name` (larry#326 review): a name lookup on macOS goes through
+/// `com.apple.mDNSResponder`, and `com.apple.dnssd.service` is the browse service a resolver
+/// may reach first, while every other launch service stays refused. Apple's sandbox profile
+/// language orders rules, and the last one that matches decides, so the allow follows the
+/// deny. With no grant no launch service is allowed at all (larry#498).
 #[test]
 fn sim_confine_macos_allows_the_host_resolver() -> TestResult {
     let (_root, state, tree, tmp) = layout("resolver", "w")?;
-    let confine = Confine::new(Platform::Macos, &state, &tree, &tmp)?;
+    let closed = confined(Platform::Macos, &state, &tree, &tmp)?;
+    let closed = closed.prefix.get(2).ok_or("the profile")?;
+    assert!(
+        !closed.contains("(allow mach-lookup") && closed.contains("(deny network*)"),
+        "no grant allows no resolver and no network: {closed}"
+    );
+    let confine = Confine::new(Platform::Macos, &state, &tree, &tmp, reach(true))?;
     let profile = confine.prefix.get(2).ok_or("the profile")?;
     let deny = profile.find("(deny mach-lookup)").ok_or("the deny")?;
     let allow = profile.find("(allow mach-lookup").ok_or("the allow")?;
@@ -233,8 +241,8 @@ fn sim_confine_macos_allows_the_host_resolver() -> TestResult {
     Ok(())
 }
 
-/// A confined command fetches a listener by host name and reads its body (larry#326
-/// review): `getaddrinfo` resolves `localhost`, so the network ADR 0046 leaves open stays
+/// A confined command with a network grant fetches a listener by host name and reads its
+/// body (larry#326 review): `getaddrinfo` resolves `localhost`, so a granted network is
 /// reachable by name. A host whose resolver needs a Mach service the profile refuses fails
 /// this before it sends a byte.
 #[test]
@@ -247,7 +255,7 @@ fn sim_confine_macos_fetches_a_host_name() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
-    let confine = Confine::new(Platform::Macos, &state, &tree, &tmp)?;
+    let confine = Confine::new(Platform::Macos, &state, &tree, &tmp, reach(true))?;
     let argv = confine.wrap(&[
         String::from("/usr/bin/curl"),
         String::from("-sS"),
