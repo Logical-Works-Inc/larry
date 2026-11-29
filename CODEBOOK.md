@@ -21,7 +21,7 @@ part, linked here. A seeded sim file is named in the row of the module it drives
 
 - [contracts](/docs/codebook/contracts.md)
 - [runtime](/docs/codebook/runtime.md): the tick, the journal, its file, the rewrite of that file and the answers of retired runs
-- [executor](/docs/codebook/executor.md): a run's gated effects, its sealed report and a person's withdrawal of it, the session and its skills, the ledger and confinement
+- [executor](/docs/codebook/executor.md): `larry exec`, terminal sessions and their skills, each effect gated (ADR 0201), the sealed report, a person's withdrawal of a run, the ledger and confinement
 - [model](/docs/codebook/model.md)
 - [tui](/docs/codebook/tui.md): the terminal, its frame, the composer and its cursor, and sessions
 - [mcp and acp](/docs/codebook/mcp-acp.md)
