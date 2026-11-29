@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0205: a Responses call goes back with its reasoning"
+title: "ADR 0212: a Responses call goes back with its reasoning"
 description: "An openai-responses session offers flat tools with store false and returns each function_call with the output items it came with, bounded per call."
-resource: /docs/adr/0205-a-responses-call-goes-back-with-its-reasoning.md
+resource: /docs/adr/0212-a-responses-call-goes-back-with-its-reasoning.md
 tags: [larry, adr, executor, model, tools]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#714, larry#511, "https://developers.openai.com/api/docs/guides/function-calling", "https://developers.openai.com/api/docs/guides/reasoning", CWE-20, CWE-770, ADR 0119, ADR 0185, ADR 0196, ADR 0203]
 ---
 
-# ADR 0205: a Responses call goes back with its reasoning
+# ADR 0212: a Responses call goes back with its reasoning
 
 ## Status
 

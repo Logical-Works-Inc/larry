@@ -291,7 +291,7 @@ impl EffectOwner for Recovered {
 /// The only truthful answer about an effect nobody here can observe.
 const fn unknown(intent: &EffectIntent) -> EffectOutcome {
     EffectOutcome::Unknown {
-        operation: intent.operation,
+        operation: intent.operation(),
     }
 }
 

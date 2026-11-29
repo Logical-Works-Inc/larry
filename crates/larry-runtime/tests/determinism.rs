@@ -513,7 +513,7 @@ fn outcome_carries_the_operation_it_describes() {
         ReconciliationStrategy::Queryable,
         SecurityEpoch::INITIAL,
     );
-    let outcome: EffectOutcome = succeeded(intent.operation);
+    let outcome: EffectOutcome = succeeded(intent.operation());
     assert_eq!(
         outcome.operation(),
         admitted(OperationId::from_bytes, [3; 16])
