@@ -133,6 +133,26 @@ fn sim_ps_lists_background_commands_with_last_lines() {
     );
 }
 
+/// `/mcp` (larry#685) and `/init` (larry#684) were added to one command table, one help
+/// text and one effect list by two changes: both are named and both reach the driver.
+#[test]
+fn sim_both_merged_slash_commands_reach_the_driver() {
+    let mut app = fresh_app();
+    enter(&mut app, "/help");
+    let help = shown(&app);
+    assert!(
+        help.contains("/mcp lists") && help.contains("/init proposes"),
+        "help names both: {help:?}"
+    );
+    for (typed, effect) in [("/mcp", "[Mcp]"), ("/init", "[Init]")] {
+        for character in typed.chars() {
+            app.handle(Input::Key(Key::Char(character)));
+        }
+        let reached = app.handle(Input::Key(Key::Enter));
+        assert_eq!(format!("{reached:?}"), effect, "{typed} reaches the driver");
+    }
+}
+
 /// A finish with no running command still lists, as ended with its tail.
 #[test]
 fn sim_finish_without_a_start_lists_as_ended() {
