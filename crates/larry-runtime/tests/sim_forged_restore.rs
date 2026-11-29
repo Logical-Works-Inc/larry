@@ -544,12 +544,32 @@ fn worlds(root: &Path) -> Outcome<Vec<Vec<Value>>> {
         .collect()
 }
 
+/// The runtime journals who was authenticated beside each answer and beside no other
+/// command.
+fn assert_principals_beside_answers(history: &[Value]) -> Outcome {
+    let expected = records::json(&respondent())?;
+    for byte in TENANTS {
+        for (id, principal) in [(answered(byte), Some(&expected)), (asked(byte), None)] {
+            let index = records::command(history, id)?;
+            let recorded = history
+                .get(index)
+                .and_then(|record| record.get("Command"))
+                .and_then(|command| command.get("principal"));
+            assert_eq!(recorded, principal, "the principal beside {id}");
+        }
+    }
+    Ok(())
+}
+
 /// For every seed: one claim of one tenant is forged in the file and the restart is
 /// refused with that claim's typed error, twice, leaving the file as the forger left it.
 #[test]
 fn sim_each_forged_record_class_is_refused_at_restore() -> Outcome {
     let dir = TempDir::new()?;
     let worlds = worlds(dir.path())?;
+    for (world, history) in (0..WORLDS).zip(&worlds) {
+        seeded(world, || assert_principals_beside_answers(history))?;
+    }
     let count = u64::try_from(FORGERIES.len())?;
     let mut accepted = BTreeSet::new();
     for seed in 0..SEEDS {

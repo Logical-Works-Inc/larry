@@ -37,7 +37,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 |---|---|
 | `journal` | The bounded append-only authoritative record; `journal::durable` its `RecordJournal` file, group-committed (larry#75, ADR 0023); `journal::key` the `JournalKey` every record of that file is tagged under, checked before a byte is decoded; `Journal::adopt` the one read of a file written before records were keyed (larry#487, ADR 0193), simulated in `tests/sim_keyed_journal.rs` |
 | `payload` | The typed bodies of the closed event vocabulary, including each outcome's dispatch count (larry#182, ADR 0036) |
-| `projection` | The fold, operation-to-run and receipt indexes, effect phases, each effect's recorded dispatch count and the replay report (larry#182, larry#216) |
+| `projection` | The fold, which judges each record against the folded state before applying it (larry#486, ADR 0199), operation-to-run and receipt indexes, effect phases, each effect's recorded dispatch count and the replay report (larry#182, larry#216) |
 | `protocol` | E47 version and capability negotiation: the offer, its typed refusals |
 | `gate` | Admission and the `cap::Auth` proof every mutating reach presents (larry#77, ADR 0018) |
 | `fence` (private) | Dispatch-time freshness on one `lgwks_bot::broker` environment, and `effect_key`, the one key an intent derives (larry#76, ADR 0024); `fence::sim_broker` the seeded sims of a broker with no environment, a withdrawal racing the mint and the closing report (larry#664) |
@@ -47,7 +47,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 | `runtime` | `TickReport`, stage 2 (admit, reserve, dispatch), indexed cancellation and per-tenant run counts, `restore`; `runtime::settings` the `RuntimeSettings` every capacity, payload ceiling, skew bound, attempt bound, protocol range and lease, with their Cell 05 defaults and the one validation `Runtime::new` and `restore` apply (larry#212, ADR 0056, larry#216) |
 | `runtime::instant` | The tick's one pinned instant and the live clock's epoch anchor (`live_clock`): `lgwks_bot::clock` read as time since the Unix epoch (larry#74, #182) |
 | `runtime::admission` | E28 durable admission before the acknowledgement, the pending set, safe-boundary promotion, nothing in memory before the sync (ADR 0025, ADR 0036); a submission naming no scope refused before a write, or before its run moves when a restore held it pending (larry#476) |
-| `runtime::approval` | E30 durable questions and answers, the question book folded from the journal, the approval gate (ADR 0027) |
+| `runtime::approval` | E30 durable questions and answers, the question book folded from the journal with each answer judged again against its journaled principal (ADR 0199), the approval gate (ADR 0027) |
 | `runtime::display`, `runtime::boundary` | E65 display and admission on the real command path; `boundary` the grant a displayed effect was admitted under and its presenter, journaled with the intent and judged with the current policy before every mutating reach (larry#477) |
 | `runtime::ingress` | `submit_protocol`, the one way a command enters the runtime: negotiate, tenant check and bounded backoff, then durable admission (E47, larry#485, ADR 0184) |
 | `runtime::live` | Run and effect witnesses the journal does not carry |
