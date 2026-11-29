@@ -29,6 +29,10 @@ use crate::sim_error::SimError;
 #[path = "sim_model_intents.rs"]
 mod model_intents;
 
+/// The proof commands of a task, each its own effect (larry#770).
+#[path = "sim_proof_intents.rs"]
+mod proof_intents;
+
 /// What every simulation here returns.
 type TestResult = Result<(), SimError>;
 
@@ -257,26 +261,32 @@ fn sim_a_spent_deadline_seals_what_ran() -> TestResult {
     Ok(())
 }
 
-/// A plan is an effect of its own exactly when it starts a command: each member that starts one
-/// says so, and claims alone do not.
+/// A plan is an effect only for the commands it starts: one of claims alone has none, so a
+/// withdrawal after the last acceptance command finds nothing to refuse and the claims are
+/// sealed, while a journey there is refused (larry#770).
 #[test]
-fn a_proof_plan_names_whether_it_starts_a_command() -> TestResult {
-    for (proof, starts) in [
-        (r#"{"journeys":[["true"]]}"#, true),
-        (
-            r#"{"numbers":[{"claim":"speed","name":"n","command":["true"]}]}"#,
-            true,
-        ),
-        (
-            r#"{"mutants":{"command":["true"],"outcomes":"outcomes.json"}}"#,
-            true,
-        ),
+fn a_proof_plan_of_claims_alone_is_no_effect() -> TestResult {
+    for (proof, refused) in [
         (r#"{"claims":["speed"]}"#, false),
+        (r#"{"journeys":[["true"]],"claims":["speed"]}"#, true),
     ] {
-        let text =
-            format!(r#"{{"repo":"/r","base":"HEAD","acceptance":[["true"]],"proof":{proof}}}"#);
+        let (state, root) = (scratch("steps-claims")?, scratch("steps-claims-root")?);
+        let mut settings = settings(&state, None)?;
+        settings.fence_control = Some(FenceControl::RevokeAfter(1));
+        let made = origin(&settings, &root, 2, Shape::Git)?;
+        let text = format!(
+            r#"{{"repo":"{}","base":"HEAD","acceptance":[["true"]],"proof":{proof}}}"#,
+            made.dir.display()
+        );
         let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
-        assert_eq!(task.proof_plan().runs_commands(), starts, "{proof}");
+        let report = crate::executor::execute(&task, &settings)?.json().clone();
+        assert_eq!(report.get("proof").is_none(), refused, "{proof}: {report}");
+        let denied = report.get("denied").and_then(Value::as_array);
+        assert_eq!(
+            denied.is_some_and(|lines| !lines.is_empty()),
+            refused,
+            "{proof}: {report}"
+        );
     }
     Ok(())
 }
