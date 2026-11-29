@@ -25,7 +25,7 @@ use std::time::SystemTime;
 use larry_contracts::binding::{BindingError, BindingField};
 use larry_contracts::command::{Command, CommandAcceptance, CommandKind};
 use larry_contracts::event::EventKind;
-use larry_contracts::ids::{RunId, TenantId, WorkerId};
+use larry_contracts::ids::{CommandId, RunId, TenantId, WorkerId};
 use larry_contracts::state::{RunState, TransitionEvent};
 
 use super::instant::sample;
@@ -198,6 +198,8 @@ where
         if self.journal.command(command.id()).is_none() {
             self.ensure_admitted_tenant(run, command.tenant())?;
             self.ensure_not_retired(run)?;
+        }
+        if self.needs_room(command.id())? {
             // The pending set is bounded twice: the whole set by
             // `MAX_READY_WORK`, and one tenant by its share of that bound, so a
             // tenant past its share is refused while another still admits
@@ -281,6 +283,13 @@ where
             });
         }
         Ok(())
+    }
+
+    /// Whether `id` would take a place: neither the journal nor the rows of
+    /// retired runs hold it. The journal answers a used identity itself, with
+    /// the replay, the conflict or the retired run (larry#491).
+    pub(super) fn needs_room(&self, id: CommandId) -> Result<bool, RuntimeError> {
+        Ok(self.journal.command(id).is_none() && self.journal.retired().command(id)?.is_none())
     }
 
     /// Refuses a command for a run the journal retired (larry#489).
