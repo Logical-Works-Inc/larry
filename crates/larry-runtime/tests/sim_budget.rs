@@ -10,7 +10,7 @@ mod sim_kit;
 mod support;
 
 use larry_contracts::authority::Scope;
-use larry_contracts::command::CommandKind;
+use larry_contracts::command::{CommandAcceptance, CommandKind};
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::event::{Event, EventKind, EventSequence};
 use larry_contracts::ids::{ContentDigest, TenantId};
@@ -26,8 +26,8 @@ use larry_runtime::runtime::restore;
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, reopen, replay, trace, work};
 use support::{
-    TestRuntime, assert_state, clock, command_id, operation, proposal, run, runtime_with, settings,
-    succeeded, tenant, unknown,
+    Client, TestRuntime, assert_state, clock, command_id, operation, proposal, run, runtime_with,
+    settings, succeeded, tenant, unknown,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -208,9 +208,12 @@ fn sim_budget_duplicate_never_reserves_twice() -> Outcome {
         let body = read_work(19, 33, ReconciliationStrategy::IdempotentRetrySafe);
         runtime.offer(19, &body)?;
         runtime.tick()?;
-        runtime.offer(19, &body)?;
-        let tick = runtime.tick()?;
-        assert_eq!(tick.duplicates(), &[command_id(19)], "resubmit dedupes");
+        assert_eq!(
+            runtime.offer(19, &body)?,
+            CommandAcceptance::DuplicateReplay,
+            "resubmit dedupes"
+        );
+        runtime.tick()?;
         let (first_budget, first_fp) = (
             runtime.remaining_budget(tenant(1)),
             trace(runtime.journal()),

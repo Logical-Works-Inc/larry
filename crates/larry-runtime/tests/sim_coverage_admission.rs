@@ -32,7 +32,7 @@ use larry_runtime::protocol::{
 };
 use larry_runtime::runtime::{Question, Runtime, Subject, restore};
 use support::{
-    TestRuntime, assert_state, clock, command_id, epoch, operation, proposal, run, runtime,
+    Client, TestRuntime, assert_state, clock, command_id, epoch, operation, proposal, run, runtime,
     settings, submit, tenant,
 };
 
@@ -63,12 +63,11 @@ fn steer(id: CommandId, body: &WorkProposal) -> Result<Command, Box<dyn std::err
     )?)
 }
 
-// Source: larry#333 (a tenant at its share waits behind the others instead
-// of holding the queue head) and D25. Corrections a run is not settled for
-// hold the pending set; a tenant at its share waits behind the others, and
-// every queued command is passed over once per pass.
+// Source: larry#333 (a tenant's share of the pending set), larry#485 and D25.
+// Corrections a run is not settled for hold the pending set; a tenant at its
+// share is refused at the door, and nothing of the held set is reduced.
 #[test]
-fn sim_ready_queue_waits_behind_a_full_share() -> Outcome {
+fn sim_a_full_share_is_refused_at_the_door() -> Outcome {
     let mut capped = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
     capped.max_tenants = 2;
     let mut runtime: TestRuntime = Runtime::new(capped, ScriptedOwner::new(), clock()?)?;
@@ -122,29 +121,27 @@ fn sim_ready_queue_waits_behind_a_full_share() -> Outcome {
             None,
         )?;
     }
-    // Two more of the same tenant queue behind the full share.
-    let idle = proposal(
-        run,
-        tenant,
-        operation(8),
-        no_scopes,
-        0,
-        ReconciliationStrategy::Queryable,
-    );
-    runtime.submit(submit(command_id(8), &idle)?)?;
-    let idle = proposal(
-        run,
-        tenant,
-        operation(9),
-        no_scopes,
-        0,
-        ReconciliationStrategy::Queryable,
-    );
-    runtime.submit(submit(command_id(9), &idle)?)?;
+    // Two more of the same tenant are past the full share.
+    for number in [8, 9] {
+        let idle = proposal(
+            run,
+            tenant,
+            operation(number),
+            no_scopes,
+            0,
+            ReconciliationStrategy::Queryable,
+        );
+        let past = runtime.submit(submit(command_id(number), &idle)?);
+        assert!(
+            matches!(past, Err(RuntimeError::ReadyWorkFull { capacity: 128 })),
+            "past its share the tenant is refused: {past:?}"
+        );
+        assert!(runtime.journal().command(command_id(number)).is_none());
+    }
     let tick = runtime.tick()?;
     assert!(
         tick.admitted().is_empty(),
-        "nothing passes a full share: {:?}",
+        "the held corrections stay pending: {:?}",
         tick.admitted()
     );
     Ok(())
@@ -277,11 +274,12 @@ fn sim_correction_holds_later_commands_until_settled() -> Outcome {
         0,
         ReconciliationStrategy::Queryable,
     );
+    // A `Submit` names a scope or the door refuses it (larry#476).
     let later_body = proposal(
         run,
         tenant,
         operation(62),
-        no_scopes,
+        &[Scope::FileRead],
         0,
         ReconciliationStrategy::Queryable,
     );
@@ -428,7 +426,6 @@ fn sim_answer_hold_passes_stop_control_but_holds_work() -> Outcome {
         None,
     )?;
     runtime.submit(submit(command_id(82), &body)?)?;
-    runtime.submit(support::cancel(command_id(83), &body)?)?;
     let tick = runtime.tick()?;
     assert!(
         tick.admitted().contains(&command_id(81)),
@@ -440,10 +437,16 @@ fn sim_answer_hold_passes_stop_control_but_holds_work() -> Outcome {
         "the work waits on its answer: {:?}",
         tick.admitted()
     );
+    runtime.submit(support::cancel(command_id(83), &body)?)?;
+    let stopped = runtime.tick()?;
     assert!(
-        tick.admitted().contains(&command_id(83)),
+        stopped.admitted().contains(&command_id(83)),
         "the stop control passes the hold: {:?}",
-        tick.admitted()
+        stopped.admitted()
+    );
+    assert!(
+        runtime.owner().dispatched().is_empty(),
+        "the held work never runs"
     );
     Ok(())
 }

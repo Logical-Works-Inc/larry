@@ -152,8 +152,9 @@ fn a_plain_exec_task_is_confined_by_default_with_no_network() -> Journey<()> {
     Ok(())
 }
 
-/// A task's proof runs where its acceptance does (larry#701): the journey and both measures of a
-/// number read no key outside, open no socket and write nothing outside.
+/// A task's proof runs where its acceptance does (larry#701, larry#710): the journey, both
+/// measures of a number and the mutation run read no key outside, open no socket and write
+/// nothing outside.
 #[test]
 fn a_plain_tasks_proof_commands_are_confined_like_its_acceptance() -> Journey<()> {
     let (state, origin) = fixture()?;
@@ -173,6 +174,7 @@ fn a_plain_tasks_proof_commands_are_confined_like_its_acceptance() -> Journey<()
         json::json!({
             "journeys": [probe],
             "numbers": [{"claim": "cost", "name": "reached", "command": probe}],
+            "mutants": {"command": probe, "outcomes": "outcomes.json"},
         })
     );
     let output = exec(
@@ -201,6 +203,13 @@ fn a_plain_tasks_proof_commands_are_confined_like_its_acceptance() -> Journey<()
         Some("0\n"),
         "the journey reaches nothing: {report}"
     );
+    let mutation = report
+        .get("proof")
+        .and_then(|proof| proof.get("mutants"))
+        .and_then(|mutants| mutants.get("result"))
+        .and_then(|result| result.get("stdout"))
+        .and_then(Value::as_str);
+    assert_eq!(mutation, Some("0\n"), "the mutation run too: {report}");
     assert!(!escaped.exists(), "nothing was written outside");
     assert_eq!(outside.connections()?, 0, "the listener was never reached");
     assert_eq!(confinement(&report)?, ("confined".to_owned(), false));

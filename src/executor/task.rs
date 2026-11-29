@@ -13,7 +13,7 @@ mod planned;
 mod proof;
 
 pub(crate) use self::planned::Knobs;
-pub(super) use self::proof::{Number, ProofPlan};
+pub(super) use self::proof::{Mutation, Number, ProofPlan};
 
 use self::check::{check_acceptance, check_repo_and_base, owned_argvs};
 pub(super) use self::check::{is_base, is_shell};

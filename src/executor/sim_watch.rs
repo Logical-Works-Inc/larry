@@ -162,6 +162,8 @@ enum Proof {
     Before,
     /// A journey, cancelled while it runs.
     Journey,
+    /// The mutation run.
+    Mutation,
     /// A journey, cancelled once the last acceptance command finished and before it starts.
     Unstarted,
 }
@@ -171,7 +173,12 @@ enum Proof {
 /// (larry#701, larry#506).
 #[test]
 fn sim_a_cancel_at_a_proof_command_seals_nothing_and_leaves_nothing() -> Result<(), SimError> {
-    for (seed, at) in (0_u64..).zip([Proof::Before, Proof::Journey, Proof::Unstarted]) {
+    for (seed, at) in (0_u64..).zip([
+        Proof::Before,
+        Proof::Journey,
+        Proof::Mutation,
+        Proof::Unstarted,
+    ]) {
         let (state, _root, settings, repository) = host("watch-proof", seed)?;
         // The command says it started, then waits far past the cancel.
         let held = json!(["sh", "-c", ": > started && exec sleep 60"]);
@@ -185,6 +192,7 @@ fn sim_a_cancel_at_a_proof_command_seals_nothing_and_leaves_nothing() -> Result<
                 json!({"numbers": [{"claim": "speed", "name": "n", "command": held}]})
             }
             Proof::Journey | Proof::Unstarted => json!({"journeys": [held]}),
+            Proof::Mutation => json!({"mutants": {"command": held, "outcomes": "out.json"}}),
         };
         let document = json!({
             "repo": repository.to_string_lossy(),
@@ -199,7 +207,7 @@ fn sim_a_cancel_at_a_proof_command_seals_nothing_and_leaves_nothing() -> Result<
             let marked = started();
             match at {
                 Proof::Unstarted => finished.get(),
-                Proof::Before | Proof::Journey => marked,
+                Proof::Before | Proof::Journey | Proof::Mutation => marked,
             }
         };
         let ran = |_finished: usize, _total: usize| finished.set(true);

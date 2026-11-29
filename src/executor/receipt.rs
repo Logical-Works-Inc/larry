@@ -163,7 +163,7 @@ fn acceptance(body: &Value) -> bool {
 /// reaches the limit, because its length cannot show whether anything was dropped. A member
 /// that is not a boolean is cut: the refusal fails closed.
 #[must_use]
-fn diff_cut(body: &Value) -> bool {
+pub(super) fn diff_cut(body: &Value) -> bool {
     match body.get(DIFF_TRUNCATED) {
         None => body
             .get("diff")

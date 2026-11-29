@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 use super::buffer::{Buffer, Rect};
 use super::style::{Line, Span, Style, ellipsize, sanitize};
 use super::worker::Receipt;
+use crate::diff_lines::{DiffLine, DiffReader};
 use lgwks_std::json::{Deserialize, Serialize};
 
 /// Most output rows kept; the oldest goes first and is counted.
@@ -114,52 +115,44 @@ struct DiffView {
 }
 
 impl DiffView {
-    /// Reads the unified diff `text`. A hunk state machine decides each line: before a file's
-    /// first `@@` every line is header, inside a hunk the first byte says added (`+`), removed
-    /// (`-`), a note (`\`) or context, so a removed line that reads `--- x` is removed, and the
-    /// real `--- a/x` header is not.
+    /// Reads the unified diff `text`, each line through the one [`DiffReader`].
     fn parse(text: &str) -> Self {
         let mut listed: Vec<(String, usize, usize)> = Vec::new();
         let (mut files, mut added, mut removed, mut hidden_rows) =
             (0_usize, 0_usize, 0_usize, 0_usize);
         let mut hunks: Vec<Row> = Vec::new();
-        let mut in_hunk = false;
+        let mut reader = DiffReader::default();
         let mut current: Option<usize> = None;
         for line in text.lines() {
-            let style = if let Some(rest) = line.strip_prefix("diff --git ") {
-                in_hunk = false;
-                files = files.saturating_add(1);
-                current = if listed.len() < FILES_LISTED {
-                    listed.push((cut(name_of(rest)), 0, 0));
-                    listed.len().checked_sub(1)
-                } else {
-                    None
-                };
-                Style::PLAIN.bold()
-            } else if line.starts_with("@@") {
-                in_hunk = true;
-                Style::MUTED
-            } else if !in_hunk {
-                Style::MUTED
-            } else {
-                match line.as_bytes().first() {
-                    Some(&b'+') => {
-                        added = added.saturating_add(1);
-                        if let Some(entry) = current.and_then(|at| listed.get_mut(at)) {
-                            entry.1 = entry.1.saturating_add(1);
-                        }
-                        Style::GOOD
-                    }
-                    Some(&b'-') => {
-                        removed = removed.saturating_add(1);
-                        if let Some(entry) = current.and_then(|at| listed.get_mut(at)) {
-                            entry.2 = entry.2.saturating_add(1);
-                        }
-                        Style::BAD
-                    }
-                    Some(&b'\\') => Style::MUTED,
-                    Some(_) | None => Style::PLAIN,
+            let style = match reader.read(line) {
+                DiffLine::File(rest) => {
+                    files = files.saturating_add(1);
+                    current = if listed.len() < FILES_LISTED {
+                        listed.push((cut(name_of(rest)), 0, 0));
+                        listed.len().checked_sub(1)
+                    } else {
+                        None
+                    };
+                    Style::PLAIN.bold()
                 }
+                DiffLine::Added(_) => {
+                    added = added.saturating_add(1);
+                    if let Some(entry) = current.and_then(|at| listed.get_mut(at)) {
+                        entry.1 = entry.1.saturating_add(1);
+                    }
+                    Style::GOOD
+                }
+                DiffLine::Removed => {
+                    removed = removed.saturating_add(1);
+                    if let Some(entry) = current.and_then(|at| listed.get_mut(at)) {
+                        entry.2 = entry.2.saturating_add(1);
+                    }
+                    Style::BAD
+                }
+                DiffLine::NewName(_) | DiffLine::Header | DiffLine::Hunk | DiffLine::Note => {
+                    Style::MUTED
+                }
+                DiffLine::Context => Style::PLAIN,
             };
             if hunks.len() < DIFF_ROWS {
                 hunks.push((style, cut(line)));

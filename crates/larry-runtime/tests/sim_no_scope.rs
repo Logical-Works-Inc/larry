@@ -1,8 +1,8 @@
 //! An effect that names no scope is refused, never authorized (larry#476).
 //! Source: CWE-862 (missing authorization) and CWE-636 (failing open). The reducer judges
 //! coverage scope by scope, so an effect with no scope passed every check. It is refused
-//! typed at both ingresses, one tenant's refusal costs another nothing, and a recorded
-//! reservation that names no scope does not restore.
+//! typed at the door and, from a restored pending set, at the reduce; one tenant's refusal
+//! costs another nothing, and a recorded reservation that names no scope does not restore.
 
 mod support;
 
@@ -22,8 +22,8 @@ use larry_runtime::runtime::{TickItem, restore};
 use lgwks_std::json::Value;
 
 use support::{
-    TestRuntime, clock, command_id, operation, proposal, run, runtime_with, seeded, settings,
-    submit, succeeded, tenant,
+    Client, TestRuntime, clock, command_id, operation, proposal, run, runtime_with, seeded,
+    settings, submit, succeeded, tenant,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -93,19 +93,29 @@ fn through_the_protocol(seed: u64, op_a: u8, op_b: u8) -> Outcome {
     Ok(())
 }
 
-/// The ready queue refuses at the reduce: recorded, never moved, never dispatched, and a
-/// restart reads why.
-fn through_the_ready_queue(seed: u64, op_a: u8, op_b: u8) -> Outcome {
-    let mut rt = reader(ScriptedOwner::scripted([succeeded(operation(op_b))]))?;
+/// A restore that holds a scope-less command pending refuses it at the reduce: recorded,
+/// never moved, never dispatched, and a restart reads why.
+fn through_a_restored_pending_set(seed: u64, op_a: u8, op_b: u8) -> Outcome {
     let bare = work(1, op_a, &[])?;
     let good = work(2, op_b, &[Scope::FileRead])?;
-    if seed % 4 < 2 {
-        rt.submit(bare)?;
-        rt.submit(good)?;
+    // Accepted and never reduced: what a writer without the rule could have left pending.
+    let mut held = Journal::new(CAPACITY)?;
+    for command in if seed % 4 < 2 {
+        [bare, good]
     } else {
-        rt.submit(good)?;
-        rt.submit(bare)?;
+        [good, bare]
+    } {
+        held.accept_command(command)?;
     }
+    let mut rt: TestRuntime = restore(
+        settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
+        ScriptedOwner::scripted([succeeded(operation(op_b))]),
+        clock()?,
+        held,
+    )?;
+    // A restored fence reaches nothing until its authority source answers (E71).
+    let epoch = rt.fence().epoch()?;
+    rt.fence_mut().authenticate(epoch)?;
     let tick = rt.tick()?;
     assert!(
         tick.refused().iter().any(|&(item, ref error)| {
@@ -211,7 +221,7 @@ fn sim_a_scope_less_effect_is_refused_for_two_tenants() -> Outcome {
         let op = u8::try_from(seed % 100)?.saturating_add(3);
         seeded(seed, || {
             through_the_protocol(seed, op, op.saturating_add(100))?;
-            through_the_ready_queue(seed, op, op.saturating_add(100))?;
+            through_a_restored_pending_set(seed, op, op.saturating_add(100))?;
             from_a_forged_record(seed, op)
         })?;
     }

@@ -119,7 +119,12 @@ pub(super) fn run_task(
     // The change is what the brief and the acceptance commands left; the proof commands run
     // after it is taken, so what they write is not part of it.
     let diff = workspace.diff(task.base())?;
-    let proof = runner.after(plan, &before, place(confine.as_ref(), workspace.path()))?;
+    let proof = runner.after(
+        plan,
+        &before,
+        place(confine.as_ref(), workspace.path()),
+        workspace.path(),
+    )?;
     Ok(seal_run(
         SealedRun {
             task_id,

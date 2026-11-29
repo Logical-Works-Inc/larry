@@ -8,20 +8,19 @@ mod sim_kit;
 mod support;
 
 use larry_contracts::authority::Scope;
-use larry_contracts::command::{Command, CommandContent, CommandKind};
+use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectOutcome, ReconciliationStrategy};
-use larry_contracts::ids::{CommandId, ContentDigest};
+use larry_contracts::ids::ContentDigest;
 use larry_contracts::state::RunState;
 use larry_runtime::error::RuntimeError;
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
-use larry_runtime::runtime::TickItem;
 
 use seed::step;
 use sim_kit::{Offer, Sim, dispatch, read_work, reader, replay, trace, work};
 use support::{
-    TestRuntime, assert_state, cancel, command_id, operation, proposal, run, submit, succeeded,
-    tenant, unknown,
+    Client, TestRuntime, assert_state, cancel, command_id, operation, proposal, run, submit,
+    succeeded, tenant, unknown,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -42,36 +41,24 @@ fn mk_dupe(owner: ScriptedOwner) -> Result<TestRuntime, Box<dyn std::error::Erro
     reader(owner, 100)
 }
 
-/// Submits a conflicting retry and asserts the typed denial the tick records,
-/// returning the trace. The tick goes on; one identity's conflict never ends it
-/// for every tenant (larry#329).
+/// The door's typed refusal of an identity the journal already holds with
+/// other content. Nothing is journaled for it, so no tick ever sees it.
+fn refused_as_conflict(
+    refused: Result<CommandAcceptance, RuntimeError>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match refused {
+        Err(RuntimeError::Command(_)) => Ok(()),
+        other => Err(format!("a conflicting identity is a typed denial: {other:?}").into()),
+    }
+}
+
+/// Submits a conflicting retry, asserts the typed denial and returns the trace.
 fn conflicting_retry(
     runtime: &mut TestRuntime,
 ) -> Result<ContentDigest, Box<dyn std::error::Error>> {
     let changed = read_work(4, 9, ReconciliationStrategy::IdempotentRetrySafe);
-    match runtime.submit(submit(command_id(4), &changed)?) {
-        Err(RuntimeError::Command(_)) => {}
-        Ok(()) => conflict_denial(runtime, command_id(4))?,
-        Err(other) => return Err(other.into()),
-    }
+    refused_as_conflict(runtime.submit(submit(command_id(4), &changed)?))?;
     Ok(trace(runtime.journal()))
-}
-
-/// The typed denial a tick records for a command whose identity conflicts with
-/// one the journal already holds.
-fn conflict_denial(rt: &mut TestRuntime, id: CommandId) -> Result<(), Box<dyn std::error::Error>> {
-    let tick = rt.tick()?;
-    assert!(
-        tick.refused().iter().any(|entry| {
-            entry.0 == TickItem::Command(id)
-                && matches!(
-                    &entry.1,
-                    RuntimeError::Command(_) | RuntimeError::RunTenantMismatch { .. }
-                )
-        }),
-        "conflicting identity is a typed denial: {tick:?}"
-    );
-    Ok(())
 }
 
 /// E28: the same identity submitted twice before one tick admits once.
@@ -80,15 +67,14 @@ fn sim_duplicates_same_tick_admits_once() -> Outcome {
     replay(0_u64..8, |_| -> Sim<ContentDigest> {
         let mut rt = mk_dupe(ScriptedOwner::scripted([succeeded(operation(1))]))?;
         let body = read_work(1, 1, ReconciliationStrategy::IdempotentRetrySafe);
-        rt.offer(1, &body)?;
-        rt.offer(1, &body)?;
-        let tick = rt.tick()?;
-        assert_eq!(tick.admitted(), &[command_id(1)], "first sighting admits");
+        assert_eq!(rt.offer(1, &body)?, CommandAcceptance::Initial);
         assert_eq!(
-            tick.duplicates(),
-            &[command_id(1)],
+            rt.offer(1, &body)?,
+            CommandAcceptance::DuplicateReplay,
             "second sighting dedupes"
         );
+        let tick = rt.tick()?;
+        assert_eq!(tick.admitted(), &[command_id(1)], "first sighting admits");
         assert_eq!(rt.owner().dispatched().len(), 1, "one dispatch total");
         Ok(trace(rt.journal()))
     })
@@ -108,9 +94,12 @@ fn sim_duplicates_next_tick_suppressed() -> Outcome {
             ReconciliationStrategy::IdempotentRetrySafe,
         )?;
         let body = read_work(2, 2, ReconciliationStrategy::IdempotentRetrySafe);
-        rt.offer(2, &body)?;
+        assert_eq!(
+            rt.offer(2, &body)?,
+            CommandAcceptance::DuplicateReplay,
+            "resubmit dedupes"
+        );
         let second = rt.tick()?;
-        assert_eq!(second.duplicates(), &[command_id(2)], "resubmit dedupes");
         assert!(second.admitted().is_empty(), "resubmit admits nothing");
         assert_eq!(rt.owner().dispatched().len(), 1, "no second dispatch");
         assert_eq!(rt.remaining_budget(tenant(1)), 98, "no second reservation");
@@ -133,12 +122,12 @@ fn sim_duplicates_repeated_resubmits_stable() -> Outcome {
         )?;
         for _ in 0..5 {
             let body = read_work(3, 1, ReconciliationStrategy::IdempotentRetrySafe);
-            rt.offer(3, &body)?;
             assert_eq!(
-                rt.tick()?.duplicates(),
-                &[command_id(3)],
+                rt.offer(3, &body)?,
+                CommandAcceptance::DuplicateReplay,
                 "every resubmit dedupes"
             );
+            assert!(rt.tick()?.admitted().is_empty(), "nothing is folded twice");
         }
         assert_eq!(rt.owner().dispatched().len(), 1, "one dispatch total");
         assert_eq!(rt.projection().receipts().len(), 1, "one receipt total");
@@ -177,11 +166,7 @@ fn sim_duplicates_conflicting_cost_refused() -> Outcome {
             ReconciliationStrategy::Queryable,
         )?;
         let changed = read_work(5, 5, ReconciliationStrategy::Queryable);
-        match rt.submit(submit(command_id(5), &changed)?) {
-            Err(RuntimeError::Command(_)) => {}
-            Ok(()) => conflict_denial(&mut rt, command_id(5))?,
-            Err(other) => return Err(other.into()),
-        }
+        refused_as_conflict(rt.submit(submit(command_id(5), &changed)?))?;
         assert_eq!(
             rt.remaining_budget(tenant(1)),
             96,
@@ -206,11 +191,7 @@ fn sim_duplicates_conflicting_strategy_refused() -> Outcome {
             ReconciliationStrategy::Queryable,
         )?;
         let changed = read_work(6, 1, ReconciliationStrategy::RequiresHuman);
-        match rt.submit(submit(command_id(6), &changed)?) {
-            Err(RuntimeError::Command(_)) => {}
-            Ok(()) => conflict_denial(&mut rt, command_id(6))?,
-            Err(other) => return Err(other.into()),
-        }
+        refused_as_conflict(rt.submit(submit(command_id(6), &changed)?))?;
         Ok(trace(rt.journal()))
     })
 }
@@ -229,11 +210,7 @@ fn sim_duplicates_cross_tenant_identity_refused() -> Outcome {
             ReconciliationStrategy::IdempotentRetrySafe,
         )?;
         let foreign = work(7, 2, 7, 1, ReconciliationStrategy::IdempotentRetrySafe);
-        match rt.submit(submit(command_id(7), &foreign)?) {
-            Err(RuntimeError::Command(_)) => {}
-            Ok(()) => conflict_denial(&mut rt, command_id(7))?,
-            Err(other) => return Err(other.into()),
-        }
+        refused_as_conflict(rt.submit(submit(command_id(7), &foreign)?))?;
         assert_state(rt.projection(), run(7), RunState::Completed)?;
         Ok(trace(rt.journal()))
     })
@@ -260,11 +237,7 @@ fn sim_duplicates_envelope_tenant_change_is_conflict() -> Outcome {
             Vec::new(),
             CommandContent::new(CommandKind::Submit, payload.into_boxed_slice()),
         )?;
-        match rt.submit(relabelled) {
-            Err(RuntimeError::Command(_)) => {}
-            Ok(()) => conflict_denial(&mut rt, command_id(8))?,
-            Err(other) => return Err(other.into()),
-        }
+        refused_as_conflict(rt.submit(relabelled))?;
         Ok(trace(rt.journal()))
     })
 }
@@ -284,13 +257,12 @@ fn sim_duplicates_cancel_resubmit_suppressed() -> Outcome {
         );
         rt.submit(cancel(command_id(9), &body)?)?;
         rt.tick()?;
-        rt.submit(cancel(command_id(9), &body)?)?;
-        let second = rt.tick()?;
         assert_eq!(
-            second.duplicates(),
-            &[command_id(9)],
+            rt.submit(cancel(command_id(9), &body)?)?,
+            CommandAcceptance::DuplicateReplay,
             "cancel resubmit dedupes"
         );
+        assert!(rt.tick()?.admitted().is_empty(), "nothing is folded twice");
         assert_state(rt.projection(), run(9), RunState::Cancelled)?;
         assert_eq!(
             rt.projection().receipts().len(),
@@ -316,7 +288,7 @@ fn sim_duplicates_hold_budget_constant() -> Outcome {
         )?;
         let before = rt.remaining_budget(tenant(1));
         let body = read_work(10, 7, ReconciliationStrategy::IdempotentRetrySafe);
-        rt.offer(10, &body)?;
+        assert_eq!(rt.offer(10, &body)?, CommandAcceptance::DuplicateReplay);
         rt.tick()?;
         assert_eq!(
             rt.remaining_budget(tenant(1)),
@@ -344,7 +316,7 @@ fn sim_duplicates_never_redispatch() -> Outcome {
         )?;
         for _ in 0..2 {
             let body = read_work(11, 1, ReconciliationStrategy::IdempotentRetrySafe);
-            rt.offer(11, &body)?;
+            assert_eq!(rt.offer(11, &body)?, CommandAcceptance::DuplicateReplay);
             rt.tick()?;
         }
         assert_eq!(
@@ -371,9 +343,12 @@ fn sim_duplicates_queryable_triggers_no_reconcile() -> Outcome {
             ReconciliationStrategy::Queryable,
         )?;
         let body = read_work(12, 1, ReconciliationStrategy::Queryable);
-        rt.offer(12, &body)?;
+        assert_eq!(
+            rt.offer(12, &body)?,
+            CommandAcceptance::DuplicateReplay,
+            "resubmit dedupes"
+        );
         let tick = rt.tick()?;
-        assert_eq!(tick.duplicates(), &[command_id(12)], "resubmit dedupes");
         assert_eq!(
             tick.reconciled(),
             &[operation(12)],
@@ -399,12 +374,12 @@ fn sim_duplicates_receipt_count_stable() -> Outcome {
             ReconciliationStrategy::IdempotentRetrySafe,
         )?;
         let body = read_work(13, 1, ReconciliationStrategy::IdempotentRetrySafe);
-        rt.offer(13, &body)?;
         assert_eq!(
-            rt.tick()?.duplicates(),
-            &[command_id(13)],
+            rt.offer(13, &body)?,
+            CommandAcceptance::DuplicateReplay,
             "resubmit dedupes"
         );
+        rt.tick()?;
         Ok(rt.projection().receipts().len())
     })
 }
@@ -424,13 +399,12 @@ fn sim_duplicates_untracked_cancel_resubmit() -> Outcome {
         );
         rt.submit(cancel(command_id(14), &body)?)?;
         rt.tick()?;
-        rt.submit(cancel(command_id(14), &body)?)?;
-        let tick = rt.tick()?;
         assert_eq!(
-            tick.duplicates(),
-            &[command_id(14)],
+            rt.submit(cancel(command_id(14), &body)?)?,
+            CommandAcceptance::DuplicateReplay,
             "cancel resubmit dedupes"
         );
+        assert!(rt.tick()?.admitted().is_empty(), "nothing is folded twice");
         assert_state(rt.projection(), run(14), RunState::Cancelled)?;
         Ok(trace(rt.journal()))
     })
@@ -458,12 +432,12 @@ fn sim_duplicates_seeded_identities_suppress() -> Outcome {
             1,
             ReconciliationStrategy::IdempotentRetrySafe,
         );
-        rt.offer(byte, &body)?;
         assert_eq!(
-            rt.tick()?.duplicates(),
-            &[command_id(byte)],
+            rt.offer(byte, &body)?,
+            CommandAcceptance::DuplicateReplay,
             "seeded resubmit dedupes"
         );
+        rt.tick()?;
         assert_state(rt.projection(), run(byte), RunState::Completed)?;
         Ok(trace(rt.journal()))
     })
@@ -487,13 +461,12 @@ fn sim_duplicates_after_terminal_no_second_receipt() -> Outcome {
         )?;
         assert_state(rt.projection(), run(15), RunState::Failed)?;
         let body = read_work(15, 1, ReconciliationStrategy::Queryable);
-        rt.offer(15, &body)?;
-        let tick = rt.tick()?;
         assert_eq!(
-            tick.duplicates(),
-            &[command_id(15)],
+            rt.offer(15, &body)?,
+            CommandAcceptance::DuplicateReplay,
             "post-terminal resubmit dedupes"
         );
+        rt.tick()?;
         assert_eq!(rt.projection().receipts().len(), 1, "one receipt total");
         Ok(trace(rt.journal()))
     })
@@ -524,14 +497,13 @@ fn sim_duplicates_two_commands_one_tick() -> Outcome {
                 1,
                 ReconciliationStrategy::IdempotentRetrySafe,
             );
-            rt.offer(number, &body)?;
+            assert_eq!(
+                rt.offer(number, &body)?,
+                CommandAcceptance::DuplicateReplay,
+                "both resubmits dedupe"
+            );
         }
-        let tick = rt.tick()?;
-        assert_eq!(
-            tick.duplicates(),
-            &[command_id(16), command_id(17)],
-            "both resubmits dedupe"
-        );
+        assert!(rt.tick()?.admitted().is_empty(), "nothing is folded twice");
         assert_eq!(rt.owner().dispatched().len(), 2, "no new dispatches");
         Ok(trace(rt.journal()))
     })
@@ -552,7 +524,7 @@ fn sim_duplicates_journal_length_fixed() -> Outcome {
         )?;
         let before = rt.journal().len();
         let body = read_work(18, 1, ReconciliationStrategy::IdempotentRetrySafe);
-        rt.offer(18, &body)?;
+        assert_eq!(rt.offer(18, &body)?, CommandAcceptance::DuplicateReplay);
         rt.tick()?;
         assert_eq!(rt.journal().len(), before, "duplicate records no new fact");
         let (first_before, first_after) = (before, rt.journal().len());
@@ -575,11 +547,7 @@ fn sim_duplicates_conflict_after_success() -> Outcome {
             ReconciliationStrategy::IdempotentRetrySafe,
         )?;
         let changed = read_work(19, 3, ReconciliationStrategy::IdempotentRetrySafe);
-        match rt.submit(submit(command_id(19), &changed)?) {
-            Err(RuntimeError::Command(_)) => {}
-            Ok(()) => conflict_denial(&mut rt, command_id(19))?,
-            Err(other) => return Err(other.into()),
-        }
+        refused_as_conflict(rt.submit(submit(command_id(19), &changed)?))?;
         assert_eq!(rt.projection().receipts().len(), 1, "one receipt total");
         Ok(trace(rt.journal()))
     })
@@ -608,11 +576,7 @@ fn sim_duplicates_conflicting_cancel_refused() -> Outcome {
             0,
             ReconciliationStrategy::RequiresHuman,
         );
-        match rt.submit(cancel(command_id(20), &changed)?) {
-            Err(RuntimeError::Command(_)) => {}
-            Ok(()) => conflict_denial(&mut rt, command_id(20))?,
-            Err(other) => return Err(other.into()),
-        }
+        refused_as_conflict(rt.submit(cancel(command_id(20), &changed)?))?;
         assert_state(rt.projection(), run(20), RunState::Cancelled)?;
         Ok(trace(rt.journal()))
     })
