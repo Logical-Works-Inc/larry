@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use larry_contracts::authority::{
     Budget, BudgetUnit, Grant, MAX_DELEGATION_DEPTH, Scope, SecurityEpoch,
 };
-use larry_contracts::binding::{EffectBinding, EffectTarget, ResolvedEffect};
+use larry_contracts::binding::{EffectBinding, EffectTarget, PayloadHasher, ResolvedEffect};
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{
     EffectIntent, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
@@ -111,7 +111,8 @@ fn receipt(tenant: TenantId, disposition: TerminalDisposition) -> TerminalReceip
 
 /// A display binding pinned at `revision`.
 fn binding(revision: u64) -> Outcome<EffectBinding> {
-    let target = EffectTarget::new(b"resource@1", b"", b"to", b"account", b"body", b"adapter@1")?;
+    let body = PayloadHasher::start().chunk(b"body")?.finish();
+    let target = EffectTarget::new(b"resource@1", b"", b"to", b"account", body, b"adapter@1")?;
     let valid_until = SystemTime::UNIX_EPOCH
         .checked_add(Duration::new(90, 7))
         .ok_or("the host holds ninety seconds past the epoch")?;

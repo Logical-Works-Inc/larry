@@ -85,8 +85,15 @@ fn sim_admit_with_display_on_non_submit_is_refused() -> Outcome {
             Option<larry_contracts::binding::ResolvedEffect>,
             larry_contracts::binding::BindingError,
         > {
-            let target =
-                larry_contracts::binding::EffectTarget::new(b"a", b"b", b"c", b"d", b"e", b"f")?;
+            let body = larry_contracts::binding::PayloadHasher::start().chunk(b"e")?;
+            let target = larry_contracts::binding::EffectTarget::new(
+                b"a",
+                b"b",
+                b"c",
+                b"d",
+                body.finish(),
+                b"f",
+            )?;
             Ok(Some(larry_contracts::binding::ResolvedEffect::new(
                 target,
                 1,

@@ -34,6 +34,8 @@ use acp_session::{SESSION_POLICY, agent, operator, scripted};
 mod approval;
 #[path = "support/http_wire.rs"]
 mod http_wire;
+#[path = "support/acp_large_prompt.rs"]
+mod large_prompt;
 #[path = "support/larry_child.rs"]
 mod larry_child;
 #[path = "support/larry_guard.rs"]
