@@ -31,8 +31,8 @@ use larry_runtime::runtime::{
 use sim_kit::{Sim, replay};
 use support::admitted::admitted;
 use support::{
-    Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, settings, submit,
-    succeeded, tenant, unknown,
+    Client, TestRuntime, clock, command_id, epoch, human_as as human, operation, proposal, run,
+    settings, submit, succeeded, tenant, unknown,
 };
 
 /// Two tenants share every cap. The run table holds eight, so each holds four;
@@ -76,21 +76,6 @@ fn read(tenant: TenantId, run: RunId, op: OperationId) -> WorkProposal {
         1,
         ReconciliationStrategy::Queryable,
     )
-}
-
-/// A client with a human at it, authenticated as `principal`.
-fn human(tenant: TenantId, principal: WorkerId) -> ProtocolOffer {
-    ProtocolOffer::new(
-        tenant,
-        ProtocolVersionRange::new(1, 1),
-        BTreeSet::from([
-            ProtocolCapability::SubmitCommand,
-            ProtocolCapability::HumanQuestion,
-        ]),
-        false,
-        false,
-    )
-    .authenticated(principal)
 }
 
 /// A client that only submits commands, headless.
@@ -208,6 +193,7 @@ fn refuse_fifth_run(runtime: &mut TestRuntime, first: TenantId, second: TenantId
 /// Tenant `first` holds its whole question share; its next question is refused
 /// naming the share, and `second`'s question is admitted.
 fn fill_question_share(runtime: &mut TestRuntime, first: TenantId, second: TenantId) -> Sim<()> {
+    let issuer = runtime.principal_issuer()?;
     for (index, target) in [(0_u32, (run(1), operation(1))), (1, (run(2), operation(2)))] {
         let item = ask(
             admitted(CommandId::from_bytes, wide(index, 0x21)),
@@ -217,7 +203,7 @@ fn fill_question_share(runtime: &mut TestRuntime, first: TenantId, second: Tenan
             worker(1),
             worker(2),
         )?;
-        runtime.submit_protocol(&human(first, worker(2)), item, None)?;
+        runtime.submit_protocol(&human(&issuer, first, worker(2)), item, None)?;
     }
     let third = ask(
         admitted(CommandId::from_bytes, wide(2, 0x21)),
@@ -227,7 +213,7 @@ fn fill_question_share(runtime: &mut TestRuntime, first: TenantId, second: Tenan
         worker(1),
         worker(2),
     )?;
-    match runtime.submit_protocol(&human(first, worker(2)), third, None) {
+    match runtime.submit_protocol(&human(&issuer, first, worker(2)), third, None) {
         Err(RuntimeError::Question(QuestionError::PendingFull { capacity })) => {
             assert_eq!(
                 capacity, QUESTION_SHARE,
@@ -244,7 +230,7 @@ fn fill_question_share(runtime: &mut TestRuntime, first: TenantId, second: Tenan
         worker(3),
         worker(4),
     )?;
-    runtime.submit_protocol(&human(second, worker(4)), second_question, None)?;
+    runtime.submit_protocol(&human(&issuer, second, worker(4)), second_question, None)?;
     Ok(())
 }
 
@@ -512,6 +498,7 @@ fn sim_three_tenants_at_one_share_hold_the_global_question_bound() -> Sim<()> {
         settings.max_tenants = 1;
         settings.max_pending_questions = 4;
         let mut runtime: TestRuntime = Runtime::new(settings, ScriptedOwner::new(), clock()?)?;
+        let issuer = runtime.principal_issuer()?;
         // One tenant fills the global ceiling of four questions.
         for index in 11_u8..=14 {
             let item = ask(
@@ -522,7 +509,7 @@ fn sim_three_tenants_at_one_share_hold_the_global_question_bound() -> Sim<()> {
                 worker(1),
                 worker(2),
             )?;
-            runtime.submit_protocol(&human(alice, worker(2)), item, None)?;
+            runtime.submit_protocol(&human(&issuer, alice, worker(2)), item, None)?;
         }
         // Its own share is whole, but the global ceiling holds for the others.
         for (tag, asked, principal) in [(0x62_u8, bob, worker(4)), (0x63, carol, worker(6))] {
@@ -534,7 +521,7 @@ fn sim_three_tenants_at_one_share_hold_the_global_question_bound() -> Sim<()> {
                 worker(3),
                 principal,
             )?;
-            match runtime.submit_protocol(&human(asked, principal), item, None) {
+            match runtime.submit_protocol(&human(&issuer, asked, principal), item, None) {
                 Err(RuntimeError::Question(QuestionError::PendingFull { capacity })) => {
                     assert_eq!(capacity, 4, "the refusal names the global ceiling");
                 }

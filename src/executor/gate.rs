@@ -30,6 +30,7 @@ use larry_contracts::ids::TenantId;
 use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
 use larry_runtime::error::RuntimeError;
 use larry_runtime::projection::FoldProjection;
+use larry_runtime::protocol::PrincipalIssuer;
 use larry_runtime::runtime::{RuntimeSettings, restore};
 use lgwks_bot::kernel::clock::Clock;
 
@@ -422,17 +423,24 @@ pub(super) fn admit_then<'env, T: 'env>(
     // is gone, so no other executor's recovery opens this run's journal (larry#456). `None` is a
     // live run with this id; its journal's own lock then refuses this open, as before.
     let lock = RunLock::take(&settings.state_dir, task_id)?;
+    // The executor is this runtime's authentication layer: it takes the one principal issuer
+    // as soon as the runtime exists and proves the worker it holds (larry#488).
     let opened = settings
         .host_key()?
         .open(&path, run_settings.journal_capacity)
-        .and_then(|journal| restore::<FoldProjection, _>(run_settings, owner, clock, journal));
+        .and_then(|journal| restore::<FoldProjection, _>(run_settings, owner, clock, journal))
+        .and_then(|mut runtime| {
+            let issuer: PrincipalIssuer = runtime.principal_issuer()?;
+            Ok((runtime, issuer.authenticate(tenant, holder)))
+        });
     let outcome = match opened {
-        Ok(mut runtime) => {
+        Ok((mut runtime, principal)) => {
             let mut commands = steps::Commands {
                 runtime: &mut runtime,
                 next,
                 tenant,
                 holder,
+                principal,
                 policy,
                 fence_control: settings.fence_control,
                 faults: settings.faults(),
