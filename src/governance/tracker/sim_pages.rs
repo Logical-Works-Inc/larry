@@ -144,16 +144,69 @@ fn sim_each_unreadable_tracker_file_is_named_by_its_own_refusal() -> SimResult {
     Ok(())
 }
 
+/// A specification of one falsifier and one cell, which the data below matches.
+const ONE_OF_EACH: &str = "| E01 | Kill it |\n| C00 | Owns E01. |\n";
+
+/// The error for a specification that yields no cell row.
+const NO_CELLS: &str = "progress tracker: specification.md declares no cell rows, so the tracker cell inventory cannot be checked";
+
+/// The error for a specification that yields no falsifier row.
+const NO_FALSIFIERS: &str = "progress tracker: specification.md declares no falsifier rows, so the tracker falsifiers cannot be checked";
+
+/// larry#520: a specification that yields no cell row or no falsifier row cannot vouch for the
+/// tracker, so each is its own error and never a skipped check (CWE-636, failing open).
+#[test]
+fn sim_drift_errors_flags_cells_when_spec_declares_none() -> SimResult {
+    let patterns = Patterns::new()?;
+    let cells: Vec<Value> = (0..13_u8)
+        .map(|number| json::json!({"id": format!("C{number:02}")}))
+        .collect();
+    let tree = tracker("tracker-no-cells", &json::json!({ "cells": cells }))?;
+    write(tree.path())?;
+    // Nothing, a heading whose table moved away, and rows no pattern reads.
+    for spec in ["", "## Cell 11\n", "C00 owns E01.\n- C01 later.\n"] {
+        assert_eq!(
+            drift_errors(tree.path(), spec, &patterns),
+            [NO_CELLS, NO_FALSIFIERS],
+            "{spec:?}"
+        );
+    }
+    let rows: String = (0..13_u8)
+        .map(|number| format!("| C{number:02} | Work. |\n"))
+        .collect();
+    assert_eq!(drift_errors(tree.path(), &rows, &patterns), [NO_FALSIFIERS]);
+    assert_eq!(
+        drift_errors(tree.path(), "| E01 | Kill it |\n", &patterns),
+        [
+            NO_CELLS,
+            "progress tracker: falsifier_total is None, specification.md declares 1",
+        ]
+    );
+    let bare = tracker("tracker-bare", &json::json!({}))?;
+    write(bare.path())?;
+    assert_eq!(
+        drift_errors(bare.path(), "", &patterns),
+        [NO_CELLS, NO_FALSIFIERS],
+        "an empty tracker does not excuse an empty specification"
+    );
+    Ok(())
+}
+
 /// A page is current only when it is the render byte for byte; the drift report names a missing,
 /// a stale, an unreadable and an unrenderable tracker apart.
 #[test]
 fn sim_a_missing_stale_or_unreadable_page_is_reported_apart() -> SimResult {
     let patterns = Patterns::new()?;
-    let tree = tracker("tracker-page", &json::json!({}))?;
-    let drift = || drift_errors(tree.path(), "", &patterns);
+    let data = json::json!({
+        "falsifier_total": 1,
+        "cells": [{"id": "C00"}],
+        "falsifiers": [{"id": "E01"}],
+    });
+    let tree = tracker("tracker-page", &data)?;
+    let drift = || drift_errors(tree.path(), ONE_OF_EACH, &patterns);
     assert!(!is_current(tree.path())?);
     assert_eq!(drift(), [MISSING_PAGE]);
-    assert_eq!(write(tree.path())?, 2);
+    assert_eq!(write(tree.path())?, 127);
     assert!(is_current(tree.path())?);
     assert_eq!(drift(), Vec::<String>::new());
 
