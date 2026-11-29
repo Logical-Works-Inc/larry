@@ -10,6 +10,7 @@ use lgwks_std::hash;
 
 use super::inventory::inspect_inventories;
 use super::sim_support::{SimResult, loaded, whole_of, with_patterns};
+use super::tests::missing_estate_pins;
 use super::{
     crash_cases, crash_errors, execution_allocated, execution_section, find_heading, report_body,
 };
@@ -159,4 +160,66 @@ fn sim_the_report_body_digests_the_documents_it_judged() -> SimResult {
         Ok(())
     })?;
     Ok(())
+}
+
+/// The documents that name the locked estate releases (INVARIANTS: every lgwks_* pin is the
+/// newest release, and the documents name the locked ones) are each named in one failure, so a
+/// bump learns every document it still owes in one run. Source: larry#841, where the lgwks_bot
+/// 10.1.0 bump took one box run per document because the first missing pin ended the check.
+#[test]
+fn a_bump_that_misses_every_document_names_each_one_in_one_failure() {
+    let lock = "name = \"lgwks_std\"\nversion = \"5.1.0\"\n\nname = \"lgwks_bot\"\nversion = \"10.1.0\"\n\n\
+                name = \"lgwks_ast\"\nversion = \"6.1.1\"\n\nname = \"lgwks_deps\"\nversion = \"8.0.0\"\n";
+    let old_sweep = "all at their newest release: 5.1.0, 10.0.3, 6.1.1, 8.0.0 on 2026-11-28)";
+    let old_plan = "| Newest estate pins | lgwks_std 5.1.0, lgwks_bot 10.0.3, lgwks_ast 6.1.1 and lgwks_deps 8.0.0 |";
+    let old_manifest = "lgwks_std = { version = \"=5.1.0\" }\nlgwks_bot = { version = \"=10.0.3\" }\n\
+                        lgwks_ast = { version = \"=6.1.1\" }\nlgwks_deps = { version = \"=8.0.0\" }\n";
+    let old_ship = "- [x] lgwks_std 5.1.0, lgwks_bot 10.0.3, lgwks_ast 6.1.1, lgwks_deps 8.0.0\n";
+    let missing = missing_estate_pins(lock, old_sweep, old_plan, old_manifest, old_ship);
+    assert_eq!(
+        missing.len(),
+        4,
+        "the sweep, the manifest, the plan and the checklist: {missing:#?}"
+    );
+    for document in [
+        "cargo-sweep.md",
+        "root manifest",
+        "product plan",
+        "ship checklist",
+    ] {
+        assert!(
+            missing.iter().any(|entry| entry.contains(document)),
+            "{document} is named among {missing:#?}"
+        );
+    }
+    let new_sweep = old_sweep.replace("10.0.3", "10.1.0");
+    let new_plan = old_plan.replace("10.0.3", "10.1.0");
+    let new_manifest = old_manifest.replace("10.0.3", "10.1.0");
+    let new_ship = old_ship.replace("10.0.3", "10.1.0");
+    let none = missing_estate_pins(lock, &new_sweep, &new_plan, &new_manifest, &new_ship);
+    assert!(
+        none.is_empty(),
+        "documents that name the lock pass: {none:#?}"
+    );
+    let unticked = new_ship.replace("- [x]", "- [ ]");
+    let open = missing_estate_pins(lock, &new_sweep, &new_plan, &new_manifest, &unticked);
+    assert_eq!(
+        open.len(),
+        1,
+        "an unticked line names no release: {open:#?}"
+    );
+    assert!(
+        open.iter()
+            .all(|entry| entry.contains("ship checklist") && entry.contains("lgwks_ast 6.1.1")),
+        "the checklist entry names every release it lacks: {open:#?}"
+    );
+    let lost = missing_estate_pins(lock, "", "", &new_manifest, &new_ship);
+    assert_eq!(
+        lost.len(),
+        2,
+        "a sweep line or ruling that is gone is named: {lost:#?}"
+    );
+    let caret = new_manifest.replace("\"=10.1.0\"", "\"10.1.0\"");
+    let loose = missing_estate_pins(lock, &new_sweep, &new_plan, &caret, &new_ship);
+    assert_eq!(loose.len(), 1, "a caret pin is no exact pin: {loose:#?}");
 }
