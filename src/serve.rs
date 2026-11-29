@@ -1,15 +1,16 @@
 //! `larry serve`: the HTTP host on lgwks_bot's app edge (larry#88, ADR 0021),
 //! with a bearer key per service tenant (larry#89, ADR 0022), a revoke that
-//! lands on SIGHUP, a plaintext bind refused unless opted in, and a key cap
-//! (larry#210, ADR 0040).
+//! lands on SIGHUP and a key cap (larry#210, ADR 0040), on a loopback address
+//! only (larry#728, ADR 0188).
 //!
 //! Larry builds one [`App`] and serves it with `App::serve`, so the estate's
 //! edge owns the framing, the `/t/{tenant}/...` prefix, the body ceiling, the
 //! mailboxes and their refusals; Larry owns the routes, the keys, the address and
 //! the stop. The authenticator does no I/O, so it reads a snapshot of the
 //! digests; the signal watcher re-reads the store on SIGHUP and swaps it. The
-//! edge has no TLS, so a non-loopback bind needs `LARRY_SERVE_PLAINTEXT=1`. What
-//! the host did is said and counted by `observe` (larry#727).
+//! edge has no TLS, so a bearer key is only ever served inside this host: no
+//! setting binds another address. What the host did is said and counted by
+//! `observe` (larry#727, ADR 0189).
 
 mod error;
 mod observe;
@@ -31,13 +32,6 @@ use observe::{Observed, Refusal, Route};
 
 /// The variable naming the address `larry serve` binds.
 const ADDR_VAR: &str = "LARRY_SERVE_ADDR";
-
-/// The variable that opts a non-loopback bind into plaintext HTTP; it must be
-/// exactly [`PLAINTEXT_OPT_IN`] when set.
-const PLAINTEXT_VAR: &str = "LARRY_SERVE_PLAINTEXT";
-
-/// The one value of [`PLAINTEXT_VAR`] that opts in.
-const PLAINTEXT_OPT_IN: &str = "1";
 
 /// The port bound when [`ADDR_VAR`] is unset.
 const DEFAULT_PORT: u16 = 8787;
@@ -89,16 +83,14 @@ pub struct Settings {
 
 impl Settings {
     /// Settings from `read` (the process environment in the binary): [`ADDR_VAR`]
-    /// when set, else [`DEFAULT_ADDR`]; a non-loopback address only with
-    /// [`PLAINTEXT_VAR`] exactly [`PLAINTEXT_OPT_IN`]; then the key digests in
-    /// `LARRY_STATE_DIR`'s store.
+    /// when set, else loopback on [`DEFAULT_PORT`]; a loopback address only; then
+    /// the key digests in `LARRY_STATE_DIR`'s store.
     ///
     /// # Errors
     ///
-    /// [`ServeError::Address`], [`ServeError::PlaintextFlag`],
-    /// [`ServeError::Plaintext`], [`ServeError::Store`] (unset or failed state
-    /// directory), [`ServeError::KeyCap`] past the cap, and [`ServeError::Digest`]
-    /// for a damaged row.
+    /// [`ServeError::Address`], [`ServeError::Plaintext`], [`ServeError::Store`]
+    /// (unset or failed state directory), [`ServeError::KeyCap`] past the cap,
+    /// and [`ServeError::Digest`] for a damaged row.
     pub fn from_env(read: impl Fn(&str) -> Option<String>) -> Result<Self, ServeError> {
         let value = match read(ADDR_VAR) {
             Some(set) => set,
@@ -108,11 +100,8 @@ impl Settings {
             Ok(addr) => addr,
             Err(cause) => return Err(ServeError::Address { value, cause }),
         };
-        match read(PLAINTEXT_VAR) {
-            Some(flag) if flag == PLAINTEXT_OPT_IN => {}
-            Some(flag) => return Err(ServeError::PlaintextFlag { value: flag }),
-            None if addr.ip().is_loopback() => {}
-            None => return Err(ServeError::Plaintext { addr }),
+        if !addr.ip().is_loopback() {
+            return Err(ServeError::Plaintext { addr });
         }
         let state = read("LARRY_STATE_DIR")
             .filter(|value| !value.is_empty())
