@@ -202,7 +202,13 @@ fn sim_a_duplicate_behind_a_full_pending_set_is_answered_this_tick() -> Sim<()> 
         } else {
             tenant(1)
         };
-        for command in [steer(id, holder, 100)?, steer(id, stranger, 100)?] {
+        // Another tenant gets no retired identity either: run 201 was tenant 1's.
+        let taken_back = steer(full.retired.id(), tenant(2), 100)?;
+        for command in [
+            steer(id, holder, 100)?,
+            steer(id, stranger, 100)?,
+            taken_back,
+        ] {
             let answered = full.runtime.submit(command);
             assert!(
                 matches!(answered, Err(RuntimeError::Command(_))),
