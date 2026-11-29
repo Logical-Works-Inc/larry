@@ -56,7 +56,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 pub(crate) use author::is_writable_path;
@@ -280,6 +280,9 @@ pub struct Settings {
     read: EnvReader,
     /// The host key run journals are tagged under, read at its first use (larry#487).
     host: Arc<OnceLock<HostKey>>,
+    /// Whether this host has swept workspaces and recovered journals: once, at its first start,
+    /// shared by every clone (larry#500).
+    swept: Arc<Mutex<bool>>,
     /// The model budget every door of this state directory spends from (larry#672).
     limiter: Arc<crate::model::Limiter>,
     /// Optional host authority action for the next admitted task.
@@ -361,6 +364,7 @@ impl Settings {
             local,
             read: Arc::new(read),
             host: Arc::default(),
+            swept: Arc::default(),
             limiter: crate::model::Limiter::over(Box::new(std::sync::Mutex::new(store))),
             fence_control,
         })
@@ -616,6 +620,7 @@ fn execute_prepared(
                 ledger,
                 tenant,
                 clock: &clock,
+                settle_own: !prepared.swept_here,
             }),
         };
         gate::admit_then(
