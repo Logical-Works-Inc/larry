@@ -9,6 +9,7 @@
 //! its unkeyed chain is whole again, are refused at open, before replay. A
 //! journal opened under another key is refused too.
 
+mod older_record;
 mod sim_kit;
 mod support;
 
@@ -45,9 +46,18 @@ fn rewrite(path: &Path, held: &[Vec<u8>]) -> Sim<()> {
     Ok(())
 }
 
-/// `record` with one byte added to its first payload, so the entry still
-/// decodes and says something the runtime never wrote.
+/// `record` with one byte added to its payload, so the entry still decodes and
+/// says something the runtime never wrote.
 fn edited(record: &[u8]) -> Sim<Vec<u8>> {
+    // A keyed record holds its payload raw, between its parts and its tag.
+    if record.first() == Some(&1) {
+        let end = record
+            .len()
+            .checked_sub(32)
+            .ok_or("the record is shorter than its tag")?;
+        let (head, tag) = record.split_at_checked(end).ok_or("short record")?;
+        return Ok([head, b"7", tag].concat());
+    }
     let key = b"\"payload\":[";
     let start = record
         .windows(key.len())
@@ -71,6 +81,37 @@ fn written(path: &Path) -> Sim<()> {
     runtime.offer(1, &read_work(1, 1, ReconciliationStrategy::RequiresHuman))?;
     runtime.tick()?;
     Ok(())
+}
+
+/// More than a record takes beside its payload: version, tag and other parts.
+const BESIDE_PAYLOAD: usize = 512;
+
+/// larry#493, ADR 0234: a record holds the payload bytes as they are, once, so the file
+/// costs the payload and a bounded rest, not four bytes for each byte.
+#[test]
+fn sim_a_record_holds_its_payload_once() -> Sim<()> {
+    replay(0_u64..20, |seed| -> Sim<(usize, usize)> {
+        let (_guard, path) = fresh_journal("once", seed)?;
+        written(&path)?;
+        let payload =
+            lgwks_std::json::to_vec(&read_work(1, 1, ReconciliationStrategy::RequiresHuman))?;
+        let held = records(&path)?;
+        let first = held.first().ok_or("no record")?;
+        assert!(
+            first
+                .windows(payload.len())
+                .any(|window| window == payload.as_slice()),
+            "seed {seed}: the command's payload is in its record as it is"
+        );
+        assert!(
+            first.len() <= payload.len().saturating_add(BESIDE_PAYLOAD),
+            "seed {seed}: {} bytes for {} of payload",
+            first.len(),
+            payload.len()
+        );
+        remove(&path)?;
+        Ok((first.len(), payload.len()))
+    })
 }
 
 /// `held` with the record at position `at` left out.
@@ -111,16 +152,15 @@ fn opened(path: &Path, key: &JournalKey) -> String {
     format!("{:?}", Journal::open(path, 4096, key).map(|j| j.len()))
 }
 
-/// `held` as the build before the key wrote it: each entry alone, with no
-/// version byte ahead of it and no tag behind it.
+/// `held` as the build before the key wrote it: each entry alone as one JSON
+/// object, with no version byte ahead of it and no tag behind it.
 fn unkeyed(held: &[Vec<u8>]) -> Sim<Vec<Vec<u8>>> {
     held.iter()
         .map(|record| {
-            let entry = record
+            let body = record
                 .get(1..record.len().saturating_sub(32))
                 .ok_or("the record is shorter than its tag")?;
-            assert!(entry.starts_with(b"{"), "an unkeyed record is its entry");
-            Ok(entry.to_vec())
+            Ok(lgwks_std::json::to_vec(&older_record::older(body)?)?)
         })
         .collect()
 }

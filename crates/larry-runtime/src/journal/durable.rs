@@ -29,19 +29,18 @@
 
 use std::path::{Path, PathBuf};
 
-use larry_contracts::command::{Command, CommandContent, CommandKind};
-use larry_contracts::event::{CausalRef, Event, EventKind, EventSequence};
-use larry_contracts::ids::{CommandId, RunId, TenantId, WorkerId};
+use larry_contracts::ids::WorkerId;
 use lgwks_bot::kernel::journal::{DurabilityPromise, MAX_JOURNAL_EVENTS, RecordJournal};
 use lgwks_std::hash::Digest;
-use lgwks_std::json::serde::{Deserialize, Serialize};
 
+mod record;
 mod rewrite;
 
 use super::key::{JournalKey, TAG_BYTES};
-use super::retired::Kept;
 use super::{JournalEntry, all_but};
 use crate::error::RuntimeError;
+pub(super) use record::Held;
+use record::{Written, decode, encode};
 
 /// The first byte of a keyed record. The records written before the key are
 /// JSON objects, so none of them starts with it.
@@ -54,150 +53,6 @@ const STORE_BYTES: usize = 67_108_864;
 /// More than the store's frame adds to a record: its length, tag, archive and
 /// chain head.
 const FRAMING: usize = 64;
-
-/// An entry's parts as the file holds them, borrowed from the entry so an
-/// append copies nothing it does not encode.
-#[derive(Serialize)]
-#[serde(crate = "lgwks_std::json::serde")]
-enum Written<'a> {
-    /// An accepted command, without its envelope digest.
-    Command {
-        /// The caller-retained identity.
-        id: CommandId,
-        /// The envelope's tenant.
-        tenant: TenantId,
-        /// The canonical causal citations.
-        parents: &'a [CausalRef],
-        /// The command's action.
-        kind: CommandKind,
-        /// The command's payload bytes.
-        payload: &'a [u8],
-        /// Who the host authenticated for it (larry#486).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        principal: Option<WorkerId>,
-    },
-    /// A recorded event, without its payload digest.
-    Event {
-        /// The tenant owning the fact.
-        tenant: TenantId,
-        /// The run whose log holds it.
-        run: RunId,
-        /// Its gap-free position in the run.
-        sequence: EventSequence,
-        /// The canonical causal citations.
-        parents: &'a [CausalRef],
-        /// The closed vocabulary discriminator.
-        kind: EventKind,
-        /// The payload bytes the kind interprets.
-        payload: &'a [u8],
-    },
-    /// What a rewrite keeps of the history it dropped.
-    Kept(&'a Kept),
-}
-
-/// The same parts read back, owned, before the contract constructors validate
-/// them again.
-#[derive(Deserialize)]
-#[serde(crate = "lgwks_std::json::serde")]
-enum Stored {
-    /// An accepted command.
-    Command {
-        /// The caller-retained identity.
-        id: CommandId,
-        /// The envelope's tenant.
-        tenant: TenantId,
-        /// The causal citations, canonicalized again on rebuild.
-        parents: Vec<CausalRef>,
-        /// The command's action.
-        kind: CommandKind,
-        /// The command's payload bytes.
-        payload: Vec<u8>,
-        /// Who the host authenticated for it; absent on a command without one.
-        #[serde(default)]
-        principal: Option<WorkerId>,
-    },
-    /// A recorded event.
-    Event {
-        /// The tenant owning the fact.
-        tenant: TenantId,
-        /// The run whose log holds it.
-        run: RunId,
-        /// Its position, validated against the run's log on replay.
-        sequence: EventSequence,
-        /// The causal citations, canonicalized again on rebuild.
-        parents: Vec<CausalRef>,
-        /// The closed vocabulary discriminator.
-        kind: EventKind,
-        /// The payload bytes the kind interprets.
-        payload: Vec<u8>,
-    },
-    /// What a rewrite kept of the history it dropped.
-    Kept(Kept),
-}
-
-/// One record as the file holds it.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Held {
-    /// An entry, with the principal recorded beside a command.
-    Entry(JournalEntry, Option<WorkerId>),
-    /// What a rewrite kept of the history it dropped.
-    Kept(Kept),
-}
-
-/// The encoded record for `entry`, a command's record naming `principal`.
-fn encode(entry: &JournalEntry, principal: Option<WorkerId>) -> Result<Vec<u8>, RuntimeError> {
-    let written = match *entry {
-        JournalEntry::Command(ref command) => Written::Command {
-            id: command.id(),
-            tenant: command.tenant(),
-            parents: command.causal_parents(),
-            kind: command.content().kind(),
-            payload: command.content().payload(),
-            principal,
-        },
-        JournalEntry::Event(ref event) => Written::Event {
-            tenant: event.tenant(),
-            run: event.run(),
-            sequence: event.sequence(),
-            parents: event.causal_parents(),
-            kind: event.kind(),
-            payload: event.payload(),
-        },
-    };
-    Ok(lgwks_std::json::to_vec(&written)?)
-}
-
-/// What `bytes` hold, an entry rebuilt through the contract constructors.
-fn decode(bytes: &[u8]) -> Result<Held, RuntimeError> {
-    let stored: Stored = lgwks_std::json::from_slice(bytes)?;
-    Ok(match stored {
-        Stored::Kept(kept) => Held::Kept(kept),
-        Stored::Command {
-            id,
-            tenant,
-            parents,
-            kind,
-            payload,
-            principal,
-        } => {
-            let content = CommandContent::new(kind, payload.into_boxed_slice());
-            let command = Command::new(id, tenant, parents, content)?;
-            Held::Entry(JournalEntry::Command(command), principal)
-        }
-        Stored::Event {
-            tenant,
-            run,
-            sequence,
-            parents,
-            kind,
-            payload,
-        } => {
-            let body = payload.into_boxed_slice();
-            let event = Event::new(tenant, run, sequence, parents, kind, body)?;
-            Held::Entry(JournalEntry::Event(event), None)
-        }
-    })
-}
 
 /// The open journal file behind a [`super::Journal`].
 #[derive(Debug)]
@@ -409,16 +264,14 @@ mod temp_dir;
 #[cfg(test)]
 mod tests {
     use larry_contracts::command::{Command, CommandContent, CommandKind};
-    use larry_contracts::event::{Event, EventKind, EventSequence};
-    use larry_contracts::ids::{CommandId, RunId, TenantId};
+    use larry_contracts::ids::{CommandId, TenantId};
 
     use lgwks_bot::kernel::journal::{JournalError, RecordJournal};
 
     use super::super::{Journal, JournalKey};
-    use super::{Backing, Held, JournalEntry, decode, encode};
+    use super::{Backing, Held};
     use crate::admitted::admitted;
     use crate::error::RuntimeError;
-    use larry_contracts::ids::WorkerId;
 
     /// Fallible test outcome.
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -427,67 +280,6 @@ mod tests {
 
     /// The key the tests of this module tag under.
     const KEY: JournalKey = JournalKey::new([7; 32]);
-
-    /// One command and one event over identities derived from `seed`.
-    fn pair(seed: u8) -> Result<[JournalEntry; 2], RuntimeError> {
-        let tenant = admitted(TenantId::from_bytes, [seed.saturating_add(1); 16]);
-        let command = Command::new(
-            admitted(CommandId::from_bytes, [seed.saturating_add(2); 16]),
-            tenant,
-            Vec::new(),
-            CommandContent::new(CommandKind::Submit, vec![seed; 3].into_boxed_slice()),
-        )?;
-        let event = Event::new(
-            tenant,
-            admitted(RunId::from_bytes, [seed.saturating_add(3); 16]),
-            EventSequence::new(u64::from(seed)),
-            Vec::new(),
-            EventKind::CommandAccepted,
-            vec![seed, 7].into_boxed_slice(),
-        )?;
-        Ok([JournalEntry::Command(command), JournalEntry::Event(event)])
-    }
-
-    #[test]
-    fn sim_every_entry_round_trips_through_its_record_for_every_seed() -> Outcome {
-        for seed in 0_u8..64 {
-            for entry in pair(seed)? {
-                let principal = matches!(entry, JournalEntry::Command(_) if seed % 2 == 1)
-                    .then(|| admitted(WorkerId::from_bytes, [seed; 16]));
-                let back = decode(&encode(&entry, principal)?)?;
-                assert_eq!(
-                    back,
-                    Held::Entry(entry, principal),
-                    "seed {seed}: the record rebuilds the entry"
-                );
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn a_record_carries_no_digest_and_a_tampered_part_rederives_another() -> Outcome {
-        let [command, event] = pair(9)?;
-        for entry in [&command, &event] {
-            let text = String::from_utf8(encode(entry, None)?)?;
-            assert!(!text.contains("digest"), "no digest is written: {text}");
-        }
-        let text = String::from_utf8(encode(&command, None)?)?;
-        let tampered = text.replacen("[9,9,9]", "[9,9,8]", 1);
-        assert_ne!(tampered, text, "the payload is in the record");
-        let JournalEntry::Command(ref original) = command else {
-            return Err("pair builds a command first".into());
-        };
-        let Held::Entry(JournalEntry::Command(back), None) = decode(tampered.as_bytes())? else {
-            return Err("a command record rebuilds a command".into());
-        };
-        assert_ne!(
-            back.envelope_digest(),
-            original.envelope_digest(),
-            "the digest follows the bytes on disk, never a stored claim"
-        );
-        Ok(())
-    }
 
     /// A submit command numbered `n` under the tenant `seed` derives.
     fn command(seed: u8, n: u8) -> Result<Command, RuntimeError> {
@@ -664,21 +456,5 @@ mod tests {
             assert_eq!(ceiling_drive(seed)?, ceiling_drive(seed)?, "seed {seed}");
         }
         Ok(())
-    }
-
-    #[test]
-    fn malformed_records_are_typed_codec_refusals() {
-        for bytes in [
-            &b""[..],
-            b"{",
-            b"{\"Command\":{}}",
-            b"{\"Other\":{}}",
-            b"[1,2]",
-        ] {
-            assert!(
-                matches!(decode(bytes), Err(RuntimeError::Codec(_))),
-                "{bytes:?} is a codec refusal"
-            );
-        }
     }
 }

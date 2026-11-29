@@ -12,12 +12,13 @@ use lgwks_std::json::serde::Serialize;
 use lgwks_std::json::serde::de::DeserializeOwned;
 
 use super::Outcome;
+use super::older_record::older;
 
 /// Bytes of the keyed tag the runtime closes each record with (larry#487).
 const TAG_BYTES: usize = 32;
 
 /// Every record the file at `path` holds, in commit order, without the version byte and
-/// tag a keyed record carries.
+/// tag a keyed record carries, each in the shape from before its payload was framed.
 pub(crate) fn read(path: &Path) -> Outcome<Vec<Value>> {
     let store = RecordJournal::<Vec<u8>>::open(path)?;
     let mut held = Vec::new();
@@ -27,7 +28,7 @@ pub(crate) fn read(path: &Path) -> Outcome<Vec<Value>> {
             Some((&1, rest)) => rest.split_last_chunk::<TAG_BYTES>().ok_or("a tag")?.0,
             _ => item.record().as_slice(),
         };
-        held.push(lgwks_std::json::from_slice(body)?);
+        held.push(older(body)?);
     }
     Ok(held)
 }
