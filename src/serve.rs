@@ -17,6 +17,7 @@
 mod error;
 mod front;
 mod observe;
+mod submit;
 mod tls;
 
 use std::collections::BTreeMap;
@@ -333,7 +334,7 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
             Method::GET,
             HEALTH_PATH,
             move |_: &mut (), who: &Principal, (): ()| {
-                health.served(who.as_str(), Route::Health);
+                health.served(who.as_str(), Route::Health, 200);
                 vec![Effect::reply(200, HEALTH_BODY.as_bytes().to_vec())]
             },
         )
@@ -341,7 +342,7 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
             Method::GET,
             WHOAMI_PATH,
             move |_: &mut (), who: &Principal, (): ()| {
-                whoami.served(who.as_str(), Route::Whoami);
+                whoami.served(who.as_str(), Route::Whoami, 200);
                 let body = lgwks_std::json::json!({ "principal": who.as_str() });
                 vec![Effect::reply(200, body.to_string().into_bytes())]
             },
@@ -350,7 +351,7 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
             Method::GET,
             METRICS_PATH,
             move |_: &mut (), who: &Principal, (): ()| {
-                metrics.served(who.as_str(), Route::Metrics);
+                metrics.served(who.as_str(), Route::Metrics, 200);
                 vec![Effect::reply(200, metrics.metrics(who.as_str()))]
             },
         )
@@ -444,8 +445,8 @@ fn behind_front(
 
 /// `larry serve`: bind, register the stop and reload signals, `announce` the origin
 /// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
-/// and drain. Each SIGHUP re-reads the key store and prints one reload line, and each
-/// refused bearer and answered route prints one event line. With a certificate the
+/// and drain, submitted runs included; a run reads `env`. Each SIGHUP re-reads the key
+/// store and prints a reload line, each refused bearer and answered route one event line. With a certificate the
 /// origin is `https` and a stop prints one line counting how the TLS connections ended.
 ///
 /// The signal watcher and the TLS front are scoped threads the scope joins before
@@ -460,6 +461,7 @@ fn behind_front(
 /// start or panicked, or [`ServeError::Host`] from the edge.
 pub fn run(
     settings: Settings,
+    env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     announce: impl FnOnce(&str, usize) -> io::Result<()>,
 ) -> Result<(), ServeError> {
     let bind_error = |cause| ServeError::Bind {
@@ -476,7 +478,7 @@ pub fn run(
     let state = settings.state;
     let snapshot = Arc::new(RwLock::new(settings.keys));
     let (observed, writer) = observe::start()?;
-    let app = app(Arc::clone(&snapshot), &observed);
+    let app = submit::mount(app(Arc::clone(&snapshot), &observed), env, &observed);
     let stop = EdgeStop::new();
     let done = CancellationToken::new();
     let closing = CancellationToken::new();
