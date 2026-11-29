@@ -356,9 +356,10 @@ fn sim_each_kept_entry_of_a_start_is_one_event() -> TestResult {
     Ok(())
 }
 
-/// A host sweeps and recovers once (larry#500): its first start tells each stuck entry, its
-/// later starts read none of them again, and a journal a sibling leaves while the host lives
-/// is recovered by the next host. The count of stuck runs is drawn from the seed.
+/// A host sweeps and recovers once (larry#500): a start refused in its sweep leaves the host to
+/// try again, the first one that finishes tells each stuck entry, later starts read none of them
+/// again, and a journal a sibling leaves while the host lives is recovered by the next host. The
+/// count of stuck runs is drawn from the seed.
 #[test]
 fn sim_a_host_recovers_leftovers_once_and_later_starts_read_none() -> TestResult {
     for seed in 0..4 {
@@ -369,6 +370,13 @@ fn sim_a_host_recovers_leftovers_once_and_later_starts_read_none() -> TestResult
         let runs = Seeded::from_seed(seed).below(3)?.saturating_add(1);
         let state_dir = first_host.state_dir().to_path_buf();
         std::fs::create_dir_all(state_dir.join(JOURNALS_DIR))?;
+        let listed = state_dir.join("ws");
+        std::fs::write(&listed, b"no directory")?;
+        assert!(
+            matches!(prepare(&first_host), Err(ExecError::Workspace(_))),
+            "seed {seed}: a sweep that cannot list refuses the start"
+        );
+        std::fs::remove_file(&listed)?;
         for number in 0..runs {
             let journal = journal_path(&state_dir, &format!("stuck-{number}"));
             std::fs::create_dir_all(state_dir.join("ws").join(format!("stuck-{number}")))?;

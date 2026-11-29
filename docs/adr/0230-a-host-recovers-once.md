@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0228: a host recovers once"
+title: "ADR 0230: a host recovers once"
 description: Why the workspace sweep and the journal recovery run at a host's first start and not before every task.
-resource: /docs/adr/0228-a-host-recovers-once.md
+resource: /docs/adr/0230-a-host-recovers-once.md
 tags: [larry, adr, executor, recovery, performance]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: the count sim red then green; 1262 lib and executor journey tests and the printed cost on the build box, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#500, larry#75, larry#834]
 ---
 
-# 0228: a host recovers once
+# 0230: a host recovers once
 
 Status: accepted, 2026-11-29 (larry#500).
 
