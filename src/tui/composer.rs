@@ -45,6 +45,8 @@ pub(crate) struct Composer {
     history: VecDeque<String>,
     /// Which history entry Up last recalled.
     recall: Option<usize>,
+    /// The text the first recall wrote over, which Down past the newest entry gives back.
+    draft: String,
     /// The popup's selected row.
     selected: usize,
 }
@@ -228,13 +230,17 @@ impl Composer {
         if let Some(at) = next
             && let Some(entry) = self.history.get(at)
         {
+            if self.recall.is_none() {
+                self.draft = std::mem::take(&mut self.text);
+            }
             self.text.clone_from(entry);
             self.cursor = self.text.len();
             self.recall = Some(at);
         }
     }
 
-    /// Down: the popup's next row, else the next history entry, else an empty box.
+    /// Down: the popup's next row, else the next history entry, else the draft the first
+    /// recall wrote over, as in GNU Readline (larry#810).
     pub(crate) fn down(&mut self) {
         if self.recall.is_none()
             && let Some(rows) = self.popup()
@@ -253,7 +259,7 @@ impl Composer {
                 self.recall = Some(next);
             }
             None => {
-                self.text.clear();
+                self.text = std::mem::take(&mut self.draft);
                 self.recall = None;
             }
         }

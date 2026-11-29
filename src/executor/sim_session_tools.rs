@@ -14,11 +14,15 @@ use lgwks_std::seeded::Seeded;
 use super::super::super::session_turn::{SYSTEM, SYSTEM_TOOLS};
 use super::super::super::sim_gateway::{Reply, Scripted, TestResult};
 use super::super::{Approval, Stop};
-use super::{HOST_POLICY, Ran, member, session, session_in, session_of};
+use super::{HOST_POLICY, Ran, member, session, session_in};
 
 /// The same sessions on an Anthropic Messages route (ADR 0196).
 #[path = "sim_session_tool_use.rs"]
 mod messages;
+
+/// The same sessions on an OpenAI Responses route (larry#714).
+#[path = "sim_session_responses.rs"]
+mod responses;
 
 /// Several calls in one reply (ADR 0203).
 #[path = "sim_session_batch.rs"]
@@ -543,38 +547,5 @@ fn sim_a_streamed_tool_call_is_gathered_and_bounded() -> TestResult {
             "function": {"name": "shell", "arguments": "{\"command\":\"true\"}"}}]))
     );
     assert_eq!(turn_text(&ran, 2, 4)?, "(too many calls in one reply)");
-    Ok(())
-}
-
-/// A route of a kind with no native tools sends none, keeps the JSON protocol
-/// and names it in the report.
-#[test]
-fn sim_a_route_without_native_tools_keeps_the_json_protocol() -> TestResult {
-    let said = Reply::Document(
-        json!({"status": "completed", "output": [{"type": "message", "content": [
-            {"type": "output_text", "text": "{\"done\":\"ok\"}"},
-        ]}]})
-        .to_string(),
-    );
-    let ran = session_of(
-        "openai-responses",
-        "sim-native-responses",
-        vec![said],
-        Scripted::new(Vec::new()),
-        HOST_POLICY,
-        |_| Ok(()),
-    )?;
-    assert!(
-        matches!(ran.ended.stop, Stop::EndTurn),
-        "{:?}",
-        ran.ended.stop
-    );
-    let request = ran.requests.first().ok_or("one request")?;
-    assert!(request.get("tools").is_none(), "{request}");
-    assert_eq!(
-        request.get("input").and_then(|input| input.get(0)),
-        Some(&json!({"role": "system", "content": SYSTEM}))
-    );
-    assert_eq!(member(&ran, "/session/protocol")?, &json!("json"));
     Ok(())
 }

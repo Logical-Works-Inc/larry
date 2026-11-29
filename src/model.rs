@@ -490,6 +490,11 @@ pub(crate) struct ToolCall {
     pub(crate) name: String,
     /// The text of its arguments, unparsed.
     pub(crate) arguments: String,
+    /// The Responses output items the reply made it with, as they came: those
+    /// before its `function_call` item since the call before, then that item
+    /// without its arguments. Sent back with the call (larry#714); empty for
+    /// the other shapes and for items over their bound.
+    pub(crate) items: Vec<Value>,
 }
 
 /// Most calls one reply may make (ADR 0203).

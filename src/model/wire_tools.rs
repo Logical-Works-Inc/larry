@@ -1,7 +1,8 @@
-//! The tool members of the chat-completions shape (ADR 0185) and of the
-//! Anthropic Messages shape (ADR 0196): the tools a request offers, the turns
-//! that carry a call and its result, and the calls a reply makes, whole or, for
-//! chat, in stream chunks. Pure functions over JSON.
+//! The tool members of the chat-completions shape (ADR 0185), of the Anthropic
+//! Messages shape (ADR 0196) and of the OpenAI Responses shape (larry#714): the
+//! tools a request offers, the turns that carry a call and its result, and the
+//! calls a reply makes, whole or, for chat, in stream chunks. Pure functions
+//! over JSON.
 
 use std::collections::BTreeMap;
 
@@ -12,6 +13,11 @@ use super::super::{Called, Link, MAX_CALLS, Message, Tool, ToolCall};
 /// Most calls one streamed reply assembles: one past [`MAX_CALLS`], so a reply
 /// over the bound is seen to be.
 const MAX_STREAMED_CALLS: usize = MAX_CALLS + 1;
+
+/// Most bytes of Responses output items kept to go back with one call. Past it
+/// the call goes back alone, so a gateway's reasoning cannot grow the history
+/// without bound.
+const MAX_ITEM_BYTES: usize = 65_536;
 
 /// One turn as the chat shape carries it.
 pub(super) fn chat_turn(turn: &Message) -> Value {
@@ -70,19 +76,16 @@ pub(super) fn called(choice: &Value) -> Called {
     if calls.is_empty() && text(choice, &["finish_reason"]) == Some("tool_calls") {
         return Called::Torn;
     }
-    made(calls.iter(), one_call)
+    made(calls, one_call)
 }
 
 /// What the call members `calls` add up to, each read by `read`: one member a
 /// call cannot be read from tears the whole reply.
-fn made<'v>(
-    calls: impl ExactSizeIterator<Item = &'v Value>,
-    read: fn(&Value) -> Option<ToolCall>,
-) -> Called {
+fn made<T>(calls: &[T], read: impl Fn(&T) -> Option<ToolCall>) -> Called {
     if calls.len() > MAX_CALLS {
         return Called::TooMany;
     }
-    let Some(mut calls) = calls.map(read).collect::<Option<Vec<ToolCall>>>() else {
+    let Some(mut calls) = calls.iter().map(read).collect::<Option<Vec<ToolCall>>>() else {
         return Called::Torn;
     };
     if calls.len() > 1 {
@@ -171,7 +174,7 @@ pub(super) fn used(stop_reason: &str, blocks: &[Value]) -> Called {
     if uses.is_empty() && stop_reason == "tool_use" {
         return Called::Torn;
     }
-    made(uses.into_iter(), one_use)
+    made(&uses, |block| one_use(block))
 }
 
 /// One `tool_use` block with its id, name and input, or `None` when one is
@@ -181,6 +184,98 @@ fn one_use(block: &Value) -> Option<ToolCall> {
         id: text(block, &["id"])?.to_owned(),
         name: text(block, &["name"])?.to_owned(),
         arguments: block.get("input")?.to_string(),
+        items: Vec::new(),
+    })
+}
+
+/// The Responses `input` of `turns`: text turns by role, each call as the items
+/// it was made with, and the `function_call_output` that answers it.
+pub(super) fn input_items(turns: &[Message]) -> Vec<Value> {
+    let mut list = Vec::with_capacity(turns.len());
+    for turn in turns {
+        match turn.link {
+            Link::Plain => {
+                list.push(json!({ "role": turn.role.as_str(), "content": turn.content }));
+            }
+            Link::Called(ref calls) => list.extend(calls.iter().flat_map(call_items)),
+            Link::Answered(ref id) => list.push(
+                json!({ "type": "function_call_output", "call_id": id, "output": turn.content }),
+            ),
+        }
+    }
+    list
+}
+
+/// The items that send `call` back: the ones it was made with, its item taking
+/// the arguments the history keeps, or a bare `function_call` item when none
+/// were kept. A bare item names no item id, which the API ties to reasoning.
+fn call_items(call: &ToolCall) -> Vec<Value> {
+    let mut items = call.items.clone();
+    match items.last_mut().and_then(Value::as_object_mut) {
+        Some(made) => {
+            made.insert(String::from("arguments"), json!(call.arguments));
+        }
+        None => items.push(json!({
+            "type": "function_call",
+            "call_id": call.id,
+            "name": call.name,
+            "arguments": call.arguments,
+        })),
+    }
+    items
+}
+
+/// The Responses `tools` member: each of `tools` as a flat function. Not strict,
+/// because strict mode rewrites the schemas the other shapes send.
+pub(super) fn declared_functions(tools: &[Tool]) -> Value {
+    Value::Array(
+        tools
+            .iter()
+            .map(|tool| {
+                json!({
+                    "type": "function",
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.parameters,
+                    "strict": false,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// What a Responses reply's output items call: each `function_call` item with
+/// the items before it since the call before. Items after the last call answer
+/// nothing and are not kept.
+pub(super) fn output_calls(outputs: &[Value]) -> Called {
+    let is_call = |item: &Value| text(item, &["type"]) == Some("function_call");
+    let segments: Vec<&[Value]> = outputs
+        .split_inclusive(is_call)
+        .filter(|segment| segment.last().is_some_and(is_call))
+        .collect();
+    made(&segments, |segment| one_item(segment))
+}
+
+/// The call that ends `segment`, with its call id, name and arguments text, or
+/// `None` when one is missing.
+fn one_item(segment: &[Value]) -> Option<ToolCall> {
+    let item = segment.last()?;
+    let id = text(item, &["call_id"])?.to_owned();
+    let name = text(item, &["name"])?.to_owned();
+    let arguments = text(item, &["arguments"])?.to_owned();
+    let mut items = segment.to_vec();
+    items.last_mut()?.as_object_mut()?.remove("arguments");
+    let bytes = items.iter().fold(0_usize, |bytes, item| {
+        bytes.saturating_add(item.to_string().len())
+    });
+    if bytes > MAX_ITEM_BYTES {
+        items.clear();
+    }
+    Some(ToolCall {
+        id,
+        name,
+        arguments,
+        items,
     })
 }
 
@@ -200,6 +295,7 @@ fn one_call(call: &Value) -> Option<ToolCall> {
         id: id.to_owned(),
         name: name.to_owned(),
         arguments: arguments.to_owned(),
+        items: Vec::new(),
     })
 }
 

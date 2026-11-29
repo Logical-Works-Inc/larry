@@ -31,6 +31,7 @@ fn sim_the_results_of_one_reply_ride_in_one_turn() -> TestResult {
                 id: id.clone(),
                 name: String::from("shell"),
                 arguments: String::from("{}"),
+                items: Vec::new(),
             })
             .collect();
         let mut turns = vec![Message::new(Role::User, "do it"), Message::called(calls)];

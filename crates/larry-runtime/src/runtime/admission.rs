@@ -286,7 +286,7 @@ where
 
     /// Refuses a command for a run the journal retired (larry#489).
     fn ensure_not_retired(&self, run: RunId) -> Result<(), RuntimeError> {
-        if self.journal.retired().owner(run).is_some() {
+        if self.journal.retired().owner(run)?.is_some() {
             return Err(RuntimeError::RunRetired { run });
         }
         Ok(())
@@ -557,7 +557,7 @@ where
         // effect that never exists, and the refusal is recorded beside the
         // durable acceptance so a restart reads it (larry#198, larry#371).
         if self.live.contains_key(&proposal.operation())
-            || self.journal.retired().reserved(proposal.operation())
+            || self.journal.retired().reserved(proposal.operation())?
         {
             self.record_command_refused(
                 command_id,

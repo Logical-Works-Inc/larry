@@ -66,7 +66,7 @@ fn sim_a_journal_filled_by_admissions_still_finishes_every_admitted_command() ->
             );
             for index in first..next {
                 assert_eq!(
-                    runtime.projection().run_state(run_of(index)),
+                    runtime.status(of_four(index)?, run_of(index))?,
                     Some(RunState::Completed),
                     "seed {seed}: run {index}"
                 );
@@ -105,12 +105,12 @@ fn sim_a_hundred_thousand_runs_under_the_byte_quota_stay_flat() -> Sim {
     )?;
     assert!(longest <= 1_000, "the journal held {longest} entries");
     assert!(
-        peak.saturating_sub(early) <= 65_536,
+        peak.saturating_sub(early) <= FLAT_KIB,
         "rss grew from {early} KiB to {peak} KiB over 90,000 runs"
     );
     assert_eq!(runtime.owner().dispatched().len(), 100_000);
     assert_eq!(
-        runtime.projection().run_state(run_of(1)),
+        runtime.status(of_four(1)?, run_of(1))?,
         Some(RunState::Completed)
     );
     Ok(())
@@ -278,7 +278,7 @@ fn sim_a_journal_file_at_its_byte_quota_refuses_and_holds_its_size() -> Sim {
         }
         for index in first..last {
             assert_eq!(
-                wider.projection().run_state(run_of(index)),
+                wider.status(holder, run_of(index))?,
                 Some(RunState::Completed),
                 "seed {seed}: run {index}"
             );
@@ -416,7 +416,7 @@ fn sim_a_compaction_interrupted_half_way_restores_every_sealed_answer() -> Sim {
         assert_eq!(restored.remaining_budget(holder), left, "seed {seed}");
         for index in first..finished {
             assert_eq!(
-                restored.projection().run_state(run_of(index)),
+                restored.status(holder, run_of(index))?,
                 Some(RunState::Completed),
                 "seed {seed}: run {index}"
             );
