@@ -8,6 +8,9 @@
 //! remote door, whose gate submits each effect through `submit_protocol` and keeps one
 //! sealed report per key, so a retry reads that report and runs nothing.
 //!
+//! The same door and pool answer a tenant's list and read of its receipts
+//! ([`super::receipts`], larry#836): the route writes which of them a command asks.
+//!
 //! The operator owns these:
 //!
 //! | Metric | Unit | Alert |
@@ -32,6 +35,7 @@ use lgwks_macros::Error;
 use lgwks_std::json::{Value, json};
 
 use super::observe::{Observed, Route, report};
+use super::receipts;
 use crate::executor::{ExecError, Report, Settings, Task, execute};
 use crate::model::RouteError;
 
@@ -72,31 +76,89 @@ const _: () = assert!(
 /// Reads one variable of the host's environment.
 type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// `app` with the submit route. The route hands the body whole to the command pool, and
-/// a [`Door`] over `env` answers it there, counting each answer in `observed`.
+/// What a command asks of the door. The route writes it as the command's first byte, so
+/// no body a client sends chooses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// Run a task.
+    Submit,
+    /// List the tenant's receipts.
+    List,
+    /// Read one of them.
+    Read,
+}
+
+impl Ask {
+    /// The byte that says this ask.
+    const fn byte(self) -> u8 {
+        match self {
+            Self::Submit => b's',
+            Self::List => b'l',
+            Self::Read => b'r',
+        }
+    }
+
+    /// The route its answers are counted under.
+    const fn route(self) -> Route {
+        match self {
+            Self::Submit => Route::Tasks,
+            Self::List => Route::Receipts,
+            Self::Read => Route::Receipt,
+        }
+    }
+
+    /// The command's bytes: the ask, then `body`.
+    fn framing(self, body: &[u8]) -> Vec<u8> {
+        let mut framed = vec![self.byte()];
+        framed.extend_from_slice(body);
+        framed
+    }
+
+    /// The ask and body a command's bytes hold.
+    fn unframing(framed: &[u8]) -> Option<(Self, &[u8])> {
+        let (&byte, body) = framed.split_first()?;
+        [Self::Submit, Self::List, Self::Read]
+            .into_iter()
+            .find(|ask| ask.byte() == byte)
+            .map(|ask| (ask, body))
+    }
+}
+
+/// `app` with the submit and receipt routes. A route hands its body whole to the command
+/// pool, and a [`Door`] over `env` answers it there, counting each answer in `observed`.
 pub(super) fn mount(
     app: App<()>,
     env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     observed: &Arc<Observed>,
 ) -> App<()> {
-    app.route_as(
-        Method::POST,
-        PATH,
-        |_: &mut (), _: &Principal, body: Value| vec![handed(&body)],
-    )
-    .on(ReplyTag::new(TAG), |_: &mut (), input: &OnInput| {
-        let (status, body) = unframed(input.result());
-        vec![Effect::reply(status, body)]
-    })
-    .grant(Cap::new(COMMAND_CAP))
-    .provider(Door::new(Arc::new(env), Arc::clone(observed)))
-    .command_limits(CommandLimits::new(THREADS, HELD, TENANT_HELD, HOLD))
+    let routes = [
+        (Method::POST, PATH, Ask::Submit),
+        (Method::GET, receipts::LIST_PATH, Ask::List),
+        (Method::POST, receipts::LIST_PATH, Ask::List),
+        (Method::POST, receipts::READ_PATH, Ask::Read),
+    ];
+    routes
+        .into_iter()
+        .fold(app, |app, (method, path, ask)| {
+            app.route_as(
+                method,
+                path,
+                move |_: &mut (), _: &Principal, body: Value| vec![handed(ask, &body)],
+            )
+        })
+        .on(ReplyTag::new(TAG), |_: &mut (), input: &OnInput| {
+            let (status, body) = unframed(input.result());
+            vec![Effect::reply(status, body)]
+        })
+        .grant(Cap::new(COMMAND_CAP))
+        .provider(Door::new(Arc::new(env), Arc::clone(observed)))
+        .command_limits(CommandLimits::new(THREADS, HELD, TENANT_HELD, HOLD))
 }
 
-/// The route's one effect: the body, handed whole to the command pool.
-fn handed(body: &Value) -> Effect {
+/// A route's one effect: its ask and body, handed whole to the command pool.
+fn handed(ask: Ask, body: &Value) -> Effect {
     Effect::Command {
-        body: body.to_string().into_bytes().into_boxed_slice(),
+        body: ask.framing(body.to_string().as_bytes()).into_boxed_slice(),
         reply_to: ReplyTag::new(TAG),
     }
 }
@@ -115,7 +177,7 @@ fn unframed(result: &EffectResult) -> (u16, Vec<u8>) {
 
 /// One answer: its status and JSON body.
 #[derive(Debug)]
-struct Answer {
+pub(super) struct Answer {
     /// The HTTP status.
     status: u16,
     /// The body.
@@ -124,7 +186,7 @@ struct Answer {
 
 impl Answer {
     /// `status` with `body`.
-    fn json(status: u16, body: &Value) -> Self {
+    pub(super) fn json(status: u16, body: &Value) -> Self {
         Self {
             status,
             body: body.to_string().into_bytes(),
@@ -132,7 +194,7 @@ impl Answer {
     }
 
     /// A refusal: its code and what the client can do about it.
-    fn refused(status: u16, error: &str, detail: &str) -> Self {
+    pub(super) fn refused(status: u16, error: &str, detail: &str) -> Self {
         Self::json(status, &json!({ "error": error, "detail": detail }))
     }
 
@@ -287,9 +349,9 @@ impl Drop for Slot<'_> {
     }
 }
 
-/// The sealed report `bytes`, whose tree is `report`, as the answer, byte for byte. One
-/// past the edge's body ceiling is named by its ids and never cut.
-fn reported(bytes: &[u8], report: &Value) -> Answer {
+/// The sealed report `bytes` of the run `task_id` of `task_digest` as the answer, byte for
+/// byte. One past the edge's body ceiling is named by those ids and never cut.
+pub(super) fn reported(bytes: &[u8], task_id: Option<&str>, task_digest: Option<&str>) -> Answer {
     if bytes.len() <= MAX_BODY_BYTES {
         return Answer {
             status: 200,
@@ -300,8 +362,8 @@ fn reported(bytes: &[u8], report: &Value) -> Answer {
         500,
         &json!({
             "error": "report_too_large",
-            "task_id": report.get("task_id"),
-            "task_digest": report.get("task_digest"),
+            "task_id": task_id,
+            "task_digest": task_digest,
             "bytes": bytes.len(),
             "ceiling": MAX_BODY_BYTES,
         }),
@@ -322,12 +384,16 @@ fn failed(tenant: &str, cause: &ExecError) -> Answer {
         | ExecError::BadBase { .. } => (403, "repository_refused"),
         ExecError::ReportQuota { .. } => (429, "report_quota"),
         ExecError::Task(_) => (400, "task"),
-        ref host => {
-            report(&format_args!("a submit of {tenant} failed: {host}"));
-            return Answer::refused(500, "host_fault", "the host's operator has the cause");
-        }
+        ref host => return host_fault("submit", tenant, host),
     };
     Answer::refused(status, error, &cause.to_string())
+}
+
+/// The answer to `tenant`'s `ask` that failed for `cause`, the host's own: the cause goes
+/// to the operator's standard error and the client gets a code.
+pub(super) fn host_fault(ask: &str, tenant: &str, cause: &ExecError) -> Answer {
+    report(&format_args!("a {ask} of {tenant} failed: {cause}"));
+    Answer::refused(500, "host_fault", "the host's operator has the cause")
 }
 
 /// The command service behind the submit route.
@@ -359,18 +425,25 @@ impl Door {
         })
     }
 
-    /// Runs `task` as `tenant` through the executor's remote door.
-    fn run(&self, tenant: &str, task: &Task) -> Result<Report, ExecError> {
+    /// The host's environment with `tenant` named, as the executor reads it.
+    fn named(
+        &self,
+        tenant: &str,
+    ) -> impl Fn(&str) -> Option<String> + Send + Sync + 'static + use<> {
         let env = Arc::clone(&self.env);
-        let named = String::from(tenant);
-        let settings = Settings::remote_from_env(move |name: &str| {
+        let tenant = String::from(tenant);
+        move |name: &str| {
             if name == "LARRY_TENANT" {
-                Some(named.clone())
+                Some(tenant.clone())
             } else {
                 env(name)
             }
-        })?;
-        execute(task, &settings)
+        }
+    }
+
+    /// Runs `task` as `tenant` through the executor's remote door.
+    fn run(&self, tenant: &str, task: &Task) -> Result<Report, ExecError> {
+        execute(task, &Settings::remote_from_env(self.named(tenant))?)
     }
 
     /// The answer to `tenant`'s submit of `body`.
@@ -417,7 +490,10 @@ impl Door {
             }
         };
         match self.run(tenant, &task) {
-            Ok(sealed) => reported(sealed.bytes(), sealed.json()),
+            Ok(sealed) => {
+                let named = |member| sealed.json().get(member).and_then(Value::as_str);
+                reported(sealed.bytes(), named("task_id"), named("task_digest"))
+            }
             Err(cause) => failed(tenant, &cause),
         }
     }
@@ -428,15 +504,25 @@ impl Provider for Door {
         None
     }
 
-    fn command(&self, tenant: &str, principal: Option<&Principal>, body: &[u8]) -> Option<Vec<u8>> {
+    fn command(
+        &self,
+        tenant: &str,
+        principal: Option<&Principal>,
+        framed: &[u8],
+    ) -> Option<Vec<u8>> {
+        let (ask, body) = Ask::unframing(framed)?;
         // The edge admits a key for the path's tenant; anything else is not that tenant
         // asking (CWE-639).
         let answer = if principal.map(Principal::as_str) == Some(tenant) {
-            self.submit(tenant, body)
+            match ask {
+                Ask::Submit => self.submit(tenant, body),
+                Ask::List => receipts::list(&self.named(tenant), tenant, body),
+                Ask::Read => receipts::read(&self.named(tenant), tenant, body),
+            }
         } else {
             Answer::refused(401, "unauthorized", "name yourself")
         };
-        self.observed.served(tenant, Route::Tasks);
+        self.observed.served(tenant, ask.route());
         Some(answer.framed())
     }
 }
@@ -444,3 +530,8 @@ impl Provider for Door {
 #[cfg(test)]
 #[path = "sim_submit.rs"]
 mod sim;
+
+/// The receipt asks of this door, driven through it (larry#836).
+#[cfg(test)]
+#[path = "sim_receipts.rs"]
+mod receipt_sim;

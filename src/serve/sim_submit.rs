@@ -17,7 +17,7 @@ use lgwks_bot::app::{App, Effect, EffectResult, Principal, Provider, RequestHead
 use lgwks_std::json::{self, Value, json};
 use lgwks_std::seeded::Seeded;
 
-use super::{Door, Running, counts, failed, mount, reported, unframed};
+use super::{Ask, Door, Running, counts, failed, mount, reported, unframed};
 use crate::executor::{ExecError, TaskError};
 use crate::model::RouteError;
 use crate::serve::{ServeError, observe};
@@ -258,7 +258,7 @@ fn answer_to(
 ) -> Result<(u16, Value), SimError> {
     let who = Principal::new(asker).ok_or(SimError::Missing("a principal"))?;
     let framed = door
-        .command(tenant, Some(&who), body)
+        .command(tenant, Some(&who), &Ask::Submit.framing(body))
         .ok_or(SimError::Missing("the door answers every command"))?;
     let (status, text) = unframed(&EffectResult::Value(framed.into_boxed_slice()));
     Ok((status, json::from_slice(&text)?))
@@ -293,12 +293,19 @@ fn sim_a_hostile_body_is_refused_typed_and_writes_nothing() -> TestResult {
         "another tenant's asker is no one here"
     );
     assert_eq!(
-        door.command("acme", None, b"{}")
+        door.command("acme", None, &Ask::Submit.framing(b"{}"))
             .as_deref()
             .and_then(|framed| framed.get(..2)),
         Some(&401_u16.to_be_bytes()[..]),
         "and neither is nobody"
     );
+    for unframed_by_the_host in [&b""[..], b"{}"] {
+        assert_eq!(
+            door.command("acme", None, unframed_by_the_host),
+            None,
+            "a command no route wrote has no answer"
+        );
+    }
     assert_eq!(
         door.dispatch("acme", &Effect::reply(200, Vec::new())),
         None,
@@ -324,12 +331,11 @@ fn sim_a_hostile_body_is_refused_typed_and_writes_nothing() -> TestResult {
 
 #[test]
 fn a_report_is_answered_whole_up_to_the_edge_ceiling_and_never_cut() -> TestResult {
-    let tree = json!({ "task_id": "run", "task_digest": "digest" });
     let whole = vec![b'a'; CEILING];
-    let answer = reported(&whole, &tree);
+    let answer = reported(&whole, Some("run"), Some("digest"));
     assert_eq!((answer.status, answer.body.len()), (200, CEILING));
     let over = vec![b'a'; CEILING.saturating_add(1)];
-    let answer = reported(&over, &tree);
+    let answer = reported(&over, Some("run"), Some("digest"));
     assert_eq!(
         (answer.status, json::from_slice::<Value>(&answer.body)?),
         (

@@ -19,6 +19,14 @@ pub(crate) fn state_ledger(read: &impl Fn(&str) -> Option<String>) -> Result<Led
     Ledger::open(&state_dir(read)?)
 }
 
+/// The store already in `read`'s state directory and the row text of the tenant it
+/// selects, for a read that makes nothing (larry#836).
+pub(crate) fn tenant_store(
+    read: &impl Fn(&str) -> Option<String>,
+) -> Result<(Ledger, String), ExecError> {
+    existing_store(&state_dir(read)?, read)
+}
+
 /// The public half of the selected tenant's active receipt key, read-only: a
 /// tenant with no key yet is refused, and no key is ever made here.
 /// `larry key` and `larry verify` on an empty state directory refuse without

@@ -18,6 +18,7 @@
 mod error;
 mod front;
 mod observe;
+mod receipts;
 mod requests;
 mod submit;
 mod tls;
@@ -330,8 +331,8 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
                     .to_string()
                     .into_bytes(),
                 Route::Metrics => observed.metrics(who.as_str()),
-                // A submit is answered on the command pool, by `submit`.
-                Route::Tasks => Vec::new(),
+                // A submit and a receipt ask are answered on the command pool, by `submit`.
+                Route::Tasks | Route::Receipts | Route::Receipt => Vec::new(),
             };
             vec![Effect::reply(200, body)]
         }
@@ -440,11 +441,11 @@ fn behind_front(
 
 /// `larry serve`: bind, register the stop and reload signals, `announce` the origin
 /// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
-/// and drain, submitted runs included; a run reads `env`. Each SIGHUP re-reads the key
-/// store and prints one reload line, and each refused bearer, answered route and other
-/// answer of the edge, a submit among them, prints one event line; each SIGHUP and the
-/// stop print the request totals. With a certificate the origin is `https` and a stop
-/// prints one line counting how the TLS connections ended.
+/// and drain, submitted runs included; runs and receipt reads use `env`. Each SIGHUP re-reads
+/// the key store and prints one reload line, and each refused bearer, answered route and
+/// other answer of the edge, submits and receipt asks among them, prints one event line;
+/// each SIGHUP and the stop print the request totals. With a certificate the origin is
+/// `https` and a stop prints one line counting how the TLS connections ended.
 ///
 /// The signal watcher and the TLS front are scoped threads the scope joins before
 /// this returns. The line writer is joined too, unless its reader has stopped

@@ -61,12 +61,11 @@ fn served(tenant: &str, route: &str) -> Value {
 
 /// The next `count` lines the host printed, each parsed.
 fn read_events(serving: &mut Serving, count: usize) -> Result<Vec<Value>, Box<dyn Error>> {
-    let mut events = Vec::with_capacity(count);
-    for _ in 0..count {
-        let line = serving.next_raw_line()?;
-        events.push(json::from_str(&line)?);
-    }
-    Ok(events)
+    (0..count)
+        .map(|_| -> Result<Value, Box<dyn Error>> {
+            Ok(json::from_str(&serving.next_raw_line()?)?)
+        })
+        .collect()
 }
 
 /// `tenant`'s whole metrics, read with its own key, after checking the answer is `200`.
@@ -105,7 +104,10 @@ fn counts(tenant: &str, refusals: [u64; 2], answers: [u64; 3], reloads: [u64; 2]
     json!({
         "tenant": tenant,
         "auth_refused_total": { "missing_bearer": missing, "wrong_key": wrong },
-        "served_total": { "/healthz": health, "/whoami": whoami, "/metrics": read, "/tasks": 0 },
+        "served_total": {
+            "/healthz": health, "/whoami": whoami, "/metrics": read,
+            "/tasks": 0, "/receipts": 0, "/receipts/read": 0,
+        },
         "reload_total": { "ok": ok, "failed": failed },
         "events_dropped_total": 0,
     })

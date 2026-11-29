@@ -18,9 +18,9 @@
 //! `App::observe` tells of every answer on one thread of the edge's own, after the
 //! caller may have it. A refused bearer and a route's own answer have their line
 //! from the authenticator and the handler, so only the other answers get an
-//! `answered` line. A submit is one of those others: the door counts it and the
-//! `answered` line carries the status the client got, the edge's own included
-//! (larry#835, larry#504). The host's totals are one `request_totals` line on each
+//! `answered` line. A submit and a receipt ask are two of those others: the door
+//! counts each and its `answered` line carries the status the client got, the edge's
+//! own included (larry#835, larry#836, larry#504). The host's totals are one `request_totals` line on each
 //! reload and at the stop; a tenant's metrics count only the answers the edge
 //! admitted it for.
 //!
@@ -41,9 +41,14 @@ use std::time::Duration;
 use lgwks_bot::app::Answered;
 use lgwks_std::json::json;
 
+use super::receipts::{LIST_PATH as RECEIPTS_PATH, READ_PATH as RECEIPT_PATH};
 use super::requests::Requests;
 use super::submit::PATH as TASKS_PATH;
 use super::{HEALTH_PATH, MAX_TENANT_KEYS, METRICS_PATH, ServeError, WHOAMI_PATH, is_tenant};
+
+/// The routes answered on the command pool: their status is the door's or the
+/// edge's, so only the observer's line says it.
+const ON_POOL: [&str; 3] = [TASKS_PATH, RECEIPTS_PATH, RECEIPT_PATH];
 
 /// Event lines that may wait for the writer.
 const EVENT_ROOM: usize = 4_096;
@@ -102,6 +107,10 @@ pub(super) enum Route {
     Metrics,
     /// A submitted task.
     Tasks,
+    /// A list of the tenant's receipts.
+    Receipts,
+    /// A read of one of them.
+    Receipt,
 }
 
 impl Route {
@@ -112,6 +121,8 @@ impl Route {
             Self::Whoami => WHOAMI_PATH,
             Self::Metrics => METRICS_PATH,
             Self::Tasks => TASKS_PATH,
+            Self::Receipts => RECEIPTS_PATH,
+            Self::Receipt => RECEIPT_PATH,
         }
     }
 
@@ -123,6 +134,8 @@ impl Route {
             Some(WHOAMI_PATH) => WHOAMI_PATH,
             Some(METRICS_PATH) => METRICS_PATH,
             Some(TASKS_PATH) => TASKS_PATH,
+            Some(RECEIPTS_PATH) => RECEIPTS_PATH,
+            Some(RECEIPT_PATH) => RECEIPT_PATH,
             Some(_) | None => UNMATCHED,
         }
     }
@@ -177,6 +190,10 @@ struct Tenant {
     metrics: u64,
     /// Submits answered, whatever the status.
     tasks: u64,
+    /// Receipt lists answered, whatever the status.
+    receipts: u64,
+    /// Receipt reads answered, whatever the status.
+    receipt: u64,
 }
 
 /// One line for the writer.
@@ -292,11 +309,12 @@ impl Observed {
 
     /// One answer the edge wrote: counted for the host and for the tenant it
     /// admitted, with one line unless the authenticator (a 401) or the route's
-    /// handler (an admitted 200, which a submit's door never says) has said it.
+    /// handler (an admitted 200, which the command pool's door never says) has
+    /// said it.
     pub(super) fn heard(&self, answer: &Heard<'_>) {
         let route = Route::label(answer.route);
         let said = answer.status == 401
-            || (answer.status == 200 && answer.tenant.is_some() && route != TASKS_PATH);
+            || (answer.status == 200 && answer.tenant.is_some() && !ON_POOL.contains(&route));
         let line = (!said).then(|| {
             let micros = answer
                 .elapsed
@@ -371,14 +389,14 @@ impl Observed {
     }
 
     /// One request `route` answered for `tenant`: counted, and one line saying the
-    /// `200` its handler writes. A submit gets no line here: its status is the door's
-    /// or the edge's, so the observer says it. The app's own check calls every handler
-    /// with a name no tenant can hold; that is not a request.
+    /// `200` its handler writes. A route on the command pool gets no line here: its
+    /// status is the door's or the edge's, so the observer says it. The app's own
+    /// check calls every handler with a name no tenant can hold; that is not a request.
     pub(super) fn served(&self, tenant: &str, route: Route) {
         if !is_tenant(tenant) {
             return;
         }
-        let text = (!matches!(route, Route::Tasks)).then(|| {
+        let text = (!ON_POOL.contains(&route.path())).then(|| {
             json!({
                 "event": "served",
                 "tenant": tenant,
@@ -392,6 +410,8 @@ impl Observed {
             Route::Whoami => |own| &mut own.whoami,
             Route::Metrics => |own| &mut own.metrics,
             Route::Tasks => |own| &mut own.tasks,
+            Route::Receipts => |own| &mut own.receipts,
+            Route::Receipt => |own| &mut own.receipt,
         };
         let mut state = self.lock();
         self.count(&mut state, tenant, slot);
@@ -464,6 +484,8 @@ impl Observed {
                 WHOAMI_PATH: own.whoami,
                 METRICS_PATH: own.metrics,
                 TASKS_PATH: own.tasks,
+                RECEIPTS_PATH: own.receipts,
+                RECEIPT_PATH: own.receipt,
             },
             "requests_total": own.requests.total(),
             "request_seconds": own.requests.seconds(),

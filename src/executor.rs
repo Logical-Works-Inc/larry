@@ -67,6 +67,7 @@ use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
 pub use ledger::limits::command_limits;
 use ledger::reports::Claim;
+pub(crate) use ledger::reports::Kept;
 pub use ledger::runs::{running_tasks, withdraw_task};
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
@@ -91,10 +92,10 @@ pub(crate) use init::run_init;
 pub(crate) use island::Isolation;
 use journal_key::HostKey;
 pub use journal_key::KeyFault;
-pub(crate) use keys::state_ledger;
 pub use keys::{
     provision_tenant, rotate_receipt_key, state_public_key, trusted_key, verify_state_report,
 };
+pub(crate) use keys::{state_ledger, tenant_store};
 pub(crate) use prepared::{Prepared, prepare};
 pub(crate) use receipt::Seal;
 pub use receipt::{MAX_REPORT_BYTES, ReceiptError, Verdict, verify};
