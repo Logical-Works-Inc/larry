@@ -106,10 +106,11 @@ impl Runner<'_> {
     }
 
     /// Runs the journeys, the "after" numbers and the mutation run over the changed `tree`, and
-    /// returns the report's proof member beside `before`.
+    /// returns the report's proof member beside `before` and the repo's `floor`.
     pub(super) fn after(
         &mut self,
         plan: &ProofPlan,
+        floor: &Value,
         before: &[Option<String>],
         place: Place<'_>,
         tree: &Path,
@@ -140,6 +141,7 @@ impl Runner<'_> {
             None => Value::Null,
         };
         Ok(json!({
+            "floor": floor,
             "mutants": mutants,
             "journeys": journeys,
             "numbers": numbers,

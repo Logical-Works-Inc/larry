@@ -16,8 +16,8 @@ use lgwks_std::json::{Map, Value, json};
 
 use crate::governance::read::{ReadFault, open_regular, read_open};
 use crate::model::{
-    Completion, Kind, Message, ModelClient, ModelConfig, ModelError, Role, Route, Selection,
-    structured_content,
+    Completion, Kind, Message, ModelClient, ModelConfig, ModelError, Request, Role, Route,
+    Selection, structured_content,
 };
 
 use super::redact::Redactor;
@@ -158,8 +158,42 @@ struct Source<'brief> {
     before: Option<String>,
 }
 
-/// Writes each file the brief names with the model's reply, in order, inside
-/// `tree`, and returns one record per file for the sealed report.
+/// A brief read and ready for its model calls: every file as it was, checked for
+/// secrets, and the context its prompts share. Each call is made on its own, so
+/// the gate admits each as one effect (larry#769).
+pub(super) struct Authoring<'task> {
+    /// The route, its choice and the client every call goes through.
+    step: ModelStep<'task>,
+    /// The files as they were before any write, in the brief's order.
+    sources: Vec<Source<'task>>,
+    /// The system turn of every call.
+    system: String,
+    /// The context every prompt begins with, when it fits.
+    shared: Option<String>,
+}
+
+/// One completion of a brief, encoded once: the bytes its effect binds to are the
+/// bytes sent.
+pub(super) struct Call {
+    /// The file's place in the brief.
+    at: usize,
+    /// The encoded request.
+    request: Request,
+}
+
+impl Call {
+    /// The file's place in the brief.
+    pub(super) const fn at(&self) -> usize {
+        self.at
+    }
+
+    /// The bytes that will leave this host.
+    pub(super) fn body(&self) -> &[u8] {
+        self.request.body()
+    }
+}
+
+/// Reads every file the brief names inside `tree` and builds what its calls share.
 ///
 /// Every file is read before any is written, so all the brief's prompts show the
 /// files as they were, and each prompt of the brief begins with the same bytes
@@ -174,16 +208,14 @@ struct Source<'brief> {
 /// A file is rewritten from the model's reply, so a masked one would be written
 /// back masked: a goal or a file holding a secret refuses the whole brief before
 /// the first request (larry#589).
-pub(crate) fn author(
-    brief: &Brief,
+fn read_brief<'task>(
+    step: ModelStep<'task>,
     tree: &Path,
-    client: &ModelClient,
-    route: &Route,
     partition: &str,
     redactor: &Redactor,
-    watch: Watch<'_>,
-) -> Result<Vec<Value>, ExecError> {
-    let mut sources: Vec<Source<'_>> = Vec::with_capacity(brief.files.len());
+) -> Result<Authoring<'task>, ExecError> {
+    let brief = step.brief;
+    let mut sources: Vec<Source<'task>> = Vec::with_capacity(brief.files.len());
     for path in &brief.files {
         let target = checked_target(tree, path)?;
         let before = current_content(tree, path)?;
@@ -206,35 +238,66 @@ pub(crate) fn author(
             });
         }
     }
-    let system = system_line(route, partition);
+    let system = system_line(&step.route, partition);
     let paths: Vec<&str> = sources.iter().map(|source| source.path).collect();
     let shared = fitting_context(
         shared_context(&brief.goal, &views),
         &system,
         &paths,
-        |messages| client.fits(messages),
+        |messages| step.client.fits(messages),
     );
-    let prefix = prefix_label(shared.as_deref());
-    let mut authored = Vec::with_capacity(sources.len());
-    for source in &sources {
-        watch.check()?;
+    Ok(Authoring {
+        step,
+        sources,
+        system,
+        shared,
+    })
+}
+
+impl Authoring<'_> {
+    /// One call per file, in the brief's order, each encoded only when it is taken, so no two
+    /// requests are held at once.
+    pub(super) fn calls(&self) -> impl Iterator<Item = Call> + '_ {
+        self.sources.iter().enumerate().map(|(at, source)| {
+            let turn = user_turn(
+                self.shared.as_deref(),
+                &self.step.brief.goal,
+                source.path,
+                source.before.as_deref(),
+            );
+            let messages = [
+                Message::new(Role::System, self.system.as_str()),
+                Message::new(Role::User, turn),
+            ];
+            Call {
+                at,
+                request: self.step.client.encode(&messages),
+            }
+        })
+    }
+
+    /// Sends `call`, writes the reply as its file and returns the file's record for the sealed
+    /// report, naming the route and how it was chosen.
+    ///
+    /// # Errors
+    ///
+    /// [`ExecError::Cancelled`] when the run's owner cancels, else the file's typed
+    /// [`AuthorFault`]; a place the brief has no file for is [`AuthorFault::NotAFile`].
+    pub(super) fn write(&self, call: &Call, watch: Watch<'_>) -> Result<Value, ExecError> {
+        let source = self
+            .sources
+            .get(call.at)
+            .ok_or_else(|| refused("", AuthorFault::NotAFile))?;
         let path = source.path;
-        let turn = user_turn(
-            shared.as_deref(),
-            &brief.goal,
-            path,
-            source.before.as_deref(),
-        );
-        let messages = [
-            Message::new(Role::System, system.as_str()),
-            Message::new(Role::User, turn),
-        ];
-        let completion: Completion = client
-            .send_unless(&client.encode(&messages), Some(watch.cancelled))
+        let completion: Completion = self
+            .step
+            .client
+            .send_unless(&call.request, Some(watch.cancelled))
             .map_err(|cause| match cause {
                 ModelError::Cancelled => ExecError::Cancelled,
                 cause => refused(path, AuthorFault::Model(cause)),
             })?;
+        let route = &self.step.route;
         let content =
             reply_file(route.kind(), completion.content()).map_err(|fault| refused(path, fault))?;
         if let Some(parent) = source.target.parent() {
@@ -243,7 +306,7 @@ pub(crate) fn author(
         fs::write(&source.target, content.as_bytes())
             .map_err(|cause| refused(path, AuthorFault::Io(cause)))?;
         let usage = completion.usage();
-        authored.push(json!({
+        Ok(json!({
             "path": path,
             "bytes": content.len(),
             "existed": source.before.is_some(),
@@ -251,10 +314,11 @@ pub(crate) fn author(
             "completion_tokens": usage.map(|spent| spent.completion_tokens),
             "cached_tokens": usage.and_then(|spent| spent.cached_tokens),
             "cache_write_tokens": usage.and_then(|spent| spent.cache_write_tokens),
-            "prefix": prefix,
-        }));
+            "prefix": prefix_label(self.shared.as_deref()),
+            "route": route.seal(),
+            "route_selection": self.step.selection.seal(),
+        }))
     }
-    Ok(authored)
 }
 
 /// The system turn: the route's template when it names one, then the standing
@@ -469,32 +533,15 @@ pub(super) struct ModelStep<'task> {
     client: ModelClient,
 }
 
-impl ModelStep<'_> {
-    /// [`author`] over this step's route, each record naming the route and how
-    /// it was chosen.
-    pub(super) fn write(
-        &self,
+impl<'task> ModelStep<'task> {
+    /// [`read_brief`] over this step.
+    pub(super) fn read(
+        self,
         tree: &Path,
         partition: &str,
         redactor: &Redactor,
-        watch: Watch<'_>,
-    ) -> Result<Vec<Value>, ExecError> {
-        let mut records = author(
-            self.brief,
-            tree,
-            &self.client,
-            &self.route,
-            partition,
-            redactor,
-            watch,
-        )?;
-        for record in &mut records {
-            if let Some(object) = record.as_object_mut() {
-                object.insert(String::from("route"), self.route.seal());
-                object.insert(String::from("route_selection"), self.selection.seal());
-            }
-        }
-        Ok(records)
+    ) -> Result<Authoring<'task>, ExecError> {
+        read_brief(self, tree, partition, redactor)
     }
 }
 

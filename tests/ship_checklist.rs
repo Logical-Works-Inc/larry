@@ -210,6 +210,18 @@ fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The floor decision is named with its own pull request (larry#711): its line holds three
+/// parts' pull requests, so the check above passes it beside another part's number.
+#[test]
+fn the_floor_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0215): PR #725,"),
+        "the ADR 0215 entry names PR #725"
+    );
+    Ok(())
+}
+
 /// The receipt seed decision is ticked with its own pull request (larry#501): the number
 /// predicted before the pull request existed went to another change.
 #[test]

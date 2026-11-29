@@ -66,6 +66,7 @@ use ledger::reports::Claim;
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
 pub(crate) use ledger::{Ledger, private_tree};
+pub use proof::{Floor, FloorError, floor_of, set_floor};
 pub use rlimit::LimitError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
 use workspace::sweep;
