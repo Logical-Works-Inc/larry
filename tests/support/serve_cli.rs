@@ -30,9 +30,9 @@ use crate::larry_guard::Larry;
 /// line share it.
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Lines the reader may hold before it waits for the test: the host prints a
-/// serving line and one acknowledgement per SIGHUP, so this bound is never met
-/// by a working host.
+/// Lines the reader may hold before it waits for the test. A host that printed more
+/// event lines than the test has read waits in the pipe, as it would behind a slow
+/// log collector (larry#727).
 const LINE_BACKLOG: usize = 64;
 
 /// A fresh, empty state directory under the system temp dir, removed when its
@@ -108,8 +108,8 @@ pub(crate) fn fill_key_store(
 pub(crate) struct Serving {
     /// The child; `None` once it was waited for.
     child: Option<Larry>,
-    /// The child's process id, for sending it a signal.
-    pid: u32,
+    /// The child's process id, for sending it a signal and reading its memory.
+    pub(crate) pid: u32,
     /// The child's standard output, read one line at a time by `reader`.
     lines: Option<Receiver<io::Result<String>>>,
     /// The reader thread, joined with the host.
@@ -257,9 +257,15 @@ impl Serving {
             .get("serving")
             .and_then(Value::as_str)
             .ok_or("the serving line names its address")?;
+        // A host given a certificate says `https`, and one given none says `http`.
+        let scheme = if env.iter().any(|pair| pair.0 == "LARRY_SERVE_TLS_CERT") {
+            "https://"
+        } else {
+            "http://"
+        };
         let addr = serving
-            .strip_prefix("http://")
-            .ok_or("the serving address is http")?
+            .strip_prefix(scheme)
+            .ok_or_else(|| format!("the serving address {serving} is not {scheme}"))?
             .parse()?;
         Ok(Self {
             pid: child.id(),
@@ -275,9 +281,22 @@ impl Serving {
         self.addr
     }
 
-    /// The next line the host prints on standard output, without its newline,
-    /// within [`EXCHANGE_TIMEOUT`].
+    /// The next line the host prints that is not a request event, such as a reload's
+    /// acknowledgement: a line with an `event` member is read past (larry#727). Each line
+    /// has [`EXCHANGE_TIMEOUT`].
     pub(crate) fn next_line(&mut self) -> Result<String, Box<dyn Error>> {
+        loop {
+            let line = self.next_raw_line()?;
+            let printed: Value = json::from_str(&line)?;
+            if printed.get("event").is_none() {
+                return Ok(line);
+            }
+        }
+    }
+
+    /// The next line the host prints on standard output, whatever it is, without its
+    /// newline, within [`EXCHANGE_TIMEOUT`].
+    pub(crate) fn next_raw_line(&mut self) -> Result<String, Box<dyn Error>> {
         let lines = self.lines.as_ref().ok_or("the host's output is closed")?;
         let line = await_line(lines, EXCHANGE_TIMEOUT)?;
         if line.is_empty() {
@@ -286,11 +305,16 @@ impl Serving {
         Ok(String::from(line.trim_end()))
     }
 
+    /// The host's process id.
+    pub(crate) const fn pid(&self) -> u32 {
+        self.pid
+    }
+
     /// Send `signal` (`TERM`, `HUP`, `KILL` and the like) without waiting.
     pub(crate) fn signal(&self, signal: &str) -> Result<(), Box<dyn Error>> {
         let sent = Command::new("kill")
             .arg(format!("-{signal}"))
-            .arg(self.pid.to_string())
+            .arg(self.pid().to_string())
             .status()?;
         if !sent.success() {
             return Err(format!("kill -{signal} failed: {sent}").into());

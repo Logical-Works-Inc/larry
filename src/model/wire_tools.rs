@@ -1,5 +1,5 @@
 //! The tool members of the chat-completions shape (ADR 0185) and of the
-//! Anthropic Messages shape (ADR 0188): the tools a request offers, the turns
+//! Anthropic Messages shape (ADR 0196): the tools a request offers, the turns
 //! that carry a call and its result, and the calls a reply makes, whole or, for
 //! chat, in stream chunks. Pure functions over JSON.
 

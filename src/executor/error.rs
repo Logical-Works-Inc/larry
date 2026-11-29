@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use larry_runtime::error::RuntimeError;
 use lgwks_macros::Error;
 
-use super::{AuthorFault, ConfineError, ReceiptError, SessionError, SessionStoreError, TaskError};
+use super::{
+    AuthorFault, ConfineError, LimitError, ReceiptError, SessionError, SessionStoreError, TaskError,
+};
 use crate::model::{ModelError, RouteError};
 
 /// Why `larry exec` failed; each variant keeps its cause.
@@ -66,6 +68,10 @@ pub enum ExecError {
         /// The deadline, in milliseconds.
         deadline_ms: u64,
     },
+    /// A command limit was refused: a `larry limits` word or a stored row outside its
+    /// bounds. Nothing was written and nothing ran (larry#499).
+    #[error("exec {0}")]
+    Limit(#[source] LimitError),
     /// `LARRY_EXEC_OPEN` is set to something other than `1`, so it decides nothing
     /// (larry#498).
     #[error("exec LARRY_EXEC_OPEN must be unset or exactly 1: {value}")]
@@ -225,6 +231,17 @@ pub enum ExecError {
         /// The name that was refused.
         value: String,
     },
+    /// `LARRY_TENANT` spells the nil or max UUID, which names nobody
+    /// (larry#480).
+    #[error("exec LARRY_TENANT is refused: {cause}")]
+    ReservedTenant {
+        /// Which reserved value it spelt.
+        #[source]
+        cause: larry_contracts::error::IdError,
+    },
+    /// A stored or derived identifier is the nil or max UUID (larry#480).
+    #[error("exec identifier refused: {0}")]
+    Identifier(#[source] larry_contracts::error::IdError),
     /// A clock reading does not fit the store's integer: fail closed, never
     /// wrapped or saturated (larry#211).
     #[error("exec integer out of range: {0}")]
@@ -286,6 +303,10 @@ pub enum ExecError {
     /// is never reported as dead (larry#334).
     #[error("exec journal: {0}")]
     Journal(#[source] RuntimeError),
+    /// The host's journal key could not be used, so no run journal is read or
+    /// written (larry#487).
+    #[error("exec journal key (LARRY_JOURNAL_KEY_FILE): {0}")]
+    JournalKey(#[from] super::KeyFault),
     /// A terminal session was refused before anything ran (larry#93).
     #[error("session: {0}")]
     Session(#[source] SessionError),

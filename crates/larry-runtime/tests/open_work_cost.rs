@@ -12,6 +12,7 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 
 use larry_contracts::authority::Scope;
+use larry_contracts::binding::PayloadHasher;
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectOutcome, ReconciliationStrategy};
 use larry_contracts::event::{Event, EventKind, EventSequence};
@@ -21,6 +22,7 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::{CommandAcceptedPayload, ReceiptPayload};
 use larry_runtime::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
 
+use support::admitted::admitted;
 use support::{Client, TestRuntime, clock, proposal, settings, submit, tenant};
 
 const SAMPLES: usize = 64;
@@ -59,15 +61,15 @@ fn command(
 
 fn idle_command(index: usize, tenant_id: TenantId) -> Result<Command, Box<dyn std::error::Error>> {
     let body = proposal(
-        RunId::from_bytes(wide(index, 1)),
+        admitted(RunId::from_bytes, wide(index, 1)),
         tenant_id,
-        OperationId::from_bytes(wide(index, 2)),
+        admitted(OperationId::from_bytes, wide(index, 2)),
         &[],
         0,
         ReconciliationStrategy::Queryable,
     );
     command(
-        CommandId::from_bytes(wide(index, 3)),
+        admitted(CommandId::from_bytes, wide(index, 3)),
         tenant_id,
         CommandKind::Steer,
         lgwks_std::json::to_vec(&body)?,
@@ -121,15 +123,15 @@ fn recorded_runs(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>>
 }
 
 fn worker(byte: u8) -> WorkerId {
-    WorkerId::from_bytes([byte; 16])
+    admitted(WorkerId::from_bytes, [byte; 16])
 }
 
 fn question_command(
     index: usize,
     tenant_id: TenantId,
 ) -> Result<(Command, Subject), Box<dyn std::error::Error>> {
-    let run_id = RunId::from_bytes(wide(index, 11));
-    let operation = OperationId::from_bytes(wide(index, 12));
+    let run_id = admitted(RunId::from_bytes, wide(index, 11));
+    let operation = admitted(OperationId::from_bytes, wide(index, 12));
     let work_digest = ContentDigest::over(&[b"larry216-work", &wide(index, 13)]);
     let subject = Subject::new(
         run_id,
@@ -142,7 +144,7 @@ fn question_command(
         .ok_or("benchmark expiry overflow")?;
     let question = Question::new(subject, worker(0xA0), worker(1), expires, BTreeSet::new());
     let ask = command(
-        CommandId::from_bytes(wide(index, 14)),
+        admitted(CommandId::from_bytes, wide(index, 14)),
         tenant_id,
         CommandKind::Ask,
         lgwks_std::json::to_vec(&question)?,
@@ -171,7 +173,7 @@ fn settled_questions(size: usize) -> Result<TestRuntime, Box<dyn std::error::Err
     let tenant_id = tenant(1);
     for index in 0..size {
         let (ask, subject) = question_command(index, tenant_id)?;
-        let run_id = RunId::from_bytes(wide(index, 11));
+        let run_id = admitted(RunId::from_bytes, wide(index, 11));
         let ask_event = accepted_event(
             tenant_id,
             run_id,
@@ -182,13 +184,13 @@ fn settled_questions(size: usize) -> Result<TestRuntime, Box<dyn std::error::Err
         journal.accept_command(ask)?;
         journal.record(ask_event)?;
         let answer = Answer::new(
-            CommandId::from_bytes(wide(index, 14)),
+            admitted(CommandId::from_bytes, wide(index, 14)),
             worker(1),
             subject,
             Decision::Reject,
         );
         let answer = command(
-            CommandId::from_bytes(wide(index, 15)),
+            admitted(CommandId::from_bytes, wide(index, 15)),
             tenant_id,
             CommandKind::Answer,
             lgwks_std::json::to_vec(&answer)?,
@@ -210,8 +212,8 @@ fn receipts(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>> {
     let mut journal = Journal::new(1_000_000)?;
     let tenant_id = tenant(1);
     for index in 0..size {
-        let run_id = RunId::from_bytes(wide(index, 21));
-        let operation = OperationId::from_bytes(wide(index, 22));
+        let run_id = admitted(RunId::from_bytes, wide(index, 21));
+        let operation = admitted(OperationId::from_bytes, wide(index, 22));
         let receipt = larry_contracts::effect::TerminalReceipt::publish(
             operation,
             run_id,
@@ -232,7 +234,7 @@ fn receipts(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>> {
         .map(|index| {
             let sample = size.checked_add(index).ok_or("sample identity overflow")?;
             Ok::<_, Box<dyn std::error::Error>>(EffectOutcome::Succeeded {
-                operation: OperationId::from_bytes(wide(sample, 42)),
+                operation: admitted(OperationId::from_bytes, wide(sample, 42)),
             })
         })
         .collect::<Result<_, _>>()?;
@@ -284,6 +286,17 @@ fn measure(
     Ok(())
 }
 
+/// What one identity of a ten MiB payload costs: the owner takes it at the
+/// display, the door and every reach (larry#481). The `runs` column is the bytes.
+#[test]
+fn a_ten_mib_payload_identity_prints_its_cost() -> Result<(), Box<dyn std::error::Error>> {
+    let payload = vec![7_u8; 10 * 1_048_576];
+    measure(payload.len(), "payload-identity-bytes", |_| {
+        std::hint::black_box(PayloadHasher::start().chunk(&payload)?.finish());
+        Ok(())
+    })
+}
+
 /// Measures the three public hot paths at every size required by #216.
 #[test]
 fn open_work_benchmark_prints_all_required_percentiles() -> Result<(), Box<dyn std::error::Error>> {
@@ -292,15 +305,15 @@ fn open_work_benchmark_prints_all_required_percentiles() -> Result<(), Box<dyn s
         let tenant_id = tenant(1);
         let open_index = size.checked_add(1).ok_or("open identity overflow")?;
         let open_body = proposal(
-            RunId::from_bytes(wide(open_index, 31)),
+            admitted(RunId::from_bytes, wide(open_index, 31)),
             tenant_id,
-            OperationId::from_bytes(wide(open_index, 32)),
+            admitted(OperationId::from_bytes, wide(open_index, 32)),
             &[Scope::FileRead],
             1,
             ReconciliationStrategy::Queryable,
         );
         tick_runtime.submit(submit(
-            CommandId::from_bytes(wide(open_index, 33)),
+            admitted(CommandId::from_bytes, wide(open_index, 33)),
             &open_body,
         )?)?;
         tick_runtime.tick()?;
@@ -322,14 +335,17 @@ fn open_work_benchmark_prints_all_required_percentiles() -> Result<(), Box<dyn s
         measure(size, "receipt", |index| {
             let sample = size.checked_add(index).ok_or("receipt identity overflow")?;
             let body = proposal(
-                RunId::from_bytes(wide(sample, 41)),
+                admitted(RunId::from_bytes, wide(sample, 41)),
                 tenant_id,
-                OperationId::from_bytes(wide(sample, 42)),
+                admitted(OperationId::from_bytes, wide(sample, 42)),
                 &[Scope::FileRead],
                 1,
                 ReconciliationStrategy::Queryable,
             );
-            receipt_runtime.submit(submit(CommandId::from_bytes(wide(sample, 43)), &body)?)?;
+            receipt_runtime.submit(submit(
+                admitted(CommandId::from_bytes, wide(sample, 43)),
+                &body,
+            )?)?;
             receipt_runtime.tick()?;
             Ok(())
         })?;

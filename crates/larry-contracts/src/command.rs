@@ -21,7 +21,7 @@
 use crate::decode::{DecodeError, same_digest};
 use crate::error::{CommandError, OrderingError};
 use crate::event::{CausalRef, MAX_CAUSAL_PARENTS};
-use crate::ids::{CommandId, ContentDigest, TenantId};
+use crate::ids::{CommandId, ContentDigest, DigestFormat, DigestKind, TenantId};
 
 #[cfg(feature = "serde")]
 use lgwks_std::json::serde::{Deserialize, Serialize};
@@ -95,9 +95,9 @@ impl TryFrom<CommandContentFields> for CommandContent {
     type Error = DecodeError;
 
     fn try_from(stored: CommandContentFields) -> Result<Self, Self::Error> {
-        let content = Self::new(stored.kind, stored.payload);
-        same_digest("command content", stored.digest, content.digest())?;
-        Ok(content)
+        let derived = Self::derive(stored.kind, &stored.payload, stored.digest.format());
+        same_digest("command content", stored.digest, derived)?;
+        Ok(Self(stored))
     }
 }
 
@@ -105,12 +105,28 @@ impl CommandContent {
     /// Builds content and computes its BLAKE3 digest.
     #[must_use]
     pub fn new(kind: CommandKind, payload: Box<[u8]>) -> Self {
-        let digest = ContentDigest::over(&[&[kind.tag()], &payload]);
+        let digest = Self::derive(kind, &payload, DigestFormat::Framed);
         Self(CommandContentFields {
             kind,
             payload,
             digest,
         })
+    }
+
+    /// The digest of one kind and payload under `format`.
+    fn derive(kind: CommandKind, payload: &[u8], format: DigestFormat) -> ContentDigest {
+        ContentDigest::derive(
+            format,
+            DigestKind::CommandContent,
+            &[&[kind.tag()], payload],
+        )
+    }
+
+    /// Whether `claimed` is this content's digest, computed the way `claimed` was:
+    /// a digest recorded before larry#479 still names its content.
+    #[must_use]
+    pub fn has_digest(&self, claimed: ContentDigest) -> bool {
+        Self::derive(self.0.kind, &self.0.payload, claimed.format()) == claimed
     }
 
     /// What the command asks the reducer to do.
@@ -165,11 +181,12 @@ impl TryFrom<CommandFields> for Command {
     type Error = DecodeError;
 
     fn try_from(stored: CommandFields) -> Result<Self, Self::Error> {
-        let command = Self::new(
+        let command = Self::built(
             stored.id,
             stored.tenant,
             stored.causal_parents,
             stored.content,
+            stored.envelope_digest.format(),
         )?;
         same_digest(
             "command envelope",
@@ -194,6 +211,17 @@ impl Command {
         causal_parents: Vec<CausalRef>,
         content: CommandContent,
     ) -> Result<Self, OrderingError> {
+        Self::built(id, tenant, causal_parents, content, DigestFormat::Framed)
+    }
+
+    /// [`Command::new`] with the envelope digest computed under `format`.
+    fn built(
+        id: CommandId,
+        tenant: TenantId,
+        causal_parents: Vec<CausalRef>,
+        content: CommandContent,
+        format: DigestFormat,
+    ) -> Result<Self, OrderingError> {
         let mut parents = causal_parents;
         parents.sort_unstable();
         parents.dedup();
@@ -211,8 +239,9 @@ impl Command {
                 max: MAX_CAUSAL_PARENTS,
             });
         };
+        let preimage = Self::preimage(tenant, &parents, parent_count, content.digest());
         let envelope_digest =
-            Self::canonical_digest(tenant, &parents, parent_count, content.digest());
+            ContentDigest::derive(format, DigestKind::CommandEnvelope, &[&preimage]);
         Ok(Self(CommandFields {
             id,
             tenant,
@@ -222,13 +251,13 @@ impl Command {
         }))
     }
 
-    /// Hashes the scoped envelope in stable field order.
-    fn canonical_digest(
+    /// The scoped envelope in stable field order.
+    fn preimage(
         tenant: TenantId,
         parents: &[CausalRef],
         parent_count: u32,
         content_digest: ContentDigest,
-    ) -> ContentDigest {
+    ) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(tenant.as_bytes());
         bytes.extend_from_slice(&parent_count.to_be_bytes());
@@ -237,7 +266,7 @@ impl Command {
             bytes.extend_from_slice(&parent.sequence.value().to_be_bytes());
         }
         bytes.extend_from_slice(content_digest.as_bytes());
-        ContentDigest::over(&[&bytes])
+        bytes
     }
 
     /// The command identity.
@@ -321,7 +350,12 @@ pub fn accept(
             got: incoming.tenant,
         });
     }
-    if prev.envelope_digest == incoming.envelope_digest {
+    // The fields, never the digests: a command and its retry may have been
+    // digested by two rules (larry#479).
+    if prev.causal_parents == incoming.causal_parents
+        && prev.content.kind() == incoming.content.kind()
+        && prev.content.payload() == incoming.content.payload()
+    {
         Ok(CommandAcceptance::DuplicateReplay)
     } else {
         Err(CommandError::ConflictingRetry {
@@ -335,18 +369,19 @@ pub fn accept(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::admitted::admitted;
     use crate::ids::RunId;
 
     fn tid(byte: u8) -> TenantId {
-        TenantId::from_bytes([byte; 16])
+        admitted(TenantId::from_bytes, [byte; 16])
     }
 
     fn rid(byte: u8) -> RunId {
-        RunId::from_bytes([byte; 16])
+        admitted(RunId::from_bytes, [byte; 16])
     }
 
     fn cid(byte: u8) -> CommandId {
-        CommandId::from_bytes([byte; 16])
+        admitted(CommandId::from_bytes, [byte; 16])
     }
 
     fn causal(run: RunId, sequence: u64) -> CausalRef {

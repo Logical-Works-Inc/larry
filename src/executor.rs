@@ -4,6 +4,7 @@
 mod author;
 mod body;
 mod ceiling;
+mod cgroup;
 mod compact;
 mod confine;
 mod container;
@@ -13,6 +14,7 @@ pub(super) mod fence_control;
 mod gate;
 mod identity;
 mod island;
+mod journal_key;
 mod keys;
 mod ledger;
 mod patch;
@@ -23,6 +25,7 @@ mod receipt;
 mod recovery;
 mod redact;
 mod repo_identity;
+mod rlimit;
 mod route_select;
 pub mod routes;
 mod run;
@@ -49,7 +52,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub(crate) use author::is_writable_path;
@@ -57,8 +60,10 @@ use body::run_task;
 use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
 pub(crate) use ledger::Ledger;
+pub use ledger::limits::command_limits;
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
+pub use rlimit::LimitError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
 use workspace::sweep;
 pub(crate) use workspace::{hold_origin, origin_lock_path};
@@ -72,7 +77,10 @@ pub(crate) use confine::Platform;
 pub(crate) use container::{ContainerProof, container_proof};
 pub use error::ExecError;
 pub use gate::admit_egress;
+pub(crate) use identity::admit_name;
 pub(crate) use island::Isolation;
+use journal_key::HostKey;
+pub use journal_key::KeyFault;
 pub(crate) use keys::state_ledger;
 pub use keys::{
     provision_tenant, rotate_receipt_key, state_public_key, trusted_key, verify_state_report,
@@ -261,6 +269,8 @@ pub struct Settings {
     home: Option<String>,
     /// Where a task's route reads its key and the `LARRY_MODEL_*` knobs from.
     read: EnvReader,
+    /// The host key run journals are tagged under, read at its first use (larry#487).
+    host: Arc<OnceLock<HostKey>>,
     /// The model budget every door of this state directory spends from (larry#672).
     limiter: Arc<crate::model::Limiter>,
     /// Optional host authority action for the next admitted task.
@@ -312,8 +322,7 @@ impl Settings {
         let state_dir = state_dir(&read)?;
         let (ceilings, timeout) = ceiling::Ceilings::from_env(&read)?;
         let path = read("PATH").ok_or(ExecError::PathUnset)?;
-        let store = Ledger::open(&state_dir)?;
-        let (tenant, tenant_text) = store.selected_tenant(&state_dir, &read)?;
+        let (store, tenant, tenant_text) = Ledger::open_selected(&state_dir, &read)?;
         // One spelling for every downstream path: a relative or symlinked state
         // directory canonicalizes here, once, so workspaces, journals and git
         // never see two spellings of one directory (larry#211).
@@ -342,9 +351,24 @@ impl Settings {
             policy,
             local,
             read: Arc::new(read),
+            host: Arc::default(),
             limiter: crate::model::Limiter::over(Box::new(std::sync::Mutex::new(store))),
             fence_control,
         })
+    }
+
+    /// The host key every run journal is tagged under, read or made once per
+    /// settings.
+    ///
+    /// # Errors
+    ///
+    /// [`ExecError::JournalKey`] naming why the key file cannot be used.
+    fn host_key(&self) -> Result<&HostKey, ExecError> {
+        if let Some(key) = self.host.get() {
+            return Ok(key);
+        }
+        let key = HostKey::from_env(&*self.read, &self.state_dir)?;
+        Ok(self.host.get_or_init(|| key))
     }
 
     /// Whether this door is local: remote doors deny a tenant with no root row.
@@ -494,9 +518,8 @@ pub(crate) fn execute_eval(task: &Task, settings: &Settings) -> Result<Report, E
     // deadline past one is refused before the ledger opens (larry#439).
     let limits = settings.ceilings.limits(task, settings.timeout)?;
     let prepared = prepare(settings)?;
-    let repository = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
-    let watch = Watch::unwatched();
-    execute_prepared(task, settings, limits, &prepared, &repository, watch)
+    let repo = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
+    execute_prepared(task, settings, limits, &prepared, &repo, Watch::unwatched())
 }
 
 /// Executes after the caller has supplied a repository authorized for this route.

@@ -1,18 +1,7 @@
-//! The terminal frontend (larry#239), `larry mcp`, the MCP stdio server (larry#84), `larry acp`,
-//! the Agent Client Protocol agent Harbor runs Terminal-Bench through (larry#93),
-//! `larry model`, one completion through the configured gateway (larry#83),
-//! `larry exec`, the task-document executor (larry#85), and `larry verify` and
-//! `larry key`, the receipt check and the key it trusts (larry#86), and
-//! `larry route`, the tenant's model routes in the state directory (larry#201), and
-//! `larry eval`, one priced arm over the matched task set (larry#87), and
-//! `larry governance` and `larry tracker`, the document gate (larry#53, ADR 0010), and
-//! `larry mascot`, the pixel raccoon's SVG, preview and pet package (larry#152, ADR 0014), and
-//! `larry mutants verdict`, the mutation lane's verdict from main's build (larry#387, ADR 0098), and
-//! `larry serve`, the HTTP host on lgwks_bot's app edge (larry#88, ADR 0021), and
-//! `larry help`, `--help` and `-h`, the one table every subcommand and the
-//! `LARRY_*` variables it reads are printed from (larry#228, ADR 0054).
-//! The frontend runs real terminal sessions and asks before every command; it
-//! exits 0 when the person quits.
+//! The `larry` launcher. With no word it is the terminal frontend (larry#239), which runs
+//! real terminal sessions, asks before every command and exits 0 when the person quits.
+//! With a word it runs that row of the one `COMMANDS` table, which `larry help`, `--help`
+//! and `-h` print with the `LARRY_*` variables each command reads (larry#228, ADR 0054).
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -21,8 +10,9 @@ use std::time::Duration;
 
 use larry_demo::executor::routes::{RouteCliError, run as route_run};
 use larry_demo::executor::{
-    ExecError, MAX_REPORT_BYTES, Report, Settings, Task, Verdict, admit_egress, execute,
-    process_env, rotate_receipt_key, state_public_key, trusted_key, verify, verify_state_report,
+    ExecError, MAX_REPORT_BYTES, Report, Settings, Task, Verdict, admit_egress, command_limits,
+    execute, process_env, rotate_receipt_key, state_public_key, trusted_key, verify,
+    verify_state_report,
 };
 use larry_demo::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
 use lgwks_macros::Error;
@@ -91,10 +81,11 @@ struct Subcommand {
 }
 
 /// The variables a command reads that runs a task through the executor: the
-/// state directory, the tenant, the policy, the command timeout, the fence control and the model settings.
+/// state directory, the journal key file, the tenant, the policy, the command timeout, the fence control
+/// and the model settings.
 macro_rules! executor_env {
     () => {
-        "LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*"
+        "LARRY_STATE_DIR, LARRY_JOURNAL_KEY_FILE, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*"
     };
 }
 
@@ -107,7 +98,7 @@ const EXEC_ENV: &str = concat!(executor_env!(), ", LARRY_EXEC_OPEN");
 
 /// What `larry acp` reads: the executor's variables and how long it waits for
 /// the client's permission answer (larry#507).
-const ACP_ENV: &str = "LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*, LARRY_ACP_PERMISSION_MS";
+const ACP_ENV: &str = concat!(executor_env!(), ", LARRY_ACP_PERMISSION_MS");
 
 /// The variables `larry model` reads: one gateway, one key, the retry knobs, the
 /// tenant budgets and the price overrides a route without a table is priced from.
@@ -118,7 +109,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 14] = [
+static COMMANDS: [Subcommand; 15] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -181,9 +172,15 @@ static COMMANDS: [Subcommand; 14] = [
         run: |rest| ran("", route_once(rest)),
     },
     Subcommand {
+        name: "limits",
+        summary: "print or set what each command may use: `limits [name=value ...]`",
+        env: "LARRY_STATE_DIR, LARRY_TENANT",
+        run: limits_run,
+    },
+    Subcommand {
         name: "eval",
         summary: "run a matched task set as one priced arm",
-        env: "LARRY_STATE_DIR, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_EXEC_OPEN, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
+        env: "LARRY_STATE_DIR, LARRY_JOURNAL_KEY_FILE, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_EXEC_OPEN, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
         run: |rest| bare(rest).and_then(|()| ran("", eval_once())),
     },
     Subcommand {
@@ -217,7 +214,7 @@ static COMMANDS: [Subcommand; 14] = [
     Subcommand {
         name: "serve",
         summary: "serve the HTTP edge; manage keys and provision executor roots",
-        env: "LARRY_SERVE_ADDR, LARRY_SERVE_PLAINTEXT, LARRY_STATE_DIR, LARRY_POLICY",
+        env: "LARRY_SERVE_ADDR, LARRY_SERVE_TLS_CERT, LARRY_SERVE_TLS_KEY, LARRY_STATE_DIR, LARRY_POLICY",
         run: run_serve,
     },
 ];
@@ -231,7 +228,7 @@ fn help_text() -> String {
          usage: larry [<subcommand> [args...]]\n\
          \n\
          With no subcommand, larry runs the terminal session and asks before every command\n\
-         (env: LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_MODEL_*, LARRY_KEY_*).\n\
+         (env: LARRY_STATE_DIR, LARRY_JOURNAL_KEY_FILE, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_MODEL_*, LARRY_KEY_*).\n\
          \n\
          subcommands:\n",
     );
@@ -430,18 +427,29 @@ fn key_run(rest: &[OsString]) -> Result<ExitCode, Refusal> {
     }
 }
 
-/// `larry serve`: bind `LARRY_SERVE_ADDR` (loopback by default), print one JSON line naming
-/// the bound address, the edge's liveness path, the tenant probe and how many tenants hold a
-/// key in `LARRY_STATE_DIR`, then serve until SIGTERM or SIGINT and exit 0.
+/// `larry limits [name=value ...]`: set each named limit of the selected tenant's row, then
+/// print the row every command runs under as JSON (larry#499). One refused word changes none.
+fn limits_run(rest: &[OsString]) -> Result<ExitCode, Refusal> {
+    let words: Option<Vec<&str>> = rest.iter().map(|word| word.to_str()).collect();
+    let words = words.ok_or(Refusal::Unknown)?;
+    let listed = process_env()
+        .and_then(|read| command_limits(read, &words))
+        .and_then(|row| print_line(&row));
+    ran("", listed)
+}
+
+/// `larry serve`: bind `LARRY_SERVE_ADDR` (loopback by default), TLS with `LARRY_SERVE_TLS_CERT`
+/// and `_KEY`, print one JSON line naming the origin, liveness path, tenant probe and how many
+/// tenants hold a key in `LARRY_STATE_DIR`, then serve until SIGTERM or SIGINT and exit 0.
 fn serve_once() -> Result<(), Failed<larry_demo::serve::ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
     let settings = larry_demo::serve::Settings::from_env(read).map_err(Failed::Run)?;
-    larry_demo::serve::run(settings, |addr, keyed| {
+    larry_demo::serve::run(settings, |origin, keyed| {
         let path = larry_demo::serve::HEALTH_PATH;
         let line = lgwks_std::json::json!({
-            "serving": format!("http://{addr}"),
-            "health": format!("http://{addr}{path}"),
-            "probe": format!("http://{addr}/t/{{tenant}}{path}"),
+            "serving": origin,
+            "health": format!("{origin}{path}"),
+            "probe": format!("{origin}/t/{{tenant}}{path}"),
             "keyed_tenants": keyed,
         });
         let mut out = io::stdout().lock();

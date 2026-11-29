@@ -497,7 +497,7 @@ fn sim_compaction_request_bytes_p50_p95_p99() -> TestResult {
     Ok(())
 }
 
-/// A session of replies that call up to 16 tools each (ADR 0192) stays within
+/// A session of replies that call up to 16 tools each (ADR 0198) stays within
 /// the client's message bound and its window, counts every step it folds, and
 /// keeps all of the newest reply's results while older ones are cleared.
 #[test]

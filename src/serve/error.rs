@@ -3,12 +3,13 @@
 
 use std::io;
 use std::net::{AddrParseError, SocketAddr};
+use std::path::PathBuf;
 
 use lgwks_bot::app::AppError;
 use lgwks_macros::Error;
 use lgwks_std::hash::DigestParseError;
 
-use super::{ADDR_VAR, PLAINTEXT_OPT_IN, PLAINTEXT_VAR, default_addr};
+use super::{ADDR_VAR, default_addr};
 use crate::executor::ExecError;
 
 /// Why `larry serve` stopped other than by its signal; each variant keeps its
@@ -28,26 +29,50 @@ pub enum ServeError {
         #[source]
         cause: AddrParseError,
     },
-    /// The address is not loopback and [`PLAINTEXT_VAR`] does not opt in.
+    /// The address is not loopback and no certificate is set, so a bearer key would go in
+    /// clear.
     #[error(
-        "serve: {addr} is not loopback and the edge has no TLS; set {}={} to serve keys over plaintext",
-        PLAINTEXT_VAR,
-        PLAINTEXT_OPT_IN
+        "serve: {addr} is not loopback and no TLS certificate is set; plaintext is served on loopback only, with no opt-in: set LARRY_SERVE_TLS_CERT and LARRY_SERVE_TLS_KEY, or bind a loopback address"
     )]
     Plaintext {
         /// The address asked for.
         addr: SocketAddr,
     },
-    /// [`PLAINTEXT_VAR`] is set to something other than [`PLAINTEXT_OPT_IN`].
-    #[error(
-        "serve: {0}={value:?} is not {1:?}; unset it or set it to {1}",
-        PLAINTEXT_VAR,
-        PLAINTEXT_OPT_IN
-    )]
-    PlaintextFlag {
-        /// The value as it was set.
-        value: String,
+    /// One of the certificate and key paths is set without the other.
+    #[error("serve: {set} is set and {unset} is not; TLS needs both")]
+    TlsHalf {
+        /// The variable that is set.
+        set: &'static str,
+        /// The variable that is missing.
+        unset: &'static str,
     },
+    /// The certificate or key file cannot be read.
+    #[error("serve: {var}={path:?} cannot be read: {cause}")]
+    TlsRead {
+        /// The variable naming the file.
+        var: &'static str,
+        /// The path as set.
+        path: PathBuf,
+        /// The operating system's refusal.
+        #[source]
+        cause: io::Error,
+    },
+    /// The file was read and holds no usable PEM. No byte of it is quoted.
+    #[error("serve: {var}={path:?} {reason}")]
+    TlsPem {
+        /// The variable naming the file.
+        var: &'static str,
+        /// The path as set.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+    /// TLS refused the certificate with the key, a mismatched pair for one.
+    #[error("serve: the TLS certificate and key are refused: {0}")]
+    TlsRefused(#[source] rustls::Error),
+    /// The TLS front could not start or failed.
+    #[error("serve: the TLS front: {0}")]
+    Front(#[source] io::Error),
     /// The state directory's store, which holds the key digests, failed.
     #[error("serve: key store: {0}")]
     Store(#[source] ExecError),
@@ -56,6 +81,14 @@ pub enum ServeError {
     BadTenant {
         /// The name that was refused.
         value: String,
+    },
+    /// The tenant name spells the nil or max UUID, which names nobody
+    /// (larry#480).
+    #[error("serve: tenant name is refused: {cause}")]
+    ReservedTenant {
+        /// Which reserved value it spelt.
+        #[source]
+        cause: larry_contracts::error::IdError,
     },
     /// The OS refused entropy for a new key; there is no weaker fallback.
     #[error("serve: key entropy: {0}")]
@@ -124,4 +157,10 @@ pub enum ServeError {
     /// The app edge refused the app or failed while serving.
     #[error("serve: {0}")]
     Host(#[source] AppError),
+    /// The event line writer could not start, or panicked (larry#727).
+    #[error("serve: the event line writer failed: {cause}")]
+    Writer {
+        /// The operating system's refusal or the panic's message.
+        cause: String,
+    },
 }

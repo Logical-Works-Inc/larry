@@ -35,7 +35,6 @@ use larry_contracts::error::AuthorityError;
 use larry_contracts::ids::{OperationId, RunId, TenantId, WorkerId};
 use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
 use larry_runtime::error::RuntimeError;
-use larry_runtime::journal::Journal;
 use larry_runtime::owner::EffectOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
@@ -362,8 +361,8 @@ pub(super) fn admit_and_run(
         bounded
     };
     let expiry = run_settings.validity.valid_until;
-    let holder = identity::worker_of(&tenant);
-    let (run_id, operation, command_id) = identity::ids_of(task_id);
+    let holder = identity::worker_of(&tenant)?;
+    let (run_id, operation, command_id) = identity::ids_of(task_id)?;
 
     let proposal = WorkProposal::new(
         run_id,
@@ -415,7 +414,9 @@ pub(super) fn admit_and_run(
     // is gone, so no other executor's recovery opens this run's journal (larry#456). `None` is a
     // live run with this id; its journal's own lock then refuses this open, as before.
     let lock = RunLock::take(&settings.state_dir, task_id)?;
-    let opened = Journal::open(&path, run_settings.journal_capacity)
+    let opened = settings
+        .host_key()?
+        .open(&path, run_settings.journal_capacity)
         .and_then(|journal| restore::<FoldProjection, _>(run_settings, owner, clock, journal));
     let outcome = match opened {
         Ok(mut runtime) => {

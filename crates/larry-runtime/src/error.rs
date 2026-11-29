@@ -235,6 +235,14 @@ pub enum RuntimeError {
         /// The zero-based record that repeats an earlier one.
         index: usize,
     },
+    /// A record of the journal's file carries no tag this host's key makes at
+    /// its position: something without the key wrote, moved or removed a
+    /// record, or the file is another host's (larry#487).
+    #[error("journal file record {index} is not authenticated by this host's journal key")]
+    JournalUnauthenticated {
+        /// The zero-based record whose tag does not match.
+        index: u64,
+    },
     /// The journal's file acknowledged an append under a promise weaker than
     /// surviving a process crash (larry#75).
     #[error("journal file promised {promised}, short of surviving a process crash")]
@@ -276,6 +284,7 @@ impl RuntimeError {
             Self::JournalFull { .. }
             | Self::Durable(_)
             | Self::DurableRepeat { .. }
+            | Self::JournalUnauthenticated { .. }
             | Self::DurabilityShort { .. }
             | Self::ClockOutOfRange { .. }
             | Self::ClockBeforeEpoch(_)
@@ -340,6 +349,7 @@ impl RuntimeError {
                 | Self::UnsupportedReconciliationAction(_)
                 | Self::FoldDivergence { .. }
                 | Self::DurableRepeat { .. }
+                | Self::JournalUnauthenticated { .. }
                 | Self::RunTenantMismatch { .. }
                 | Self::EffectIdentity { .. }
         )

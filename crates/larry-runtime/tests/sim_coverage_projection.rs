@@ -34,6 +34,7 @@ use larry_runtime::projection::{
     EffectPhase, FoldProjection, ProjectionBackend, RunView, replay_authorizations,
 };
 use larry_runtime::runtime::{Runtime, restore};
+use support::admitted::admitted;
 use support::{clock, command_id, epoch, operation, run, settings, submit, tenant};
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -80,7 +81,7 @@ fn intent(
     strategy: ReconciliationStrategy,
 ) -> EffectIntent {
     EffectIntent::new(
-        EffectId::from_bytes([0x33; 16]),
+        admitted(EffectId::from_bytes, [0x33; 16]),
         operation,
         run,
         tenant,
@@ -104,26 +105,34 @@ fn pinned(operation: OperationId) -> Result<PinnedInputs, Box<dyn std::error::Er
     ))
 }
 
-// Source: larry#182 (a restart spends the recorded dispatch budget) and CWE-20
-// (a hostile generator declares a zero identity). A journal that reserves an
-// effect for an all-zero tenant, run or operation restores, and the first
-// reconcile refuses the effect key typed naming the field, reaching no owner
-// and recording the refusal while the tick goes on.
+// Source: larry#182 (a restart spends the recorded dispatch budget), larry#480
+// and CWE-20 (a hostile writer records a zero identity). A journal whose bytes
+// reserve an effect for an all-zero tenant, run or operation is refused typed at
+// decode: restore fails closed, so no runtime exists to reach an owner.
 #[test]
 fn sim_zero_identity_intent_is_refused_typed() -> Outcome {
+    let nil = "00000000-0000-0000-0000-000000000000";
     for seed in 0..24_u64 {
-        let field = match seed % 3 {
-            0 => "tenant",
-            1 => "run",
-            _ => "operation",
+        let salted = |lead: u8| {
+            let mut bytes = [lead; 16];
+            bytes[..8].copy_from_slice(&seed.to_le_bytes());
+            bytes
         };
-        let mut salted = [0_u8; 16];
-        salted[..8].copy_from_slice(&seed.to_le_bytes());
-        let zero = [0_u8; 16];
-        let run = RunId::from_bytes(if field == "run" { zero } else { salted });
-        let tenant = TenantId::from_bytes(if field == "tenant" { zero } else { salted });
-        let operation = OperationId::from_bytes(if field == "operation" { zero } else { salted });
-        let event_tenant = TenantId::from_bytes([0xE0; 16]);
+        let run = admitted(RunId::from_bytes, salted(1));
+        let tenant = admitted(TenantId::from_bytes, salted(2));
+        let operation = admitted(OperationId::from_bytes, salted(3));
+        let (field, spelt) = match seed % 3 {
+            0 => ("tenant", tenant.to_string()),
+            1 => ("run", run.to_string()),
+            _ => ("operation", operation.to_string()),
+        };
+        // The same bytes a writer would record, with one identity rewritten to nil.
+        let hostile = |written: Vec<u8>| -> Result<Vec<u8>, std::string::FromUtf8Error> {
+            Ok(String::from_utf8(written)?
+                .replace(&spelt, nil)
+                .into_bytes())
+        };
+        let event_tenant = admitted(TenantId::from_bytes, [0xE0; 16]);
         let mut journal = Journal::new(64)?;
         let effect = intent(
             operation,
@@ -133,13 +142,19 @@ fn sim_zero_identity_intent_is_refused_typed() -> Outcome {
         );
         let authorization =
             larry_contracts::replay::ReplayRecord::new(pinned(operation)?, Decision::Authorized);
+        let reserved = lgwks_std::json::to_vec(&IntentPayload::new(effect, authorization))?;
+        let rewritten = hostile(reserved.clone())?;
+        assert_ne!(
+            rewritten, reserved,
+            "seed {seed}: the {field} was rewritten"
+        );
         record(
             &mut journal,
             event_tenant,
             run,
             0,
             EventKind::EffectIntentRecorded,
-            lgwks_std::json::to_vec(&IntentPayload::new(effect, authorization))?,
+            rewritten,
         )?;
         record(
             &mut journal,
@@ -147,13 +162,13 @@ fn sim_zero_identity_intent_is_refused_typed() -> Outcome {
             run,
             1,
             EventKind::EffectOutcomeRecorded,
-            lgwks_std::json::to_vec(&OutcomePayload::new(
+            hostile(lgwks_std::json::to_vec(&OutcomePayload::new(
                 effect,
                 EffectOutcome::Unknown { operation },
                 0,
-            ))?,
+            ))?)?,
         )?;
-        let mut runtime: Runtime<FoldProjection, ScriptedOwner> = restore(
+        let restored: Result<Runtime<FoldProjection, ScriptedOwner>, RuntimeError> = restore(
             settings(
                 &[larry_contracts::authority::Scope::FileRead],
                 &[larry_contracts::authority::Scope::FileRead],
@@ -162,32 +177,10 @@ fn sim_zero_identity_intent_is_refused_typed() -> Outcome {
             ScriptedOwner::new(),
             clock()?,
             journal,
-        )?;
-        let report = runtime.tick()?;
-        assert!(
-            report.reconciled().is_empty(),
-            "seed {seed}: nothing reconciles past a refused key"
-        );
-        assert_eq!(
-            report.refused().len(),
-            1,
-            "seed {seed}: exactly the refuse is recorded: {:?}",
-            report.refused()
         );
         assert!(
-            matches!(
-                report.refused().first(),
-                Some((
-                    larry_runtime::runtime::TickItem::Effect(op),
-                    RuntimeError::EffectIdentity { field: got, .. }
-                )) if *op == operation && *got == field
-            ),
-            "seed {seed}: the zero identity is refused naming its field: {:?}",
-            report.refused()
-        );
-        assert!(
-            runtime.owner().dispatched().is_empty(),
-            "seed {seed}: the owner is never reached for a keyless effect"
+            matches!(restored, Err(RuntimeError::Codec(_))),
+            "seed {seed}: an all-zero {field} is refused at decode"
         );
     }
     Ok(())
@@ -330,7 +323,7 @@ fn sim_projection_accessors_read_back_the_fold() -> Outcome {
     assert_eq!(folded.run_count(), 1);
     assert_eq!(folded.effect_count(run), 1);
     assert_eq!(
-        folded.effect_count(RunId::from_bytes([9; 16])),
+        folded.effect_count(admitted(RunId::from_bytes, [9; 16])),
         0,
         "an unseen run holds nothing"
     );
@@ -486,7 +479,7 @@ fn sim_journal_bounds_and_inspection() -> Outcome {
     let path = here.path().join("bounds.journal");
     assert!(
         matches!(
-            Journal::open(&path, 0),
+            Journal::open(&path, 0, &larry_runtime::journal::JournalKey::new([1; 32])),
             Err(RuntimeError::JournalFull { capacity: 0 })
         ),
         "opening at capacity zero refuses before reading the file"

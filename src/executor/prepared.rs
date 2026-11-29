@@ -4,6 +4,7 @@
 use larry_contracts::ids::TenantId;
 use lgwks_std::sign::SecretKey;
 
+use super::rlimit::CommandLimits;
 use super::{ExecError, Ledger, Seal, Settings, recovery, sweep};
 
 /// The opened ledger, the selected tenant and the key the run seals under.
@@ -18,6 +19,8 @@ pub(crate) struct Prepared {
     pub(crate) seal_id: i64,
     /// The secret that seals.
     pub(crate) seal_key: SecretKey,
+    /// The tenant's row: what every command of this run may use (larry#499).
+    pub(super) limits: CommandLimits,
 }
 
 impl Prepared {
@@ -45,6 +48,8 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     let tenant = settings.tenant();
     let tenant_text = settings.tenant_text().to_owned();
     let (seal_id, seal_key) = ledger.signing_key_for(&tenant_text)?;
+    // Read before any clone or model call: a damaged row runs nothing (larry#499).
+    let limits = ledger.command_limits(&tenant_text)?;
     // The one clock the reap's group waits read, built the way the gate builds its own, so a
     // host whose clock reads before the epoch refuses with nothing reaped (larry#268, larry#308).
     let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
@@ -55,17 +60,28 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     super::patch::undo::recover(&ledger, state)?;
     let policy = &settings.policy;
     let faults = settings.faults();
+    // Read before any journal is, so a key that cannot be used refuses the run
+    // with every journal where it was (larry#487).
+    let key = settings.host_key()?.for_start(state)?;
     for fault in sweep(faults, state, &ledger.live_tasks()?, |task| {
-        recovery::journal_live(state, policy, task)
+        recovery::journal_live(state, policy, &key, task)
     })? {
         fault.report(faults);
     }
-    recovery::recover(faults, state, &settings.policy)?;
+    // A journal kept for the next start may still be unkeyed, so the adoption
+    // goes on until a recovery keeps none.
+    if recovery::recover(faults, state, policy, &key)?
+        .kept
+        .is_empty()
+    {
+        key.end_adoption()?;
+    }
     Ok(Prepared {
         ledger,
         tenant,
         tenant_text,
         seal_id,
         seal_key,
+        limits,
     })
 }

@@ -502,7 +502,11 @@ fn sim_a_group_the_ledger_cannot_record_is_killed() -> TestResult {
         Duration::from_secs(120),
         &ledger,
         "task",
-        RunHooks::new(&never, None),
+        RunHooks::new(
+            &never,
+            None,
+            crate::executor::rlimit::CommandLimits::SHIPPED,
+        ),
     );
     match outcome {
         Err(ExecError::Sql(cause)) => {

@@ -39,7 +39,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// Every subcommand the binary dispatches, as its arms name them (larry#228).
 /// A new arm that help forgets fails `help_lists_every_subcommand_with_its_env`.
-const SUBCOMMANDS: [&str; 13] = [
+const SUBCOMMANDS: [&str; 14] = [
     "help",
     "mcp",
     "acp",
@@ -48,6 +48,7 @@ const SUBCOMMANDS: [&str; 13] = [
     "verify",
     "key",
     "route",
+    "limits",
     "eval",
     "governance",
     "tracker",
@@ -57,7 +58,7 @@ const SUBCOMMANDS: [&str; 13] = [
 
 /// The `LARRY_*` variables a user must be able to find in help: one per command
 /// that reads one, and the two wildcards the executor and the routes use.
-const VARIABLES: [&str; 12] = [
+const VARIABLES: [&str; 13] = [
     "LARRY_STATE_DIR",
     "LARRY_POLICY",
     "LARRY_EXEC_TIMEOUT_MS",
@@ -66,7 +67,8 @@ const VARIABLES: [&str; 12] = [
     "LARRY_MODEL_KEY",
     "LARRY_RECEIPT_KEY",
     "LARRY_SERVE_ADDR",
-    "LARRY_SERVE_PLAINTEXT",
+    "LARRY_SERVE_TLS_CERT",
+    "LARRY_SERVE_TLS_KEY",
     "LARRY_EVAL_PRICE_IN",
     "LARRY_EVAL_PRICE_OUT",
     "LARRY_KEY_*",
@@ -115,12 +117,37 @@ fn help_lists_every_subcommand_with_its_env() -> TestResult {
                 "{spelling} names {variable}: {help}"
             );
         }
+        // No setting opens a plaintext bind off loopback (larry#728).
+        assert!(
+            !help.contains("LARRY_SERVE_PLAINTEXT"),
+            "{spelling} offers no plaintext opt-in: {help}"
+        );
         for line in help.lines().filter(|line| line.starts_with("  ")) {
             assert!(
                 line.contains("(env: "),
                 "every subcommand line names its env: {line}"
             );
         }
+    }
+    Ok(())
+}
+
+/// Every door that runs a task reads the host's journal key, so bare `larry`
+/// and each of those words name the variable that moves it (larry#487).
+#[test]
+fn help_names_the_journal_key_file_for_every_door_that_runs_a_task() -> TestResult {
+    let output = run_word("help")?;
+    let help = String::from_utf8(output.stdout)?;
+    let named = |opening: &str| {
+        help.lines()
+            .find(|line| line.trim_start().starts_with(opening))
+            .is_some_and(|line| line.contains("LARRY_JOURNAL_KEY_FILE"))
+    };
+    for opening in ["(env:", "mcp ", "acp ", "exec ", "eval "] {
+        assert!(named(opening), "the {opening} line names the file: {help}");
+    }
+    for opening in ["model ", "verify ", "serve "] {
+        assert!(!named(opening), "{opening} reads no journal: {help}");
     }
     Ok(())
 }

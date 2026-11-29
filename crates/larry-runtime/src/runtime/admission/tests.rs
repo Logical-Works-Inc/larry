@@ -16,8 +16,9 @@ use lgwks_bot::kernel::clock::Clock;
 use lgwks_bot::kernel::journal::JournalError;
 
 use crate::MAX_READY_WORK;
+use crate::admitted::admitted;
 use crate::error::RuntimeError;
-use crate::journal::{Journal, JournalEntry};
+use crate::journal::{Journal, JournalEntry, JournalKey};
 use crate::owner::fixture::ScriptedOwner;
 use crate::payload::{CommandAcceptedPayload, WorkProposal};
 use crate::projection::{FoldProjection, ProjectionBackend};
@@ -39,6 +40,9 @@ type Rt = Runtime<FoldProjection, ScriptedOwner>;
 
 /// The instant every runtime here starts at.
 const START_SECS: u64 = 1_700_000_000;
+
+/// The key every durable journal here is tagged under.
+const JOURNAL_KEY: JournalKey = JournalKey::new([3; 32]);
 
 fn ids(byte: u8, seed: u64) -> [u8; 16] {
     let mut bytes = [byte; 16];
@@ -71,7 +75,7 @@ fn memory(owner: ScriptedOwner) -> Result<Rt, Box<dyn std::error::Error>> {
 
 fn durable(owner: ScriptedOwner, path: &Path) -> Result<Rt, Box<dyn std::error::Error>> {
     let settings = settings()?;
-    let journal = Journal::open(path, settings.journal_capacity)?;
+    let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
     Ok(restore(settings, owner, clock(), journal)?)
 }
 
@@ -164,11 +168,11 @@ fn seeded_submit(
 ) -> Result<(TempDir, PathBuf, CommandId, Command), Box<dyn std::error::Error>> {
     let (guard, path) = journal_file(name, seed)?;
     let (run, tenant) = (
-        RunId::from_bytes(ids(1, seed)),
-        TenantId::from_bytes(ids(2, seed)),
+        admitted(RunId::from_bytes, ids(1, seed)),
+        admitted(TenantId::from_bytes, ids(2, seed)),
     );
-    let body = work_body(run, tenant, OperationId::from_bytes(ids(3, seed)));
-    let id = CommandId::from_bytes(ids(4, seed));
+    let body = work_body(run, tenant, admitted(OperationId::from_bytes, ids(3, seed)));
+    let id = admitted(CommandId::from_bytes, ids(4, seed));
     let command = command(id, CommandKind::Submit, &body)?;
     Ok((guard, path, id, command))
 }
@@ -181,9 +185,9 @@ fn sim_an_acknowledged_admission_survives_a_crash_and_is_reduced_once() -> Outco
     for seed in 0..32_u64 {
         let (_guard, path, id, first) = seeded_submit(seed, "ack")?;
         let body = work_body(
-            RunId::from_bytes(ids(1, seed)),
-            TenantId::from_bytes(ids(2, seed)),
-            OperationId::from_bytes(ids(3, seed)),
+            admitted(RunId::from_bytes, ids(1, seed)),
+            admitted(TenantId::from_bytes, ids(2, seed)),
+            admitted(OperationId::from_bytes, ids(3, seed)),
         );
         let mut runtime = durable(ScriptedOwner::new(), &path)?;
         assert_eq!(runtime.ack(first.clone())?, CommandAcceptance::Initial);
@@ -245,17 +249,17 @@ fn sim_an_acknowledged_admission_survives_a_crash_and_is_reduced_once() -> Outco
 #[test]
 fn a_correction_waits_for_its_runs_effect_to_settle() -> Outcome {
     let (run, other, tenant) = (
-        RunId::from_bytes([1; 16]),
-        RunId::from_bytes([2; 16]),
-        TenantId::from_bytes([3; 16]),
+        admitted(RunId::from_bytes, [1; 16]),
+        admitted(RunId::from_bytes, [2; 16]),
+        admitted(TenantId::from_bytes, [3; 16]),
     );
-    let work = OperationId::from_bytes([4; 16]);
+    let work = admitted(OperationId::from_bytes, [4; 16]);
     let owner = ScriptedOwner::scripted([
         EffectOutcome::Unknown { operation: work },
         EffectOutcome::Succeeded { operation: work },
     ]);
     let mut runtime = memory(owner)?;
-    let submit = CommandId::from_bytes([5; 16]);
+    let submit = admitted(CommandId::from_bytes, [5; 16]);
     runtime.ack(command(
         submit,
         CommandKind::Submit,
@@ -263,10 +267,10 @@ fn a_correction_waits_for_its_runs_effect_to_settle() -> Outcome {
     )?)?;
     assert_eq!(runtime.tick()?.admitted(), &[submit]);
 
-    let steer = CommandId::from_bytes([6; 16]);
-    let cancel = CommandId::from_bytes([7; 16]);
-    let elsewhere = CommandId::from_bytes([8; 16]);
-    let idle = OperationId::from_bytes([9; 16]);
+    let steer = admitted(CommandId::from_bytes, [6; 16]);
+    let cancel = admitted(CommandId::from_bytes, [7; 16]);
+    let elsewhere = admitted(CommandId::from_bytes, [8; 16]);
+    let idle = admitted(OperationId::from_bytes, [9; 16]);
     runtime.ack(command(
         steer,
         CommandKind::Steer,
@@ -321,20 +325,23 @@ fn a_correction_waits_for_its_runs_effect_to_settle() -> Outcome {
 /// correction stays pending however many ticks pass.
 #[test]
 fn a_permanent_unknown_keeps_a_correction_pending() -> Outcome {
-    let (run, tenant) = (RunId::from_bytes([1; 16]), TenantId::from_bytes([2; 16]));
-    let work = OperationId::from_bytes([3; 16]);
+    let (run, tenant) = (
+        admitted(RunId::from_bytes, [1; 16]),
+        admitted(TenantId::from_bytes, [2; 16]),
+    );
+    let work = admitted(OperationId::from_bytes, [3; 16]);
     let owner = ScriptedOwner::scripted([EffectOutcome::Unknown { operation: work }]);
     let mut runtime = memory(owner)?;
     let mut body = work_body(run, tenant, work);
     body.strategy = ReconciliationStrategy::RequiresHuman;
     runtime.ack(command(
-        CommandId::from_bytes([4; 16]),
+        admitted(CommandId::from_bytes, [4; 16]),
         CommandKind::Submit,
         &body,
     )?)?;
     runtime.tick()?;
-    let steer = CommandId::from_bytes([5; 16]);
-    let idle = OperationId::from_bytes([6; 16]);
+    let steer = admitted(CommandId::from_bytes, [5; 16]);
+    let idle = admitted(OperationId::from_bytes, [6; 16]);
     runtime.ack(command(
         steer,
         CommandKind::Steer,
@@ -358,20 +365,23 @@ fn a_permanent_unknown_keeps_a_correction_pending() -> Outcome {
 /// still pending, and its refusal writes nothing.
 #[test]
 fn a_foreign_tenant_cannot_admit_onto_a_pending_run() -> Outcome {
-    let run = RunId::from_bytes([1; 16]);
-    let (owner_tenant, foreign) = (TenantId::from_bytes([2; 16]), TenantId::from_bytes([3; 16]));
-    let work = OperationId::from_bytes([4; 16]);
+    let run = admitted(RunId::from_bytes, [1; 16]);
+    let (owner_tenant, foreign) = (
+        admitted(TenantId::from_bytes, [2; 16]),
+        admitted(TenantId::from_bytes, [3; 16]),
+    );
+    let work = admitted(OperationId::from_bytes, [4; 16]);
     let mut runtime = memory(ScriptedOwner::new())?;
     let first = work_body(run, owner_tenant, work);
     runtime.ack(command(
-        CommandId::from_bytes([5; 16]),
+        admitted(CommandId::from_bytes, [5; 16]),
         CommandKind::Submit,
         &first,
     )?)?;
     let before = runtime.journal().len();
-    let steer = idle_body(run, foreign, OperationId::from_bytes([6; 16]));
+    let steer = idle_body(run, foreign, admitted(OperationId::from_bytes, [6; 16]));
     let refused = runtime.ack(command(
-        CommandId::from_bytes([7; 16]),
+        admitted(CommandId::from_bytes, [7; 16]),
         CommandKind::Steer,
         &steer,
     )?);
@@ -389,26 +399,26 @@ fn a_foreign_tenant_cannot_admit_onto_a_pending_run() -> Outcome {
 /// tick.
 #[test]
 fn a_duplicate_retry_does_not_stop_the_next_command() -> Outcome {
-    let tenant = TenantId::from_bytes([1; 16]);
+    let tenant = admitted(TenantId::from_bytes, [1; 16]);
     let mut runtime = memory(ScriptedOwner::new())?;
     let first = command(
-        CommandId::from_bytes([2; 16]),
+        admitted(CommandId::from_bytes, [2; 16]),
         CommandKind::Steer,
         &idle_body(
-            RunId::from_bytes([3; 16]),
+            admitted(RunId::from_bytes, [3; 16]),
             tenant,
-            OperationId::from_bytes([4; 16]),
+            admitted(OperationId::from_bytes, [4; 16]),
         ),
     )?;
     runtime.ack(first.clone())?;
     assert_eq!(runtime.tick()?.admitted(), &[first.id()]);
     let next = command(
-        CommandId::from_bytes([5; 16]),
+        admitted(CommandId::from_bytes, [5; 16]),
         CommandKind::Steer,
         &idle_body(
-            RunId::from_bytes([6; 16]),
+            admitted(RunId::from_bytes, [6; 16]),
             tenant,
-            OperationId::from_bytes([7; 16]),
+            admitted(OperationId::from_bytes, [7; 16]),
         ),
     )?;
     assert_eq!(
@@ -431,26 +441,26 @@ fn a_duplicate_retry_does_not_stop_the_next_command() -> Outcome {
 #[test]
 fn a_held_correction_lets_the_next_run_pass() -> Outcome {
     let (run, other, tenant) = (
-        RunId::from_bytes([1; 16]),
-        RunId::from_bytes([2; 16]),
-        TenantId::from_bytes([3; 16]),
+        admitted(RunId::from_bytes, [1; 16]),
+        admitted(RunId::from_bytes, [2; 16]),
+        admitted(TenantId::from_bytes, [3; 16]),
     );
-    let work = OperationId::from_bytes([4; 16]);
+    let work = admitted(OperationId::from_bytes, [4; 16]);
     let mut runtime = memory(ScriptedOwner::new())?;
     runtime.ack(command(
-        CommandId::from_bytes([5; 16]),
+        admitted(CommandId::from_bytes, [5; 16]),
         CommandKind::Submit,
         &work_body(run, tenant, work),
     )?)?;
     runtime.tick()?;
-    let idle = OperationId::from_bytes([6; 16]);
+    let idle = admitted(OperationId::from_bytes, [6; 16]);
     let held = command(
-        CommandId::from_bytes([7; 16]),
+        admitted(CommandId::from_bytes, [7; 16]),
         CommandKind::Steer,
         &idle_body(run, tenant, idle),
     )?;
     let passing = command(
-        CommandId::from_bytes([8; 16]),
+        admitted(CommandId::from_bytes, [8; 16]),
         CommandKind::Steer,
         &idle_body(other, tenant, idle),
     )?;
@@ -478,7 +488,8 @@ fn sim_a_sync_refusal_admits_nothing_and_a_restore_admits_once() -> Outcome {
         // whose confirmation was lost does: the bytes landed, the caller was
         // told nothing was durable.
         let settings = settings()?;
-        let journal = Journal::open(&path, settings.journal_capacity)?.lost_acknowledgement();
+        let journal =
+            Journal::open(&path, settings.journal_capacity, &JOURNAL_KEY)?.lost_acknowledgement();
         let mut runtime: Rt = restore(settings, ScriptedOwner::new(), clock(), journal)?;
         let refused = runtime.ack(command);
         assert!(
@@ -551,7 +562,8 @@ fn sim_a_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once() -> Ou
             "seed {seed}: the executor's offer is headless, so it serves no question"
         );
         let settings = settings()?;
-        let journal = Journal::open(&path, settings.journal_capacity)?.lost_acknowledgement();
+        let journal =
+            Journal::open(&path, settings.journal_capacity, &JOURNAL_KEY)?.lost_acknowledgement();
         let mut runtime: Rt = restore(settings, ScriptedOwner::new(), clock(), journal)?;
         let refused = runtime.submit_protocol(&offer(tenant), first.clone(), None);
         assert!(
@@ -626,17 +638,21 @@ fn sim_a_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once() -> Ou
 /// is refused with nothing written, and a tick drains room for it.
 #[test]
 fn the_pending_set_refuses_past_its_bound_and_recovers() -> Outcome {
-    let tenant = TenantId::from_bytes([1; 16]);
+    let tenant = admitted(TenantId::from_bytes, [1; 16]);
     let mut runtime = memory(ScriptedOwner::new())?;
     let steer = |index: u32| -> Result<Command, Box<dyn std::error::Error>> {
         let mut bytes = [9_u8; 16];
         bytes[..4].copy_from_slice(&index.to_be_bytes());
         let body = idle_body(
-            RunId::from_bytes(bytes),
+            admitted(RunId::from_bytes, bytes),
             tenant,
-            OperationId::from_bytes(bytes),
+            admitted(OperationId::from_bytes, bytes),
         );
-        command(CommandId::from_bytes(bytes), CommandKind::Steer, &body)
+        command(
+            admitted(CommandId::from_bytes, bytes),
+            CommandKind::Steer,
+            &body,
+        )
     };
     let bound = u32::try_from(MAX_READY_WORK)?;
     for index in 0..bound {
