@@ -351,30 +351,199 @@ fn owner_binding_changes_and_foreign_receipts_are_refused() -> TestResult {
     Ok(())
 }
 
+/// The same identity naming other content.
+fn changed(number: usize) -> ContinueRequest {
+    ContinueRequest::new(command(number), scope(1, 1), run(1), 2)
+}
+
 #[test]
 fn retry_capacity_never_silently_evicts_an_existing_identity() -> TestResult {
     let mut controller = coordinator()?;
+    let mut owner = RecordingOwner {
+        refusal: Some(WorkspaceError::OutcomeUnknown),
+        ..RecordingOwner::default()
+    };
     for number in 0..MAX_WORK_ITEMS {
         assert_eq!(
-            controller.continue_work(&mut MissingMooAdapter::default(), request(number))?,
-            ContinueOutcome::AwaitingDependency
+            controller.continue_work(&mut owner, request(number)),
+            Err(WorkspaceError::OutcomeUnknown)
         );
     }
     assert_eq!(
-        controller.continue_work(&mut MissingMooAdapter::default(), request(MAX_WORK_ITEMS)),
+        controller.continue_work(&mut owner, request(MAX_WORK_ITEMS)),
         Err(WorkspaceError::CapacityExceeded)
     );
+    assert_eq!(owner.calls, MAX_WORK_ITEMS);
     assert_eq!(
-        controller.continue_work(&mut MissingMooAdapter::default(), request(0))?,
-        ContinueOutcome::AwaitingDependency
+        controller.continue_work(&mut owner, request(0)),
+        Err(WorkspaceError::OutcomeUnknown)
     );
     assert_eq!(
-        controller.continue_work(
-            &mut MissingMooAdapter::default(),
-            ContinueRequest::new(command(0), scope(1, 1), run(1), 2)
-        ),
+        controller.continue_work(&mut owner, changed(0)),
         Err(WorkspaceError::ConflictingRetry)
     );
+    Ok(())
+}
+
+/// How the owner answers one Continue.
+#[derive(Debug, Clone, Copy)]
+enum Answer {
+    Absent,
+    Refuses,
+    Loses,
+    Forges,
+    Queues,
+}
+
+impl Answer {
+    /// Whether the owner may hold the Continue after this answer.
+    const fn may_hold(self) -> bool {
+        matches!(self, Self::Loses | Self::Forges | Self::Queues)
+    }
+}
+
+/// Continues command `number` against an owner that answers `answer`.
+fn say(
+    controller: &mut ContinueCoordinator,
+    owner: &mut RecordingOwner,
+    number: usize,
+    answer: Answer,
+) -> Result<ContinueOutcome, WorkspaceError> {
+    owner.refusal = None;
+    owner.corrupt_receipt = false;
+    match answer {
+        Answer::Absent => {
+            return controller.continue_work(&mut MissingMooAdapter::default(), request(number));
+        }
+        Answer::Refuses => owner.refusal = Some(WorkspaceError::OwnerRefused),
+        Answer::Loses => owner.refusal = Some(WorkspaceError::OutcomeUnknown),
+        Answer::Forges => owner.corrupt_receipt = true,
+        Answer::Queues => {}
+    }
+    controller.continue_work(owner, request(number))
+}
+
+/// One value of the stream `seed` names (splitmix64).
+fn draw(seed: u64, number: usize) -> Result<u64, std::num::TryFromIntError> {
+    let step = u64::try_from(number)?
+        .wrapping_add(1)
+        .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let mut value = seed.wrapping_add(step);
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    Ok(value ^ (value >> 31))
+}
+
+/// A disconnected or refusing owner admits nothing, so it must not use up the
+/// view: past a full history of such Continues a valid one is still queued
+/// (larry#846).
+#[test]
+fn sim_a_history_of_continues_never_admitted_still_queues_a_valid_one() -> TestResult {
+    let flood = MAX_WORK_ITEMS.saturating_mul(2);
+    for seed in 0..64_u64 {
+        let mut controller = coordinator()?;
+        let mut owner = RecordingOwner::default();
+        for number in 0..flood {
+            let (answer, expected) = if draw(seed, number)? & 1 == 0 {
+                (Answer::Refuses, Err(WorkspaceError::OwnerRefused))
+            } else {
+                (Answer::Absent, Ok(ContinueOutcome::AwaitingDependency))
+            };
+            assert_eq!(
+                say(&mut controller, &mut owner, number, answer),
+                expected,
+                "seed {seed} command {number}"
+            );
+        }
+        let queued = say(&mut controller, &mut owner, flood, Answer::Queues);
+        assert!(
+            matches!(queued, Ok(ContinueOutcome::Queued(_))),
+            "seed {seed}: {queued:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Slots go only from Continues never admitted: every identity the owner may
+/// hold keeps its content until the history is full of them, and then a new
+/// command is refused without reaching the owner (larry#846).
+#[test]
+fn sim_an_identity_the_owner_may_hold_is_never_given_up() -> TestResult {
+    const ANSWERS: [Answer; 5] = [
+        Answer::Absent,
+        Answer::Refuses,
+        Answer::Loses,
+        Answer::Forges,
+        Answer::Queues,
+    ];
+    for seed in 0..64_u64 {
+        let mut controller = coordinator()?;
+        let mut owner = RecordingOwner::default();
+        let mut held = Vec::new();
+        let mut number = 0_usize;
+        while held.len() < MAX_WORK_ITEMS {
+            let pick = usize::try_from(draw(seed, number)? % 5)?;
+            let answer = *ANSWERS.get(pick).ok_or("five answers")?;
+            let outcome = say(&mut controller, &mut owner, number, answer);
+            assert_ne!(
+                outcome,
+                Err(WorkspaceError::CapacityExceeded),
+                "seed {seed} command {number}"
+            );
+            if answer.may_hold() {
+                held.push(number);
+            }
+            number = number.saturating_add(1);
+        }
+        let calls = owner.calls;
+        assert_eq!(
+            say(&mut controller, &mut owner, number, Answer::Queues),
+            Err(WorkspaceError::CapacityExceeded),
+            "seed {seed}"
+        );
+        for &kept in &held {
+            assert_eq!(
+                controller.continue_work(&mut owner, changed(kept)),
+                Err(WorkspaceError::ConflictingRetry),
+                "seed {seed} command {kept}"
+            );
+        }
+        assert_eq!(owner.calls, calls, "seed {seed}");
+    }
+    Ok(())
+}
+
+/// Once the owner may hold an identity, a later refusal or disconnect of the
+/// same Continue does not give its slot up (larry#846).
+#[test]
+fn a_later_answer_never_frees_an_identity_the_owner_may_hold() -> TestResult {
+    for (first, second) in [
+        (Answer::Loses, Answer::Absent),
+        (Answer::Loses, Answer::Refuses),
+        (Answer::Forges, Answer::Absent),
+        (Answer::Absent, Answer::Loses),
+        (Answer::Refuses, Answer::Forges),
+    ] {
+        let mut controller = coordinator()?;
+        let mut owner = RecordingOwner::default();
+        for answer in [first, second] {
+            // Each answer is the owner's own; only what is kept is under test.
+            let outcome = say(&mut controller, &mut owner, 0, answer);
+            assert_ne!(outcome, Err(WorkspaceError::CapacityExceeded));
+        }
+        for number in 1..=MAX_WORK_ITEMS {
+            assert_eq!(
+                say(&mut controller, &mut owner, number, Answer::Absent),
+                Ok(ContinueOutcome::AwaitingDependency),
+                "{first:?} then {second:?}, command {number}"
+            );
+        }
+        assert_eq!(
+            controller.continue_work(&mut owner, changed(0)),
+            Err(WorkspaceError::ConflictingRetry),
+            "{first:?} then {second:?}"
+        );
+    }
     Ok(())
 }
 
