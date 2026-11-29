@@ -12,11 +12,12 @@ use std::time::Duration;
 
 use larry_contracts::authority::Scope;
 use lgwks_bot::kernel::clock::Clock;
+use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_std::json::Value;
 use lgwks_std::seeded::Seeded;
 
 use super::steps::{Commands, Reach, Spec};
-use super::{Gate, Subject, admit_then, isolated_scopes, required_scopes, task_settings};
+use super::{Gate, Record, Subject, admit_then, isolated_scopes, required_scopes, task_settings};
 use crate::executor::body::{TaskRun, finish_task, prepare_task};
 use crate::executor::fence_control::FenceControl;
 use crate::executor::prepared::prepare;
@@ -87,6 +88,7 @@ fn run_effects(seed: u64, withdrawn: Option<usize>) -> Result<Observed, SimError
         },
         clock: clock.clone(),
         withdrawal: None,
+        record: None,
     };
     admit_then(
         subject,
@@ -220,6 +222,7 @@ fn run_to_deadline(
         seal: prepared.seal(),
         clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
         withdrawal: None,
+        record: None,
     };
     let subject = Subject {
         required: required_scopes(&task),
@@ -293,6 +296,99 @@ fn a_proof_plan_of_claims_alone_is_no_effect() -> TestResult {
     Ok(())
 }
 
+/// A keyed run's body runs once (larry#834). A retry that claimed before the first run ended
+/// reaches the gate after it: the report is read again under the lock and answers. When the
+/// store refused to keep that report, the journal the run kept answers instead. Which of the
+/// two a seed meets, and how often it retries, is drawn from the seed.
+#[test]
+fn sim_a_keyed_body_runs_once_whatever_the_store_refuses() -> TestResult {
+    for seed in 0..SEEDS {
+        let (state, root) = (scratch("steps-keyed")?, scratch("steps-keyed-root")?);
+        let settings = settings(&state, None)?;
+        let made = origin(&settings, &root, 2, Shape::Git)?;
+        let prepared = prepare(&settings)?;
+        let mut stream = Seeded::from_seed(seed);
+        let refused = stream.below(2)? == 0;
+        let store =
+            Connection::open(settings.state_dir().join("executor.db")).map_err(ExecError::Sql)?;
+        if refused {
+            store
+                .execute_batch(
+                    "CREATE TRIGGER full_disk BEFORE UPDATE OF report ON reports \
+                     BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+                )
+                .map_err(ExecError::Sql)?;
+            // The claim's hold is what the refused write would have filled.
+            let limit = crate::executor::MAX_REPORT_BYTES;
+            let now = Duration::from_secs(1_700_000_000);
+            prepared.ledger.claim_report(
+                &prepared.tenant_text,
+                "steps-keyed",
+                "digest",
+                prepared.limits,
+                now,
+                limit,
+            )?;
+        }
+        let clock = Clock::virtual_at(Duration::from_secs(1_700_000_000));
+        let ran = Cell::new(0_u32);
+        let attempt = || -> Result<Report, ExecError> {
+            let gate = Gate {
+                settings: &settings,
+                task_id: "steps-keyed",
+                task_digest: "digest",
+                tenant: prepared.tenant,
+                seal: prepared.seal(),
+                clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+                withdrawal: None,
+                record: Some(Record {
+                    ledger: &prepared.ledger,
+                    tenant: &prepared.tenant_text,
+                    clock: &clock,
+                }),
+            };
+            let subject = Subject {
+                required: isolated_scopes(),
+                path: &made.dir,
+                bytes: b"document",
+            };
+            let seal = prepared.seal();
+            admit_then(
+                subject,
+                gate,
+                || {
+                    ran.set(ran.get().saturating_add(1));
+                    Ok(())
+                },
+                |(), _: &mut Commands<'_, '_>| {
+                    Ok(Report::sealed(
+                        lgwks_std::json::json!({"task_id": "steps-keyed", "seed": seed}),
+                        seal.key,
+                        seal.id,
+                    ))
+                },
+            )
+        };
+        let first = attempt();
+        assert_eq!(first.is_err(), refused, "seed {seed}");
+        if refused {
+            store
+                .execute_batch("DROP TRIGGER full_disk;")
+                .map_err(ExecError::Sql)?;
+        }
+        for _ in 0..=stream.below(3)? {
+            let retry = attempt()?;
+            if let Ok(ref kept) = first {
+                assert_eq!(retry.bytes(), kept.bytes(), "seed {seed}");
+            } else {
+                assert!(!retry.accepted(), "seed {seed}: {}", retry.json());
+            }
+        }
+        assert_eq!(ran.get(), 1, "seed {seed}: refused={refused}");
+    }
+    Ok(())
+}
+
 /// A later effect the policy does not cover is refused by name before any tick, and one already
 /// recorded under its id answers from the journal; neither runs its work.
 #[test]
@@ -319,6 +415,7 @@ fn a_later_effect_is_refused_by_policy_and_never_run_twice() -> TestResult {
         },
         clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
         withdrawal: None,
+        record: None,
     };
     admit_then(
         subject,
