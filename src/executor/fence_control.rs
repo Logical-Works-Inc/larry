@@ -27,10 +27,11 @@ const EXPECTED: &str = "expected revoke, advance, revoke-after:<commands>, revok
 pub(super) enum Slot {
     /// The task's own effect.
     Task,
-    /// The model call at this place in the brief.
+    /// The model call at this place in the brief or the session.
     Model(usize),
     /// The effect after this many acceptance commands: the command there, or after the last
-    /// the journeys, "after" measures and mutation run, counted on in the order they run.
+    /// the journeys, "after" measures and mutation run, counted on in the order they run. In a
+    /// session, the step, or the apply of its change, after this many steps (larry#771).
     Command(usize),
     /// The "before" measure at this place.
     Before(usize),

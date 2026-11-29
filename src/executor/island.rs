@@ -219,13 +219,13 @@ impl Island {
         })
     }
 
-    /// [`offer`]s the change the commands made; `None` when there is none to offer.
-    pub(crate) fn hand_off(
+    /// [`proposed`]s the change the commands made, `None` when they destroyed the work tree:
+    /// the diff the person said yes to, else the outcome already settled.
+    pub(super) fn proposed<'diff>(
         &self,
-        origin: &Path,
-        diff: Option<&Diff>,
+        diff: Option<&'diff Diff>,
         observer: &mut dyn Observer,
-    ) -> Outcome {
+    ) -> Result<&'diff Diff, Outcome> {
         let Some(diff) = diff else {
             // The commands removed the work tree: the person and the host are told, never
             // that there was nothing to hand over (larry#515).
@@ -234,9 +234,29 @@ impl Island {
                 "the commands removed the work tree, so no change can be offered; your folder is unchanged",
                 false,
             );
-            return Outcome::Failed;
+            return Err(Outcome::Failed);
         };
-        offer(&self.workspace, origin, diff, observer)
+        proposed(diff, observer).map(|()| diff)
+    }
+
+    /// Applies exactly `diff`, which the person said yes to, to `origin`.
+    pub(super) fn apply(&self, origin: &Path, diff: &Diff, observer: &mut dyn Observer) -> Outcome {
+        applied(&self.workspace, origin, diff, observer)
+    }
+
+    /// The review and the apply as one call, as the sims of the hand-off drive them; a
+    /// session runs the apply as its own effect (larry#771).
+    #[cfg(test)]
+    pub(crate) fn hand_off(
+        &self,
+        origin: &Path,
+        diff: Option<&Diff>,
+        observer: &mut dyn Observer,
+    ) -> Outcome {
+        match self.proposed(diff, observer) {
+            Ok(yes) => self.apply(origin, yes, observer),
+            Err(settled) => settled,
+        }
     }
 }
 
@@ -250,35 +270,53 @@ pub(super) fn offer(
     diff: &Diff,
     observer: &mut dyn Observer,
 ) -> Outcome {
+    match proposed(diff, observer) {
+        Ok(()) => applied(workspace, origin, diff, observer),
+        Err(settled) => settled,
+    }
+}
+
+/// Shows the person `diff` and asks: `Ok` on their yes, else the outcome already settled.
+fn proposed(diff: &Diff, observer: &mut dyn Observer) -> Result<(), Outcome> {
     if diff.truncated {
         observer.handed(
             "the change is over 1 MiB and cannot be applied whole; your folder is unchanged",
             false,
         );
-        return Outcome::Failed;
+        return Err(Outcome::Failed);
     }
     if diff.text.trim().is_empty() {
-        return Outcome::None;
+        return Err(Outcome::None);
     }
     observer.diff(&diff.text);
     match observer.review(&summary(diff)) {
         Handoff::Discard => {
             observer.handed("discarded; your folder is unchanged", false);
-            Outcome::Discarded
+            Err(Outcome::Discarded)
         }
-        Handoff::Apply => match workspace.apply(origin, diff) {
-            Ok(()) => {
-                observer.handed("applied to your folder", true);
-                Outcome::Applied
-            }
-            Err(fault) => {
-                observer.handed(
-                    &format!("not applied: {fault}; your folder is unchanged"),
-                    false,
-                );
-                Outcome::Failed
-            }
-        },
+        Handoff::Apply => Ok(()),
+    }
+}
+
+/// Applies `diff` to `origin` and says what became of it.
+fn applied(
+    workspace: &Workspace,
+    origin: &Path,
+    diff: &Diff,
+    observer: &mut dyn Observer,
+) -> Outcome {
+    match workspace.apply(origin, diff) {
+        Ok(()) => {
+            observer.handed("applied to your folder", true);
+            Outcome::Applied
+        }
+        Err(fault) => {
+            observer.handed(
+                &format!("not applied: {fault}; your folder is unchanged"),
+                false,
+            );
+            Outcome::Failed
+        }
     }
 }
 
