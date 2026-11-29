@@ -159,11 +159,13 @@ struct HarborRun<'a> {
 }
 
 /// Runs the Harbor task [`SAMPLES`] times through the shipped `larry acp`
-/// against a mock that replies `replies`, and prints the `label` timing. Every
-/// run ends its turn, is rewarded, applies its change, seals a report that
-/// verifies and exits cleanly; `check` asserts what is the journey's own.
+/// against a mock that replies `replies` on a route of `kind`, and prints the
+/// `label` timing. Every run ends its turn, is rewarded, applies its change,
+/// seals a report that verifies and exits cleanly; `check` asserts what is the
+/// journey's own.
 fn harbor_runs(
     label: &str,
+    kind: &str,
     replies: &[&str],
     check: impl Fn(&HarborRun<'_>) -> TestResult,
 ) -> TestResult {
@@ -175,7 +177,7 @@ fn harbor_runs(
         let instruction = harbor_task(task.path())?;
         mock_model::run(scripted(seed, replies), |mock| -> TestResult {
             let started = Instant::now();
-            let mut acp = agent(state.path(), mock, Some(SESSION_POLICY))?;
+            let mut acp = acp_session::on(state.path(), mock, kind)?;
             let session = acp.open(work.path())?;
             let (notes, reply) = acp.call(&prompt(2, &session, &instruction))?;
             micros.push(started.elapsed().as_micros());
@@ -232,7 +234,7 @@ fn a_harbor_task_runs_through_larry_acp_and_its_verifier_rewards_it() -> TestRes
         r#"{"command":"printf 'hello\n' > hello.txt"}"#,
         "```json\n{\"done\":\"wrote hello.txt\"}\n```",
     ];
-    harbor_runs("harbor session", &replies, |run| {
+    harbor_runs("harbor session", "openai-chat", &replies, |run| {
         let notes = run.notes;
         assert_eq!(
             kinds(notes),

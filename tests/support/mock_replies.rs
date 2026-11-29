@@ -84,6 +84,9 @@ pub(crate) fn completion(
         Some((name, arguments)) if path == "/v1/chat/completions" => {
             Ok(json::to_vec(&with_call(reply, name, arguments)?)?)
         }
+        Some((name, arguments)) if path == "/v1/messages" => {
+            Ok(json::to_vec(&with_use(reply, name, arguments)?)?)
+        }
         _ => Ok(json::to_vec(&reply)?),
     }
 }
@@ -92,6 +95,17 @@ pub(crate) fn completion(
 /// names (larry#712).
 fn call_of(scripted: &str) -> Option<(&str, &str)> {
     scripted.strip_prefix("call:")?.split_once(' ')
+}
+
+/// The Messages reply `reply` using `name` on `arguments` in place of its text
+/// (larry#713).
+fn with_use(mut reply: Value, name: &str, arguments: &str) -> Result<Value, Failure> {
+    let id = reply.get("id").cloned().ok_or(Failure::Table)?;
+    let input = json::from_str::<Value>(arguments)?;
+    *reply.get_mut("content").ok_or(Failure::Table)? =
+        json!([{"type": "tool_use", "id": id, "name": name, "input": input}]);
+    *reply.get_mut("stop_reason").ok_or(Failure::Table)? = json!("tool_use");
+    Ok(reply)
 }
 
 /// The chat reply `reply` calling `name` with `arguments` in place of its text.
