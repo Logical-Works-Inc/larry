@@ -80,48 +80,58 @@ pub(crate) fn completion(
             }
         }),
     };
-    match scripted.and_then(|text| call_of(text)) {
-        Some((name, arguments)) if path == "/v1/chat/completions" => {
-            Ok(json::to_vec(&with_call(reply, name, arguments)?)?)
+    match scripted.and_then(|text| calls_of(text)) {
+        Some(calls) if path == "/v1/chat/completions" => {
+            Ok(json::to_vec(&with_calls(reply, &calls)?)?)
         }
-        Some((name, arguments)) if path == "/v1/messages" => {
-            Ok(json::to_vec(&with_use(reply, name, arguments)?)?)
-        }
+        Some(calls) if path == "/v1/messages" => Ok(json::to_vec(&with_uses(reply, &calls)?)?),
         _ => Ok(json::to_vec(&reply)?),
     }
 }
 
-/// The tool and the arguments text a script entry `call:<tool> <arguments>`
-/// names (larry#712).
-fn call_of(scripted: &str) -> Option<(&str, &str)> {
-    scripted.strip_prefix("call:")?.split_once(' ')
+/// The tool and the arguments text of each line `call:<tool> <arguments>` of a
+/// script entry (larry#712), or `None` when a line is anything else.
+fn calls_of(scripted: &str) -> Option<Vec<(&str, &str)>> {
+    scripted
+        .lines()
+        .map(|line| line.strip_prefix("call:")?.split_once(' '))
+        .collect::<Option<Vec<_>>>()
+        .filter(|calls| !calls.is_empty())
 }
 
-/// The Messages reply `reply` using `name` on `arguments` in place of its text
+/// The id of the call at `at` of `reply`.
+fn call_id(reply: &Value, at: usize) -> Result<String, Failure> {
+    let id = reply.get("id").and_then(Value::as_str);
+    Ok(format!("{}-{at}", id.ok_or(Failure::Table)?))
+}
+
+/// The Messages reply `reply` using each of `calls` in place of its text
 /// (larry#713).
-fn with_use(mut reply: Value, name: &str, arguments: &str) -> Result<Value, Failure> {
-    let id = reply.get("id").cloned().ok_or(Failure::Table)?;
-    let input = json::from_str::<Value>(arguments)?;
-    *reply.get_mut("content").ok_or(Failure::Table)? =
-        json!([{"type": "tool_use", "id": id, "name": name, "input": input}]);
+fn with_uses(mut reply: Value, calls: &[(&str, &str)]) -> Result<Value, Failure> {
+    let mut blocks = Vec::new();
+    for (at, call) in calls.iter().enumerate() {
+        blocks.push(json!({"type": "tool_use", "id": call_id(&reply, at)?,
+            "name": call.0, "input": json::from_str::<Value>(call.1)?}));
+    }
+    *reply.get_mut("content").ok_or(Failure::Table)? = Value::Array(blocks);
     *reply.get_mut("stop_reason").ok_or(Failure::Table)? = json!("tool_use");
     Ok(reply)
 }
 
-/// The chat reply `reply` calling `name` with `arguments` in place of its text.
-fn with_call(mut reply: Value, name: &str, arguments: &str) -> Result<Value, Failure> {
-    let id = reply.get("id").cloned().ok_or(Failure::Table)?;
+/// The chat reply `reply` making each of `calls` in place of its text.
+fn with_calls(mut reply: Value, calls: &[(&str, &str)]) -> Result<Value, Failure> {
+    let mut made = Vec::new();
+    for (at, call) in calls.iter().enumerate() {
+        made.push(json!({"id": call_id(&reply, at)?, "type": "function",
+            "function": {"name": call.0, "arguments": call.1}}));
+    }
     let choice = reply
         .get_mut("choices")
         .and_then(|choices| choices.get_mut(0_usize))
         .ok_or(Failure::Table)?;
     *choice = json!({
         "index": 0,
-        "message": {"role": "assistant", "content": null, "tool_calls": [{
-            "id": id,
-            "type": "function",
-            "function": {"name": name, "arguments": arguments},
-        }]},
+        "message": {"role": "assistant", "content": null, "tool_calls": made},
         "finish_reason": "tool_calls"
     });
     Ok(reply)

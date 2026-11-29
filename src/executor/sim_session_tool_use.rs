@@ -16,7 +16,7 @@ use super::super::{HOST_POLICY, Ran, member, session_of};
 use super::{call, sealed, steps};
 
 /// A 200 Messages reply holding `content` and stopping for `stop`.
-fn message(content: &Value, stop: &str) -> Reply {
+pub(super) fn message(content: &Value, stop: &str) -> Reply {
     Reply::Document(
         json!({"type": "message", "role": "assistant", "content": content, "stop_reason": stop})
             .to_string(),
@@ -24,7 +24,7 @@ fn message(content: &Value, stop: &str) -> Reply {
 }
 
 /// A `tool_use` block calling `name` with `input` under `id`.
-fn block(id: &str, name: &str, input: &Value) -> Value {
+pub(super) fn block(id: &str, name: &str, input: &Value) -> Value {
     json!({"type": "tool_use", "id": id, "name": name, "input": input})
 }
 
@@ -60,8 +60,8 @@ fn turns(ran: &Ran, at: usize) -> TestResult<&Vec<Value>> {
 /// A seeded session driven once by chat `tool_calls` and once by Messages
 /// `tool_use` blocks, some behind a thinking block and a preamble, seals one
 /// report, shows the person the same steps and the model the same results, and
-/// the Messages run speaks its shape: `input_schema` tools, one call asked for,
-/// then the `tool_use` and its `tool_result` in the history.
+/// the Messages run speaks its shape: `input_schema` tools, then the
+/// `tool_use` and its `tool_result` in the history.
 #[test]
 fn sim_tool_use_replies_seal_the_same_receipt_as_the_openai_calls() -> TestResult {
     for seed in 0..8_u64 {
@@ -122,10 +122,7 @@ fn sim_tool_use_replies_seal_the_same_receipt_as_the_openai_calls() -> TestResul
             .collect();
         assert_eq!(want.len(), 5);
         assert_eq!(offered, &want, "seed {seed}: the same five tools");
-        assert_eq!(
-            asked(&native, 0, "tool_choice"),
-            Some(&json!({"type": "auto", "disable_parallel_tool_use": true}))
-        );
+        assert!(asked(&native, 0, "tool_choice").is_none());
         assert_eq!(asked(&native, 0, "system"), Some(&json!(SYSTEM_TOOLS)));
         assert!(asked(&native, 0, "max_tokens").is_some());
         assert!(asked(&native, 0, "parallel_tool_calls").is_none());
@@ -186,10 +183,14 @@ fn sim_a_malformed_tool_use_is_refused_and_runs_nothing() -> TestResult {
         ),
         (
             message(
-                &json!([block("a", "shell", &run), block("b", "shell", &run)]),
+                &Value::Array(
+                    (0..17)
+                        .map(|at| block(&format!("t{at}"), "shell", &run))
+                        .collect(),
+                ),
                 "tool_use",
             ),
-            "the reply made more than one call; none ran",
+            "the reply made more than 16 calls; none ran",
         ),
         (used("shell", &json!("true")), shape),
         (used("shell", &json!({"command": "true", "more": 1})), shape),
@@ -234,7 +235,7 @@ fn sim_a_malformed_tool_use_is_refused_and_runs_nothing() -> TestResult {
         let told = text(2)?;
         assert!(
             told.starts_with(&format!("Your reply was refused: {fault}"))
-                && told.ends_with(". Call exactly one tool."),
+                && told.ends_with(". Call a tool."),
             "{fault}: {told}"
         );
     }

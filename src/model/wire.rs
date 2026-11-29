@@ -62,9 +62,9 @@ fn openai_members(model: &str, temperature: Option<f64>, messages: &[Message]) -
     object
 }
 
-/// A request of `kind` that offers `offered` as tools, one call to a reply
-/// (larry#715 runs several). The Responses shape has no tool members yet
-/// (larry#714), so it keeps its plain body.
+/// A request of `kind` that offers `offered` as tools, a reply free to call
+/// several (ADR 0200). The Responses shape has no tool members yet (larry#714),
+/// so it keeps its plain body.
 pub(super) fn tool_request_body(
     kind: Kind,
     model: &str,
@@ -76,16 +76,11 @@ pub(super) fn tool_request_body(
         Kind::OpenAiChat => {
             let mut object = openai_members(model, temperature, messages);
             object.insert(String::from("tools"), tools::declared(offered));
-            object.insert(String::from("parallel_tool_calls"), json!(false));
             object
         }
         Kind::AnthropicMessages => {
             let mut object = anthropic_members(model, temperature, messages);
             object.insert(String::from("tools"), tools::declared_inputs(offered));
-            object.insert(
-                String::from("tool_choice"),
-                json!({"type": "auto", "disable_parallel_tool_use": true}),
-            );
             object
         }
         Kind::OpenAiResponses => return responses_body(model, temperature, messages),

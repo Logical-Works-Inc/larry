@@ -20,6 +20,10 @@ use super::{HOST_POLICY, Ran, member, session, session_in, session_of};
 #[path = "sim_session_tool_use.rs"]
 mod messages;
 
+/// Several calls in one reply (ADR 0200).
+#[path = "sim_session_batch.rs"]
+mod batch;
+
 /// One step of a session, as the JSON protocol says it and as a tool call does.
 struct Step {
     /// The JSON protocol's reply.
@@ -256,13 +260,10 @@ fn sim_a_malformed_tool_call_is_refused_and_runs_nothing() -> TestResult {
         ),
         (
             completion(
-                &[
-                    ("shell", String::from("{\"command\":\"true\"}")),
-                    ("shell", String::from("{\"command\":\"true\"}")),
-                ],
+                &vec![("shell", String::from("{\"command\":\"true\"}")); 17],
                 "tool_calls",
             ),
-            "the reply made more than one call; none ran",
+            "the reply made more than 16 calls; none ran",
         ),
         (shell("{"), "the reply is not JSON ("),
         (shell("[1]"), shape),
@@ -303,7 +304,7 @@ fn sim_a_malformed_tool_call_is_refused_and_runs_nothing() -> TestResult {
         let told = turn_text(&ran, 1, 3)?;
         assert!(
             told.starts_with(&format!("Your reply was refused: {fault}"))
-                && told.ends_with(". Call exactly one tool."),
+                && told.ends_with(". Call a tool."),
             "{fault}: {told}"
         );
         assert!(
@@ -491,8 +492,7 @@ fn sim_any_other_refusal_ends_a_native_session() -> TestResult {
 }
 
 /// A streamed reply's call is gathered from its chunks and runs; more calls
-/// than one are refused and counted up to the bound, and a part with no index
-/// belongs to no call.
+/// than the bound are refused, and a part with no index belongs to no call.
 #[test]
 fn sim_a_streamed_tool_call_is_gathered_and_bounded() -> TestResult {
     let chunk = |delta: Value, finish: Value| {
@@ -542,7 +542,7 @@ fn sim_a_streamed_tool_call_is_gathered_and_bounded() -> TestResult {
         Some(&json!([{"id": "s1", "type": "function",
             "function": {"name": "shell", "arguments": "{\"command\":\"true\"}"}}]))
     );
-    assert_eq!(turn_text(&ran, 2, 4)?, "(16 calls in one reply)");
+    assert_eq!(turn_text(&ran, 2, 4)?, "(too many calls in one reply)");
     Ok(())
 }
 
