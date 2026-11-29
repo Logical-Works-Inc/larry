@@ -23,7 +23,8 @@ it removed.
 
 ## Decision
 
-- The 100,000-run byte-quota sim counts the work of each retirement and asserts no time.
+- The 100,000-run byte-quota sim counts the work of each retirement and asserts no time. It runs
+  for two seeds, each with its own quota and its own test, so the two run side by side.
 - A test-only `ProjectionBackend` wraps the fold on the real retirement path. It counts the facts
   folded, the run views kept and the run views let go.
 - In each of ten blocks of 10,000 runs, for each seed: a retirement folds and keeps at most one,
@@ -56,4 +57,5 @@ it removed.
 
 - `crates/larry-runtime/tests/sim_runtime_lifetime/quota.rs`
   (`sim_a_hundred_thousand_runs_under_the_byte_quota_stay_flat`,
+  `sim_a_wider_byte_quota_keeps_a_retirement_flat_too`,
   `sim_the_view_after_retirements_answers_as_a_fresh_fold_does`).

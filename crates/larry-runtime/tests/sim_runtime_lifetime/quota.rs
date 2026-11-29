@@ -4,9 +4,6 @@
 use std::cell::Cell;
 use std::time::Instant;
 
-/// The seeds the counted lifetime runs under, each drawing its tenants and quota.
-const SEEDS: u64 = 2;
-
 use larry_contracts::authority::Grant;
 use larry_contracts::effect::{EffectIntent, TerminalReceipt};
 use larry_contracts::event::Event;
@@ -96,91 +93,103 @@ const QUOTA_RUNS: usize = 64;
 /// In every block of 10,000 runs each retirement folds only what is open, lets go
 /// no more than the quota holds, and the view answers no run it does not track.
 /// The work is counted, never timed: the block times are only printed.
-#[test]
-fn sim_a_hundred_thousand_runs_under_the_byte_quota_stay_flat() -> Sim {
-    for seed in 0..SEEDS {
-        let bytes = 65_536_usize.saturating_add(usize::try_from(seed)?.saturating_mul(16_384));
-        let holder = |index| tenant(drawn(seed, index) % 4 + 1);
-        let mut runtime: Runtime<Probed, ScriptedOwner> =
-            Runtime::new(narrow(65_536, bytes)?, succeeding(1..=100_000), clock()?)?;
-        let mut longest = 0_usize;
-        let (mut early, mut peak) = (0_u64, 0_u64);
-        let mut blocks: Vec<(Touched, usize)> = Vec::with_capacity(10);
-        let mut millis: Vec<u128> = Vec::with_capacity(10);
-        let mut began = Instant::now();
-        TOUCHED.with(Cell::take);
-        for index in 1..=100_000_u64 {
-            runtime.submit(command(holder(index), index)?)?;
-            let report = runtime.tick()?;
-            assert_eq!(report.receipts().len(), 1, "seed {seed}: run {index}");
-            longest = longest.max(runtime.journal().len());
-            if index % 1_000 == 0 {
-                peak = peak.max(resident()?);
-                if index == 10_000 {
-                    early = peak;
-                }
-            }
-            if index % 10_000 == 0 {
-                millis.push(began.elapsed().as_millis());
-                let view = runtime.projection();
-                let answered = (1..=index)
-                    .filter(|&run| view.run_state(run_of(run)).is_some())
-                    .count();
-                assert_eq!(
-                    answered,
-                    view.run_count(),
-                    "seed {seed}: at run {index} the view answers runs it does not track"
-                );
-                blocks.push((TOUCHED.with(Cell::take), answered));
-                began = Instant::now();
+fn counted_lifetime(seed: u64, bytes: usize) -> Sim {
+    let holder = |index| tenant((drawn(seed, index) % 4).saturating_add(1));
+    let mut runtime: Runtime<Probed, ScriptedOwner> =
+        Runtime::new(narrow(65_536, bytes)?, succeeding(1..=100_000), clock()?)?;
+    let mut longest = 0_usize;
+    let (mut early, mut peak) = (0_u64, 0_u64);
+    let mut blocks: Vec<(Touched, usize)> = Vec::with_capacity(10);
+    let mut millis: Vec<u128> = Vec::with_capacity(10);
+    let mut began = Instant::now();
+    for index in 1..=100_000_u64 {
+        runtime.submit(command(holder(index), index)?)?;
+        let report = runtime.tick()?;
+        assert_eq!(report.receipts().len(), 1, "seed {seed}: run {index}");
+        longest = longest.max(runtime.journal().len());
+        if index % 1_000 == 0 {
+            peak = peak.max(resident()?);
+            if index == 10_000 {
+                early = peak;
             }
         }
-        writeln!(
-            std::io::stdout().lock(),
-            "byte quota, seed {seed}: ms for each block of 10,000 runs {millis:?} (not asserted)"
-        )?;
-        assert_eq!(blocks.len(), 10, "seed {seed}");
-        let (first, _) = *blocks.first().ok_or("no block")?;
-        assert!(first.retirements > 0, "seed {seed}: nothing retired");
-        for (block, &(touched, answered)) in blocks.iter().enumerate() {
-            writeln!(
-                std::io::stdout().lock(),
-                "byte quota, seed {seed}, block {block}: {touched:?}, {answered} runs answered"
-            )?;
-            // Bounded by what is open and what one quota holds.
-            assert!(
-                touched.folded <= OPEN_FACTS
-                    && touched.kept <= OPEN_FACTS
-                    && touched.left <= QUOTA_RUNS
-                    && answered <= QUOTA_RUNS,
-                "seed {seed}, block {block}: {touched:?}, {answered} answered"
+        if index % 10_000 == 0 {
+            millis.push(began.elapsed().as_millis());
+            let view = runtime.projection();
+            let answered = (1..=index)
+                .filter(|&run| view.run_state(run_of(run)).is_some())
+                .count();
+            assert_eq!(
+                answered,
+                view.run_count(),
+                "seed {seed}: at run {index} the view answers runs it does not track"
             );
-            // Flat: the last block's retirements are the first block's, one
-            // more or less for where a block's edge falls.
-            assert!(
-                (touched.folded, touched.kept, touched.left)
-                    == (first.folded, first.kept, first.left)
-                    && touched.retirements.abs_diff(first.retirements) <= 1,
-                "seed {seed}, block {block}: {touched:?} against {first:?}"
-            );
+            blocks.push((TOUCHED.with(Cell::take), answered));
+            began = Instant::now();
         }
+    }
+    writeln!(
+        std::io::stdout().lock(),
+        "byte quota, seed {seed}: ms for each block of 10,000 runs {millis:?} (not asserted)"
+    )?;
+    assert_eq!(blocks.len(), 10, "seed {seed}");
+    let (first, _) = *blocks.first().ok_or("no block")?;
+    assert!(first.retirements > 0, "seed {seed}: nothing retired");
+    for (block, &(touched, answered)) in blocks.iter().enumerate() {
         writeln!(
             std::io::stdout().lock(),
-            "byte quota, seed {seed}: longest journal {longest} entries; rss peak {early} KiB at \
-             10,000 runs and {peak} KiB at 100,000"
+            "byte quota, seed {seed}, block {block}: {touched:?}, {answered} runs answered"
         )?;
-        assert!(longest <= 1_000, "the journal held {longest} entries");
+        // Bounded by what is open and what one quota holds.
         assert!(
-            peak.saturating_sub(early) <= FLAT_KIB,
-            "rss grew from {early} KiB to {peak} KiB over 90,000 runs"
+            touched.folded <= OPEN_FACTS
+                && touched.kept <= OPEN_FACTS
+                && touched.left <= QUOTA_RUNS
+                && answered <= QUOTA_RUNS,
+            "seed {seed}, block {block}: {touched:?}, {answered} answered"
         );
-        assert_eq!(runtime.owner().dispatched().len(), 100_000);
-        assert_eq!(
-            runtime.status(holder(1), run_of(1))?,
-            Some(RunState::Completed)
+        // Flat: every block's retirements are the first block's, one more or
+        // less for where a block's edge falls.
+        assert!(
+            (touched.folded, touched.kept, touched.left) == (first.folded, first.kept, first.left)
+                && touched.retirements.abs_diff(first.retirements) <= 1,
+            "seed {seed}, block {block}: {touched:?} against {first:?}"
         );
     }
+    writeln!(
+        std::io::stdout().lock(),
+        "byte quota, seed {seed}: longest journal {longest} entries; rss peak {early} KiB at \
+         10,000 runs and {peak} KiB at 100,000"
+    )?;
+    assert!(longest <= 1_000, "the journal held {longest} entries");
+    assert!(
+        peak.saturating_sub(early) <= FLAT_KIB,
+        "rss grew from {early} KiB to {peak} KiB over 90,000 runs"
+    );
+    assert_eq!(
+        runtime.owner().dispatched().len(),
+        100_000,
+        "seed {seed}: each run reached its owner once"
+    );
+    assert_eq!(
+        runtime.status(holder(1), run_of(1))?,
+        Some(RunState::Completed),
+        "seed {seed}: the first run still answers"
+    );
     Ok(())
+}
+
+/// The first seed, under a 64 KiB quota.
+#[test]
+fn sim_a_hundred_thousand_runs_under_the_byte_quota_stay_flat() -> Sim {
+    counted_lifetime(0, 65_536)
+}
+
+/// The second seed, under an 80 KiB quota: other tenants, other retirements. Its
+/// own test, so the two lifetimes run side by side.
+#[test]
+fn sim_a_wider_byte_quota_keeps_a_retirement_flat_too() -> Sim {
+    counted_lifetime(1, 81_920)
 }
 
 /// The view a retirement leaves behind answers every run as a fresh fold of the
