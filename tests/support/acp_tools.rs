@@ -38,6 +38,11 @@ fn a_harbor_task_driven_by_tool_calls_is_rewarded_and_names_its_protocol() -> Te
             .collect();
         assert_eq!(names, ["shell", "read", "edit", "apply_patch", "done"]);
         assert_eq!(
+            *offered.at("/parallel_tool_calls")?,
+            false,
+            "one call a reply is asked for"
+        );
+        assert_eq!(
             message_text(requests.get(1).ok_or("a second request")?, 3)?,
             "Your reply was refused: the tool is not shell, read, edit, apply_patch or done. \
              Call exactly one tool."
