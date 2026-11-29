@@ -59,12 +59,11 @@ impl Ledger {
     pub(crate) fn dir_tenant(&self, state: &std::path::Path) -> Result<TenantId, ExecError> {
         if self.stored_dir_tenant()?.is_none() {
             let drawn = lgwks_std::random::bytes::<16>().map_err(ExecError::Entropy)?;
+            let drawn = TenantId::from_bytes(drawn).map_err(ExecError::Identifier)?;
             self.conn
                 .execute(
                     "INSERT OR IGNORE INTO dir_tenant (id, tenant) VALUES (1, ?1)",
-                    rusqlite::params![lgwks_std::hex::encode(
-                        TenantId::from_bytes(drawn).as_bytes()
-                    )],
+                    rusqlite::params![lgwks_std::hex::encode(drawn.as_bytes())],
                 )
                 .map_err(ExecError::Sql)?;
         }
@@ -78,7 +77,7 @@ impl Ledger {
     /// Idempotent: only rows under the legacy spelling move, and a replay
     /// moves nothing. Part C extends this to reports and live groups.
     fn rekey_legacy(&self, state: &std::path::Path, pinned: &str) -> Result<(), ExecError> {
-        let legacy = lgwks_std::hex::encode(legacy_tenant_of(state).as_bytes());
+        let legacy = lgwks_std::hex::encode(legacy_tenant_of(state)?.as_bytes());
         for table in ["tenant_policies", "tenant_repo_roots", "routes"] {
             self.conn
                 .execute(
@@ -103,7 +102,7 @@ impl Ledger {
         row.map(|text| {
             let mut bytes = [0_u8; 16];
             lgwks_std::hex::decode_into(&text, &mut bytes).map_err(ExecError::BadTenantId)?;
-            Ok(TenantId::from_bytes(bytes))
+            TenantId::from_bytes(bytes).map_err(ExecError::Identifier)
         })
         .transpose()
     }
@@ -122,6 +121,19 @@ impl Ledger {
         Ok(())
     }
 
+    /// Opens the store under `state` for the tenant this call runs as.
+    /// `LARRY_TENANT` is judged before the store opens, so a refused name
+    /// creates and changes nothing (larry#480).
+    pub(crate) fn open_selected(
+        state: &std::path::Path,
+        read: &impl Fn(&str) -> Option<String>,
+    ) -> Result<(Ledger, TenantId, String), ExecError> {
+        let named = named_selection(read)?;
+        let ledger = Ledger::open(state)?;
+        let (tenant, text) = ledger.tenant_or_default(state, named)?;
+        Ok((ledger, tenant, text))
+    }
+
     /// The tenant this call runs as: `LARRY_TENANT` when it names one, else the
     /// store's default. An empty variable is unset, like every other `LARRY_*`
     /// one. Returns the id and the hex every row carries.
@@ -130,16 +142,20 @@ impl Ledger {
         state: &std::path::Path,
         read: &impl Fn(&str) -> Option<String>,
     ) -> Result<(TenantId, String), ExecError> {
-        match read("LARRY_TENANT").filter(|value| !value.is_empty()) {
-            Some(name) => {
-                let tenant = named_tenant(&name)?;
-                Ok((tenant, lgwks_std::hex::encode(tenant.as_bytes())))
-            }
-            None => {
-                let tenant = self.dir_tenant(state)?;
-                Ok((tenant, lgwks_std::hex::encode(tenant.as_bytes())))
-            }
-        }
+        self.tenant_or_default(state, named_selection(read)?)
+    }
+
+    /// `named` when there is one, else the store's default, with its row text.
+    fn tenant_or_default(
+        &self,
+        state: &std::path::Path,
+        named: Option<TenantId>,
+    ) -> Result<(TenantId, String), ExecError> {
+        let tenant = match named {
+            Some(tenant) => tenant,
+            None => self.dir_tenant(state)?,
+        };
+        Ok((tenant, lgwks_std::hex::encode(tenant.as_bytes())))
     }
 
     /// The receipt signing key this tenant seals under: the active (newest) row,
@@ -242,6 +258,14 @@ impl Ledger {
             })
             .transpose()
     }
+}
+
+/// The tenant `LARRY_TENANT` names, judged without touching the store.
+fn named_selection(read: &impl Fn(&str) -> Option<String>) -> Result<Option<TenantId>, ExecError> {
+    read("LARRY_TENANT")
+        .filter(|value| !value.is_empty())
+        .map(|name| named_tenant(&name))
+        .transpose()
 }
 
 /// Seeded adversarial simulations of the tenant store: ids, keys and rotation.

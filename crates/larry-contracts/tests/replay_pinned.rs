@@ -3,9 +3,13 @@
 //! (incorrect authorization). Requirement: a changed input is an explicit divergence naming
 //! its exact reason, never a silent pass.
 
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
+use admitted::admitted;
 use larry_contracts::authority::{BudgetUnit, Scope};
 use larry_contracts::ids::OperationId;
 use larry_contracts::replay::{
@@ -61,7 +65,7 @@ fn sim_a_mutated_pinned_input_diverges_with_its_exact_reason() -> Outcome {
         assert_eq!(policy.revision(), revision, "seed {seed}");
         let pinned = PinnedInputs::new(
             EffectRequest::new(
-                OperationId::from_bytes([7; 16]),
+                admitted(OperationId::from_bytes, [7; 16]),
                 scopes.clone(),
                 cost,
                 BudgetUnit::Tokens,

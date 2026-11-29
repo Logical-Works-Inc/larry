@@ -1,6 +1,7 @@
 //! E65 canonical owner-resolved identity, independent of display prose.
 
 use lgwks_macros::Error;
+use lgwks_std::hash::Hasher;
 
 use crate::authority::SecurityEpoch;
 #[cfg(feature = "serde")]
@@ -10,8 +11,19 @@ use crate::ids::ContentDigest;
 #[cfg(feature = "serde")]
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
-/// Maximum bytes hashed for any one resolved field, including payload.
+/// Maximum bytes of one resolved identity field. The payload has its own bound,
+/// [`MAX_BOUND_PAYLOAD_BYTES`].
 pub const MAX_BOUND_FIELD_BYTES: usize = 65_536;
+
+/// Maximum bytes of one effect's payload, counted as the owner streams it: the
+/// size of the largest folder snapshot Larry copies (larry#481, larry#514).
+pub const MAX_BOUND_PAYLOAD_BYTES: usize = 268_435_456;
+
+/// The domain every field identity is hashed under.
+const FIELD_DOMAIN: &[u8] = b"larry/e65/field/v1\0";
+
+/// The payload's place in the fixed field order.
+const PAYLOAD_PLACE: u8 = 4;
 
 /// A field whose identity must survive display, admission and dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +69,9 @@ pub enum BindingError {
         /// Oversized field.
         field: BindingField,
     },
+    /// The owner streamed more payload than one effect may bind.
+    #[error("the effect payload exceeds {} bytes", MAX_BOUND_PAYLOAD_BYTES)]
+    PayloadTooLarge,
     /// The owner could not resolve a name to the identity it would bind, so nothing was bound.
     #[error("display field {field:?} could not be resolved ({kind}); nothing was bound")]
     Unresolved {
@@ -85,6 +100,52 @@ pub enum BindingError {
     Expired,
 }
 
+/// The payload identity of one effect, computed by the owner as it reads the
+/// payload, so the memory used does not grow with its length (larry#481).
+#[derive(Debug)]
+pub struct PayloadHasher {
+    /// The field digest in progress.
+    hasher: Hasher,
+    /// Payload bytes taken so far.
+    taken: usize,
+}
+
+impl PayloadHasher {
+    /// A hasher that has taken no byte.
+    #[must_use]
+    pub fn start() -> Self {
+        let mut hasher = Hasher::new();
+        hasher.update(FIELD_DOMAIN);
+        hasher.update(&[PAYLOAD_PLACE]);
+        Self { hasher, taken: 0 }
+    }
+
+    /// Takes the next bytes of the payload, however the owner cut them.
+    ///
+    /// # Errors
+    /// [`BindingError::PayloadTooLarge`] once the bytes pass
+    /// [`MAX_BOUND_PAYLOAD_BYTES`]; the hasher is spent, so no digest of a cut
+    /// payload can follow.
+    pub fn chunk(mut self, bytes: &[u8]) -> Result<Self, BindingError> {
+        self.taken = self.taken.saturating_add(bytes.len());
+        if self.taken > MAX_BOUND_PAYLOAD_BYTES {
+            return Err(BindingError::PayloadTooLarge);
+        }
+        self.hasher.update(bytes);
+        Ok(self)
+    }
+
+    /// The identity of the bytes taken.
+    #[must_use]
+    pub fn finish(self) -> PayloadDigest {
+        PayloadDigest(ContentDigest::from_blake3(self.hasher.finalize()))
+    }
+}
+
+/// The identity [`PayloadHasher`] gives; there is no other way to make one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PayloadDigest(ContentDigest);
+
 /// Six domain-separated digests in fixed specification order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -97,33 +158,34 @@ pub struct EffectTarget {
 impl EffectTarget {
     /// Hashes canonical owner bytes; empty values explicitly mean absent.
     /// Resource bytes must include identity AND version. Owners must not
-    /// substitute mutable names for resolved identities.
+    /// substitute mutable names for resolved identities. The payload comes as
+    /// the identity its owner streamed it into.
     ///
     /// # Errors
-    /// Refuses any field larger than [`MAX_BOUND_FIELD_BYTES`] before hashing.
+    /// Refuses any other field larger than [`MAX_BOUND_FIELD_BYTES`] before hashing.
     pub fn new(
         resource: &[u8],
         symlink: &[u8],
         recipient: &[u8],
         account: &[u8],
-        payload: &[u8],
+        payload: PayloadDigest,
         adapter: &[u8],
     ) -> Result<Self, BindingError> {
-        let inputs: [(u8, &[u8]); 6] = [
-            (0, resource),
-            (1, symlink),
-            (2, recipient),
-            (3, account),
-            (4, payload),
-            (5, adapter),
+        let inputs: [(BindingField, u8, &[u8]); 5] = [
+            (BindingField::Resource, 0, resource),
+            (BindingField::Symlink, 1, symlink),
+            (BindingField::Recipient, 2, recipient),
+            (BindingField::Account, 3, account),
+            (BindingField::Adapter, 5, adapter),
         ];
-        for (field, (_, bytes)) in Self::named(inputs) {
+        for (field, _, bytes) in inputs {
             if bytes.len() > MAX_BOUND_FIELD_BYTES {
                 return Err(BindingError::TooLarge { field });
             }
         }
-        let fields = inputs
-            .map(|(index, bytes)| ContentDigest::over(&[b"larry/e65/field/v1\0", &[index], bytes]));
+        let [resource, symlink, recipient, account, adapter] =
+            inputs.map(|(_, place, bytes)| ContentDigest::over(&[FIELD_DOMAIN, &[place], bytes]));
+        let fields = [resource, symlink, recipient, account, payload.0, adapter];
         Ok(Self { fields })
     }
 

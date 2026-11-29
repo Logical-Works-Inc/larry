@@ -10,7 +10,7 @@ use std::ffi::OsStr;
 use std::process::{Command, Output, Stdio};
 
 #[path = "stdin_feed.rs"]
-mod stdin_feed;
+pub(crate) mod stdin_feed;
 use stdin_feed::feed_stdin;
 
 use crate::coverage::forward;

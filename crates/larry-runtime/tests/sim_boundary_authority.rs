@@ -5,8 +5,11 @@
 //! journey runs two tenants, and the seed fixes identity, time and order.
 //! Sources: CWE-863 (incorrect authorization), CWE-639 (a caller presenting
 //! another principal's record), NIST SP 800-207 section 2.1 (authorize each
-//! access, again at use).
+//! access, again at use), RFC 9562 sections 5.9 and 5.10 (reserved UUIDs).
 
+/// Fixture identifiers (larry#480).
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
 /// The atomic-compare-and-dispatch owner double and its helpers.
 #[path = "support/atomic.rs"]
 mod atomic;
@@ -15,6 +18,7 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::time::{Duration, SystemTime};
 
+use admitted::admitted;
 use atomic::AtomicOwner;
 use larry_contracts::authority::{Budget, BudgetUnit, Grant, Scope};
 use larry_contracts::command::{Command, CommandContent, CommandKind};
@@ -52,7 +56,18 @@ enum Edit {
     TokenGrant,
     /// The record holds no grant, as a journal written before this check does.
     NoGrant,
+    /// The record spells a reserved UUID at one of its identities (larry#480).
+    Reserved(&'static [&'static str], &'static str),
 }
+
+/// The two reserved spellings and the reason each refusal names (RFC 9562
+/// sections 5.9 and 5.10).
+const RESERVED: [(&str, &str); 2] = [
+    ("00000000-0000-0000-0000-000000000000", "the nil UUID"),
+    ("ffffffff-ffff-ffff-ffff-ffffffffffff", "the max UUID"),
+];
+/// Every place the recorded presentation names an identity.
+const DOORS: [&[&str]; 3] = [&["holder"], &["grant", "holder"], &["grant", "tenant"]];
 
 /// Seeded instant inside every platform's time range.
 fn instant(seed: u64) -> Outcome<SystemTime> {
@@ -95,13 +110,13 @@ fn fresh(seed: u64, owner: AtomicOwner) -> Outcome<TestRuntime> {
 
 /// The worker that holds `tenant`'s grant.
 fn worker(tenant: u8) -> WorkerId {
-    WorkerId::from_bytes([tenant.saturating_add(40); 16])
+    admitted(WorkerId::from_bytes, [tenant.saturating_add(40); 16])
 }
 
 /// A grant of file reads in `unit`, held by the tenant's own worker.
 fn grant(tenant: u8, unit: BudgetUnit, seed: u64) -> Outcome<Grant> {
     Ok(Grant::new(
-        TenantId::from_bytes([tenant; 16]),
+        admitted(TenantId::from_bytes, [tenant; 16]),
         worker(tenant),
         BTreeSet::from([Scope::FileRead]),
         Budget::new(3, unit),
@@ -116,18 +131,18 @@ fn command(tenant: u8, seed: u64) -> Outcome<Command> {
     for (slot, value) in bytes.iter_mut().zip(seed.to_be_bytes()) {
         *slot = value;
     }
-    let tenant = TenantId::from_bytes([tenant; 16]);
+    let tenant = admitted(TenantId::from_bytes, [tenant; 16]);
     let proposal = WorkProposal::new(
-        RunId::from_bytes(bytes),
+        admitted(RunId::from_bytes, bytes),
         tenant,
-        OperationId::from_bytes(bytes),
+        admitted(OperationId::from_bytes, bytes),
         BTreeSet::from([Scope::FileRead]),
         3,
         BudgetUnit::Requests,
         ReconciliationStrategy::IdempotentRetrySafe,
     );
     Ok(Command::new(
-        CommandId::from_bytes(bytes),
+        admitted(CommandId::from_bytes, bytes),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -156,7 +171,7 @@ fn other(tenant: u8) -> u8 {
 /// The offer of a headless client the host authenticated as `principal`.
 fn offer(runtime: &TestRuntime, tenant: u8, principal: WorkerId) -> ProtocolOffer {
     ProtocolOffer::new(
-        TenantId::from_bytes([tenant; 16]),
+        admitted(TenantId::from_bytes, [tenant; 16]),
         runtime.settings().protocol_range(),
         BTreeSet::from([ProtocolCapability::SubmitCommand]),
         true,
@@ -206,6 +221,7 @@ fn apply(edit: Edit, record: &mut Value, tenant: u8) -> Outcome {
             &["grant", "budget", "unit"],
             lgwks_std::json::to_vec(&BudgetUnit::Tokens)?,
         ),
+        Edit::Reserved(door, text) => (door, format!("\"{text}\"").into_bytes()),
     };
     let mut slot = record.get_mut("presentation");
     for name in path {
@@ -456,6 +472,39 @@ fn sim_a_refused_retry_leaves_the_record_for_a_later_restart() -> Outcome {
         (1..512).contains(&with.saturating_sub(without)),
         "the recorded grant costs under 512 bytes: {without} then {with}"
     );
+    Ok(())
+}
+
+// larry#480 at this recorded door: a journal that names the nil or max UUID as a
+// holder or tenant of its grant (CWE-639) restores nothing, and the refusal names
+// the reserved value. The unedited journal of the same seed is sent once.
+#[test]
+fn sim_a_recorded_reserved_holder_is_refused_at_restore() -> Outcome {
+    for seed in 0..SEEDS {
+        for tenant in order(seed) {
+            let journal = lost_reply(tenant, seed)?;
+            for door in DOORS {
+                for (text, said) in RESERVED {
+                    let restored: Result<TestRuntime, _> = restore(
+                        settings(seed, &[Scope::FileRead])?,
+                        AtomicOwner::new(seed, 0),
+                        clock_at(seed)?,
+                        rewrite(&journal, tenant, Edit::Reserved(door, text))?,
+                    );
+                    let refusal = restored.err().map(|cause| format!("{cause:?}"));
+                    assert!(
+                        refusal.as_deref().is_some_and(|line| line.contains(said)),
+                        "seed {seed} tenant {tenant} {door:?}: {said} is refused: {refusal:?}"
+                    );
+                }
+            }
+            let (sent, _) = retry(journal, seed, &[Scope::FileRead])?;
+            assert_eq!(
+                sent, 1,
+                "seed {seed} tenant {tenant}: the kept record is sent"
+            );
+        }
+    }
     Ok(())
 }
 

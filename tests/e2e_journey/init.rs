@@ -65,6 +65,45 @@ fn tui_journey_init_writes_agents_md_only_after_yes() -> Journey {
     Ok(())
 }
 
+/// A `LARRY_TENANT` that spells the nil UUID names nobody (larry#480), so `/init` is refused by
+/// name and the folder does not change. A named tenant gets the same folder's proposal.
+#[test]
+fn tui_journey_init_runs_for_a_named_tenant_and_for_no_nil_one() -> Journey {
+    let (state, work) = crate_folder()?;
+    let before = tree_hash(work.path())?;
+    for (tenant, answered) in [
+        ("00000000-0000-0000-0000-000000000000", false),
+        ("acme", true),
+    ] {
+        super::mock_model::run(scripted(687, &[]), |mock| -> Journey {
+            std::thread::scope(|owner| {
+                let mut env = operator(state.path(), mock);
+                env.push(("LARRY_TENANT", tenant.into()));
+                let mut pty = Pty::open(owner, work.path(), &env)?;
+                pty.wait_for(READY)?;
+                pty.send("/init\r")?;
+                if answered {
+                    pty.wait_for(REVIEW)?;
+                    pty.send("n")?;
+                    pty.wait_for("discarded")?;
+                } else {
+                    // The welcome box says it once; the answer to `/init` says it again.
+                    pty.wait_until("refused /init", |screen| {
+                        screen.matches("LARRY_TENANT is refused").count() >= 2
+                    })?;
+                }
+                assert_eq!(mock.served(), 0, "/init called the model");
+                pty.send(QUIT)?;
+                let (status, _) = pty.finish()?;
+                assert_exited(&status, "exits 0 after /init");
+                Ok(())
+            })
+        })?;
+        assert_eq!(tree_hash(work.path())?, before, "{tenant} changed it");
+    }
+    Ok(())
+}
+
 /// How many times the probe types `/init`.
 const ROUNDS: usize = 20;
 

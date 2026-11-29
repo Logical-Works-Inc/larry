@@ -4,6 +4,7 @@
 mod author;
 mod body;
 mod ceiling;
+mod cgroup;
 mod compact;
 mod confine;
 mod container;
@@ -24,6 +25,7 @@ mod receipt;
 mod recovery;
 mod redact;
 mod repo_identity;
+mod rlimit;
 mod route_select;
 pub mod routes;
 mod run;
@@ -58,8 +60,10 @@ use body::run_task;
 use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
 pub(crate) use ledger::Ledger;
+pub use ledger::limits::command_limits;
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
+pub use rlimit::LimitError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
 use workspace::sweep;
 pub(crate) use workspace::{hold_origin, origin_lock_path};
@@ -73,6 +77,7 @@ pub(crate) use confine::Platform;
 pub(crate) use container::{ContainerProof, container_proof};
 pub use error::ExecError;
 pub use gate::admit_egress;
+pub(crate) use identity::admit_name;
 pub(crate) use init::run_init;
 pub(crate) use island::Isolation;
 pub(crate) use keys::state_ledger;
@@ -314,8 +319,7 @@ impl Settings {
         let state_dir = state_dir(&read)?;
         let (ceilings, timeout) = ceiling::Ceilings::from_env(&read)?;
         let path = read("PATH").ok_or(ExecError::PathUnset)?;
-        let store = Ledger::open(&state_dir)?;
-        let (tenant, tenant_text) = store.selected_tenant(&state_dir, &read)?;
+        let (store, tenant, tenant_text) = Ledger::open_selected(&state_dir, &read)?;
         // One spelling for every downstream path: a relative or symlinked state
         // directory canonicalizes here, once, so workspaces, journals and git
         // never see two spellings of one directory (larry#211).
@@ -496,9 +500,8 @@ pub(crate) fn execute_eval(task: &Task, settings: &Settings) -> Result<Report, E
     // deadline past one is refused before the ledger opens (larry#439).
     let limits = settings.ceilings.limits(task, settings.timeout)?;
     let prepared = prepare(settings)?;
-    let repository = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
-    let watch = Watch::unwatched();
-    execute_prepared(task, settings, limits, &prepared, &repository, watch)
+    let repo = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
+    execute_prepared(task, settings, limits, &prepared, &repo, Watch::unwatched())
 }
 
 /// Executes after the caller has supplied a repository authorized for this route.
