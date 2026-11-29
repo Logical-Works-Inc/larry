@@ -3,8 +3,9 @@
 //! `<state>/executor.db` (larry#85, larry#86, larry#201, larry#501).
 
 use std::fs::File;
+use std::io;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use lgwks_bot::kernel::clock::Clock;
 use lgwks_deps::storefront::rusqlite;
@@ -36,6 +37,51 @@ const OWNER_ONLY: u32 = 0o600;
 /// The store's file names under the state directory, the database first.
 const STORE_FILES: [&str; 3] = ["executor.db", "executor.db-wal", "executor.db-shm"];
 
+/// Makes `state` and then each of `names` below it, one level at a time, each readable by
+/// its owner alone, and returns the last one: the one way a directory of the state tree is
+/// made, since it holds every tenant's work trees, journals and eval origins (larry#782,
+/// ADR 0212, CWE-732).
+///
+/// # Errors
+///
+/// The error of the level that could not be made, read or narrowed. A level another user
+/// owns and left open is refused here, because its mode cannot be changed.
+pub(crate) fn private_tree(state: &Path, names: &[&str]) -> io::Result<PathBuf> {
+    let mut path = state.to_path_buf();
+    owner_only(&path)?;
+    for name in names {
+        path.push(name);
+        owner_only(&path)?;
+    }
+    Ok(path)
+}
+
+/// Makes `path` and any missing parent with the owner-only mode, then takes the group and
+/// other bits off it when it already had them. An owner bit is never added.
+#[cfg(unix)]
+fn owner_only(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt as _;
+
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)?;
+    let mode = std::fs::metadata(path)?.permissions().mode() & 0o7777;
+    if mode & 0o077 == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7700))
+}
+
+/// A system with no owner-only mode keeps no state tree: every level is refused.
+#[cfg(not(unix))]
+fn owner_only(_path: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "no owner-only directory mode here",
+    ))
+}
+
 /// The sqlite table of live process groups, keyed by pid and start time.
 #[non_exhaustive]
 pub(crate) struct Ledger {
@@ -56,14 +102,15 @@ impl Ledger {
     ///
     /// The store holds tenant records, so it is created owner-only before SQLite
     /// opens it (SQLite gives the write-ahead files the database's mode), and a
-    /// store left wider by an earlier release is narrowed on every open.
+    /// store left wider by an earlier release is narrowed on every open, as is
+    /// the state directory itself (larry#782).
     ///
     /// # Errors
     ///
     /// [`ExecError::StateDir`] when the state directory cannot be made, and the
     /// store, key-store and migration errors of each step.
     pub(crate) fn open(state_dir: &Path) -> Result<Ledger, ExecError> {
-        std::fs::create_dir_all(state_dir).map_err(ExecError::StateDir)?;
+        private_tree(state_dir, &[]).map_err(ExecError::StateDir)?;
         let database = state_dir.join("executor.db");
         File::options()
             .create(true)
