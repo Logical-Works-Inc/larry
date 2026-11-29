@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime};
 use atomic::AtomicOwner;
 use larry_contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
 use larry_contracts::binding::{
-    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, ResolvedEffect,
+    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, PayloadHasher, ResolvedEffect,
 };
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
@@ -33,6 +33,7 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::FoldProjection;
 use larry_runtime::runtime::Runtime;
 use lgwks_bot::kernel::cap::Cap;
+use support::admitted::{self, admitted};
 use support::{
     Client, clock, command_id, epoch, operation, proposal, run, runtime, settings, submit, tenant,
 };
@@ -67,16 +68,16 @@ fn display_command(number: u8, tenant: TenantId) -> Result<Command, Box<dyn std:
     let first = tenant.as_bytes()[0].wrapping_add(number);
     let bytes = [first; 16];
     let body = larry_runtime::payload::WorkProposal::new(
-        RunId::from_bytes(bytes),
+        admitted(RunId::from_bytes, bytes),
         tenant,
-        OperationId::from_bytes(bytes),
+        admitted(OperationId::from_bytes, bytes),
         [Scope::FileRead].into_iter().collect(),
         3,
         BudgetUnit::Requests,
         ReconciliationStrategy::Queryable,
     );
     Ok(Command::new(
-        CommandId::from_bytes(bytes),
+        admitted(CommandId::from_bytes, bytes),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -112,7 +113,7 @@ fn sim_consumer_page_getters_and_causal_parents() -> Outcome {
         );
         let payload = lgwks_std::json::to_vec(&body)?.into_boxed_slice();
         runtime.submit(Command::new(
-            CommandId::from_bytes([index; 16]),
+            admitted(CommandId::from_bytes, [index; 16]),
             tenant,
             parents,
             CommandContent::new(CommandKind::Steer, payload),
@@ -181,7 +182,7 @@ fn sim_consumer_page_getters_and_causal_parents() -> Outcome {
 #[test]
 fn sim_display_boundary_refusals_name_their_cause() -> Outcome {
     let tenant = tenant(4);
-    let holder = WorkerId::from_bytes([0xE5; 16]);
+    let holder = admitted(WorkerId::from_bytes, [0xE5; 16]);
     let expiry = epoch()?
         .checked_add(Duration::from_secs(3_600))
         .ok_or("time")?;
@@ -363,7 +364,14 @@ fn sim_unbound_reaches_are_refused_missing_display() -> Outcome {
         settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
         FlipOwner {
             calls: 0,
-            target: EffectTarget::new(b"a", b"b", b"c", b"d", b"e", b"f")?,
+            target: EffectTarget::new(
+                b"a",
+                b"b",
+                b"c",
+                b"d",
+                PayloadHasher::start().chunk(b"e")?.finish(),
+                b"f",
+            )?,
         },
         clock()?,
     )?;
@@ -394,7 +402,7 @@ fn sim_owner_defaults_refuse_and_report_nothing() -> Outcome {
         }
     }
     let intent = EffectIntent::new(
-        larry_contracts::ids::EffectId::from_bytes([1; 16]),
+        admitted(larry_contracts::ids::EffectId::from_bytes, [1; 16]),
         operation(6),
         run(6),
         tenant(6),

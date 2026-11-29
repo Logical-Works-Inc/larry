@@ -25,8 +25,7 @@ pub fn state_public_key(read: impl Fn(&str) -> Option<String>) -> Result<PublicK
     if !directory.join("executor.db").exists() {
         return Err(ExecError::NoStore);
     }
-    let ledger = Ledger::open(&directory)?;
-    let (_, tenant) = ledger.selected_tenant(&directory, &read)?;
+    let (ledger, _, tenant) = Ledger::open_selected(&directory, &read)?;
     ledger
         .active_receipt_key(&tenant)?
         .map(|(_, public)| public)
@@ -43,8 +42,7 @@ pub fn provision_tenant(
     roots: &[&std::path::Path],
 ) -> Result<(), ExecError> {
     let state = state_dir(&read)?;
-    let ledger = Ledger::open(&state)?;
-    let (_, tenant) = ledger.selected_tenant(&state, &read)?;
+    let (ledger, _, tenant) = Ledger::open_selected(&state, &read)?;
     let policy = gate::policy_names(Some(policy_text))?;
     ledger.set_tenant_policy(&tenant, &policy)?;
     for root in roots {
@@ -80,8 +78,7 @@ pub fn verify_state_report(
     if !directory.join("executor.db").exists() {
         return Err(ExecError::NoStore);
     }
-    let ledger = Ledger::open(&directory)?;
-    let (_, tenant) = ledger.selected_tenant(&directory, &read)?;
+    let (ledger, _, tenant) = Ledger::open_selected(&directory, &read)?;
     let body = lgwks_std::json::from_slice::<lgwks_std::json::Value>(bytes)
         .map_err(|cause| ExecError::Receipt(ReceiptError::Malformed(cause)))?;
     let key_id = key_id_of(&body).map_err(ExecError::Receipt)?;
@@ -101,8 +98,7 @@ pub fn rotate_receipt_key(
     read: impl Fn(&str) -> Option<String>,
 ) -> Result<(i64, PublicKey), ExecError> {
     let directory = state_dir(&read)?;
-    let ledger = Ledger::open(&directory)?;
-    let (_, tenant) = ledger.selected_tenant(&directory, &read)?;
+    let (ledger, _, tenant) = Ledger::open_selected(&directory, &read)?;
     let (id, secret) = ledger.rotate_receipt_key(&tenant)?;
     Ok((id, secret.public_key()))
 }

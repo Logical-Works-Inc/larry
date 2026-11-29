@@ -2,20 +2,21 @@
 //! re-check, the broker's bounds, and the epoch mapping Larry keeps.
 
 use super::*;
+use crate::admitted::admitted;
 use larry_contracts::ids::{EffectId, RunId, TenantId};
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 fn operation(byte: u8) -> OperationId {
-    OperationId::from_bytes([byte; 16])
+    admitted(OperationId::from_bytes, [byte; 16])
 }
 
 fn admitted_at(operation: OperationId, epoch: SecurityEpoch) -> EffectIntent {
     EffectIntent::new(
-        EffectId::from_bytes(*operation.as_bytes()),
+        EffectId::of_operation(operation),
         operation,
-        RunId::from_bytes([0x11; 16]),
-        TenantId::from_bytes([0x22; 16]),
+        admitted(RunId::from_bytes, [0x11; 16]),
+        admitted(TenantId::from_bytes, [0x22; 16]),
         ReconciliationStrategy::Queryable,
         epoch,
     )
@@ -155,7 +156,11 @@ fn e71_revocation_by_name_is_one_way_and_idempotent() -> Outcome {
         "authentication never lowers the epoch, so the replay is absorbed"
     );
     assert!(fence.is_revoked(operation(7)));
-    assert_eq!(fence.revoke(operation(0)), Err(FenceError::ZeroOperation));
+    // A zero operation never reaches `revoke`: its type refuses it (larry#480).
+    assert!(matches!(
+        OperationId::from_bytes([0; 16]),
+        Err(larry_contracts::error::IdError::Nil)
+    ));
     Ok(())
 }
 
@@ -373,9 +378,12 @@ fn revocations_saturate_at_the_broker_bound_and_the_epoch_still_fences() -> Outc
     let mut fence = fence(4)?;
     let limit = 65_536_u128;
     for n in 1..=limit {
-        assert!(fence.revoke(OperationId::from_bytes(n.to_be_bytes()))?);
+        assert!(fence.revoke(admitted(OperationId::from_bytes, n.to_be_bytes()))?);
     }
-    let overflow = OperationId::from_bytes(limit.saturating_add(1).to_be_bytes());
+    let overflow = admitted(
+        OperationId::from_bytes,
+        limit.saturating_add(1).to_be_bytes(),
+    );
     assert_eq!(
         fence.revoke(overflow),
         Err(FenceError::RevocationsFull { limit: 65_536 })
@@ -385,7 +393,7 @@ fn revocations_saturate_at_the_broker_bound_and_the_epoch_still_fences() -> Outc
         "a refused withdrawal is not one"
     );
     assert!(
-        !fence.revoke(OperationId::from_bytes(1_u128.to_be_bytes()))?,
+        !fence.revoke(admitted(OperationId::from_bytes, 1_u128.to_be_bytes()))?,
         "an existing withdrawal still answers when full"
     );
     let intent = admitted_at(overflow, SecurityEpoch::INITIAL);

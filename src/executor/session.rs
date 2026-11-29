@@ -359,6 +359,7 @@ fn run_session_prepared(
                 client: &client,
                 settings,
                 ledger,
+                limits: prepared.limits,
                 task_id: &task_id,
                 place: match island {
                     Some(ref isle) => isle.place(),
