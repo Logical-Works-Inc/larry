@@ -177,6 +177,8 @@ fn every_adr_number_names_one_document() -> TestResult {
     let mut missing = Vec::new();
     let mut governed = codebook(root)?;
     governed.push(root.join("INVARIANTS.md"));
+    // The ship checklist too: this decision moved from 0192 to 0195 (larry#755).
+    governed.push(root.join("docs/product/SHIP.md"));
     for document in governed {
         let text = fs::read_to_string(&document)?;
         for number in citations(&text) {

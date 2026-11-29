@@ -68,7 +68,7 @@ cargo nextest run --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 target/debug/larry governance && target/debug/larry tracker --check && target/debug/larry mascot --check
-lgwks-deps check .   # cargo install lgwks_deps --version 7.2.0 --locked --bin lgwks-deps; not in CI
+lgwks-deps check .   # cargo install lgwks_deps --version 8.0.0 --locked --bin lgwks-deps; tests/deps_register.rs audits too
 git diff --check
 ```
 The checker, tracker, PTY journeys, reranker and mascot are Rust (ADR 0010, 0011, 0013, 0014), so CI runs no
@@ -82,7 +82,7 @@ private, `ubuntu-latest` once public, never self-hosted when public (larry#116).
 A `.md` file holds at most 120 lines, and `larry governance` refuses one past it; a code file at most 750
 code lines and 1000 in all. specification.md, log.md, research-ledger.md and CODEBOOK.md are indexes over
 parts in `docs/<name>/`, read as one document (larry#155, ADR 0015): a new entry goes into the last part (a
-codebook row into its organ's part, ADR 0197), and log.md inventory lines move only when specification.md moves.
+codebook row into its organ's part, ADR 0200), and log.md inventory lines move only when specification.md moves.
 
 ## Self-maintenance
 

@@ -32,7 +32,7 @@ validated by the same structural gate as the root documents.
 | [/docs/product/SHIP.md](/docs/product/SHIP.md) | Ship checklist: every remaining PR in order with its proof, ticked by the PR that ships it | None; state of work only |
 | `/docs/adr/` | Architecture decision records, numbered from 0001, one decision each (Status, Context, Decision, Consequences) | The IDs each record names |
 | `/docs/specification/`, `/docs/log/`, `/docs/research-ledger/` | The parts of /specification.md, /log.md and /research-ledger.md, read as one document each (ADR 0015) | The index document |
-| `/docs/codebook/` | The parts of /CODEBOOK.md, one per organ, read as one document with it (ADR 0197) | /CODEBOOK.md |
+| `/docs/codebook/` | The parts of /CODEBOOK.md, one per organ, read as one document with it (ADR 0200) | /CODEBOOK.md |
 | `/docs/workspace-experience/` | The parts of /docs/workspace-experience.md, the board-first workspace ADRs and their acceptance charter | /docs/workspace-experience.md |
 
 ## Structure rules

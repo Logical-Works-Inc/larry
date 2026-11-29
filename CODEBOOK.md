@@ -16,7 +16,7 @@ sources: [crates/larry-contracts/src/lib.rs, crates/larry-runtime/src/lib.rs, sr
 Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each module has one owner.
 
 Each organ's rows are in one part under `docs/codebook/`, read with this index as one document
-(larry#763, ADR 0197). A new row or module-map bullet goes into its organ's part; a new organ is a new
+(larry#763, ADR 0200). A new row or module-map bullet goes into its organ's part; a new organ is a new
 part, linked here.
 
 - [contracts](/docs/codebook/contracts.md)
