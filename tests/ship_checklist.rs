@@ -175,6 +175,18 @@ fn the_no_scope_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The confinement decision is ticked with its own pull request (larry#498): its number was
+/// taken past the ones open pull requests already held.
+#[test]
+fn the_confinement_default_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0182): PR #723,"),
+        "the ADR 0182 entry names PR #723"
+    );
+    Ok(())
+}
+
 #[test]
 fn an_adr_past_the_floor_with_no_line_is_named_and_an_older_one_is_not() {
     let sample = "- [x] #1 a fix (ADR 0092): PR #2. #3 another (ADR 0094).";
