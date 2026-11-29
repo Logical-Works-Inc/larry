@@ -1,6 +1,6 @@
-//! The external protocol ingress (E47): a command reaches the ready queue only
-//! after its client's offer negotiates a version and the capabilities the
-//! command needs, so a refusal mutates neither the queue nor the journal.
+//! The runtime's one ingress (E47, larry#485): a command is journaled and held
+//! only after its client's offer negotiates a version and the capabilities the
+//! command needs, so a refusal mutates neither the pending set nor the journal.
 
 use larry_contracts::command::{Command, CommandAcceptance, CommandKind};
 
@@ -17,13 +17,15 @@ where
     P: ProjectionBackend + Default,
     O: EffectOwner,
 {
-    /// Negotiates protocol version and capabilities before queueing a command.
+    /// Negotiates protocol version and capabilities, then durably admits a
+    /// command.
     ///
-    /// This is the external protocol ingress. Local in-process callers may
-    /// continue using [`Self::submit`]; protocol callers must present an offer
-    /// for every command so a refusal cannot mutate the pending set or journal.
-    /// The command, with its displayed effect when present, is durably
-    /// admitted before this returns (E28, ADR 0025).
+    /// This is the only way a command enters the runtime (larry#485, ADR
+    /// 0184): every caller presents an offer, and the payload ceiling and the
+    /// tenant's share of the pending set are judged before anything is held, so
+    /// a refusal cannot mutate the pending set or the journal. The command,
+    /// with its displayed effect when present, is durably admitted before this
+    /// returns (E28, ADR 0025).
     ///
     /// Returns the negotiated protocol version and how the command was accepted:
     /// a retry under one identity and one content is

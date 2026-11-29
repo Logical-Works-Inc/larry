@@ -102,7 +102,7 @@ fn declared() -> Vec<Value> {
     vec![json!({
         "name": SUBMIT_TASK,
         "title": "Submit a task to Larry",
-        "description": "Hand Larry a typed task: a goal, the repository (a local path or git URL, cloned fresh at HEAD), the files the model may write and the shell acceptance commands that prove it. Larry has its model write each file, runs every command in the clone, and returns the diff, the command output and an ed25519 receipt that `larry verify` checks. An optional shell (default sh), base (default HEAD), per-command timeout_ms and whole-task deadline_ms are each bounded by the tenant's ceilings; past one is task_refused with nothing cloned. An optional proof (journeys, numbers {claim, name, command}, claims) is run and sealed as the receipt's proof strength. Only an accepted run is a success; a rejected run is task_rejected, a refusal task_refused, a missing executor executor_not_connected.",
+        "description": "Hand Larry a typed task: a goal, the repository (a local path or git URL, cloned fresh at HEAD), the files the model may write and the shell acceptance commands that prove it. Larry has its model write each file, runs every command in the clone, and returns the diff, the command output and an ed25519 receipt that `larry verify` checks. An optional shell (default sh), base (default HEAD), per-command timeout_ms and whole-task deadline_ms are each bounded by the tenant's ceilings; past one is task_refused with nothing cloned. An optional proof (mutants {command, outcomes}, journeys, numbers {claim, name, command}, claims) is run and sealed as the receipt's proof strength. Only an accepted run is a success; a rejected run is task_rejected, a refusal task_refused, a missing executor executor_not_connected.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -128,6 +128,7 @@ fn declared() -> Vec<Value> {
                 "proof": {
                     "type": "object",
                     "properties": {
+                        "mutants": { "type": "object" },
                         "journeys": { "type": "array" },
                         "numbers": { "type": "array" },
                         "claims": { "type": "array" }

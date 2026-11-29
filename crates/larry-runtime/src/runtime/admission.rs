@@ -29,7 +29,6 @@ use larry_contracts::event::EventKind;
 use larry_contracts::ids::{RunId, TenantId, WorkerId};
 use larry_contracts::state::{RunState, TransitionEvent};
 
-use super::display::ReadyCommand;
 use super::instant::sample;
 use super::live::LiveEffect;
 use super::{DisplayedEffect, Runtime, TickItem, TickReport};
@@ -75,21 +74,6 @@ mod restore_tests {
         journal.accept_command(command)?;
         assert!(matches!(recover(&journal), Err(RuntimeError::Codec(_))));
         Ok(())
-    }
-}
-
-impl Admitted {
-    /// A pending entry for `command`, which targets `run`.
-    pub(super) const fn new(
-        run: RunId,
-        command: Command,
-        display: Option<DisplayedEffect>,
-    ) -> Self {
-        Self {
-            run,
-            command,
-            display,
-        }
     }
 }
 
@@ -336,44 +320,19 @@ where
             .collect()
     }
 
-    /// Holds a just-accepted ready command pending when it must wait, or when
-    /// its run already has a command pending that it may not pass. Returns
-    /// the command back when it may be reduced now.
-    pub(super) fn hold_or_pass(
-        &mut self,
-        run: RunId,
-        command: Command,
-        display: Option<&DisplayedEffect>,
-        at: SystemTime,
-    ) -> Option<Command> {
-        let passes = passes_answer_hold(command.content().kind());
-        let waiting = self.admitted.iter().any(|admitted| {
-            admitted.run == run
-                && !(passes && self.hold(run, &admitted.command, at) == Some(Hold::Answer))
-        });
-        if !waiting && self.hold(run, &command, at).is_none() {
-            return Some(command);
-        }
-        self.admitted.push_back(Admitted {
-            run,
-            command,
-            display: display.cloned(),
-        });
-        None
-    }
-
-    /// Reduces pending commands in journal order, at most `budget`, and
-    /// returns the budget left.
+    /// Stage 2: reduces pending commands in journal order, at most
+    /// `max_runs_per_tick` of them (E28).
     ///
     /// A correction its run is not settled for is held, and so is every later
-    /// pending command of that run; other runs' commands pass it.
+    /// pending command of that run; other runs' commands pass it. One
+    /// command's refusal is recorded in `report` and the stage goes on with
+    /// the next command, unless it is the journal's own refusal (larry#329).
     pub(super) fn promote_admitted(
         &mut self,
-        budget: usize,
         at: SystemTime,
         report: &mut TickReport,
-    ) -> Result<usize, RuntimeError> {
-        let mut left = budget;
+    ) -> Result<(), RuntimeError> {
+        let mut left = self.settings.max_runs_per_tick;
         let mut blocked: BTreeMap<RunId, Hold> = BTreeMap::new();
         let mut index = 0;
         while left > 0 {
@@ -425,7 +384,7 @@ where
                 }
             }
         }
-        Ok(left)
+        Ok(())
     }
 
     /// Records `held`'s acceptance and folds it: work is gated and reserved, a
@@ -448,7 +407,7 @@ where
     ///
     /// The acceptance record's refusal (a full journal, a latched one), or the
     /// fold's own refusal after it.
-    pub(super) fn reduce(
+    fn reduce(
         &mut self,
         held: Admitted,
         place: usize,
@@ -496,90 +455,6 @@ where
             CommandKind::Steer | CommandKind::Answer => Ok(()),
             other => Err(RuntimeError::UnsupportedCommand(other)),
         }
-    }
-
-    /// Stage 2: admits queued commands in deterministic order within the tick
-    /// bound. Durably admitted commands go first, in journal order, then the
-    /// ready queue, under one budget (E28).
-    ///
-    /// One command's refusal is recorded in `report` and the stage goes on with
-    /// the next command, unless it is the journal's own refusal (larry#329).
-    pub(super) fn pump_ready(
-        &mut self,
-        at: SystemTime,
-        report: &mut TickReport,
-    ) -> Result<(), RuntimeError> {
-        let budget = self.promote_admitted(self.settings.max_runs_per_tick, at, report)?;
-        let share = self.settings.tenant_share(MAX_READY_WORK);
-        let mut attempts = 0_usize;
-        let mut passed_over = 0_usize;
-        while attempts < budget {
-            // Every command ahead was passed over once in this pass, so no
-            // tenant with room is waiting behind a full one.
-            if passed_over >= self.ready.len() {
-                break;
-            }
-            let Some(queued) = self.ready.pop_front() else {
-                break;
-            };
-            if self.tenant_pending(queued.command.tenant()) >= share {
-                // A tenant at its pending share waits behind the others instead
-                // of holding the head of the queue (larry#333).
-                self.ready.push_back(queued);
-                passed_over = passed_over.saturating_add(1);
-                continue;
-            }
-            passed_over = 0;
-            attempts = attempts.saturating_add(1);
-            let id = queued.command.id();
-            match self.admit_ready(queued, at, report) {
-                Ok(true) => {}
-                Ok(false) => return Ok(()),
-                Err(error) => self.refuse(report, TickItem::Command(id), error)?,
-            }
-        }
-        Ok(())
-    }
-
-    /// Admits one queued command. Returns `false` when the command has to wait
-    /// for room in the pending set and was pushed back at the queue's front.
-    fn admit_ready(
-        &mut self,
-        queued: ReadyCommand,
-        at: SystemTime,
-        report: &mut TickReport,
-    ) -> Result<bool, RuntimeError> {
-        let ReadyCommand { command, display } = queued;
-        let id = command.id();
-        let tenant = command.tenant();
-        let kind = command.content().kind();
-        let payload = command.content().payload().to_vec();
-        let proposal: WorkProposal = lgwks_std::json::from_slice(&payload)?;
-        self.ensure_run_tenant(proposal.run(), tenant)?;
-
-        if kind == CommandKind::Submit && self.journal.command(id).is_none() {
-            self.validate_display(&command, &proposal, display.as_ref(), at)?;
-        }
-        if self.journal.command(id).is_none() && self.admitted.len() >= MAX_READY_WORK {
-            // A command that may have to wait has no room to: it stays
-            // queued for the next tick rather than being dropped.
-            self.ready.push_front(ReadyCommand { command, display });
-            return Ok(false);
-        }
-        let kept = command.clone();
-        let acceptance = self.journal.accept_command(command)?;
-        if acceptance == CommandAcceptance::DuplicateReplay {
-            report.duplicates.push(id);
-            return Ok(true);
-        }
-        if let Some(command) = self.hold_or_pass(proposal.run(), kept, display.as_ref(), at) {
-            let held = Admitted::new(proposal.run(), command, display);
-            // A command that fails to record its acceptance returns to the
-            // back of the pending set: it is journaled, so it must be held
-            // (larry#219).
-            self.reduce(held, self.admitted.len(), at, report)?;
-        }
-        Ok(true)
     }
 
     /// Gates and durably reserves a proposal before reaching its owner.
@@ -631,9 +506,9 @@ where
                 operation: proposal.operation(),
             });
         }
-        // A command from the ready queue, or one a restore holds pending, can
-        // reach here naming no scope. It is refused before its run moves, and
-        // the refusal is recorded for a restart to read (larry#476).
+        // A command a restore holds pending can reach here naming no scope.
+        // It is refused before its run moves, and the refusal is recorded for
+        // a restart to read (larry#476).
         if let Err(error) = proposal.ensure_scoped() {
             self.record_command_refused(command_id, tenant, run, CommandRefusal::NoScope)?;
             return Err(error.into());

@@ -4,9 +4,9 @@
 //!
 //! 1. **sample** — read the observed instant exactly once, and use that one
 //!    value for every authorization made in the tick (E30);
-//! 2. **admit** — duplicate-suppress each ready command, record its
-//!    acceptance, drive the run-state algebra, then gate, reserve, dispatch
-//!    and record the outcome;
+//! 2. **admit** — take each command the door journaled and has not reduced,
+//!    record its acceptance, drive the run-state algebra, then gate, reserve,
+//!    dispatch and record the outcome;
 //! 3. **reconcile** — for every effect whose journal position is still
 //!    `Reserved`, ask its owner what happened. This is where a resumed run
 //!    and an ambiguous outcome both land;
@@ -17,6 +17,13 @@
 //! Every stage is bounded by an explicit constant, every collection is a
 //! `BTreeMap` or an insertion-ordered `Vec`, and nothing consults the wall
 //! clock except stage 1.
+//!
+//! # The one way in
+//!
+//! A command enters through [`Runtime::submit_protocol`] and nowhere else: it
+//! negotiates, meets the payload ceiling and its tenant's share, and is
+//! journaled before the caller is answered. There is no unjournaled queue
+//! beside that door (larry#485, ADR 0184).
 //!
 //! # The one place the fence is enforced
 //!
@@ -61,13 +68,11 @@ use live::{LiveEffect, OwnerReach, RunLive};
 
 pub use approval::{Answer, Decision, Question, QuestionError, Subject};
 pub use display::DisplayedEffect;
-use display::ReadyCommand;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use lgwks_bot::kernel::clock::Clock;
 
-use larry_contracts::command::{Command, CommandKind};
 use larry_contracts::effect::{
     EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
 };
@@ -76,7 +81,6 @@ use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use larry_contracts::replay::DenialReason;
 use larry_contracts::state::{RunState, TransitionEvent};
 
-use crate::MAX_READY_WORK;
 use crate::error::RuntimeError;
 use crate::fence::{FenceRefusal, RevocationFence};
 use crate::journal::{Journal, JournalEntry};
@@ -89,8 +93,6 @@ use crate::projection::{EffectPhase, ProjectionBackend};
 pub struct TickReport {
     /// First-time command admissions in this tick.
     admitted: Vec<CommandId>,
-    /// Duplicate commands excluded from execution.
-    duplicates: Vec<CommandId>,
     /// Operations authorized in this tick.
     authorized: Vec<OperationId>,
     /// Authorization refusals with their deterministic reasons.
@@ -126,13 +128,6 @@ impl TickReport {
     #[must_use]
     pub fn admitted(&self) -> &[CommandId] {
         &self.admitted
-    }
-
-    /// Commands recognised as idempotent replays; the reducer did not fold
-    /// them twice (E28).
-    #[must_use]
-    pub fn duplicates(&self) -> &[CommandId] {
-        &self.duplicates
     }
 
     /// Effects the gate authorized this tick.
@@ -221,8 +216,6 @@ pub struct Runtime<P, O> {
     clock: Clock,
     /// Current authority check for mutating reaches.
     fence: RevocationFence,
-    /// Bounded queue of commands awaiting admission.
-    ready: VecDeque<ReadyCommand>,
     /// Durably admitted commands not yet reduced, in journal order (E28).
     admitted: VecDeque<Admitted>,
     /// The journal's questions and their answers (E30).
@@ -277,7 +270,6 @@ where
             owner,
             clock,
             fence,
-            ready: VecDeque::new(),
             admitted: VecDeque::new(),
             questions: approval::Book::default(),
             settings,
@@ -288,38 +280,6 @@ where
             live: BTreeMap::new(),
             tick_count: 0,
         })
-    }
-
-    /// Queues a command for admission. Queuing is not acceptance: the command
-    /// enters the journal only when a tick admits it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RuntimeError::ReadyWorkFull`] when the ready queue is at its
-    /// bound. The caller must drain a tick; the runtime never silently drops
-    /// a submission (Cell 05). A question or an answer is refused
-    /// [`RuntimeError::UnsupportedCommand`]: it enters only through
-    /// [`Self::submit_protocol`], from a client that can serve a human (E30).
-    pub fn submit(&mut self, command: Command) -> Result<(), RuntimeError> {
-        let kind = command.content().kind();
-        if matches!(kind, CommandKind::Ask | CommandKind::Answer) {
-            return Err(RuntimeError::UnsupportedCommand(kind));
-        }
-        self.enqueue(ReadyCommand {
-            command,
-            display: None,
-        })
-    }
-
-    /// Enqueues one descriptor under the shared bound.
-    fn enqueue(&mut self, command: ReadyCommand) -> Result<(), RuntimeError> {
-        if self.ready.len() >= MAX_READY_WORK {
-            return Err(RuntimeError::ReadyWorkFull {
-                capacity: MAX_READY_WORK,
-            });
-        }
-        self.ready.push_back(command);
-        Ok(())
     }
 
     /// The authoritative journal.
@@ -428,7 +388,7 @@ where
     fn stages(&mut self) -> Result<TickReport, RuntimeError> {
         let at = sample(&self.clock)?;
         let mut report = TickReport::default();
-        self.pump_ready(at, &mut report)?;
+        self.promote_admitted(at, &mut report)?;
         self.pump_reconciliation(at, &mut report)?;
         self.pump_cancellation(&mut report)?;
         Ok(report)
@@ -451,9 +411,9 @@ where
 
     // ── stage 2: admit, gate, reserve, dispatch, observe ────────────────────
 
-    // `pump_ready`, `admit_ready` and `admit_work` live in `admission`, the
-    // module that owns command admission, and record one command's refusal in
-    // the report without ending the tick (larry#329).
+    // `promote_admitted` and `admit_work` live in `admission`, the module that
+    // owns command admission, and record one command's refusal in the report
+    // without ending the tick (larry#329).
 
     /// Records an observed outcome and, when it may terminate the effect,
     /// publishes the disposition.
@@ -758,7 +718,6 @@ where
         owner,
         clock,
         fence,
-        ready: VecDeque::new(),
         admitted: pending,
         questions,
         budgets,

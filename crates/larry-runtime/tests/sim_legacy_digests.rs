@@ -21,8 +21,8 @@ use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersion
 use larry_runtime::runtime::{Answer, Decision, Question, Runtime, Subject, restore};
 
 use support::{
-    TestRuntime, clock, command_id, epoch, operation, proposal, run, seeded, settings, submit,
-    succeeded, tenant,
+    Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, seeded, settings,
+    submit, succeeded, tenant,
 };
 
 /// What a test returns.

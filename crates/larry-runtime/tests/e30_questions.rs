@@ -399,14 +399,10 @@ fn e30_a_headless_client_is_refused_and_nothing_is_written() -> Outcome {
     ));
     let plain = offer(t1, &[ProtocolCapability::SubmitCommand], false);
     assert!(matches!(
-        rt.submit_protocol(&plain, question.clone(), None),
+        rt.submit_protocol(&plain, question, None),
         Err(RuntimeError::Protocol(ProtocolError::CapabilityMissing {
             capability: ProtocolCapability::HumanQuestion
         }))
-    ));
-    assert!(matches!(
-        rt.submit(question),
-        Err(RuntimeError::UnsupportedCommand(CommandKind::Ask))
     ));
     assert!(rt.journal().is_empty());
     let subject = subject_of(&item, run(1), 1);
