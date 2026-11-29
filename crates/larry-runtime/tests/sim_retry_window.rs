@@ -26,7 +26,7 @@ use lgwks_bot::kernel::cap::Cap;
 
 use seed::step;
 use sim_kit::read_work;
-use support::{clock, command_id, operation, settings, submit, tenant, unknown};
+use support::{Client, clock, command_id, operation, settings, submit, tenant, unknown};
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;

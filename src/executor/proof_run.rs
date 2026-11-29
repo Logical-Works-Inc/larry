@@ -1,19 +1,28 @@
-//! Runs the commands a task's proof names and records what each did (larry#701, ADR 0179).
+//! Runs the commands a task's proof names and records what each did (larry#701, larry#710,
+//! ADR 0179).
 //!
 //! "Before" numbers are measured on a second clone of the base, nested under the run's own
-//! workspace so the run's sweep covers it and nothing it leaves enters the diff. Journeys and
-//! "after" numbers happen once the diff is taken, so their artifacts are not the change
-//! either. Each runs as an acceptance command does, under the same deadline and the same
-//! cancel.
+//! workspace so the run's sweep covers it and nothing it leaves enters the diff. Journeys,
+//! "after" numbers and the mutation run happen once the diff is taken, so their artifacts are
+//! not the change either. Each runs as an acceptance command does, under the same deadline and
+//! the same cancel.
 
+use std::io::ErrorKind;
+use std::path::Path;
 use std::time::Duration;
 
-use lgwks_std::json::{Value, json};
+use lgwks_macros::Error;
+use lgwks_std::json::{self, Value, json};
 
 use super::ceiling::Deadline;
 use super::run::{Place, RunHooks, run_command};
-use super::task::{Number, ProofPlan};
+use super::task::{Mutation, Number, ProofPlan};
 use super::{ExecError, Ledger, Settings, Task, Watch};
+use crate::governance::read::{ReadFault, read_bounded};
+use crate::mutants::{EntryFault, judged};
+
+/// Largest outcomes file read, in bytes.
+const MAX_OUTCOMES_BYTES: u64 = 4_194_304;
 
 /// Most bytes of one stream a proof command's result keeps: its end, where a failure is told.
 const MAX_STREAM_BYTES: usize = 4_096;
@@ -91,13 +100,14 @@ impl Runner<'_> {
         Ok(measured)
     }
 
-    /// Runs the journeys and the "after" numbers over the changed tree, and returns the
-    /// report's proof member beside `before`.
+    /// Runs the journeys, the "after" numbers and the mutation run over the changed `tree`, and
+    /// returns the report's proof member beside `before`.
     pub(super) fn after(
         &mut self,
         plan: &ProofPlan,
         before: &[Option<String>],
         place: Place<'_>,
+        tree: &Path,
     ) -> Result<Value, ExecError> {
         let mut journeys = Vec::with_capacity(plan.journeys.len());
         for journey in &plan.journeys {
@@ -120,12 +130,121 @@ impl Runner<'_> {
                 })
             })
             .collect();
+        let mutants = match plan.mutants {
+            Some(ref mutation) => self.mutate(mutation, place, tree)?,
+            None => Value::Null,
+        };
         Ok(json!({
+            "mutants": mutants,
             "journeys": journeys,
             "numbers": numbers,
             "claims": plan.claims,
         }))
     }
+
+    /// Runs the mutation command and reads the outcomes file it wrote. A file that was there
+    /// before the command is not its receipt. The command's exit status is not a gate: a
+    /// mutation run exits non-zero when a mutant survives, which the outcomes say.
+    fn mutate(
+        &mut self,
+        mutation: &Mutation,
+        place: Place<'_>,
+        tree: &Path,
+    ) -> Result<Value, ExecError> {
+        let faulted = |result: Value, fault: OutcomesFault| {
+            json!({
+                "command": mutation.command,
+                "result": result,
+                "outcomes": [],
+                "fault": fault.to_string(),
+            })
+        };
+        match std::fs::symlink_metadata(tree.join(&mutation.outcomes)) {
+            Err(cause) if cause.kind() == ErrorKind::NotFound => {}
+            Err(cause) => return Ok(faulted(Value::Null, OutcomesFault::Unchecked(cause))),
+            Ok(_there) => return Ok(faulted(Value::Null, OutcomesFault::AlreadyThere)),
+        }
+        let Some(result) = self.run(&mutation.command, place)? else {
+            return Ok(faulted(Value::Null, OutcomesFault::NotRun));
+        };
+        match outcomes(tree, &mutation.outcomes) {
+            Ok(outcomes) => Ok(json!({
+                "command": mutation.command,
+                "result": result,
+                "outcomes": outcomes,
+            })),
+            Err(fault) => Ok(faulted(result, fault)),
+        }
+    }
+}
+
+/// Why a mutation run proves nothing, sealed as the report's `fault`.
+#[derive(Debug, Error)]
+enum OutcomesFault {
+    /// The outcomes path could not be looked at before the command.
+    #[error("the outcomes path cannot be checked: {0}")]
+    Unchecked(#[source] std::io::Error),
+    /// The outcomes file was in the tree before the command ran.
+    #[error("the outcomes file was there before the mutation command ran")]
+    AlreadyThere,
+    /// The task's deadline was spent first.
+    #[error("the task deadline passed before the mutation command ran")]
+    NotRun,
+    /// The command wrote no file.
+    #[error("the mutation command wrote no outcomes file: {0}")]
+    Missing(#[source] std::io::Error),
+    /// A link is on the file's path.
+    #[error("the outcomes file is behind a link")]
+    Linked,
+    /// The path holds no regular file.
+    #[error("the outcomes path is not a regular file")]
+    NotRegular,
+    /// The file is past the bound.
+    #[error("the outcomes file is {bytes} bytes, past {}", MAX_OUTCOMES_BYTES)]
+    TooLarge {
+        /// The file's length.
+        bytes: u64,
+    },
+    /// The system refused the read.
+    #[error("the outcomes file cannot be read: {0}")]
+    Unreadable(#[source] std::io::Error),
+    /// The file is not JSON.
+    #[error("the outcomes file is not JSON: {0}")]
+    NotJson(#[source] json::Error),
+    /// An entry is not one cargo-mutants writes.
+    #[error("the outcomes file {0}")]
+    Entry(EntryFault),
+}
+
+impl From<ReadFault> for OutcomesFault {
+    fn from(fault: ReadFault) -> OutcomesFault {
+        match fault {
+            ReadFault::Missing(cause) => OutcomesFault::Missing(cause),
+            ReadFault::Symlink => OutcomesFault::Linked,
+            ReadFault::NotRegular { .. } => OutcomesFault::NotRegular,
+            ReadFault::TooLarge { bytes } => OutcomesFault::TooLarge { bytes },
+            ReadFault::Unreadable(cause) => OutcomesFault::Unreadable(cause),
+        }
+    }
+}
+
+/// The mutants and outcomes of the cargo-mutants file at `relative` under `tree`, or why the
+/// file proves nothing.
+fn outcomes(tree: &Path, relative: &str) -> Result<Vec<Value>, OutcomesFault> {
+    let bytes = read_bounded(tree, Path::new(relative), MAX_OUTCOMES_BYTES)?;
+    let value = json::from_slice::<Value>(&bytes).map_err(OutcomesFault::NotJson)?;
+    let entries = judged(&value).map_err(OutcomesFault::Entry)?;
+    Ok(entries
+        .into_iter()
+        .map(|(mutant, outcome)| {
+            json!({
+                "file": mutant.file,
+                "line": mutant.line,
+                "name": mutant.name,
+                "outcome": outcome.label(),
+            })
+        })
+        .collect())
 }
 
 /// Cuts the stream member `name` of `result` to its last [`MAX_STREAM_BYTES`], counting what

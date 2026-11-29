@@ -1,5 +1,7 @@
 //! Seeded E63 proposals try to turn model-authored security claims into authority.
 
+mod support;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
@@ -11,6 +13,7 @@ use larry_contracts::replay::{CapabilitySnapshot, DenialReason, PolicySnapshot, 
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::runtime::{Runtime, RuntimeSettings, TickReport};
+use support::Client;
 
 type TestRuntime = Runtime<larry_runtime::projection::FoldProjection, ScriptedOwner>;
 

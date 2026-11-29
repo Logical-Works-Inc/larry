@@ -10,6 +10,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use larry_contracts::authority::Scope;
+use larry_contracts::command::CommandAcceptance;
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::ids::ContentDigest;
 use larry_runtime::journal::{Journal, JournalEntry};
@@ -19,8 +20,8 @@ use larry_runtime::runtime::{TickReport, restore};
 
 use crate::support::temp_dir::TempDir;
 use crate::support::{
-    TestRuntime, clock, command_id, operation, proposal, run, runtime_with, seeded, settings,
-    submit, tenant,
+    Client, TestRuntime, clock, command_id, operation, proposal, run, runtime_with, seeded,
+    settings, submit, tenant,
 };
 
 /// A fallible simulation step; setup failures propagate instead of panicking.
@@ -189,18 +190,17 @@ pub(crate) fn dispatch(
 
 /// Submits a work proposal as a `Submit` command with a one-byte identity.
 pub(crate) trait Offer {
-    /// Submits `body` as command `id`.
+    /// Submits `body` as command `id` and says how the door accepted it.
     ///
     /// # Errors
     ///
     /// Propagates the command encoding error and the admission refusal.
-    fn offer(&mut self, id: u8, body: &WorkProposal) -> Sim<()>;
+    fn offer(&mut self, id: u8, body: &WorkProposal) -> Sim<CommandAcceptance>;
 }
 
 impl Offer for TestRuntime {
-    fn offer(&mut self, id: u8, body: &WorkProposal) -> Sim<()> {
-        self.submit(submit(command_id(id), body)?)?;
-        Ok(())
+    fn offer(&mut self, id: u8, body: &WorkProposal) -> Sim<CommandAcceptance> {
+        Ok(Client::submit(self, submit(command_id(id), body)?)?)
     }
 }
 

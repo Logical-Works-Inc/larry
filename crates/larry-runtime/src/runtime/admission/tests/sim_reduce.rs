@@ -65,8 +65,8 @@ struct Case {
     capacity: usize,
 }
 
-/// Runs B's commands, then A's through the form `seed` picks (the ready queue
-/// or durable admission), and returns the runtime after A's tick failed.
+/// Runs B's commands, then admits A's, and returns the runtime after A's tick
+/// failed.
 fn drive_to_failure(seed: u64, mut runtime: Rt) -> Result<Case, Box<dyn std::error::Error>> {
     let (mut b_ids, mut b_runs) = (Vec::new(), Vec::new());
     let mut tenant_b = None;
@@ -80,11 +80,7 @@ fn drive_to_failure(seed: u64, mut runtime: Rt) -> Result<Case, Box<dyn std::err
     runtime.tick()?;
     let b_states = b_states_of(&runtime, &b_runs);
     let (first, run_a) = work(seed, 0, 0)?;
-    if seed.is_multiple_of(2) {
-        runtime.submit(first.clone())?;
-    } else {
-        runtime.ack(first.clone())?;
-    }
+    runtime.ack(first.clone())?;
     let capacity = runtime.journal().capacity();
     let failed = runtime.tick();
     assert!(
@@ -149,10 +145,11 @@ fn reduces_a_once(seed: u64, restored: &mut Rt, a_id: CommandId, b_ids: Vec<Comm
 
 /// larry#219: for every seed, A's command fails to record its acceptance at
 /// the point the ceiling picks. It stays pending in the journal's own order, a
-/// retry of it through the queue, the protocol and a flood is never a silent
-/// duplicate, a foreign tenant cannot take its run, B's runs do not move, and a
-/// restore with room reduces it once. The reference is the fold of the journal:
-/// the commands it holds without `CommandAccepted`.
+/// retry of it, alone or in a flood, is answered as a duplicate only while the
+/// pending set holds it and every tick still refuses typed, a foreign tenant
+/// cannot take its run, B's runs do not move, and a restore with room reduces
+/// it once. The reference is the fold of the journal: the commands it holds
+/// without `CommandAccepted`.
 #[test]
 fn sim_a_reduce_failure_then_retry_is_never_a_silent_duplicate() -> Outcome {
     for seed in 0..32_u64 {
@@ -182,36 +179,26 @@ fn sim_a_reduce_failure_then_retry_is_never_a_silent_duplicate() -> Outcome {
             "seed {seed}: only B's commands are accepted"
         );
 
-        // A retry, once and then a seeded flood: each is refused with the same
-        // typed error, none is answered as a duplicate, none is dropped, and the
-        // journal does not grow past its ceiling.
+        // A retry, once and then a seeded flood: each is `DuplicateReplay` only
+        // because the pending set still holds the command, each tick refuses
+        // with the same typed error, and the journal does not grow.
         for attempt in 1..=usize::try_from(seed % 4)?.saturating_add(1) {
-            case.runtime.submit(case.first.clone())?;
+            let (acceptance, _) =
+                case.runtime
+                    .submit_protocol(&offer(tenant_a), case.first.clone(), None)?;
+            assert_eq!(acceptance, CommandAcceptance::DuplicateReplay);
             let retry = case.runtime.tick();
             assert!(
                 matches!(retry, Err(RuntimeError::JournalFull { .. })),
-                "seed {seed}: retry {attempt} is refused typed, not a duplicate: {retry:?}"
+                "seed {seed}: tick {attempt} is refused typed: {retry:?}"
             );
-            assert_eq!(pending(&case.runtime), [a_id], "seed {seed}: still pending");
             assert_eq!(
-                case.runtime.ready.len(),
-                attempt,
-                "seed {seed}: kept queued"
+                pending(&case.runtime),
+                [a_id],
+                "seed {seed}: held, not lost"
             );
             assert_eq!(case.runtime.journal().len(), case.capacity);
         }
-
-        // The protocol retry is `DuplicateReplay` only while the pending set
-        // holds the command for its one reduction.
-        let (acceptance, _) =
-            case.runtime
-                .submit_protocol(&offer(tenant_a), case.first.clone(), None)?;
-        assert_eq!(acceptance, CommandAcceptance::DuplicateReplay);
-        assert_eq!(
-            pending(&case.runtime),
-            [a_id],
-            "seed {seed}: held, not lost"
-        );
 
         // Tenant B cannot adopt A's run, and its own runs have not moved.
         let steer = idle_body(
@@ -251,12 +238,12 @@ fn sim_a_reduce_failure_then_retry_is_never_a_silent_duplicate() -> Outcome {
             runtime.into_journal(),
         )?;
         reduces_a_once(seed, &mut restored, a_id, b_ids)?;
-        restored.submit(first)?;
         assert_eq!(
-            restored.tick()?.duplicates(),
-            &[a_id],
+            restored.ack(first)?,
+            CommandAcceptance::DuplicateReplay,
             "seed {seed}: after its reduction the retry is a duplicate"
         );
+        assert!(restored.tick()?.admitted().is_empty(), "seed {seed}: once");
     }
     Ok(())
 }
@@ -440,11 +427,15 @@ fn interleaved(seed: u64) -> Result<u64, Box<dyn std::error::Error>> {
                 );
             }
             1 => {
-                runtime.submit(line.first.clone())?;
+                assert_eq!(
+                    runtime.ack(line.first.clone())?,
+                    CommandAcceptance::DuplicateReplay,
+                    "seed {seed} step {step}: A's retry finds it held"
+                );
                 let retry = runtime.tick();
                 assert!(
                     matches!(retry, Err(RuntimeError::JournalFull { .. })),
-                    "seed {seed} step {step}: A's retry is refused typed: {retry:?}"
+                    "seed {seed} step {step}: A's tick is refused typed: {retry:?}"
                 );
             }
             _ => {
@@ -507,21 +498,21 @@ fn restored_reduces_once(
     let owner = restored.projection().run_tenant(line.first_run);
     assert_eq!(owner, Some(line.first.tenant()), "seed {seed}: A's run");
     for item in &order {
-        restored.submit(item.clone())?;
+        assert_eq!(
+            restored.ack(item.clone())?,
+            CommandAcceptance::DuplicateReplay,
+            "seed {seed}: every retry is now a duplicate"
+        );
     }
-    assert_eq!(
-        restored.tick()?.duplicates(),
-        ids_of(&order).as_slice(),
-        "seed {seed}: every retry is now a duplicate"
-    );
+    assert!(restored.tick()?.admitted().is_empty(), "seed {seed}: once");
     Ok(trace_hash(restored.journal()))
 }
 
 /// larry#219, the neighbour and the double-clicker: tenant A's reduce fails
 /// with B's commands pending ahead of and behind it; B and A retry in a seeded
-/// order, a second tenant hijacks A's command id, and A's queued retry is
-/// refused typed. Nothing is dropped, doubled or crossed, the pending order is
-/// the journal's, and one seed gives one trace hash.
+/// order, a second tenant hijacks A's command id, and every tick after A's
+/// retry is refused typed. Nothing is dropped, doubled or crossed, the pending
+/// order is the journal's, and one seed gives one trace hash.
 #[test]
 fn sim_a_reduce_failure_interleaved_with_a_second_tenants_retries_never_crosses_tenants() -> Outcome
 {
