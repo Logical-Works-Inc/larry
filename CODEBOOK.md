@@ -17,7 +17,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 
 Each organ's rows are in one part under `docs/codebook/`, read with this index as one document
 (larry#763, ADR 0205). A new row or module-map bullet goes into its organ's part; a new organ is a new
-part, linked here.
+part, linked here. A seeded sim file is named in the row of the module it drives.
 
 - [contracts](/docs/codebook/contracts.md)
 - [runtime](/docs/codebook/runtime.md): the tick, the journal, its file and the rewrite of that file
