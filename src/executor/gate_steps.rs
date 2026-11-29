@@ -257,7 +257,11 @@ impl<'env> Commands<'env, '_> {
         // from the journal's own evidence: a settled run keeps its sealed report in
         // the ledger, and one whose executor died mid-task settles as unknown here.
         if acceptance == CommandAcceptance::DuplicateReplay {
-            return Ok(Reach::Refused(settled_line(self.runtime, ids.run)));
+            return Ok(Reach::Refused(settled_line(
+                self.runtime,
+                self.tenant,
+                ids.run,
+            )?));
         }
         let tick = match self.runtime.tick() {
             Ok(tick) => tick,
@@ -322,16 +326,22 @@ impl<'env> Commands<'env, '_> {
 /// what the run this request names settled as. A run nobody here can observe any
 /// more reports `recovered`, so the caller can tell an earlier run's evidence from
 /// work this call refused (larry#182 defect 3).
-fn settled_line<P, O>(runtime: &Runtime<P, O>, run: RunId) -> String
+fn settled_line<P, O>(
+    runtime: &Runtime<P, O>,
+    tenant: TenantId,
+    run: RunId,
+) -> Result<String, ExecError>
 where
     P: ProjectionBackend + Default,
     O: EffectOwner,
 {
-    match runtime.projection().run_state(run) {
-        Some(larry_contracts::state::RunState::OutcomeUnknown) => {
-            String::from("gate: the run was recovered from its journal as unknown")
-        }
-        Some(state) => format!("gate: the run is already recorded as {state:?}"),
-        None => String::from("gate: the request is already recorded under this run id"),
-    }
+    Ok(
+        match runtime.status(tenant, run).map_err(ExecError::Gate)? {
+            Some(larry_contracts::state::RunState::OutcomeUnknown) => {
+                String::from("gate: the run was recovered from its journal as unknown")
+            }
+            Some(state) => format!("gate: the run is already recorded as {state:?}"),
+            None => String::from("gate: the request is already recorded under this run id"),
+        },
+    )
 }

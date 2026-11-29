@@ -7,6 +7,8 @@
 
 mod support;
 
+#[path = "sim_runtime_lifetime/answers.rs"]
+mod answers;
 #[path = "sim_runtime_lifetime/file.rs"]
 mod file;
 #[path = "../../../tests/support/ps.rs"]
@@ -38,6 +40,12 @@ use support::{Client, TestRuntime, clock, epoch, proposal, settings, submit, suc
 
 /// A fallible simulation.
 type Sim<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// The most the resident set may grow from run 10,000 to run 100,000 (larry#786):
+/// a retired run leaves no byte in memory, so what grows is the store's bounded
+/// page cache and the fixture owner's own list of what it was sent. With the
+/// answers in memory it grew by about 29,000 KiB.
+const FLAT_KIB: u64 = 8_192;
 
 /// Sixteen bytes that order by `index`, as a time-ordered id does.
 fn ordered(index: u64, tag: u8) -> [u8; 16] {
@@ -180,7 +188,7 @@ fn sim_a_hundred_thousand_sequential_runs_on_one_runtime() -> Sim {
     )?;
     assert!(longest <= 1_024, "the journal held {longest} entries");
     assert!(
-        peak.saturating_sub(early) <= 65_536,
+        peak.saturating_sub(early) <= FLAT_KIB,
         "rss grew from {early} KiB to {peak} KiB over 90,000 runs"
     );
     assert_eq!(spent.len(), 16, "every tenant ran");
@@ -193,11 +201,15 @@ fn sim_a_hundred_thousand_sequential_runs_on_one_runtime() -> Sim {
     }
     assert_eq!(runtime.owner().dispatched().len(), 100_000);
     assert!(!holds(&runtime, 1), "the first run retired");
-    let projection = runtime.projection();
-    assert_eq!(projection.run_state(run_of(1)), Some(RunState::Completed));
+    let owner = drawn(seed, 1);
     assert_eq!(
-        projection.run_tenant(run_of(1)),
-        Some(tenant(drawn(seed, 1)))
+        runtime.status(tenant(owner), run_of(1))?,
+        Some(RunState::Completed)
+    );
+    let stranger = runtime.status(tenant(owner % 16 + 1), run_of(1));
+    assert!(
+        matches!(stranger, Err(RuntimeError::RunTenantMismatch { .. })),
+        "{stranger:?}"
     );
     Ok(())
 }
@@ -223,12 +235,10 @@ fn sim_a_restore_after_a_retirement_keeps_what_retired_runs_answer() -> Sim {
         let mut restored: TestRuntime =
             restore(holding(2)?, succeeding(after..=after), clock()?, journal)?;
         assert_eq!(restored.remaining_budget(holder), left, "seed {seed}");
-        let projection = restored.projection();
         assert_eq!(
-            projection.run_state(run_of(base)),
+            restored.status(holder, run_of(base))?,
             Some(RunState::Completed)
         );
-        assert_eq!(projection.run_tenant(run_of(base)), Some(holder));
         let replay = restored.submit(command(holder, base)?);
         assert!(
             matches!(replay, Err(RuntimeError::RunRetired { .. })),
@@ -266,7 +276,7 @@ fn sim_an_unasked_draft_run_retires_and_answers_draft() -> Sim {
         runtime.tick()?;
         assert!(!holds(&runtime, refused), "seed {seed}: retired");
         assert_eq!(
-            runtime.projection().run_state(run_of(refused)),
+            runtime.status(holder, run_of(refused))?,
             Some(RunState::Draft)
         );
     }
@@ -635,7 +645,7 @@ fn sim_a_long_lived_runtime_outlives_both_journal_ceilings() -> Sim {
         assert!(longest <= bound, "{quota:?}: {longest} entries");
         assert!(!holds(&runtime, 1), "{quota:?}: the first run retired");
         assert_eq!(
-            runtime.projection().run_state(run_of(1)),
+            runtime.status(tenant(drawn(seed, 1)), run_of(1))?,
             Some(RunState::Completed)
         );
         assert_eq!(runtime.owner().dispatched().len(), 2_000);

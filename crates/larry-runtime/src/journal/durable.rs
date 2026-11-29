@@ -23,7 +23,9 @@
 //! A retirement rewrites the file (larry#792): the new one is made beside it as
 //! `<file>.next`, synced and renamed over it, so a kill leaves the old file or
 //! the new one, never part of either. The store's `continue_with` would keep
-//! every superseded file (logicalworks-crates#1180).
+//! every superseded file (logicalworks-crates#1180). The answers of retired
+//! runs are rows of `<file>.retired`, whose seal the new file holds
+//! (larry#786).
 
 use std::path::{Path, PathBuf};
 
@@ -277,6 +279,14 @@ impl Backing {
             bytes,
         };
         Ok((backing, entries))
+    }
+
+    /// Where the answers of this file's retired runs are kept: beside it, as
+    /// `<file>.retired`.
+    pub(super) fn retired_path(&self) -> PathBuf {
+        let mut path = self.path.clone().into_os_string();
+        path.push(".retired");
+        PathBuf::from(path)
     }
 
     /// Encodes `entry`, tags it after the record before it and stages it.
