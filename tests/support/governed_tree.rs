@@ -21,7 +21,7 @@ pub(crate) const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// The shipped binary.
 pub(crate) const LARRY: &str = env!("CARGO_BIN_EXE_larry");
 /// The top-level governed documents.
-pub(crate) const DOCUMENTS: [&str; 7] = [
+pub(crate) const DOCUMENTS: [&str; 8] = [
     "README.md",
     "index.md",
     "specification.md",
@@ -29,6 +29,7 @@ pub(crate) const DOCUMENTS: [&str; 7] = [
     "AGENTS.md",
     "GOVERNANCE.md",
     "log.md",
+    "CODEBOOK.md",
 ];
 /// The directories copied whole beside the documents.
 const COPIED: [&str; 3] = ["docs", "tools/receipts", "tools/tracker"];
