@@ -402,6 +402,36 @@ fn a_failed_reload_is_counted_and_costs_no_counts() -> TestResult {
 }
 
 #[test]
+fn a_killed_host_keeps_its_printed_lines_and_counts_again_from_zero() -> TestResult {
+    let state = fresh_state_dir()?;
+    let acme = issue_key(&state, "acme")?;
+    let mut serving = start_on(&state)?;
+    let addr = serving.addr();
+    assert_eq!(get(addr, "/t/acme/whoami", Some(&acme))?.0, 200);
+    assert_eq!(get(addr, "/t/acme/whoami", None)?.0, 401);
+    assert_eq!(
+        read_events(&mut serving, 2)?,
+        vec![served("acme", "/whoami"), refused("acme", "missing_bearer")],
+        "both lines are out before the kill"
+    );
+    let (killed, _) = serving.signal_and_wait("KILL")?;
+    assert!(!killed.success(), "the host was killed: {killed}");
+    let mut again = start_on(&state)?;
+    assert_eq!(
+        metrics(again.addr(), "acme", &acme)?,
+        counts("acme", [0, 0], [0, 0, 1], [0, 0]),
+        "the counts start at zero: the printed lines are the record"
+    );
+    assert_eq!(
+        read_events(&mut again, 1)?,
+        vec![served("acme", "/metrics")]
+    );
+    let (status, stderr) = again.signal_and_wait("TERM")?;
+    assert!(status.success(), "stops clean: {stderr}");
+    Ok(())
+}
+
+#[test]
 fn a_stalled_log_reader_costs_counted_lines_and_never_a_request_or_the_stop() -> TestResult {
     let state = fresh_state_dir()?;
     let acme = issue_key(&state, "acme")?;

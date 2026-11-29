@@ -55,7 +55,7 @@ sources: [/docs/product/README.md, larry#114, larry#125, /docs/adr/0002-ship-che
 - [x] #182 defect 3: a run id never repeats across processes, and a client retry that names its idempotency key runs once (ADR 0037). Proof: the keyed retry runs its command once and both receipts verify; a killed run's keyed retry answers from its recovered journal and runs nothing; 858 tests. PR #218.
 
 ## 4. Track 2: the operator agent, the Copilot answer (#70)
-- [x] #88 `larry serve` on lgwks_bot::app, not Loco (ADR 0021): PR #167, 756 tests; cold 45.97 s, 225 crates; probe p99 0.221 ms.
+- [x] #88 `larry serve` on lgwks_bot::app, not Loco (ADR 0021): PR #167, 756 tests; cold 45.97 s, 225 crates; probe p99 0.221 ms. #727 (part of #504) one line and one count per refused bearer, route answer and reload, and a tenant reads its own counts (ADR 0189): PR #749, the metrics route answered 404 before, 116 of 116 serve, checklist and ADR tests pass on oracle, keyed probe p50 275 us before and 301 us after, p99 4.18 ms and 3.58 ms (old and new alternated, loaded box).
 - [ ] #89 tenant keys and human sign-in. Proof: two identities on one run id at once. Service keys: #168, PR #169.
 - [ ] #90 runtime API over the durable journal. Proof: two tenants under kill -9 of `larry serve`.
 - [ ] #91 out-of-band approval mail. Proof: an impersonated approval is refused with a typed error.
