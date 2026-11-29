@@ -21,11 +21,11 @@ part, linked here. A seeded sim file is named in the row of the module it drives
 
 - [contracts](/docs/codebook/contracts.md)
 - [runtime](/docs/codebook/runtime.md): the tick, the journal, its file, the rewrite of that file and the answers of retired runs
-- [executor](/docs/codebook/executor.md): `larry exec`, terminal sessions and their skills, each effect gated (ADR 0201), the sealed report and its RFC 8785 bytes (ADR 0232), a person's withdrawal of a run, the ledger and confinement
+- [executor](/docs/codebook/executor.md): `larry exec`, terminal sessions and their skills, each effect gated (ADR 0201), the sealed report and its RFC 8785 bytes (ADR 0236), a person's withdrawal of a run, the ledger, confinement and the code mode sandbox
 - [model](/docs/codebook/model.md)
 - [tui](/docs/codebook/tui.md): the terminal, its frame, the composer and its cursor, and sessions
 - [mcp and acp](/docs/codebook/mcp-acp.md)
-- [serve](/docs/codebook/serve.md): `larry serve`, its tenant keys and the tasks a tenant submits over HTTP
+- [serve](/docs/codebook/serve.md): `larry serve`, its tenant keys, the tasks a tenant submits over HTTP and what the host says and counts about each answer
 - [eval](/docs/codebook/eval.md)
 - [governance](/docs/codebook/governance.md)
 - [mascot, mutants and rerank](/docs/codebook/tools.md)

@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0232: receipts are sealed over JCS bytes"
+title: "ADR 0236: receipts are sealed over JCS bytes"
 description: Why Larry writes RFC 8785 bytes itself and builds no value tree of a report until its seal has passed.
-resource: /docs/adr/0232-receipts-are-sealed-over-jcs-bytes.md
+resource: /docs/adr/0236-receipts-are-sealed-over-jcs-bytes.md
 tags: [larry, adr, executor, receipt, signature]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: RFC 8785 vectors through the shipped binary red then green; old and new binaries verified each other on the build box, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#503, larry#86, logicalworks-crates#1184]
 ---
 
-# 0232: receipts are sealed over JCS bytes
+# 0236: receipts are sealed over JCS bytes
 
 Status: accepted, 2026-11-29 (larry#503).
 

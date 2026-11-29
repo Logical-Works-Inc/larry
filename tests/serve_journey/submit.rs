@@ -319,7 +319,7 @@ fn two_tenants_submit_over_http_and_a_kill_runs_nothing_twice() -> TestResult {
 #[test]
 fn a_submission_the_door_refuses_writes_nothing() -> TestResult {
     let world = World::new(&["acme"])?;
-    let serving = world.serve()?;
+    let mut serving = world.serve()?;
     let addr = serving.addr();
     let task = world.task("refused", &["true"]);
     let mut outside = world.task("refused", &["true"]);
@@ -413,7 +413,33 @@ fn a_submission_the_door_refuses_writes_nothing() -> TestResult {
         "an overlapping range and an unknown extra capability are served: {body}"
     );
     assert_eq!(world.kept_rows()?, 1, "the served submission keeps its row");
+    // The edge's refusal, the eight of the door and the served run: one line each.
+    assert_eq!(
+        submit_statuses(&mut serving, 10)?,
+        [400, 400, 400, 400, 400, 400, 400, 400, 403, 200],
+        "each line carries the status its client got, the served run's 200 too"
+    );
     Ok(())
+}
+
+/// The statuses of the next `count` lines, each of which must be the observer's line for
+/// a submit.
+fn submit_statuses(serving: &mut Serving, count: usize) -> Result<Vec<u64>, Box<dyn Error>> {
+    let mut statuses = Vec::with_capacity(count);
+    for _ in 0..count {
+        let line: Value = json::from_str(&serving.next_raw_line()?)?;
+        assert_eq!(
+            (line.get("event"), line.get("route")),
+            (Some(&json!("answered")), Some(&json!("/tasks"))),
+            "the observer says each submit, the door none: {line}"
+        );
+        statuses.push(
+            line.get("status")
+                .and_then(Value::as_u64)
+                .ok_or("a status")?,
+        );
+    }
+    Ok(statuses)
 }
 
 #[test]

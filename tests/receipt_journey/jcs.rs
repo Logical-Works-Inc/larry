@@ -115,5 +115,19 @@ fn jcs_vectors_are_byte_equal() -> TestResult {
     let said = String::from_utf8_lossy(&twice.stderr);
     assert_eq!(twice.status.code(), Some(1), "a name given twice: {said}");
     assert!(said.contains("given twice"), "the refusal names it: {said}");
+    // The `receipt` member is read before anything is trusted, so it is held to 4,096
+    // canonical bytes and refused by its length.
+    let padded = format!("{{\"receipt\":{{\"pad\":\"{}\"}}}}", "x".repeat(4_096));
+    let oversize = run_verify(
+        &[("LARRY_RECEIPT_KEY", OsStr::new(&key))],
+        padded.as_bytes(),
+    )?;
+    let said = String::from_utf8_lossy(&oversize.stderr);
+    assert_eq!(
+        oversize.status.code(),
+        Some(1),
+        "a receipt past its bound: {said}"
+    );
+    assert!(said.contains("too large"), "the refusal names it: {said}");
     Ok(())
 }
