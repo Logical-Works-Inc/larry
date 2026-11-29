@@ -247,6 +247,34 @@ fn three_file_brief(
     spawn_larry_args(&["exec"], &env, task.as_bytes())
 }
 
+/// A withdrawal of the first model call sends no byte to the gateway, writes no file and
+/// seals a rejected report (larry#769).
+#[test]
+fn a_withdrawal_before_the_first_model_call_sends_nothing() -> TestResult {
+    let (state, origin) = fixture()?;
+    mock_model::run(Config::seeded(770), |mock| -> TestResult {
+        let withdraw = [("LARRY_FENCE_CONTROL", OsStr::new("revoke-model:0"))];
+        let child = three_file_brief(state.path(), origin.path(), mock, &withdraw)?;
+        let output = child.wait_with_output()?;
+        assert_eq!(output.status.code(), Some(2), "a stopped run is rejected");
+        let report = report_of(&output)?;
+        assert_eq!(mock.served(), 0, "no request left: {report}");
+        assert!(
+            denial_lines(&report)?
+                .iter()
+                .any(|line| line.contains("revoked by name")),
+            "the sealed report names the withdrawal: {report}"
+        );
+        let diff = text_of(&report, "diff")?;
+        assert!(
+            !diff.contains("b/a.txt") && !diff.contains("b/ran"),
+            "nothing was written: {diff}"
+        );
+        assert!(result_at(&report, 0).is_err(), "no command ran: {report}");
+        Ok(())
+    })
+}
+
 /// Each model call of a brief is its own effect (larry#769): a withdrawal at the second of
 /// three files sends the first request and no other, runs no command and seals a rejected
 /// report holding the first file alone.
