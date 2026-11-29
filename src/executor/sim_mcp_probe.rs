@@ -424,28 +424,39 @@ fn sim_a_listing_says_why_each_server_is_down() -> Result<(), SimError> {
     Ok(())
 }
 
-/// CWE-526 (an environment that carries what a child was never meant to read): a stored server
-/// starts in the person's home with PATH, HOME and LANG alone, beside what its shell adds.
-#[test]
-fn sim_a_server_starts_at_home_with_no_inherited_environment() -> Result<(), SimError> {
-    let state = scratch("larry-mcp-env-state")?;
-    let home = scratch("larry-mcp-env-home")?;
+/// Stores one server, a shell running `script`, lists it, and returns what it wrote to `seen`.
+/// A relative name: the file lands wherever the server was started. Every variable the host
+/// does not name answers `other`.
+fn seen_by_a_listed_server(script: &str, other: Option<&'static str>) -> Result<String, SimError> {
+    let state = scratch("larry-mcp-peek-state")?;
+    let home = scratch("larry-mcp-peek-home")?;
     let (at, house) = (state.display().to_string(), home.display().to_string());
     let read = move |name: &str| match name {
         "LARRY_STATE_DIR" => Some(at.clone()),
         "HOME" => Some(house.clone()),
         "PATH" => Some(String::from("/usr/bin:/bin")),
-        _ => Some(String::from("not-for-a-server")),
+        _ => other.map(String::from),
     };
     let mut out = Vec::new();
-    // A relative name: the file lands wherever the server was started.
-    run(
-        &read,
-        &["add", "peek", "/bin/sh", "-c", "env > seen"],
-        &mut out,
-    )?;
+    run(&read, &["add", "peek", "/bin/sh", "-c", script], &mut out)?;
     listing(&read, &AtomicBool::new(false))?;
-    let seen = std::fs::read_to_string(home.join("seen"))?;
+    Ok(std::fs::read_to_string(home.join("seen"))?)
+}
+
+/// CWE-770 (no bound on what a child may use): a stored server starts under the tenant's one
+/// command-limits row (larry#499), as every command does.
+#[test]
+fn sim_a_listed_server_starts_under_the_tenants_limits() -> Result<(), SimError> {
+    let seen = seen_by_a_listed_server("ulimit -n > seen", None)?;
+    assert_eq!(seen.trim(), "4096", "the shipped open-files limit");
+    Ok(())
+}
+
+/// CWE-526 (an environment that carries what a child was never meant to read): a stored server
+/// starts in the person's home with PATH, HOME and LANG alone, beside what its shell adds.
+#[test]
+fn sim_a_server_starts_at_home_with_no_inherited_environment() -> Result<(), SimError> {
+    let seen = seen_by_a_listed_server("env > seen", Some("not-for-a-server"))?;
     let names: Vec<&str> = seen
         .lines()
         .filter_map(|line| line.split_once('=').map(|(name, _)| name))

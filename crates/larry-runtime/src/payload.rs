@@ -152,7 +152,7 @@ impl WorkProposal {
     #[must_use]
     pub fn intent(&self, tenant: TenantId, admission_epoch: SecurityEpoch) -> EffectIntent {
         EffectIntent::new(
-            EffectId::from_bytes(*self.operation.as_bytes()),
+            EffectId::of_operation(self.operation),
             self.operation,
             self.run,
             tenant,

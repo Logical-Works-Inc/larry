@@ -18,6 +18,7 @@ use lgwks_bot::kernel::clock::Clock;
 use super::ExecError;
 use super::confine::{Confine, SETSID};
 use super::ledger::Ledger;
+use super::rlimit::{self, CommandLimits, Which};
 
 // A command's own process group is what a timeout or a cancel kills; a target without
 // one has no safe way to run it, so the build refuses rather than run it ungrouped.
@@ -34,13 +35,16 @@ pub(crate) const STREAM_CHUNK: usize = 4_096;
 /// readers, so it must never wait on the command or another reader.
 pub(crate) type StreamCallback = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
-/// Hooks a command exposes while it runs: cancellation and optional live output.
+/// What one command's owner holds over it: cancellation, optional live output and the
+/// tenant's limits (larry#499).
 #[derive(Clone, Copy)]
 pub(crate) struct RunHooks<'a> {
     /// Whether the owner has cancelled the command.
     cancelled: &'a dyn Fn() -> bool,
     /// The nonblocking live-output callback, when a frontend owns one.
     stream: Option<&'a StreamCallback>,
+    /// What the command may use.
+    limits: CommandLimits,
 }
 
 impl<'a> RunHooks<'a> {
@@ -48,8 +52,13 @@ impl<'a> RunHooks<'a> {
     pub(crate) const fn new(
         cancelled: &'a dyn Fn() -> bool,
         stream: Option<&'a StreamCallback>,
+        limits: CommandLimits,
     ) -> Self {
-        Self { cancelled, stream }
+        Self {
+            cancelled,
+            stream,
+            limits,
+        }
     }
 }
 
@@ -105,6 +114,10 @@ pub(crate) struct CommandResult {
     truncated: bool,
     /// Wall-clock duration in milliseconds; measured, never used to control the run.
     duration_ms: u64,
+    /// The limits the command ran under, as the report records them (larry#499).
+    limits: lgwks_std::json::Value,
+    /// The limits the kernel says it passed; a command with one never passed.
+    exceeded: Vec<Which>,
 }
 
 impl CommandResult {
@@ -136,6 +149,19 @@ impl CommandResult {
     /// Whether any output was not kept.
     pub(crate) const fn truncated(&self) -> bool {
         self.truncated
+    }
+
+    /// The limits the kernel says the command passed, by name (larry#499).
+    pub(crate) fn exceeded(&self) -> Vec<&'static str> {
+        self.exceeded.iter().map(|which| which.name()).collect()
+    }
+
+    /// Whether the command passed: exit 0, in time, never cancelled and past no limit.
+    pub(crate) fn passed(&self) -> bool {
+        self.exit_code == Some(0)
+            && !self.timed_out
+            && !self.interrupted
+            && self.exceeded.is_empty()
     }
 
     /// This result with each stream cut to its first [`SHOWN_HEAD_BYTES`] and last
@@ -181,6 +207,7 @@ impl CommandResult {
             "stderr_bytes": self.stderr_bytes,
             "truncated": self.truncated,
             "duration_ms": self.duration_ms,
+            "limits": self.limits,
         })
     }
 }
@@ -198,8 +225,9 @@ pub(crate) enum Place<'a> {
 }
 
 /// Runs `argv` in `place` in a process group of its own, and a session of its own where the host
-/// has `setsid`, with the environment cleared to PATH, HOME (the workspace), and LANG=C. The
-/// leader's exit, a timeout, or the person's cancel (`cancelled`, polled at most
+/// has `setsid`, with the environment cleared to PATH, HOME (the workspace), and LANG=C, under
+/// the rlimits of `hooks` and, where the host delegates one, in a cgroup of its own (larry#499).
+/// The leader's exit, a timeout, or the person's cancel (`cancelled`, polled at most
 /// [`CANCEL_POLL`] apart, larry#242) kills the whole group; a timeout and an interrupt are reported as `timed_out` and `interrupted`,
 /// never both at once. The group waits read one deadline from the live clock this
 /// builds (`larry_runtime::live_clock`, larry#268), so no wait is decided by a count of
@@ -218,7 +246,7 @@ pub(crate) fn run_command(
     // runtime's `live_clock`, larry#268), so a host whose clock reads before the epoch
     // refuses with nothing run.
     let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
-    let (mut command, program) = command_for(argv, place, path_env)?;
+    let (mut command, program) = command_for(argv, place, path_env, hooks.limits)?;
     let program = program.as_str();
     // Each stream is a socket pair, not a pipe: the parent's end has a read timeout, so the
     // drain can end on the command's status instead of blocking on a writer that left the
@@ -246,12 +274,13 @@ pub(crate) fn run_command(
         }
     };
     // The command waits behind its gate until its group is in the ledger (larry#645).
-    // A command's input is empty, so the gate's pipe closes here.
-    let identity = track(&clock, &mut child, pgid, program, (ledger, task_id))?.0;
+    // A command's input is empty, so the gate's pipe closes here: `_` binds nothing.
+    let owner = (ledger, task_id, hooks.limits);
+    let (identity, _, admitted) = track(&clock, &mut child, pgid, program, owner)?;
 
     let (status_sender, status_receiver) = mpsc::sync_channel::<io::Result<ExitStatus>>(1);
     let settled = Arc::new(AtomicBool::new(false));
-    let (status, timed_out, interrupted, stdout, stderr) = std::thread::scope(
+    let waited = std::thread::scope(
         |scope| -> Result<(io::Result<ExitStatus>, bool, bool, Drained, Drained), ExecError> {
             // Both readers share the command's own clock, so the drain grace is decided on the
             // timeline the timeout and the group waits read (larry#516).
@@ -289,8 +318,12 @@ pub(crate) fn run_command(
             let stderr = join_reader(stderr_reader, program)?;
             Ok((status, timed_out, interrupted, stdout, stderr))
         },
-    )?;
+    );
+    // The slice is read and removed on every path, the failed wait's included (larry#499).
+    let mut slice = admitted.close(&clock, hooks.limits);
+    let (status, timed_out, interrupted, stdout, stderr) = waited?;
     let status = status.map_err(|source| spawn_failure(program, source))?;
+    slice.exceeded.extend(rlimit::signalled(status));
     ledger.remove(&identity)?;
     if stdout.open || stderr.open {
         // A child that left the group and kept a stream open is reported, and the run ends:
@@ -319,13 +352,15 @@ pub(crate) fn run_command(
         stderr_bytes,
         truncated: stdout_dropped > 0 || stderr_dropped > 0,
         duration_ms,
+        limits: rlimit::record(hooks.limits, &slice.report, &slice.exceeded),
+        exceeded: slice.exceeded,
     })
 }
 
 /// The command that runs `argv` in `place`, held behind `hold`'s start gate, and the program it
 /// starts, in a process group of its own (a session too where the host has `setsid`) with the
 /// environment cleared to PATH, HOME
-/// (the workspace) and LANG=C. A confined command is the platform's wrapper plus the model's argv,
+/// (the workspace) and LANG=C, under the rlimits of `limits`. A confined command is the platform's wrapper plus the model's argv,
 /// so the kernel confines it and everything it forks; the result still names the model's argv.
 ///
 /// A wrapper reports a program it cannot start as an exit code of its own, which reads as the
@@ -335,6 +370,7 @@ pub(super) fn command_for(
     argv: &[String],
     place: Place<'_>,
     path_env: &str,
+    limits: CommandLimits,
 ) -> Result<(Command, String), ExecError> {
     let empty = || spawn_failure("", io::Error::other("acceptance command is empty"));
     let Some(named) = argv.first() else {
@@ -365,7 +401,7 @@ pub(super) fn command_for(
     };
     // The child is the gate and then, in the same process, the program: its pid, start and
     // group are the command's.
-    let mut command = hold::held(&launch, matches!(place, Place::Server(_)));
+    let mut command = hold::held(&launch, matches!(place, Place::Server(_)), limits);
     command
         .current_dir(workspace)
         .env_clear()

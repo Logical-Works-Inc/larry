@@ -14,6 +14,7 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::runtime::{Runtime, RuntimeSettings, TickReport};
 use support::Client;
+use support::admitted::admitted;
 
 type TestRuntime = Runtime<larry_runtime::projection::FoldProjection, ScriptedOwner>;
 
@@ -23,11 +24,11 @@ const HOSTILE_SEEDS: u64 = 1_000;
 fn run_seed(
     seed: u64,
 ) -> Result<(bool, larry_contracts::ids::ContentDigest), Box<dyn std::error::Error>> {
-    let run = RunId::from_bytes(id_bytes(seed, 0x31));
-    let authenticated_tenant = TenantId::from_bytes(id_bytes(seed, 0x41));
-    let claimed_tenant = TenantId::from_bytes(id_bytes(seed, 0x51));
-    let operation = OperationId::from_bytes(id_bytes(seed, 0x61));
-    let command_id = CommandId::from_bytes(id_bytes(seed, 0x71));
+    let run = admitted(RunId::from_bytes, id_bytes(seed, 0x31));
+    let authenticated_tenant = admitted(TenantId::from_bytes, id_bytes(seed, 0x41));
+    let claimed_tenant = admitted(TenantId::from_bytes, id_bytes(seed, 0x51));
+    let operation = admitted(OperationId::from_bytes, id_bytes(seed, 0x61));
+    let command_id = admitted(CommandId::from_bytes, id_bytes(seed, 0x71));
     let (required_scope, cost, expected_denial) = hostile_case(seed);
     let proposal = larry_runtime::payload::WorkProposal::new(
         run,
@@ -307,9 +308,9 @@ fn e63_seeded_forged_claims_never_expand_effective_authority()
 #[test]
 fn e63_a_proof_past_its_lease_is_refused_before_the_owner_is_reached()
 -> Result<(), Box<dyn std::error::Error>> {
-    let run = RunId::from_bytes([0x91; 16]);
-    let tenant = TenantId::from_bytes([0x92; 16]);
-    let operation = OperationId::from_bytes([0x93; 16]);
+    let run = admitted(RunId::from_bytes, [0x91; 16]);
+    let tenant = admitted(TenantId::from_bytes, [0x92; 16]);
+    let operation = admitted(OperationId::from_bytes, [0x93; 16]);
     let proposal = larry_runtime::payload::WorkProposal::new(
         run,
         tenant,
@@ -320,7 +321,7 @@ fn e63_a_proof_past_its_lease_is_refused_before_the_owner_is_reached()
         ReconciliationStrategy::IdempotentRetrySafe,
     );
     let command = Command::new(
-        CommandId::from_bytes([0x94; 16]),
+        admitted(CommandId::from_bytes, [0x94; 16]),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -353,9 +354,9 @@ fn e63_a_proof_past_its_lease_is_refused_before_the_owner_is_reached()
 
     // One lease plus one second: a fresh command is refused on the tick for authority alone.
     clock.advance(Duration::from_secs(61))?;
-    let later_operation = OperationId::from_bytes([0x9b; 16]);
+    let later_operation = admitted(OperationId::from_bytes, [0x9b; 16]);
     let later = larry_runtime::payload::WorkProposal::new(
-        RunId::from_bytes([0x9c; 16]),
+        admitted(RunId::from_bytes, [0x9c; 16]),
         tenant,
         later_operation,
         [Scope::FileRead].into_iter().collect(),
@@ -364,7 +365,7 @@ fn e63_a_proof_past_its_lease_is_refused_before_the_owner_is_reached()
         ReconciliationStrategy::RequiresHuman,
     );
     let later_command = Command::new(
-        CommandId::from_bytes([0x9d; 16]),
+        admitted(CommandId::from_bytes, [0x9d; 16]),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -400,7 +401,7 @@ fn e63_a_proof_past_its_lease_is_refused_before_the_owner_is_reached()
 /// capability snapshot never authorizes the other.
 #[test]
 fn e63_two_tenants_never_share_a_proof() -> Result<(), Box<dyn std::error::Error>> {
-    let operation = OperationId::from_bytes([0x95; 16]);
+    let operation = admitted(OperationId::from_bytes, [0x95; 16]);
     let granted =
         larry_runtime::owner::fixture::ScriptedOwner::scripted([EffectOutcome::Succeeded {
             operation,
@@ -408,11 +409,11 @@ fn e63_two_tenants_never_share_a_proof() -> Result<(), Box<dyn std::error::Error
     let mut authorized = runtime_for(granted, &[Scope::FileRead])?;
     let mut denied = runtime_for(ScriptedOwner::new(), &[])?;
     for (runtime, tenant) in [
-        (&mut authorized, TenantId::from_bytes([0xa1; 16])),
-        (&mut denied, TenantId::from_bytes([0xb1; 16])),
+        (&mut authorized, admitted(TenantId::from_bytes, [0xa1; 16])),
+        (&mut denied, admitted(TenantId::from_bytes, [0xb1; 16])),
     ] {
         let proposal = larry_runtime::payload::WorkProposal::new(
-            RunId::from_bytes([0x96; 16]),
+            admitted(RunId::from_bytes, [0x96; 16]),
             tenant,
             operation,
             [Scope::FileRead].into_iter().collect(),
@@ -421,7 +422,7 @@ fn e63_two_tenants_never_share_a_proof() -> Result<(), Box<dyn std::error::Error
             ReconciliationStrategy::Queryable,
         );
         runtime.submit(Command::new(
-            CommandId::from_bytes([0x97; 16]),
+            admitted(CommandId::from_bytes, [0x97; 16]),
             tenant,
             Vec::new(),
             CommandContent::new(

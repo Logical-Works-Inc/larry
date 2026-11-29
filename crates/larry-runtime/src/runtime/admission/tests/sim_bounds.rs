@@ -10,6 +10,7 @@ use larry_contracts::authority::{BudgetUnit, Scope};
 use larry_contracts::binding::BindingError;
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
+use larry_contracts::error::IdError;
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use lgwks_bot::kernel::broker::Authority;
 use lgwks_bot::kernel::cap::Cap;
@@ -18,6 +19,7 @@ use super::{
     Ack, Outcome, Rt, START_SECS, clock, command, ids, memory, seeded_submit, settings, work_body,
 };
 use crate::MAX_READY_WORK;
+use crate::admitted::admitted;
 use crate::error::RuntimeError;
 use crate::fence::{FenceRefusal, effect_key};
 use crate::journal::Journal;
@@ -32,27 +34,27 @@ use crate::runtime::{Runtime, TickItem, TickReport, restore};
 fn sim_global_pending_set_refuses_past_its_bound() -> Outcome {
     let mut runtime = memory(ScriptedOwner::new())?;
     for seed in 0..256_u64 {
-        let tenant = TenantId::from_bytes(ids(1, seed));
+        let tenant = admitted(TenantId::from_bytes, ids(1, seed));
         let body = work_body(
-            RunId::from_bytes(ids(2, seed)),
+            admitted(RunId::from_bytes, ids(2, seed)),
             tenant,
-            OperationId::from_bytes(ids(3, seed)),
+            admitted(OperationId::from_bytes, ids(3, seed)),
         );
         runtime.ack(command(
-            CommandId::from_bytes(ids(4, seed)),
+            admitted(CommandId::from_bytes, ids(4, seed)),
             CommandKind::Steer,
             &body,
         )?)?;
     }
     let before = runtime.journal().len();
-    let tenant = TenantId::from_bytes(ids(1, 257));
+    let tenant = admitted(TenantId::from_bytes, ids(1, 257));
     let body = work_body(
-        RunId::from_bytes(ids(2, 257)),
+        admitted(RunId::from_bytes, ids(2, 257)),
         tenant,
-        OperationId::from_bytes(ids(3, 257)),
+        admitted(OperationId::from_bytes, ids(3, 257)),
     );
     let refused = runtime.ack(command(
-        CommandId::from_bytes(ids(4, 257)),
+        admitted(CommandId::from_bytes, ids(4, 257)),
         CommandKind::Steer,
         &body,
     )?);
@@ -85,8 +87,15 @@ fn sim_admit_with_display_on_non_submit_is_refused() -> Outcome {
             Option<larry_contracts::binding::ResolvedEffect>,
             larry_contracts::binding::BindingError,
         > {
-            let target =
-                larry_contracts::binding::EffectTarget::new(b"a", b"b", b"c", b"d", b"e", b"f")?;
+            let body = larry_contracts::binding::PayloadHasher::start().chunk(b"e")?;
+            let target = larry_contracts::binding::EffectTarget::new(
+                b"a",
+                b"b",
+                b"c",
+                b"d",
+                body.finish(),
+                b"f",
+            )?;
             Ok(Some(larry_contracts::binding::ResolvedEffect::new(
                 target,
                 1,
@@ -103,16 +112,20 @@ fn sim_admit_with_display_on_non_submit_is_refused() -> Outcome {
             }
         }
     }
-    let tenant = TenantId::from_bytes([0xA1; 16]);
-    let holder = larry_contracts::ids::WorkerId::from_bytes([0xB2; 16]);
+    let tenant = admitted(TenantId::from_bytes, [0xA1; 16]);
+    let holder = admitted(larry_contracts::ids::WorkerId::from_bytes, [0xB2; 16]);
     let mut runtime: Runtime<FoldProjection, ResolvingOwner> =
         Runtime::new(settings()?, ResolvingOwner, clock())?;
     let body = work_body(
-        RunId::from_bytes([1; 16]),
+        admitted(RunId::from_bytes, [1; 16]),
         tenant,
-        OperationId::from_bytes([1; 16]),
+        admitted(OperationId::from_bytes, [1; 16]),
     );
-    let submit = command(CommandId::from_bytes([2; 16]), CommandKind::Submit, &body)?;
+    let submit = command(
+        admitted(CommandId::from_bytes, [2; 16]),
+        CommandKind::Submit,
+        &body,
+    )?;
     let grant = larry_contracts::authority::Grant::new(
         tenant,
         holder,
@@ -122,7 +135,11 @@ fn sim_admit_with_display_on_non_submit_is_refused() -> Outcome {
         0,
     )?;
     let shown = runtime.display(&submit, holder, &[grant])?;
-    let cancel = command(CommandId::from_bytes([3; 16]), CommandKind::Cancel, &body)?;
+    let cancel = command(
+        admitted(CommandId::from_bytes, [3; 16]),
+        CommandKind::Cancel,
+        &body,
+    )?;
     let before = runtime.journal().len();
     let refused = runtime.admit(cancel, Some(shown), None);
     assert!(
@@ -146,14 +163,14 @@ fn sim_admit_with_display_on_non_submit_is_refused() -> Outcome {
 #[test]
 fn sim_check_question_ignores_non_question_commands() -> Outcome {
     let mut runtime = memory(ScriptedOwner::new())?;
-    let tenant = TenantId::from_bytes([0xA3; 16]);
+    let tenant = admitted(TenantId::from_bytes, [0xA3; 16]);
     for kind in [CommandKind::Submit, CommandKind::Steer, CommandKind::Cancel] {
         let body = work_body(
-            RunId::from_bytes([4; 16]),
+            admitted(RunId::from_bytes, [4; 16]),
             tenant,
-            OperationId::from_bytes([5; 16]),
+            admitted(OperationId::from_bytes, [5; 16]),
         );
-        let command = command(CommandId::from_bytes([6; 16]), kind, &body)?;
+        let command = command(admitted(CommandId::from_bytes, [6; 16]), kind, &body)?;
         assert!(
             runtime
                 .check_question(&command, SystemTime::UNIX_EPOCH, None)
@@ -170,25 +187,37 @@ fn sim_check_question_ignores_non_question_commands() -> Outcome {
 #[test]
 fn sim_awaits_answer_refuses_non_submit_and_garbage() -> Outcome {
     let runtime = memory(ScriptedOwner::new())?;
-    let tenant = TenantId::from_bytes([0xA4; 16]);
+    let tenant = admitted(TenantId::from_bytes, [0xA4; 16]);
     let body = work_body(
-        RunId::from_bytes([7; 16]),
+        admitted(RunId::from_bytes, [7; 16]),
         tenant,
-        OperationId::from_bytes([8; 16]),
+        admitted(OperationId::from_bytes, [8; 16]),
     );
-    let cancel = command(CommandId::from_bytes([9; 16]), CommandKind::Cancel, &body)?;
+    let cancel = command(
+        admitted(CommandId::from_bytes, [9; 16]),
+        CommandKind::Cancel,
+        &body,
+    )?;
     assert!(
-        !runtime.awaits_answer(RunId::from_bytes([7; 16]), &cancel, SystemTime::UNIX_EPOCH),
+        !runtime.awaits_answer(
+            admitted(RunId::from_bytes, [7; 16]),
+            &cancel,
+            SystemTime::UNIX_EPOCH
+        ),
         "only a submit waits on an answer"
     );
     let garbage = Command::new(
-        CommandId::from_bytes([10; 16]),
+        admitted(CommandId::from_bytes, [10; 16]),
         tenant,
         Vec::new(),
         CommandContent::new(CommandKind::Submit, Box::from(&b"not json"[..])),
     )?;
     assert!(
-        !runtime.awaits_answer(RunId::from_bytes([7; 16]), &garbage, SystemTime::UNIX_EPOCH),
+        !runtime.awaits_answer(
+            admitted(RunId::from_bytes, [7; 16]),
+            &garbage,
+            SystemTime::UNIX_EPOCH
+        ),
         "an undecodable submit waits on nothing"
     );
     Ok(())
@@ -201,18 +230,18 @@ fn sim_awaits_answer_refuses_non_submit_and_garbage() -> Outcome {
 fn sim_dispatch_without_a_durable_intent_is_refused() -> Outcome {
     use crate::runtime::TickReport;
     let mut runtime = memory(ScriptedOwner::new())?;
-    let operation = OperationId::from_bytes([0xB1; 16]);
+    let operation = admitted(OperationId::from_bytes, [0xB1; 16]);
     let intent = larry_contracts::effect::EffectIntent::new(
-        larry_contracts::ids::EffectId::from_bytes([0xB2; 16]),
+        admitted(larry_contracts::ids::EffectId::from_bytes, [0xB2; 16]),
         operation,
-        RunId::from_bytes([0xB3; 16]),
-        TenantId::from_bytes([0xB4; 16]),
+        admitted(RunId::from_bytes, [0xB3; 16]),
+        admitted(TenantId::from_bytes, [0xB4; 16]),
         ReconciliationStrategy::Queryable,
         larry_contracts::authority::SecurityEpoch::INITIAL,
     );
     let mut report = TickReport::default();
     let refused = runtime.dispatch(
-        RunId::from_bytes([0xB3; 16]),
+        admitted(RunId::from_bytes, [0xB3; 16]),
         intent,
         SystemTime::UNIX_EPOCH,
         &mut report,
@@ -232,45 +261,27 @@ fn sim_dispatch_without_a_durable_intent_is_refused() -> Outcome {
     Ok(())
 }
 
-// Source: larry#182 (the dispatch budget is a fold) and CWE-20. A reserved
-// intent whose effect key names no effect — an all-zero tenant, run or
-// operation from a hostile generator — is refused typed at the key, before
-// any liveness check or owner reach.
+// Source: larry#182 (the dispatch budget is a fold), larry#480 and CWE-20. An all-zero tenant,
+// run or operation from a hostile generator names no effect. The id type refuses it at
+// construction and at decode, so no intent carrying one reaches a key or an owner.
 #[test]
-fn sim_zero_identity_key_is_refused_before_the_live_check() -> Outcome {
-    use crate::runtime::TickReport;
-    for (field, tenant, run, operation) in [
-        ("tenant", [0; 16], [0xC2; 16], [0xC3; 16]),
-        ("run", [0xC1; 16], [0; 16], [0xC3; 16]),
-        ("operation", [0xC1; 16], [0xC2; 16], [0; 16]),
-    ] {
-        let mut runtime = memory(ScriptedOwner::new())?;
-        let intent = larry_contracts::effect::EffectIntent::new(
-            larry_contracts::ids::EffectId::from_bytes([0xC0; 16]),
-            OperationId::from_bytes(operation),
-            RunId::from_bytes(run),
-            TenantId::from_bytes(tenant),
-            ReconciliationStrategy::Queryable,
-            larry_contracts::authority::SecurityEpoch::INITIAL,
-        );
-        let record = crate::gate::authorize(&authorized_pinned(intent.operation)?)?;
-        runtime.track_run(intent.run, TenantId::from_bytes(tenant))?;
-        runtime.record_intent(intent.run, intent, record, None)?;
-        let mut report = TickReport::default();
-        let refused = runtime.dispatch(intent.run, intent, SystemTime::UNIX_EPOCH, &mut report);
-        assert!(
-            matches!(
-                refused,
-                Err(RuntimeError::EffectIdentity { field: got, .. }) if got == field
-            ),
-            "an all-zero {field} names no effect key: {refused:?}"
-        );
-        assert!(
-            runtime.owner().dispatched().is_empty(),
-            "the owner is never reached for a keyless effect"
-        );
-    }
-    Ok(())
+fn sim_zero_identity_key_is_refused_before_the_live_check() {
+    let nil = "\"00000000-0000-0000-0000-000000000000\"";
+    assert!(
+        matches!(TenantId::from_bytes([0; 16]), Err(IdError::Nil))
+            && lgwks_std::json::from_str::<TenantId>(nil).is_err(),
+        "an all-zero tenant names no effect key"
+    );
+    assert!(
+        matches!(RunId::from_bytes([0; 16]), Err(IdError::Nil))
+            && lgwks_std::json::from_str::<RunId>(nil).is_err(),
+        "an all-zero run names no effect key"
+    );
+    assert!(
+        matches!(OperationId::from_bytes([0; 16]), Err(IdError::Nil))
+            && lgwks_std::json::from_str::<OperationId>(nil).is_err(),
+        "an all-zero operation names no effect key"
+    );
 }
 
 // Source: D48 (freshness is live state, never a journaled decision). A reach
@@ -281,18 +292,18 @@ fn sim_zero_identity_key_is_refused_before_the_live_check() -> Outcome {
 fn sim_reach_without_live_entry_is_denied() -> Outcome {
     use crate::runtime::TickReport;
     let mut runtime = memory(ScriptedOwner::new())?;
-    let operation = OperationId::from_bytes([0xD1; 16]);
-    let run = RunId::from_bytes([0xD2; 16]);
+    let operation = admitted(OperationId::from_bytes, [0xD1; 16]);
+    let run = admitted(RunId::from_bytes, [0xD2; 16]);
     let intent = larry_contracts::effect::EffectIntent::new(
-        larry_contracts::ids::EffectId::from_bytes([0xD3; 16]),
+        admitted(larry_contracts::ids::EffectId::from_bytes, [0xD3; 16]),
         operation,
         run,
-        TenantId::from_bytes([0xD4; 16]),
+        admitted(TenantId::from_bytes, [0xD4; 16]),
         ReconciliationStrategy::Queryable,
         larry_contracts::authority::SecurityEpoch::INITIAL,
     );
     let record = crate::gate::authorize(&authorized_pinned(operation)?)?;
-    runtime.track_run(run, TenantId::from_bytes([0xD4; 16]))?;
+    runtime.track_run(run, admitted(TenantId::from_bytes, [0xD4; 16]))?;
     runtime.record_intent(run, intent, record, None)?;
     let mut report = TickReport::default();
     runtime.dispatch(run, intent, SystemTime::UNIX_EPOCH, &mut report)?;
@@ -324,13 +335,13 @@ fn sim_observe_without_live_entry_reconciles_nothing() -> Outcome {
     use crate::runtime::TickReport;
     use crate::runtime::live::OwnerReach;
     let mut runtime = memory(ScriptedOwner::scripted([EffectOutcome::Unknown {
-        operation: OperationId::from_bytes([0xE1; 16]),
+        operation: admitted(OperationId::from_bytes, [0xE1; 16]),
     }]))?;
     let intent = larry_contracts::effect::EffectIntent::new(
-        larry_contracts::ids::EffectId::from_bytes([0xE2; 16]),
-        OperationId::from_bytes([0xE1; 16]),
-        RunId::from_bytes([0xE3; 16]),
-        TenantId::from_bytes([0xE4; 16]),
+        admitted(larry_contracts::ids::EffectId::from_bytes, [0xE2; 16]),
+        admitted(OperationId::from_bytes, [0xE1; 16]),
+        admitted(RunId::from_bytes, [0xE3; 16]),
+        admitted(TenantId::from_bytes, [0xE4; 16]),
         ReconciliationStrategy::Queryable,
         larry_contracts::authority::SecurityEpoch::INITIAL,
     );
@@ -391,15 +402,15 @@ fn sim_lost_acknowledgement_at_the_reach_fails_the_tick() -> Outcome {
 fn minted_after_one_send(
     seed: u64,
 ) -> Result<(Rt, EffectIntent, Authority), Box<dyn std::error::Error>> {
-    let operation = OperationId::from_bytes(ids(3, seed));
+    let operation = admitted(OperationId::from_bytes, ids(3, seed));
     let body = work_body(
-        RunId::from_bytes(ids(1, seed)),
-        TenantId::from_bytes(ids(2, seed)),
+        admitted(RunId::from_bytes, ids(1, seed)),
+        admitted(TenantId::from_bytes, ids(2, seed)),
         operation,
     );
     let mut runtime = memory(ScriptedOwner::new())?;
     runtime.ack(command(
-        CommandId::from_bytes(ids(4, seed)),
+        admitted(CommandId::from_bytes, ids(4, seed)),
         CommandKind::Submit,
         &body,
     )?)?;

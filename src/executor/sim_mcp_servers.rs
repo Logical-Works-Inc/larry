@@ -10,8 +10,8 @@ use std::path::Path;
 use lgwks_macros::Error;
 
 use super::{MAX_SERVERS, ServerError, open, run};
-use crate::executor::ExecError;
 use crate::executor::sim_tree::scratch;
+use crate::executor::{ExecError, command_limits};
 
 /// Why a simulation could not be driven to its assertions.
 #[derive(Debug, Error)]
@@ -54,6 +54,35 @@ fn refusal(read: &impl Fn(&str) -> Option<String>, words: &[&str]) -> String {
         Ok(printed) => format!("accepted: {printed}"),
         Err(cause) => cause.to_string(),
     }
+}
+
+/// A store left by the build that shipped the command limits (fifteen steps, no server table)
+/// gains the table on its next open, and each tenant keeps the limits it had. The steps are
+/// positional, so a server step put before the limits step would never run on such a store.
+#[test]
+fn sim_a_store_with_command_limits_gains_the_mcp_servers() -> Result<(), SimError> {
+    let state = scratch("larry-mcp-migrate")?;
+    let tenants = [
+        (read_over(&state, &[]), "processes=7"),
+        (read_over(&state, &[("LARRY_TENANT", "other")]), "tasks=9"),
+    ];
+    let mut kept = Vec::new();
+    for tenant in &tenants {
+        kept.push(command_limits(&tenant.0, &[tenant.1])?);
+    }
+    let before = lgwks_deps::sqlite::open(&state.join("executor.db")).map_err(ExecError::Ledger)?;
+    before
+        .execute_batch("DROP TABLE mcp_servers; PRAGMA user_version = 15;")
+        .map_err(ExecError::Sql)?;
+    drop(before);
+
+    for ((read, word), limits) in tenants.into_iter().zip(&kept) {
+        mcp(&read, &["add", "mine", "/bin/true"])?;
+        assert_eq!(mcp(&read, &["list"])?, "mine\t/bin/true\n", "{word}");
+        assert_eq!(&command_limits(read, &[])?, limits, "{word} is kept");
+    }
+    assert_ne!(kept.first(), kept.last(), "each tenant set its own row");
+    Ok(())
 }
 
 /// Adds racing from many threads never pass the bound; each tenant holds its own servers;

@@ -13,6 +13,7 @@ use lgwks_std::json::{self, Map, Value, json};
 
 use super::mcp_servers::{NONE_ADDED, ServerError, open, stored};
 use super::recovery::{JOURNALS_DIR, RunLock, run_held};
+use super::rlimit::CommandLimits;
 use super::run::with_server;
 use super::{ExecError, Ledger, state_dir};
 use crate::mcp::wire::{self, Envelope, Frame};
@@ -278,6 +279,8 @@ struct Host<'a> {
     home: &'a Path,
     /// The PATH a server is looked up and started with.
     path: &'a str,
+    /// The tenant's limits, which every server starts under.
+    limits: CommandLimits,
     /// Set to end every conversation.
     cancelled: &'a AtomicBool,
 }
@@ -294,7 +297,7 @@ fn probe(host: &Host<'_>, command: &[String], task: &str) -> Result<Tools, Down>
     let said = with_server(
         command,
         (host.home, host.path),
-        (&clock, &ledger, task),
+        (&clock, &ledger, task, host.limits),
         |input, output| {
             let output = Bounded {
                 inner: output,
@@ -310,11 +313,13 @@ fn probe(host: &Host<'_>, command: &[String], task: &str) -> Result<Tools, Down>
 }
 
 /// What `/mcp` shows: each stored server of the tenant and its tools, or why it is down. The
-/// servers, at most 16, are asked at once, each within its bound; `cancelled` ends them all.
+/// servers, at most 16, are asked at once, each within its bound and under the tenant's
+/// limits row; `cancelled` ends them all.
 ///
 /// # Errors
 ///
-/// [`ServerError`] when the state directory or the store refuses.
+/// [`ServerError`] when the state directory or the store refuses, a damaged limits row
+/// included: nothing is started.
 pub(crate) fn listing(
     read: &impl Fn(&str) -> Option<String>,
     cancelled: &AtomicBool,
@@ -338,6 +343,7 @@ pub(crate) fn listing(
         state: &state,
         home: &home,
         path: &path,
+        limits: ledger.command_limits(&tenant)?,
         cancelled,
     };
     Ok(std::thread::scope(|scope| {

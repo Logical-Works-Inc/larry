@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 use atomic::{AtomicOwner, holder, resolved, swapped_field};
 use larry_contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
 use larry_contracts::binding::{
-    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, ResolvedEffect,
+    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, PayloadHasher, ResolvedEffect,
 };
 use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
@@ -34,6 +34,7 @@ use larry_runtime::runtime::{Runtime, RuntimeSettings, restore};
 use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::clock::Clock;
 use support::Client;
+use support::admitted::{self, admitted};
 
 /// Each simulation family exhausts this deterministic seed interval.
 const SEEDS: u64 = 1_024;
@@ -67,7 +68,7 @@ fn identity(number: u64, tenant: u8) -> [u8; 16] {
 /// One independently covering host grant.
 fn grant(tenant: u8, scopes: &[Scope], budget: u64, seed: u64) -> Result<Grant> {
     Ok(Grant::new(
-        TenantId::from_bytes([tenant; 16]),
+        admitted(TenantId::from_bytes, [tenant; 16]),
         holder(),
         scopes.iter().copied().collect(),
         Budget::new(budget, BudgetUnit::Requests),
@@ -84,18 +85,18 @@ fn command(
     strategy: ReconciliationStrategy,
 ) -> Result<Command> {
     let bytes = identity(number, tenant);
-    let tenant = TenantId::from_bytes([tenant; 16]);
+    let tenant = admitted(TenantId::from_bytes, [tenant; 16]);
     let proposal = WorkProposal::new(
-        RunId::from_bytes(bytes),
+        admitted(RunId::from_bytes, bytes),
         tenant,
-        OperationId::from_bytes(bytes),
+        admitted(OperationId::from_bytes, bytes),
         scopes.iter().copied().collect(),
         3,
         BudgetUnit::Requests,
         strategy,
     );
     Ok(Command::new(
-        CommandId::from_bytes(bytes),
+        admitted(CommandId::from_bytes, bytes),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -108,18 +109,18 @@ fn command(
 /// A `Submit` for `run_number`'s run, carrying an operation and command
 /// identity of its own, so two submissions can share one run.
 fn work_on(run_number: u64, number: u64, tenant_byte: u8) -> Result<Command> {
-    let tenant = TenantId::from_bytes([tenant_byte; 16]);
+    let tenant = admitted(TenantId::from_bytes, [tenant_byte; 16]);
     let proposal = WorkProposal::new(
-        RunId::from_bytes(identity(run_number, tenant_byte)),
+        admitted(RunId::from_bytes, identity(run_number, tenant_byte)),
         tenant,
-        OperationId::from_bytes(identity(number, tenant_byte)),
+        admitted(OperationId::from_bytes, identity(number, tenant_byte)),
         [Scope::FileRead].into_iter().collect(),
         3,
         BudgetUnit::Requests,
         ReconciliationStrategy::Queryable,
     );
     Ok(Command::new(
-        CommandId::from_bytes(identity(number, tenant_byte)),
+        admitted(CommandId::from_bytes, identity(number, tenant_byte)),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -132,18 +133,18 @@ fn work_on(run_number: u64, number: u64, tenant_byte: u8) -> Result<Command> {
 /// A correction for `run_number`'s run: no scope and no cost, so it changes
 /// nothing when it is finally promoted.
 fn steer_on(run_number: u64, number: u64, tenant_byte: u8) -> Result<Command> {
-    let tenant = TenantId::from_bytes([tenant_byte; 16]);
+    let tenant = admitted(TenantId::from_bytes, [tenant_byte; 16]);
     let proposal = WorkProposal::new(
-        RunId::from_bytes(identity(run_number, tenant_byte)),
+        admitted(RunId::from_bytes, identity(run_number, tenant_byte)),
         tenant,
-        OperationId::from_bytes(identity(number, tenant_byte)),
+        admitted(OperationId::from_bytes, identity(number, tenant_byte)),
         BTreeSet::new(),
         0,
         BudgetUnit::Requests,
         ReconciliationStrategy::Queryable,
     );
     Ok(Command::new(
-        CommandId::from_bytes(identity(number, tenant_byte)),
+        admitted(CommandId::from_bytes, identity(number, tenant_byte)),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -221,7 +222,7 @@ fn e65_a_held_submit_refuses_a_revocation_since_its_display() -> Result {
     );
     assert_eq!(
         runtime.owner().executed().last().map(|entry| entry.0),
-        Some(TenantId::from_bytes([2; 16])),
+        Some(admitted(TenantId::from_bytes, [2; 16])),
         "the dispatched effect is the second tenant's"
     );
     Ok(())
@@ -314,15 +315,15 @@ fn swap_journey(seed: u64, change_on: u64) -> Result<ContentDigest> {
     )?;
     let shown = *display.binding();
     // The second resolve is the door's, the later ones the tick's reach.
-    let admitted = runtime.submit_shown(command, Some(display));
+    let accepted = runtime.submit_shown(command, Some(display));
     if change_on == 2 {
-        assert_refused_at_the_door(&admitted, swapped_field(seed));
+        assert_refused_at_the_door(&accepted, swapped_field(seed));
         assert!(
             runtime.tick()?.is_idle(),
             "nothing was admitted, seed {seed}"
         );
     } else {
-        admitted?;
+        accepted?;
         assert_refused(&runtime.tick(), swapped_field(seed));
     }
     assert!(
@@ -344,7 +345,7 @@ fn swap_journey(seed: u64, change_on: u64) -> Result<ContentDigest> {
             "admission swap must be atomic"
         );
         assert_eq!(
-            runtime.remaining_budget(TenantId::from_bytes([1; 16])),
+            runtime.remaining_budget(admitted(TenantId::from_bytes, [1; 16])),
             10_000,
             "no reservation on admission refusal"
         );
@@ -359,7 +360,7 @@ fn swap_journey(seed: u64, change_on: u64) -> Result<ContentDigest> {
             "the durable intent must retain exactly what was shown"
         );
         assert_eq!(
-            runtime.remaining_budget(TenantId::from_bytes([1; 16])),
+            runtime.remaining_budget(admitted(TenantId::from_bytes, [1; 16])),
             9_997,
             "ambiguous reservation remains held"
         );
@@ -548,8 +549,9 @@ fn e65_queue_saturation_and_recovery() -> Result {
 #[test]
 fn e65_bounds_epochs_and_integrity() -> Result {
     let too_large = vec![0; MAX_BOUND_FIELD_BYTES.saturating_add(1)];
+    let none = PayloadHasher::start().finish();
     assert_eq!(
-        EffectTarget::new(&too_large, b"", b"", b"", b"", b""),
+        EffectTarget::new(&too_large, b"", b"", b"", none, b""),
         Err(BindingError::TooLarge {
             field: BindingField::Resource
         }),
@@ -557,7 +559,7 @@ fn e65_bounds_epochs_and_integrity() -> Result {
     );
     let boundary = vec![0; MAX_BOUND_FIELD_BYTES];
     assert!(
-        EffectTarget::new(&boundary, b"", b"", b"", b"", b"").is_ok(),
+        EffectTarget::new(&boundary, b"", b"", b"", none, b"").is_ok(),
         "inclusive size bound"
     );
     let mut runtime = runtime(0, 0)?;
@@ -697,7 +699,7 @@ fn e65_unsupported_owner_and_malformed_display_refuse() -> Result {
         matches!(
             runtime.display(
                 &command,
-                WorkerId::from_bytes([99; 16]),
+                admitted(WorkerId::from_bytes, [99; 16]),
                 std::slice::from_ref(&grant)
             ),
             Err(RuntimeError::Binding(BindingError::NoCoveringGrant))

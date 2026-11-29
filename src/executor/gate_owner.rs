@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use larry_contracts::authority::SecurityEpoch;
-use larry_contracts::binding::{BindingError, EffectTarget, ResolvedEffect};
+use larry_contracts::binding::{BindingError, EffectTarget, PayloadHasher, ResolvedEffect};
 use larry_contracts::effect::{EffectIntent, EffectOutcome};
 use larry_contracts::ids::TenantId;
 use larry_runtime::owner::{EffectOwner, validate_proof};
@@ -58,12 +58,15 @@ where
         // cannot be resolved, or no longer resolves to itself, binds nothing (larry#496).
         let identity = repo_identity::bound(self.repo)?;
         let identity = identity.as_os_str().as_encoded_bytes();
+        // The document is bound by its streamed identity: a session's document
+        // holds an escaped instruction and passes the field bound (larry#481).
+        let payload = PayloadHasher::start().chunk(self.task_bytes)?.finish();
         let target = EffectTarget::new(
             identity,
             identity,
             b"",
             self.tenant.as_bytes(),
-            self.task_bytes,
+            payload,
             b"larry.executor/v1",
         )?;
         // The schema version of the executor's own adapter contract, and the

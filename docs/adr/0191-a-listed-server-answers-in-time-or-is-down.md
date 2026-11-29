@@ -14,7 +14,7 @@ sources: [larry#685, MCP 2025-11-25 Lifecycle and stdio, MCP 2026-07-28]
 
 ## Status
 
-Accepted. Follows ADR 0183. Open pull requests name 0186 to 0190.
+Accepted. Follows ADR 0194.
 
 ## Context
 
@@ -31,7 +31,9 @@ anything without end, start children, or read what it inherits.
   A listing first reaps the rows a killed listing left.
 - It gets PATH, HOME and LANG alone and starts in the person's home, never the folder Larry
   works in. Its standard error is dropped. It is not confined: it runs with the person's
-  authority, which is what `larry mcp add` asked for (ADR 0183).
+  authority, which is what `larry mcp add` asked for (ADR 0194).
+- It starts under the tenant's one command-limits row, rlimits and, where delegated, a cgroup
+  (ADR 0181). A damaged row starts no server.
 - Bounds a server: 10 s, 64 lines of at most 1 MiB, 8 `tools/list` pages, a 512 byte cursor,
   256 tools and 128 characters a name. Past a count the row says there are more.
 - `initialize` of 2025-11-25 comes first. A server that refuses it is asked once the

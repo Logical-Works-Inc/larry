@@ -1,6 +1,6 @@
 //! One MCP server's process (larry#685): started behind the start gate with its
-//! standard input kept, its group in the ledger like a command's, and killed with that group
-//! once it has been heard.
+//! standard input kept, under the tenant's limits (larry#499), its group in the ledger like a
+//! command's, and killed with that group once it has been heard.
 
 use std::io;
 // The parent module refuses to build off Unix: a server needs its own process group.
@@ -12,27 +12,29 @@ use std::path::Path;
 use std::process::{ChildStdin, Stdio};
 
 use lgwks_bot::kernel::clock::Clock;
+use lgwks_std::json::Value;
 
 use super::{
     Place, await_group_gone, capture_pair, command_for, discard, settle_group, spawn_failure, track,
 };
+use crate::executor::rlimit::CommandLimits;
 use crate::executor::{ExecError, Ledger};
 
-/// Starts `argv` in `home` with PATH, HOME and LANG alone, hands `talk` its input and its
-/// output, whose reads time out, then kills its group, whatever `talk` returned. Its standard
-/// error is dropped.
+/// Starts `argv` in `home` with PATH, HOME and LANG alone, under `limits` and, where the host
+/// delegates one, in a cgroup of its own, hands `talk` its input and its output, whose reads
+/// time out, then kills its group, whatever `talk` returned. Its standard error is dropped.
 ///
 /// # Errors
 ///
-/// [`ExecError`] when the program cannot be started or recorded, or its group cannot be ended;
-/// a row left behind is reaped by the next start.
+/// [`ExecError`] when the program cannot be started or recorded, or its group or cgroup cannot
+/// be ended; a row left behind is reaped by the next start.
 pub(in crate::executor) fn with_server<T>(
     argv: &[String],
     (home, path_env): (&Path, &str),
-    (clock, ledger, task_id): (&Clock, &Ledger, &str),
+    (clock, ledger, task_id, limits): (&Clock, &Ledger, &str, CommandLimits),
     talk: impl FnOnce(ChildStdin, UnixStream) -> T,
 ) -> Result<T, ExecError> {
-    let (mut command, program) = command_for(argv, Place::Server(home), path_env)?;
+    let (mut command, program) = command_for(argv, Place::Server(home), path_env, limits)?;
     let (output, writer) = capture_pair(&program)?;
     command
         .stdout(Stdio::from(OwnedFd::from(writer)))
@@ -48,13 +50,22 @@ pub(in crate::executor) fn with_server<T>(
             return Err(discard(&mut child, refusal));
         }
     };
-    let (identity, input) = track(clock, &mut child, pgid, &program, (ledger, task_id))?;
+    let owner = (ledger, task_id, limits);
+    let (identity, input, admitted) = track(clock, &mut child, pgid, &program, owner)?;
     let said = talk(input, output);
     // The leader first: before `setsid` has made its group there is no group to signal.
-    child.kill().map_err(ExecError::Reap)?;
-    settle_group(clock, pgid)?;
-    child.wait().map_err(ExecError::Reap)?;
-    await_group_gone(clock, pgid)?;
+    let ended = child
+        .kill()
+        .map_err(ExecError::Reap)
+        .and_then(|()| settle_group(clock, pgid))
+        .and_then(|()| child.wait().map_err(ExecError::Reap))
+        .and_then(|_status| await_group_gone(clock, pgid));
+    // The cgroup is closed on every path, a failed end included (larry#499).
+    let slice = admitted.close(clock, limits).report;
+    ended?;
     ledger.remove(&identity)?;
-    Ok(said)
+    match slice.get("left").and_then(Value::as_str) {
+        Some(why) => Err(ExecError::Reap(io::Error::other(why.to_owned()))),
+        None => Ok(said),
+    }
 }
