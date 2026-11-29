@@ -310,6 +310,19 @@ impl MooWorkspaceAdapter for MissingMooAdapter {
     }
 }
 
+/// What the owner may hold of one Continue. It only moves away from
+/// `NotAdmitted`: a later refusal cannot take back what an earlier attempt of
+/// unknown outcome may have admitted.
+#[derive(Debug, Clone, Copy)]
+enum Held {
+    /// Every answer so far admitted nothing: disconnected or refused.
+    NotAdmitted,
+    /// An error or a mismatched receipt leaves admission open.
+    Unknown,
+    /// The validated owner acknowledgement.
+    Queued(ContinueReceipt),
+}
+
 /// Retained identity and acknowledgement for one bounded retry slot.
 #[derive(Debug)]
 struct Attempt {
@@ -317,15 +330,17 @@ struct Attempt {
     request: ContinueRequest,
     /// Original baseline and fence binding.
     version: WorkVersion,
-    /// Validated owner acknowledgement, once available.
-    receipt: Option<ContinueReceipt>,
+    /// What the owner may hold.
+    held: Held,
 }
 
 /// Single Continue route shared by selection, keyboard and explicit commands.
 ///
 /// Owns at most 256 descriptors and 256 retry identities until view teardown.
-/// It never evicts dedup evidence to admit more work. Durable retry identity
-/// across restart belongs to the owner, not this disposable view.
+/// It never evicts an identity the owner may hold to admit more work; when the
+/// history is full, one the owner certainly did not admit gives up its slot.
+/// Durable retry identity across restart belongs to the owner, not this
+/// disposable view.
 #[derive(Debug)]
 pub struct ContinueCoordinator {
     /// Disposable authenticated projection.
@@ -374,11 +389,9 @@ impl ContinueCoordinator {
             if attempt.request != request {
                 return Err(WorkspaceError::ConflictingRetry);
             }
-            if let Some(receipt) = attempt.receipt {
+            if let Held::Queued(receipt) = attempt.held {
                 return Ok(ContinueOutcome::Queued(receipt));
             }
-        } else if self.attempts.len() >= MAX_WORK_ITEMS {
-            return Err(WorkspaceError::CapacityExceeded);
         }
         let item = self
             .board
@@ -394,20 +407,48 @@ impl ContinueCoordinator {
             return Err(WorkspaceError::CancellingWork);
         }
         let version = item.version;
+        if !self.attempts.contains_key(&request.command) {
+            self.make_room()?;
+        }
         let attempt = self.attempts.entry(request.command).or_insert(Attempt {
             request,
             version,
-            receipt: None,
+            held: Held::NotAdmitted,
         });
         attempt.version.verify_current(version)?;
-        let outcome = adapter.continue_work(request, version)?;
-        if let ContinueOutcome::Queued(receipt) = outcome {
-            if receipt.request != request || receipt.version != version {
-                return Err(WorkspaceError::InvalidReceipt);
+        match adapter.continue_work(request, version) {
+            Ok(ContinueOutcome::Queued(receipt)) => {
+                if receipt.request != request || receipt.version != version {
+                    attempt.held = Held::Unknown;
+                    return Err(WorkspaceError::InvalidReceipt);
+                }
+                attempt.held = Held::Queued(receipt);
+                Ok(ContinueOutcome::Queued(receipt))
             }
-            attempt.receipt = Some(receipt);
+            Ok(ContinueOutcome::AwaitingDependency) => Ok(ContinueOutcome::AwaitingDependency),
+            Err(WorkspaceError::OwnerRefused) => Err(WorkspaceError::OwnerRefused),
+            // Any other error may follow an admission, so the identity is kept.
+            Err(cause) => {
+                attempt.held = Held::Unknown;
+                Err(cause)
+            }
         }
-        Ok(outcome)
+    }
+
+    /// Leaves a slot for one new identity, taking it from a Continue the owner
+    /// never admitted when the history is full.
+    fn make_room(&mut self) -> Result<(), WorkspaceError> {
+        if self.attempts.len() < MAX_WORK_ITEMS {
+            return Ok(());
+        }
+        let spent = self
+            .attempts
+            .iter()
+            .find(|&(_, attempt)| matches!(attempt.held, Held::NotAdmitted))
+            .map(|(command, _)| *command)
+            .ok_or(WorkspaceError::CapacityExceeded)?;
+        self.attempts.remove(&spent);
+        Ok(())
     }
 }
 

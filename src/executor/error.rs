@@ -278,6 +278,9 @@ pub enum ExecError {
     /// its key is unset.
     #[error("exec model config: {0}")]
     ModelConfig(#[source] ModelError),
+    /// A session's model call failed, so its effect is journaled failed (larry#771).
+    #[error("exec model call: {0}")]
+    Call(#[source] ModelError),
     /// The route a task's model calls would use is unknown, absent or damaged
     /// (larry#201): nothing was sent.
     #[error("exec: {0}")]

@@ -10,9 +10,10 @@ use std::fmt;
 use lgwks_std::json::{self, Value, json};
 
 use super::super::author::unfenced;
+use super::super::compact::Said;
 use super::super::edit::Edit;
 use super::super::patch::Patch;
-use crate::model::{Called, MAX_CALLS, Tool, ToolCall};
+use crate::model::{Called, Completion, MAX_CALLS, Tool, ToolCall};
 
 /// Longest call id a session echoes back to the gateway, in bytes.
 const MAX_CALL_ID_BYTES: usize = 128;
@@ -401,11 +402,85 @@ pub(crate) fn tools() -> Vec<Tool> {
     ]
 }
 
+/// The model reply as the conversation keeps it: the reply itself, or only its
+/// length when it is past `bound`, so an oversized reply cannot grow the next
+/// request. A blank reply is named, because the Messages API refuses an empty
+/// turn.
+fn kept_reply(reply: &str, bound: usize) -> String {
+    if reply.trim().is_empty() {
+        String::from("(an empty reply)")
+    } else if reply.len() > bound {
+        format!(
+            "(a reply of {} bytes, over the bound, was dropped)",
+            reply.len()
+        )
+    } else {
+        reply.to_owned()
+    }
+}
+
+/// What a completion says: the reply as the conversation keeps it and what it
+/// parses into. Only calls that will each be answered are kept as calls; any
+/// other reply is kept as text, so the next request never carries a call with
+/// no result.
+pub(crate) fn heard(completion: &Completion) -> (Said, Result<Heard, ReplyFault>) {
+    let content = completion.content();
+    let parsed = parse_heard(content, completion.called());
+    let said = match *completion.called() {
+        // A patch the session took is kept whole, so the model sees what it
+        // changed (ADR 0219).
+        Called::Nothing => {
+            let bound = if matches!(parsed, Ok(Heard::Step(Reply::Patch(_)))) {
+                super::MAX_PATCH_REPLY_BYTES
+            } else {
+                super::MAX_REPLY_BYTES
+            };
+            Said::Text(kept_reply(content, bound))
+        }
+        Called::One(ref call) if parsed.is_ok() => Said::Called(vec![call.clone()]),
+        Called::One(ref call) => Said::Text(kept_reply(
+            &format!("(called {} with {})", call.name, call.arguments),
+            super::MAX_REPLY_BYTES,
+        )),
+        Called::Several(ref calls) => match parsed {
+            Ok(Heard::Batch(ref members)) => {
+                Said::Called(members.iter().map(|member| member.call.clone()).collect())
+            }
+            Ok(Heard::Step(_)) | Err(_) => {
+                Said::Text(format!("({} calls in one reply)", calls.len()))
+            }
+        },
+        Called::TooMany => Said::Text(String::from("(too many calls in one reply)")),
+        Called::Torn => Said::Text(String::from("(an unreadable call)")),
+    };
+    (said, parsed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{MAX_COMMAND_BYTES, MAX_PATCH_REPLY_BYTES, MAX_REPLY_BYTES};
-    use super::{Edit, Heard, Patch, Reply, ReplyFault, parse_heard, parse_reply};
+    use super::{Edit, Heard, Patch, Reply, ReplyFault, kept_reply, parse_heard, parse_reply};
     use crate::model::{Called, ToolCall};
+
+    /// Source: CWE-193, an off-by-one at a bound (larry#716, ADR 0219).
+    /// Requirement proved: a reply of exactly its bound is kept whole and one
+    /// byte past it is only counted.
+    #[test]
+    fn a_reply_is_kept_whole_up_to_its_bound_and_counted_past_it() {
+        for bound in [MAX_REPLY_BYTES, MAX_PATCH_REPLY_BYTES] {
+            let whole = "x".repeat(bound);
+            assert_eq!(kept_reply(&whole, bound), whole, "at the bound");
+            let past = "x".repeat(bound.saturating_add(1));
+            assert_eq!(
+                kept_reply(&past, bound),
+                format!(
+                    "(a reply of {} bytes, over the bound, was dropped)",
+                    past.len()
+                ),
+                "one past the bound"
+            );
+        }
+    }
 
     /// A `patch` object and `apply_patch` arguments of exactly `bytes` each.
     fn patch_of(bytes: usize) -> (String, String) {
