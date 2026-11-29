@@ -254,8 +254,8 @@ impl<'run> Session<'run> {
         if method == "initialize" {
             return Step::Reply(self.lifecycle.initialize(id, params));
         }
-        if modern::is_stateless(params) {
-            return modern::request(id, method, params, self.executor);
+        if let Some(meta) = modern::stateless_meta(params) {
+            return modern::request(id, method, meta, params, self.executor);
         }
         if self.lifecycle.is_open() || method == "ping" {
             return legacy::request(id, method, params, self.executor);

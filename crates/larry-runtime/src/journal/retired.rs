@@ -49,6 +49,10 @@ impl Journal {
                 JournalEntry::Event(_) => None,
             })
             .collect();
+        // A recorded principal leaves with its answer, so the map stays bounded
+        // by the entries (larry#486).
+        self.principals
+            .retain(|id, _| self.command_index.contains_key(id));
         // Rebuilt by the next read: a retirement pays for no hash.
         self.consumer_index = ConsumerIndex::default();
         for (run, kept) in leaving {
@@ -163,8 +167,9 @@ impl Retired {
 
 #[cfg(test)]
 mod tests {
+    use larry_contracts::command::{Command, CommandContent, CommandKind};
     use larry_contracts::event::{Event, EventKind, EventSequence};
-    use larry_contracts::ids::{RunId, TenantId};
+    use larry_contracts::ids::{CommandId, RunId, TenantId, WorkerId};
     use larry_contracts::state::RunState;
 
     use super::super::Journal;
@@ -205,6 +210,40 @@ mod tests {
                 journal.retired().spent().get(&tenant),
                 Some(&u64::from(seed))
             );
+        }
+        Ok(())
+    }
+
+    /// larry#486: the principal recorded beside a retired answer leaves with it, and
+    /// the one beside an answer that stays is kept.
+    #[test]
+    fn sim_a_retired_answer_drops_its_recorded_principal() -> Outcome {
+        for seed in 1_u8..64 {
+            let tenant = TenantId::from_bytes([seed; 16])?;
+            let who = WorkerId::from_bytes([seed.saturating_add(1); 16])?;
+            let mut journal = Journal::new(8)?;
+            let mut ids = Vec::new();
+            for byte in [seed.saturating_add(2), seed.saturating_add(3)] {
+                let id = CommandId::from_bytes([byte; 16])?;
+                let body = CommandContent::new(CommandKind::Answer, Box::from([byte]));
+                let answer = Command::new(id, tenant, Vec::new(), body)?;
+                journal.accept_presented(answer, Some(who))?;
+                ids.push(id);
+            }
+            let &[gone, stays] = ids.as_slice() else {
+                return Err("two answers were accepted".into());
+            };
+            let run = RunId::from_bytes([seed.saturating_add(4); 16])?;
+            let state = RunState::Completed;
+            let kept = Tombstone {
+                sealed: Sealed { tenant, state },
+                commands: vec![gone],
+                operations: Vec::new(),
+                spent: 0,
+            };
+            journal.retire(vec![(run, kept)]);
+            assert_eq!(journal.principal(gone), None, "seed {seed}");
+            assert_eq!(journal.principal(stays), Some(who), "seed {seed}");
         }
         Ok(())
     }
