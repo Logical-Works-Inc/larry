@@ -32,6 +32,12 @@ mod tls_client;
 
 #[path = "serve_journey/events.rs"]
 mod events;
+#[path = "support/origin.rs"]
+mod origin;
+#[path = "serve_journey/submit.rs"]
+mod submit;
+// The one temp guard of this binary: `origin` loads it and `serve_cli` takes it from here.
+use origin::temp_dir;
 
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write as _};

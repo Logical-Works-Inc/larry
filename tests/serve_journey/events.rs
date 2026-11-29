@@ -12,7 +12,7 @@
 //! which are counted, and never a request or a clean stop.
 
 #[path = "../support/ps.rs"]
-mod ps;
+pub(super) mod ps;
 
 use std::error::Error;
 use std::io::{self, Write as _};
@@ -83,7 +83,7 @@ fn counts(tenant: &str, refusals: [u64; 2], answers: [u64; 3], reloads: [u64; 2]
     json!({
         "tenant": tenant,
         "auth_refused_total": { "missing_bearer": missing, "wrong_key": wrong },
-        "served_total": { "/healthz": health, "/whoami": whoami, "/metrics": read },
+        "served_total": { "/healthz": health, "/whoami": whoami, "/metrics": read, "/tasks": 0 },
         "reload_total": { "ok": ok, "failed": failed },
         "events_dropped_total": 0,
     })
