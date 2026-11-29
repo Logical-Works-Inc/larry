@@ -193,6 +193,8 @@ pub(crate) enum Place<'a> {
     Open(&'a Path),
     /// This confinement's tree, behind its wrapper, with `TMPDIR` at its scratch directory.
     Confined(&'a Confine),
+    /// An MCP server the person added: this directory, its standard input kept (larry#685).
+    Server(&'a Path),
 }
 
 /// Runs `argv` in `place` in a process group of its own, and a session of its own where the host
@@ -244,7 +246,8 @@ pub(crate) fn run_command(
         }
     };
     // The command waits behind its gate until its group is in the ledger (larry#645).
-    let identity = track(&clock, &mut child, pgid, program, (ledger, task_id))?;
+    // A command's input is empty, so the gate's pipe closes here.
+    let identity = track(&clock, &mut child, pgid, program, (ledger, task_id))?.0;
 
     let (status_sender, status_receiver) = mpsc::sync_channel::<io::Result<ExitStatus>>(1);
     let settled = Arc::new(AtomicBool::new(false));
@@ -338,7 +341,7 @@ pub(super) fn command_for(
         return Err(empty());
     };
     let (workspace, scratch, wrapped) = match place {
-        Place::Open(path) => (path, None, None),
+        Place::Open(path) | Place::Server(path) => (path, None, None),
         Place::Confined(confine) => (
             confine.tree(),
             Some(confine.scratch()),
@@ -362,7 +365,7 @@ pub(super) fn command_for(
     };
     // The child is the gate and then, in the same process, the program: its pid, start and
     // group are the command's.
-    let mut command = hold::held(&launch);
+    let mut command = hold::held(&launch, matches!(place, Place::Server(_)));
     command
         .current_dir(workspace)
         .env_clear()
@@ -673,6 +676,11 @@ mod group;
 #[path = "hold.rs"]
 mod hold;
 use hold::track;
+
+/// One MCP server's process, from its start to its dead group (larry#685).
+#[path = "server_process.rs"]
+mod server_process;
+pub(super) use server_process::with_server;
 
 /// Looking a command's program up before it is wrapped (larry#598).
 #[path = "program.rs"]

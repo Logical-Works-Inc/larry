@@ -8,7 +8,7 @@
 
 use std::io::{self, Write as _};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 
 use lgwks_bot::kernel::clock::Clock;
 use lgwks_std::process::{ProcessIdentity, identify_process};
@@ -21,11 +21,14 @@ const DASH: &str = "/bin/dash";
 /// The shell that is the gate on a host without dash.
 const SH: &str = "/bin/sh";
 
-/// Reads the release word and only then becomes the command, whose own standard input is empty.
-/// End of file, a torn word or any other word runs nothing. The names a stand-in shell would
-/// add to the environment are dropped.
+/// Reads the release word and only then becomes the command. End of file, a torn word or any
+/// other word runs nothing. The names a stand-in shell would add to the environment are dropped.
 const GATE: &str = "IFS= read -r word && [ \"$word\" = go ] || exit 99; \
-                    unset PWD OLDPWD SHLVL; exec \"$@\" </dev/null";
+                    unset PWD OLDPWD SHLVL; exec \"$@\"";
+
+/// What follows the gate of a command: its own standard input is empty. A server has none, and
+/// reads on from the gate's pipe (larry#685).
+const NO_INPUT: &str = " </dev/null";
 
 /// The name the gate shell carries as its `$0`.
 const NAME: &str = "larry-gate";
@@ -33,28 +36,31 @@ const NAME: &str = "larry-gate";
 /// The one line that lets a held command run.
 const RELEASE: &[u8] = b"go\n";
 
-/// The command that runs `launch` held behind the gate. Its standard input is the gate.
-pub(super) fn held(launch: &[String]) -> Command {
+/// The command that runs `launch` held behind the gate. Its standard input is the gate;
+/// `keeps_input` hands the rest of that pipe to what is launched.
+pub(super) fn held(launch: &[String], keeps_input: bool) -> Command {
     let shell = if Path::new(DASH).is_file() { DASH } else { SH };
+    let rest = if keeps_input { "" } else { NO_INPUT };
     let mut command = Command::new(shell);
     command
-        .args(["-c", GATE, NAME])
+        .args(["-c", &format!("{GATE}{rest}"), NAME])
         .args(launch)
         .stdin(Stdio::piped());
     command
 }
 
-/// Lets the held `child` run and closes the gate.
-fn release(child: &mut Child) -> io::Result<()> {
+/// Lets the held `child` run and returns the gate's pipe, which closes when dropped.
+fn release(child: &mut Child) -> io::Result<ChildStdin> {
     let mut gate = child
         .stdin
         .take()
         .ok_or_else(|| io::Error::other("the command has no start gate left"))?;
-    gate.write_all(RELEASE)
+    gate.write_all(RELEASE)?;
+    Ok(gate)
 }
 
 /// Identifies the held leader of `pgid`, records it in the ledger under `task_id` and only then
-/// lets it run. A leader that cannot be identified, recorded or released is killed with its
+/// lets it run, returning its identity and the gate's pipe. A leader that cannot be identified, recorded or released is killed with its
 /// group, so what it was held to run never runs; the row of one that could not be released
 /// names a dead group, which the next start's reap drops.
 pub(super) fn track(
@@ -63,7 +69,7 @@ pub(super) fn track(
     pgid: i32,
     program: &str,
     (ledger, task_id): (&Ledger, &str),
-) -> Result<ProcessIdentity, ExecError> {
+) -> Result<(ProcessIdentity, ChildStdin), ExecError> {
     let identity = match identify_process(pgid) {
         Ok(Some(identity)) => identity,
         Ok(None) => {
@@ -83,7 +89,7 @@ pub(super) fn track(
         .insert(task_id, &identity)
         .and_then(|()| release(child).map_err(|source| spawn_failure(program, source)));
     match started {
-        Ok(()) => Ok(identity),
+        Ok(gate) => Ok((identity, gate)),
         Err(error) => Err(abandon(clock, child, pgid, error)),
     }
 }

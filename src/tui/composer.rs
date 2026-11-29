@@ -18,7 +18,7 @@ pub(crate) const HISTORY: usize = 64;
 pub(crate) const MAX_ROWS: usize = 6;
 
 /// One slash command: its name and what it does.
-pub(crate) const COMMANDS: [(&str, &str); 12] = [
+pub(crate) const COMMANDS: [(&str, &str); 13] = [
     ("/help", "keys and commands"),
     ("/status", "model, policy and folder"),
     ("/clear", "clear the chat"),
@@ -30,6 +30,7 @@ pub(crate) const COMMANDS: [(&str, &str); 12] = [
     ("/recap", "sum up this session"),
     ("/ps", "list background commands"),
     ("/stop", "end background commands"),
+    ("/mcp", "list MCP servers and their tools"),
     ("/quit", "leave Larry"),
 ];
 

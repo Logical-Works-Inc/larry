@@ -36,7 +36,7 @@ use super::worker::{Decision, Ended, Event};
 /// Most transcript entries kept; the oldest goes first.
 pub(crate) const MAX_ENTRIES: usize = 512;
 /// What `/help` prints.
-const HELP: [&str; 9] = [
+const HELP: [&str; 10] = [
     "Enter sends the task. Ctrl+J adds a new line. Enter while working queues the next turn (8).",
     "Larry asks before each command: y runs it, a runs it and stops asking, n declines.",
     "Esc stops a task. PgUp and PgDn scroll. Ctrl+C on an empty box quits.",
@@ -45,6 +45,7 @@ const HELP: [&str; 9] = [
     "/fork copies this session; /fork 1 copies a listed one. /rename <name> names it.",
     "/export [file] writes this session as Markdown here. /recap sums it up.",
     "/ps lists background commands with their last lines. /stop ends them.",
+    "/mcp lists your MCP servers and their tools. `larry mcp add` adds one.",
     "/quit leaves Larry; with background commands running it asks first.",
 ];
 /// One key, already read from the terminal.
@@ -105,6 +106,8 @@ pub(crate) enum Input {
     Tick(Duration),
     /// An event from the running session.
     Worker(Event),
+    /// The rows of the MCP listing `/mcp` asked for (larry#685).
+    Listed(Vec<String>),
 }
 
 /// What the driver must do.
@@ -122,6 +125,8 @@ pub(crate) enum Effect {
     Session(SessionCommand),
     /// Write the session to this file of the folder, the default name when empty.
     Export(String),
+    /// Ask each stored MCP server for its tools.
+    Mcp,
 }
 
 /// A command over the stored sessions (larry#256). Only an idle frame sends one.
@@ -347,6 +352,13 @@ impl App {
                 Vec::new()
             }
             Input::Worker(event) => self.event(event),
+            Input::Listed(rows) => {
+                // A server names its own tools: each row is made safe.
+                self.push(Entry::Info(
+                    rows.iter().map(|row| sanitize(row, false)).collect(),
+                ));
+                Vec::new()
+            }
             Input::Key(key) => {
                 self.hint = None;
                 self.key(key)
@@ -597,6 +609,10 @@ impl App {
                 self.scroll = 0;
             }
             "/ps" => self.push(Entry::Info(self.pending.ps_rows())),
+            "/mcp" => {
+                self.push(Entry::Info(vec![String::from("Listing MCP servers...")]));
+                return vec![Effect::Mcp];
+            }
             "/recap" => self.push(Entry::Info(recap(&self.snapshot()))),
             "/stop" => return self.stop(),
             _ => return self.quit_or_leave(),
