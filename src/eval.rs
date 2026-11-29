@@ -427,7 +427,7 @@ fn session_acceptance_passed(
             settings.timeout(),
             &ledger,
             &run,
-            RunHooks::new(&|| false, None, limits),
+            RunHooks::new(&|| false, None, limits, settings.tenant_text()),
         )
         .map_err(refused)?;
         if !result.passed() {

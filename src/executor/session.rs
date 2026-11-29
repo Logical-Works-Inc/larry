@@ -361,6 +361,7 @@ fn run_session_prepared(
                 ledger,
                 limits: prepared.limits,
                 task_id: &task_id,
+                tenant: &prepared.tenant_text,
                 place: match island {
                     Some(ref isle) => isle.place(),
                     None => Place::Open(cwd),
