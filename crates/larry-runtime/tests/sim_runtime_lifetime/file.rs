@@ -215,3 +215,75 @@ fn sim_a_refused_rewrite_latches_the_journal_and_loses_nothing() -> Sim {
     }
     Ok(())
 }
+
+/// Over a hundred thousand runs of sixteen tenants on one journal file: the open
+/// history stays within a table, memory growth is printed and bounded, and the
+/// file stays under the store's ceiling. Each tick of 64 runs one effect and
+/// refuses the rest for its operation, so the device syncs thousands of times,
+/// not a hundred thousand; every run still enters the file and leaves it.
+#[test]
+fn sim_a_hundred_thousand_runs_on_one_journal_file_stay_flat() -> Sim {
+    // A batch divides the table, so a full table is always met at a tick's start.
+    let (ticks, batch) = (1_600_u64, 64_u64);
+    let runs = ticks.saturating_mul(batch);
+    let seed = 0x0792_u64;
+    let guard = TempDir::new()?;
+    let path = guard.path().join("flat.journal");
+    let settings = bounded(1_024, 1 << 27)?;
+    let first_of = |tick: u64| tick.saturating_mul(batch).saturating_add(1);
+    let owner =
+        ScriptedOwner::scripted((0..ticks).map(|tick| succeeded(operation_of(first_of(tick)))));
+    let mut runtime = over(&path, settings, owner)?;
+    let (mut early, mut peak, mut largest) = (0_u64, 0_u64, 0_u64);
+    for tick in 0..ticks {
+        let first = first_of(tick);
+        runtime.submit(command(holder(seed, first), first)?)?;
+        for index in first.saturating_add(1)..first_of(tick.saturating_add(1)) {
+            // The first run's operation: taken for as long as the journal lives.
+            runtime.submit(work(holder(seed, index), index, index, 1)?)?;
+        }
+        let report = runtime.tick()?;
+        assert_eq!(report.receipts().len(), 1, "tick {tick}: {report:?}");
+        let taken = report
+            .refused()
+            .iter()
+            .filter(|refused| matches!(refused.1, RuntimeError::DuplicateOperation { .. }))
+            .count();
+        assert_eq!(
+            (taken, report.refused().len()),
+            (63, 63),
+            "tick {tick}: each other run is refused for the operation"
+        );
+        if tick % 16 == 15 {
+            peak = peak.max(resident()?);
+            largest = largest.max(std::fs::metadata(&path)?.len());
+            if tick < ticks.div_euclid(10) {
+                early = peak;
+            }
+        }
+    }
+    writeln!(
+        std::io::stdout().lock(),
+        "journal file: {runs} runs; rss peak {early} KiB at a tenth and {peak} KiB at the end; \
+         largest file {largest} bytes; {} entries held",
+        runtime.journal().len()
+    )?;
+    assert_eq!(runtime.owner().dispatched().len(), 1_600);
+    assert!(!holds(&runtime, 2), "a refused run left the file");
+    assert_eq!(
+        runtime.projection().run_state(run_of(2)),
+        Some(RunState::Draft)
+    );
+    assert!(runtime.journal().len() <= 16_384, "history is bounded");
+    assert!(largest <= 64 << 20, "{largest} bytes");
+    assert!(
+        peak.saturating_sub(early) <= 131_072,
+        "rss grew from {early} KiB to {peak} KiB"
+    );
+    assert_eq!(
+        runtime.projection().run_state(run_of(1)),
+        Some(RunState::Completed),
+        "the first run still answers"
+    );
+    Ok(())
+}
