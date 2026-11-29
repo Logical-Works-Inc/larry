@@ -170,7 +170,7 @@ impl ModelClient {
 
     /// Whether a terminal session offers this client's route its steps as
     /// tools. The Responses shape keeps the JSON protocol until its adapter
-    /// speaks tools (larry#714, ADR 0185, ADR 0188).
+    /// speaks tools (larry#714, ADR 0185, ADR 0194).
     pub(crate) const fn native_tools(&self) -> bool {
         matches!(
             self.config.kind(),

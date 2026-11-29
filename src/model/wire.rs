@@ -157,7 +157,7 @@ pub(super) fn parse_completion(kind: Kind, body: &[u8]) -> Result<Completion, Mo
 }
 
 /// Read the reply to a request of `kind` that offered tools: it may finish by
-/// calling one and carry no text (ADR 0185, ADR 0188).
+/// calling one and carry no text (ADR 0185, ADR 0194).
 pub(super) fn parse_called(kind: Kind, body: &[u8]) -> Result<Completion, ModelError> {
     let text = std::str::from_utf8(body).map_err(ModelError::NotUtf8)?;
     match kind {

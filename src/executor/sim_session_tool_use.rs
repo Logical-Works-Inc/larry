@@ -1,4 +1,4 @@
-//! Native `tool_use` on an Anthropic Messages route (larry#713, ADR 0188): a
+//! Native `tool_use` on an Anthropic Messages route (larry#713, ADR 0194): a
 //! session offers its steps as tools with `input_schema`, takes `tool_use`
 //! blocks back, answers each with a `tool_result` block and runs it through the
 //! same gate and executor path as every other protocol, so one seed seals one
