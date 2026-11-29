@@ -225,6 +225,7 @@ fn a_host_that_cannot_confine_refuses_typed_and_runs_nothing() -> Journey<()> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::coverage::forward(&mut command);
     let mut child = Larry::spawn(&mut command)?;
     let mut stdin = child.stdin.take().ok_or("a stdin")?;
     stdin.write_all(task(origin.path(), &[&["sh", "-c", &write]], "").as_bytes())?;
