@@ -13,7 +13,8 @@ sources: [larry#728, larry#505, larry#475, logicalworks-crates#1042, docs/adr/00
 
 # 0188: larry serve serves plaintext on loopback only
 
-Status: accepted, 2026-11-28 (larry#728, part of larry#505)
+Status: accepted, 2026-11-28 (larry#728, part of larry#505). ADR 0192 adds TLS the same day: with a
+certificate any address is served, over TLS only; without one this bind rule stands.
 
 ## Context
 

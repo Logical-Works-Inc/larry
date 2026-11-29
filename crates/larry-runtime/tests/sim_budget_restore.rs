@@ -25,7 +25,7 @@ use larry_runtime::journal::{Journal, JournalEntry};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::runtime::restore;
 
-use sim_kit::{Offer, Sim, fresh_journal, read_work, reader, remove, replay};
+use sim_kit::{JOURNAL_KEY, Offer, Sim, fresh_journal, read_work, reader, remove, replay};
 use support::{TestRuntime, clock, operation, settings};
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -35,7 +35,7 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 /// answering `Unknown` forever.
 fn durable(path: &Path) -> Sim<TestRuntime> {
     let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
-    let journal = Journal::open(path, settings.journal_capacity)?;
+    let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
     Ok(restore(settings, ScriptedOwner::new(), clock()?, journal)?)
 }
 

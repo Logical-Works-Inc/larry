@@ -12,6 +12,9 @@
 //! canonical UUID version 7 text that a container cannot reuse, so no pid can
 //! claim another run's evidence (larry#182 defect 3). Recovery's owner reaches
 //! nothing, so a recovered task's body never runs again.
+//!
+//! Every journal is opened under the host key for the task its name is
+//! (larry#487), so one that was rewritten or moved is refused, never replayed.
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -22,7 +25,6 @@ use larry_contracts::authority::Scope;
 use larry_contracts::binding::{BindingError, ResolvedEffect};
 use larry_contracts::effect::{EffectIntent, EffectOutcome};
 use larry_runtime::error::RuntimeError;
-use larry_runtime::journal::Journal;
 use larry_runtime::owner::{EffectOwner, validate_proof};
 use larry_runtime::projection::FoldProjection;
 use larry_runtime::runtime::restore;
@@ -31,6 +33,7 @@ use lgwks_bot::kernel::journal::JournalError;
 
 use super::ExecError;
 use super::gate::{lease_start, task_settings, with_expiry};
+use super::journal_key::HostKey;
 use crate::faults::{Fault, Faults};
 
 /// The directory under the state directory that holds the task journals.
@@ -167,9 +170,10 @@ pub(super) fn run_held(state: &Path, task_id: &str) -> bool {
 pub(super) fn journal_live(
     state: &Path,
     policy: &BTreeSet<Scope>,
+    key: &HostKey,
     task_id: &str,
 ) -> Result<bool, ExecError> {
-    live_between(state, policy, task_id, || Ok(()))
+    live_between(state, policy, key, task_id, || Ok(()))
 }
 
 /// [`journal_live`], with `between` run right after the probe's first read of the directory:
@@ -177,6 +181,7 @@ pub(super) fn journal_live(
 fn live_between(
     state: &Path,
     policy: &BTreeSet<Scope>,
+    key: &HostKey,
     task_id: &str,
     between: impl FnOnce() -> Result<(), ExecError>,
 ) -> Result<bool, ExecError> {
@@ -197,7 +202,7 @@ fn live_between(
         return Ok(false);
     }
     let capacity = task_settings(policy).journal_capacity;
-    match Journal::open(&path, capacity) {
+    match key.open(&path, capacity) {
         Err(RuntimeError::Durable(JournalError::Locked { .. })) => Ok(true),
         Ok(_) => Ok(false),
         // A probe that fails for any other reason proves nothing about the run, so it
@@ -292,11 +297,11 @@ const fn unknown(intent: &EffectIntent) -> EffectOutcome {
 
 /// Replays, restores and ticks one journal a dead executor left, so the
 /// reservation it proves is recorded as settled before the file is set aside.
-fn recover_one(path: &Path, policy: &BTreeSet<Scope>) -> Result<(), RuntimeError> {
+fn recover_one(path: &Path, policy: &BTreeSet<Scope>, key: &HostKey) -> Result<(), RuntimeError> {
     // One clock: the lease starts at its reading and the restored runtime ticks on it (larry#436).
     let clock = larry_runtime::live_clock()?;
     let run_settings = with_expiry(task_settings(policy), lease_start(&clock)?)?;
-    let journal = Journal::open(path, run_settings.journal_capacity)?;
+    let journal = key.open(path, run_settings.journal_capacity)?;
     let mut runtime = restore::<FoldProjection, _>(run_settings, Recovered, clock, journal)?;
     runtime.tick()?;
     Ok(())
@@ -371,6 +376,7 @@ pub(super) fn recover(
     faults: &Faults,
     state: &Path,
     policy: &BTreeSet<Scope>,
+    key: &HostKey,
 ) -> Result<Recovery, ExecError> {
     let mut recovery = Recovery::default();
     let listing = match std::fs::read_dir(state.join(JOURNALS_DIR)) {
@@ -402,7 +408,7 @@ pub(super) fn recover(
         if !path.try_exists().map_err(ExecError::Journals)? {
             continue;
         }
-        let kept_as = match recover_one(&path, policy) {
+        let kept_as = match recover_one(&path, policy, key) {
             Ok(()) => RECOVERED_EXT,
             Err(RuntimeError::Durable(JournalError::Locked { .. })) => continue,
             Err(refusal) if refusal.refuses_the_record() => REFUSED_EXT,
