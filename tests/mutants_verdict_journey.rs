@@ -227,9 +227,13 @@ fn generate(rng: &mut Rng, fault: Fault, per_shard: usize, max_shards: usize) ->
     Ok(run)
 }
 
-/// The verdict the lane's rule gives an honest run: each architecture at the floor, and no
-/// mutant the two judge apart unless one side timed out.
+/// The verdict the lane's rule gives an honest run: no mutant at all passes; else each
+/// architecture has a viable mutant and holds the floor, and no mutant is judged apart by the
+/// two unless one side timed out.
 fn reference(run: &Run, floor: usize) -> bool {
+    if run.mutants.is_empty() {
+        return true;
+    }
     for side in [&run.x86, &run.arm] {
         let caught = side
             .iter()
@@ -240,7 +244,7 @@ fn reference(run: &Run, floor: usize) -> bool {
             .filter(|&&drawn| drawn == "MissedMutant")
             .count();
         let viable = caught.saturating_add(missed);
-        if viable > 0 && caught.saturating_mul(100) < floor.saturating_mul(viable) {
+        if viable == 0 || caught.saturating_mul(100) < floor.saturating_mul(viable) {
             return false;
         }
     }
@@ -393,6 +397,194 @@ fn sim_every_generated_run_gets_the_reference_verdict() -> Check {
     assert!(
         traces.first() == traces.last(),
         "the same seeds give the same verdicts and reports"
+    );
+    Ok(())
+}
+
+/// An architecture with no viable mutant has no score, so no floor holds it up: the lane fails
+/// and names what it left out (larry#519). Unviable alone, timeout alone, both, and one
+/// architecture alone are each refused through the shipped binary at a floor of 80.
+#[test]
+fn score_fails_when_an_arch_has_no_viable_mutant() -> Check {
+    let settings = read(".github/workflows/mutants.yml")?.replacen(
+        "MUTANTS_FLOOR: 60",
+        "MUTANTS_FLOOR: 80",
+        1,
+    );
+    let per_shard = published(&settings, "MUTANTS_PER_SHARD")?;
+    let max_shards = published(&settings, "MUTANTS_MAX_SHARDS")?;
+    let caught: &[&str] = &["CaughtMutant", "CaughtMutant"];
+    // Each case: x86_64's summaries, aarch64's, and the error line of each failing side.
+    let cases: [(&[&str], &[&str], &[&str]); 5] = [
+        (
+            &["Unviable", "Unviable"],
+            caught,
+            &[
+                "x86_64: no viable mutant: unviable 2, timeout 0",
+                "2 mutant(s) are judged apart by x86_64 and aarch64, listed above: an outcome depends on the machine",
+            ],
+        ),
+        (
+            &["Unviable", "Unviable"],
+            &["Unviable", "Unviable"],
+            &[
+                "x86_64: no viable mutant: unviable 2, timeout 0",
+                "aarch64: no viable mutant: unviable 2, timeout 0",
+            ],
+        ),
+        (
+            &["Timeout", "Timeout"],
+            &["Timeout", "Timeout"],
+            &[
+                "x86_64: no viable mutant: unviable 0, timeout 2",
+                "aarch64: no viable mutant: unviable 0, timeout 2",
+            ],
+        ),
+        (
+            &["Unviable", "Timeout"],
+            &["Unviable", "Timeout"],
+            &[
+                "x86_64: no viable mutant: unviable 1, timeout 1",
+                "aarch64: no viable mutant: unviable 1, timeout 1",
+            ],
+        ),
+        (
+            caught,
+            &["Timeout", "Timeout"],
+            &["aarch64: no viable mutant: unviable 0, timeout 2"],
+        ),
+    ];
+    // Exactly at the floor, four caught of five viable beside one unviable, still passes.
+    let at: &[&str] = &[
+        "CaughtMutant",
+        "CaughtMutant",
+        "CaughtMutant",
+        "CaughtMutant",
+        "MissedMutant",
+        "Unviable",
+    ];
+    let cases = cases.into_iter().chain([(at, at, [].as_slice())]);
+    for (x86, arm, errors) in cases {
+        let run = Run {
+            mutants: (0..x86.len()).map(mutant).collect(),
+            x86: x86.to_vec(),
+            arm: arm.to_vec(),
+            per: x86.len().div_ceil(max_shards).max(per_shard),
+        };
+        let dir = TempDir::new()?;
+        let output = judge(&write(&dir, &run, Fault::None, &settings)?, &dir)?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let named: Vec<&str> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("::error::"))
+            .collect();
+        let (code, word) = if errors.is_empty() {
+            (0, "verdict: pass: ")
+        } else {
+            (2, "verdict: fail: ")
+        };
+        assert!(
+            output.status.code() == Some(code) && named == errors,
+            "{x86:?} / {arm:?} exits {code} naming {errors:?}: {:?}: {stdout}",
+            output.status.code()
+        );
+        assert!(
+            stdout
+                .lines()
+                .last()
+                .is_some_and(|line| line.starts_with(word)),
+            "the last line is the verdict: {stdout}"
+        );
+    }
+    Ok(())
+}
+
+/// Over any mix of outcomes, floor and plan size, a pass means that each architecture had a
+/// viable mutant and caught the floor's share of them (larry#519; PIT and cargo-mutants both
+/// score caught over viable, which is undefined at zero). 512 seeds, judged by the library the
+/// binary runs; the same seed gives the same report.
+#[test]
+fn sim_a_pass_implies_a_viable_mutant_caught_at_the_floor() -> Check {
+    let settings = read(".github/workflows/mutants.yml")?;
+    let per_shard = published(&settings, "MUTANTS_PER_SHARD")?;
+    let max_shards = published(&settings, "MUTANTS_MAX_SHARDS")?;
+    let (mut passes, mut unscored, mut under) = (0_usize, 0_usize, 0_usize);
+    for seed in 0_u64..512 {
+        let mut rng = Rng(seed);
+        let floor = rng.index(101)?;
+        let count = rng.index(8)?.saturating_add(1);
+        // How many draws in ten name no verdict, so some seeds have no viable mutant at all.
+        let left_out = rng.index(11)?;
+        let mut x86 = Vec::new();
+        for _ in 0..count {
+            let drawn = if rng.index(10)? < left_out {
+                if rng.index(2)? == 0 {
+                    "Unviable"
+                } else {
+                    "Timeout"
+                }
+            } else if rng.index(3)? == 0 {
+                "MissedMutant"
+            } else {
+                "CaughtMutant"
+            };
+            x86.push(drawn);
+        }
+        // aarch64 differs only by a timeout, which is never judged apart.
+        let mut arm = x86.clone();
+        for slot in &mut arm {
+            if rng.index(8)? == 0 {
+                *slot = "Timeout";
+            }
+        }
+        let run = Run {
+            mutants: (0..count).map(mutant).collect(),
+            x86,
+            arm,
+            per: count.div_ceil(max_shards).max(per_shard),
+        };
+        let held = settings.replacen("MUTANTS_FLOOR: 60", &format!("MUTANTS_FLOOR: {floor}"), 1);
+        let dir = TempDir::new()?;
+        let path = write(&dir, &run, Fault::None, &held)?;
+        let command = [
+            "verdict".into(),
+            path.into_os_string(),
+            dir.join("artifacts").into_os_string(),
+            dir.join("jobs.json").into_os_string(),
+        ];
+        let mut report = Vec::new();
+        let passed = larry_demo::mutants::run(&command, &mut report)?;
+        let report = String::from_utf8(report)?;
+        let mut again = Vec::new();
+        larry_demo::mutants::run(&command, &mut again)?;
+        assert!(
+            report.as_bytes() == again,
+            "seed {seed}: one run, one report"
+        );
+        let mut holds = true;
+        for side in [&run.x86, &run.arm] {
+            let of = |word: &str| side.iter().filter(|&&drawn| drawn == word).count();
+            let caught = of("CaughtMutant");
+            let viable = caught.saturating_add(of("MissedMutant"));
+            if viable == 0 {
+                unscored = unscored.saturating_add(1);
+                holds = false;
+            } else if caught.saturating_mul(100) < floor.saturating_mul(viable) {
+                under = under.saturating_add(1);
+                holds = false;
+            }
+        }
+        assert!(
+            passed == holds,
+            "seed {seed}: floor {floor}, {:?} / {:?}: passed {passed}: {report}",
+            run.x86,
+            run.arm
+        );
+        passes = passes.saturating_add(usize::from(passed));
+    }
+    assert!(
+        passes > 0 && unscored > 0 && under > 0,
+        "the seeds reach every verdict: {passes} passes, {unscored} unscored, {under} under"
     );
     Ok(())
 }
