@@ -12,7 +12,7 @@ use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use larry_contracts::state::RunState;
 
 use super::{Journal, JournalEntry};
-use crate::consumer::{ConsumerIndex, entry_tenant};
+use crate::consumer::{ConsumerIndex, decoded_size, entry_tenant};
 
 impl Journal {
     /// Drops the entries of every run in `leaving`, keeps their tombstones and
@@ -25,6 +25,8 @@ impl Journal {
             .collect();
         let history = std::mem::take(&mut self.entries);
         let numbers = std::mem::take(&mut self.sequences);
+        self.bytes = 0;
+        self.starved = false;
         for (entry, sequence) in history.into_iter().zip(numbers) {
             let gone = match entry {
                 JournalEntry::Command(ref command) => commands.contains(&command.id()),
@@ -33,6 +35,7 @@ impl Journal {
             if gone {
                 self.retired.shed(entry_tenant(&entry));
             } else {
+                self.bytes = self.bytes.saturating_add(decoded_size(&entry));
                 self.entries.push(entry);
                 self.sequences.push(sequence);
             }
@@ -174,9 +177,89 @@ mod tests {
 
     use super::super::Journal;
     use super::{Sealed, Tombstone};
+    use crate::error::RuntimeError;
 
     /// Fallible test outcome.
     type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    /// larry#764: the journal is pressed from four fifths of either ceiling,
+    /// and after an append it refused for room, however little it holds. The
+    /// retirement that frees the room releases it and its bytes.
+    #[test]
+    fn sim_a_pressed_journal_is_released_by_the_retirement_that_frees_it() -> Outcome {
+        for seed in 1_u8..5 {
+            let tenant = TenantId::from_bytes([seed; 16])?;
+            let run = RunId::from_bytes([seed.saturating_add(10); 16])?;
+            let fact = |at: u64, bytes: usize| -> Result<Event, Box<dyn std::error::Error>> {
+                Ok(Event::new(
+                    tenant,
+                    run,
+                    EventSequence::new(at),
+                    Vec::new(),
+                    EventKind::CommandAccepted,
+                    vec![seed; bytes].into_boxed_slice(),
+                )?)
+            };
+            let leaving = || {
+                let kept = Tombstone {
+                    sealed: Sealed {
+                        tenant,
+                        state: RunState::Completed,
+                    },
+                    commands: Vec::new(),
+                    operations: Vec::new(),
+                    spent: 0,
+                };
+                vec![(run, kept)]
+            };
+            let first = EventSequence::FIRST.value();
+
+            let mut entries = Journal::new(10)?;
+            for at in 0..7 {
+                entries.record(fact(first.saturating_add(at), 1)?)?;
+            }
+            assert!(!entries.is_pressed(), "seed {seed}: seven of ten");
+            entries.record(fact(first.saturating_add(7), 1)?)?;
+            assert!(entries.is_pressed(), "seed {seed}: eight of ten");
+            entries.retire(leaving());
+            assert!(!entries.is_pressed(), "seed {seed}: released");
+
+            let mut sized = Journal::new(64)?;
+            sized.record(fact(first, 1)?)?;
+            let one = sized.bytes;
+            let mut held = Journal::new(64)?.within(one.saturating_mul(10))?;
+            for at in 0..7 {
+                held.record(fact(first.saturating_add(at), 1)?)?;
+            }
+            assert!(!held.is_pressed(), "seed {seed}: seven tenths");
+            let refused = held.record(fact(first.saturating_add(7), one.saturating_mul(4))?);
+            assert!(
+                matches!(refused, Err(RuntimeError::JournalBytesFull { limit, .. })
+                    if limit == one.saturating_mul(10)),
+                "seed {seed}: {refused:?}"
+            );
+            assert_eq!(held.len(), 7, "seed {seed}: nothing written");
+            assert!(held.is_pressed(), "seed {seed}: refused for room");
+            held.retire(leaving());
+            assert!(!held.is_pressed(), "seed {seed}: released");
+            assert_eq!(held.bytes, 0, "seed {seed}: its bytes left");
+
+            held.record(fact(first, 1)?)?;
+            held.record(fact(first.saturating_add(1), 1)?)?;
+            let exact = held.bytes;
+            let narrowed = held.clone().within(exact.saturating_sub(1));
+            assert!(
+                matches!(narrowed, Err(RuntimeError::JournalBytesFull { needed, .. })
+                    if needed == exact),
+                "seed {seed}"
+            );
+            assert!(
+                held.within(exact)?.is_pressed(),
+                "seed {seed}: at the quota"
+            );
+        }
+        Ok(())
+    }
 
     /// larry#489: a journal whose every run retired is not a first start, so a
     /// restore never hands it a fresh offline allowance.
