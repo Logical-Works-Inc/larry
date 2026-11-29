@@ -46,7 +46,8 @@ expiry is never consent.
 
     A task may also name `shell`, `timeout_ms` and `deadline_ms`, each under its tenant's ceilings:
     `LARRY_EXEC_MAX_TIMEOUT_MS`, `LARRY_EXEC_MAX_DEADLINE_MS`, `LARRY_EXEC_SHELLS` and `LARRY_EXEC_BASES`.
-    A task past one is refused with nothing cloned (ADR 0111).
+    A task past one is refused with nothing cloned (ADR 0111). Each command runs confined with no network.
+    A task asks with `"network": true`, under `net.egress`. `LARRY_EXEC_OPEN=1` runs it open (ADR 0182).
   - `larry verify` and `larry key`: check a sealed receipt offline (ADR 0006).
   - `larry model`: sends one completion through the configured gateway, if the policy holds `net.egress`.
   - `larry route`: `add`, `list`, `remove`, `default` and `resolve` the routes a tenant owns: where its model

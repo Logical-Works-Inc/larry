@@ -18,6 +18,8 @@ mod coverage;
 mod exec_cli;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
+#[path = "support/read_grant.rs"]
+mod read_grant;
 
 use std::error::Error;
 use std::ffi::OsStr;
@@ -28,12 +30,14 @@ use std::path::Path;
 use std::process::Output;
 use std::time::Instant;
 
+use exec_cli::deadline::await_fifo_writer;
 use exec_cli::{
     TempDir, TestResult, assert_refused, denial_lines, fixture, flag_of, live_group_pid, make_fifo,
-    millis, number_of, percentile, report_of, result_at, run_exec, spawn_exec, spawn_larry_args,
-    stderr_of, task_json, text_of,
+    millis, number_of, percentile, report_of, result_at, run_exec, spawn_exec, spawn_exec_in,
+    spawn_larry_args, stderr_of, task_json, text_of,
 };
 use lgwks_std::json::{self, Value};
+use read_grant::path_with;
 
 /// Runs the latency case samples.
 const SAMPLES: usize = 32;
@@ -381,21 +385,19 @@ fn the_signing_key_survives_a_kill_9_of_the_executor() -> TestResult {
     let key_before = key_of(state.path())?;
 
     let scratch = TempDir::new()?;
-    let ready = scratch.path().join("ready");
     let hold = scratch.path().join("hold");
-    make_fifo(&ready)?;
     make_fifo(&hold)?;
     let blocked = task_json(
         origin.path(),
         "HEAD",
-        &format!(
-            r#"[["sh","-c","echo up > {}; cat < {}"]]"#,
-            ready.display(),
-            hold.display()
-        ),
+        &format!(r#"[["sh","-c","cat < {}"]]"#, hold.display()),
     );
-    let mut child = spawn_exec(Some(state.path()), None, &blocked)?;
-    let _ready_open = fs::File::open(&ready)?;
+    // The command only reads the fifo, so it stays confined (larry#498). The write end opens
+    // once the command holds the read end, and a command that never starts fails that wait
+    // inside one deadline instead of hanging the journey (larry#268).
+    let path = path_with(scratch.path())?;
+    let mut child = spawn_exec_in(Some(state.path()), None, &blocked, &[("PATH", &path)])?;
+    let _writer = await_fifo_writer(&hold)?;
     live_group_pid(&state.path().join("executor.db"))?;
     child.kill()?;
     child.wait()?;
