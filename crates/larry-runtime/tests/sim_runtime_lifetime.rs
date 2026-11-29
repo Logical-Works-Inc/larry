@@ -7,6 +7,8 @@
 
 mod support;
 
+#[path = "sim_runtime_lifetime/file.rs"]
+mod file;
 #[path = "../../../tests/support/ps.rs"]
 mod ps;
 #[path = "sim_runtime_lifetime/quota.rs"]
@@ -644,26 +646,25 @@ fn sim_a_long_lived_runtime_outlives_both_journal_ceilings() -> Sim {
 /// The key the journal files here are tagged under.
 const JOURNAL_KEY: JournalKey = JournalKey::new([55; 32]);
 
-/// A journal file keeps its history: nothing leaves it in memory that a restart
-/// would bring back, so a full table still refuses the next run, and a process
-/// gone at that full table restores every run.
+/// A journal file keeps its open work: the rewrite that retires the finished run
+/// beside it carries it over, a table full of open runs still refuses the next
+/// one, and a process gone at that full table restores every open run.
 #[test]
-fn sim_a_durable_journal_keeps_its_history() -> Sim {
+fn sim_a_durable_journal_keeps_its_open_work() -> Sim {
     for seed in 0..4_u64 {
         let guard = TempDir::new()?;
         let path = guard.path().join("kept.journal");
         let holder = tenant(1);
-        let first = seed.saturating_mul(10).saturating_add(1);
+        let done = seed.saturating_mul(10).saturating_add(1);
+        let (open, later, refused) = (done + 1, done + 2, done + 3);
         let journal = Journal::open(&path, holding(2)?.journal_capacity, &JOURNAL_KEY)?;
         let mut runtime: TestRuntime =
-            restore(holding(2)?, succeeding(first..first + 2), clock()?, journal)?;
-        for index in first..first + 2 {
-            complete(&mut runtime, holder, index)?;
-        }
-        let held = runtime.journal().len();
-        runtime.tick()?;
-        assert_eq!(runtime.journal().len(), held, "seed {seed}");
-        let next = one(&mut runtime, command(holder, first + 2)?)?;
+            restore(holding(2)?, succeeding(done..=done), clock()?, journal)?;
+        complete(&mut runtime, holder, done)?;
+        one(&mut runtime, open_run(holder, open)?)?;
+        one(&mut runtime, open_run(holder, later)?)?;
+        assert!(!holds(&runtime, done), "seed {seed}: retired");
+        let next = one(&mut runtime, command(holder, refused)?)?;
         assert!(
             matches!(next.refused(), [(_, RuntimeError::RunLimitReached { .. })]),
             "seed {seed}: {next:?}"
@@ -671,9 +672,10 @@ fn sim_a_durable_journal_keeps_its_history() -> Sim {
         drop(runtime);
         let journal = Journal::open(&path, holding(2)?.journal_capacity, &JOURNAL_KEY)?;
         let restored: TestRuntime = restore(holding(2)?, ScriptedOwner::new(), clock()?, journal)?;
-        for index in first..first + 2 {
+        for index in [open, later] {
             assert!(holds(&restored, index), "seed {seed}: run {index} is whole");
         }
+        assert!(!holds(&restored, done), "seed {seed}: it stays retired");
     }
     Ok(())
 }

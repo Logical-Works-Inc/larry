@@ -25,6 +25,10 @@ use crate::executor::sim_tree::{Shape, origin, scratch, settings};
 use crate::executor::{ExecError, Report, Task, Watch, identity};
 use crate::sim_error::SimError;
 
+/// The model calls of a briefed task, each its own effect (larry#769).
+#[path = "sim_model_intents.rs"]
+mod model_intents;
+
 /// What every simulation here returns.
 type TestResult = Result<(), SimError>;
 
