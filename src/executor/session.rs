@@ -11,9 +11,13 @@
 //! folder changes only when the person approves the diff the session ends with;
 //! the default policy suffices. Either way the model is told its directory is
 //! `.`, and what it observes passes `super::redact` first (larry#589).
-//! Each reply is exactly one JSON object: `{"command": "<sh -c text>"}`,
-//! `{"read": "<path>"}`, `{"edit": {"path", "old", "new", "expect_digest"}}` or
-//! `{"done": "<summary>"}`. Each command runs in its own process group under the
+//! Each reply is one step: on a route that takes function tools one call of
+//! `shell`, `read`, `edit`, `apply_patch` or `done` (ADR 0185), otherwise
+//! exactly one JSON object: `{"command": "<sh -c text>"}`,
+//! `{"read": "<path>"}`, `{"edit": {"path", "old", "new", "expect_digest"}}`,
+//! `{"patch": {"text", "expect_digests"}}` or `{"done": "<summary>"}`. The
+//! report's `session.protocol` names which.
+//! Each command runs in its own process group under the
 //! executor's timeout, tracked in the ledger so a kill -9 is reaped by the next
 //! start; the model sees the exit status and, of each stream, the first 2 KiB
 //! and the last 6 KiB with the count cut between them (larry#512). A read shows
@@ -44,9 +48,9 @@ use super::identity::fresh_id;
 use super::island::{Island, Isolation, Outcome};
 use super::redact::Redactor;
 use super::run::{Place, StreamCallback};
-use super::session_turn::{SYSTEM, Turn};
+use super::session_turn::Turn;
 use super::workspace::report_members;
-use crate::model::{Route, Usage};
+use crate::model::Usage;
 
 /// A terminal session's reply protocol: one JSON object per turn, parsed and
 /// refused with an exact reason the model can retry from (larry#545).
@@ -283,16 +287,6 @@ pub(crate) fn run_session(
     )
 }
 
-/// The system prompt a turn sends: the route's template, when it names one,
-/// rides before the standing instruction, so a tenant's session prompts carry
-/// its route's words (larry#205).
-fn session_system(route: &Route) -> String {
-    match route.prompt() {
-        Some(template) => format!("{template}\n{SYSTEM}"),
-        None => String::from(SYSTEM),
-    }
-}
-
 /// The confined copy an isolated session works in; `None` on the host.
 fn open_island(
     isolation: Isolation,
@@ -360,19 +354,20 @@ fn run_session_prepared(
             // Opened inside the gate: a denied session copies nothing.
             let island = open_island(isolation, settings, &task_id, cwd)?;
             let client = run_client(settings, &route, config, clock, &task_id);
-            let system = session_system(&route);
             let redactor = session_redactor(settings, ledger, cwd, island.as_ref())?;
             let mut turn = Turn {
                 client: &client,
                 settings,
                 ledger,
+                limits: prepared.limits,
                 task_id: &task_id,
                 place: match island {
                     Some(ref isle) => isle.place(),
                     None => Place::Open(cwd),
                 },
                 redactor,
-                system,
+                // The route's words lead the system turn (larry#205).
+                template: route.prompt(),
                 observer: &mut *observer,
             };
             let done = turn.run(instruction)?;
@@ -402,6 +397,7 @@ fn run_session_prepared(
                     "declined": done.tally.declined,
                     "interrupted": done.tally.interrupted,
                     "route": route.seal(),
+                    "protocol": done.protocol,
                     "compaction": done.compaction,
                     "isolation": match island {
                         Some(ref isle) => isle.describe(),

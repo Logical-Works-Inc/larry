@@ -22,6 +22,7 @@ use lgwks_bot::kernel::gate::GrantSet;
 
 use super::super::{Report, receipt};
 use super::{ExecError, owner::TaskOwner};
+use crate::admitted::admitted;
 
 /// Builds a leaseless proof that covers the first capability but not the
 /// second one: no expiry to advance, so the verdict turns on coverage alone.
@@ -37,9 +38,9 @@ fn proof_and_required(seed: u8) -> Result<(Auth, [Cap; 2]), Box<dyn std::error::
 /// Builds one intent with a deterministic tenant and operation identity.
 fn intent(seed: u8, tenant: TenantId) -> EffectIntent {
     EffectIntent::new(
-        EffectId::from_bytes([seed; 16]),
-        OperationId::from_bytes([seed; 16]),
-        RunId::from_bytes([seed; 16]),
+        admitted(EffectId::from_bytes, [seed; 16]),
+        admitted(OperationId::from_bytes, [seed; 16]),
+        admitted(RunId::from_bytes, [seed; 16]),
         tenant,
         ReconciliationStrategy::Queryable,
         SecurityEpoch::INITIAL,
@@ -117,8 +118,8 @@ fn assert_body_never_ran(ran: &Rc<Cell<bool>>, slot: &BodySlot) {
 /// failure: the outcome is the body's own, never a second run or a default.
 #[test]
 fn a_run_body_records_its_own_success_or_failure() -> Result<(), Box<dyn std::error::Error>> {
-    let tenant = TenantId::from_bytes([5; 16]);
-    let operation = OperationId::from_bytes([5; 16]);
+    let tenant = admitted(TenantId::from_bytes, [5; 16]);
+    let operation = admitted(OperationId::from_bytes, [5; 16]);
     let first = Cap::new(String::from("larry.first"));
     let second = Cap::new(String::from("larry.second"));
     let proof = GrantSet::empty()
@@ -189,7 +190,7 @@ fn sim_task_owner_refuses_a_missing_required_capability() -> Result<(), Box<dyn 
 {
     for seed in 0_u8..32 {
         let (proof, required) = proof_and_required(seed)?;
-        let tenant = TenantId::from_bytes([seed; 16]);
+        let tenant = admitted(TenantId::from_bytes, [seed; 16]);
         let (mut owner, ran, slot) = owner_with_unrun_body(tenant, SecurityEpoch::INITIAL);
         assert_eq!(
             owner.dispatch_bound(
@@ -211,7 +212,7 @@ fn an_unbound_task_owner_dispatch_is_typed_and_never_runs_the_body()
 -> Result<(), Box<dyn std::error::Error>> {
     let (proof, [granted, _missing]) = proof_and_required(91)?;
     let required = [granted];
-    let tenant = TenantId::from_bytes([91; 16]);
+    let tenant = admitted(TenantId::from_bytes, [91; 16]);
     let (mut owner, ran, slot) = owner_with_unrun_body(tenant, SecurityEpoch::INITIAL);
     assert_eq!(
         owner.dispatch(
@@ -231,8 +232,8 @@ fn task_owner_refuses_a_foreign_intent_tenant_before_body() -> Result<(), Box<dy
 {
     let (proof, [granted, _missing]) = proof_and_required(92)?;
     let required = [granted];
-    let owner_tenant = TenantId::from_bytes([92; 16]);
-    let foreign_tenant = TenantId::from_bytes([93; 16]);
+    let owner_tenant = admitted(TenantId::from_bytes, [92; 16]);
+    let foreign_tenant = admitted(TenantId::from_bytes, [93; 16]);
     let (mut owner, ran, slot) = owner_with_unrun_body(owner_tenant, SecurityEpoch::INITIAL);
     assert_eq!(
         owner.dispatch_bound(
@@ -275,8 +276,8 @@ fn foreign_tenant_refused_once(seed: u8) -> Result<(), Box<dyn std::error::Error
     // tenant or operation as uninitialised before the owner is reached.
     let owner_byte = seed.wrapping_add(1);
     let foreign_byte = seed.wrapping_add(129);
-    let owner_tenant = TenantId::from_bytes([owner_byte; 16]);
-    let foreign_tenant = TenantId::from_bytes([foreign_byte; 16]);
+    let owner_tenant = admitted(TenantId::from_bytes, [owner_byte; 16]);
+    let foreign_tenant = admitted(TenantId::from_bytes, [foreign_byte; 16]);
     let epoch = SystemTime::UNIX_EPOCH
         .checked_add(Duration::from_secs(1_700_000_000_u64 + u64::from(seed)))
         .ok_or("fixture epoch overflow")?;
@@ -298,9 +299,9 @@ fn foreign_tenant_refused_once(seed: u8) -> Result<(), Box<dyn std::error::Error
     let clock = Clock::virtual_at(epoch.duration_since(SystemTime::UNIX_EPOCH)?);
     let (owner, ran, slot) = owner_with_unrun_body(owner_tenant, owner_epoch);
     let mut runtime: Runtime<FoldProjection, _> = Runtime::new(settings, owner, clock)?;
-    let operation = OperationId::from_bytes([owner_byte; 16]);
+    let operation = admitted(OperationId::from_bytes, [owner_byte; 16]);
     let proposal = WorkProposal::new(
-        RunId::from_bytes([owner_byte; 16]),
+        admitted(RunId::from_bytes, [owner_byte; 16]),
         foreign_tenant,
         operation,
         scopes.clone(),
@@ -309,14 +310,14 @@ fn foreign_tenant_refused_once(seed: u8) -> Result<(), Box<dyn std::error::Error
         ReconciliationStrategy::Queryable,
     );
     let payload = lgwks_std::json::to_vec(&proposal)?;
-    let command_id = CommandId::from_bytes([owner_byte; 16]);
+    let command_id = admitted(CommandId::from_bytes, [owner_byte; 16]);
     let command = Command::new(
         command_id,
         foreign_tenant,
         Vec::new(),
         CommandContent::new(CommandKind::Submit, payload.into_boxed_slice()),
     )?;
-    let holder = WorkerId::from_bytes([7; 16]);
+    let holder = admitted(WorkerId::from_bytes, [7; 16]);
     let grant = Grant::new(
         foreign_tenant,
         holder,

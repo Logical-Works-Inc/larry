@@ -22,6 +22,7 @@ use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::super::edit::Edit;
 use super::super::patch::Patch;
+use super::super::rlimit::CommandLimits;
 use super::super::run::{CommandResult, GROUP_PROBE_DEADLINE, Place, RunHooks, clip, run_command};
 use super::reply::{Reply, ReplyFault, parse_reply};
 use super::{ExecError, Ledger, MAX_INSTRUCTION_BYTES, OBSERVED_BYTES, SessionError, check};
@@ -446,7 +447,11 @@ fn drive(
                     COMMAND_TIMEOUT,
                     &ledger,
                     &task_id,
-                    RunHooks::new(&|| cancel.load(Ordering::Acquire), None),
+                    RunHooks::new(
+                        &|| cancel.load(Ordering::Acquire),
+                        None,
+                        CommandLimits::SHIPPED,
+                    ),
                 )
             };
             finished.store(true, Ordering::Release);
@@ -573,7 +578,7 @@ fn sim_run_timeout_is_not_an_interrupt() -> TestResult {
             SHORT_TIMEOUT,
             &ledger,
             "sim-timeout",
-            RunHooks::new(&|| false, None),
+            RunHooks::new(&|| false, None, CommandLimits::SHIPPED),
         );
         let listed = ledger.live_tasks();
         let (state_path, work_path) = (state.to_path_buf(), work.to_path_buf());
@@ -668,6 +673,7 @@ fn panic_inside_run(seed: u64) -> Result<(), CancelSimError> {
                         false
                     },
                     None,
+                    CommandLimits::SHIPPED,
                 ),
             )
         };

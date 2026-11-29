@@ -258,8 +258,7 @@ fn id_arg(id: &str) -> Result<&str, RouteCliError> {
 /// The store and the tenant it belongs to, for the state directory `read` names.
 fn open(read: &impl Fn(&str) -> Option<String>) -> Result<(Ledger, String), RouteCliError> {
     let state = state_dir(read).map_err(from_exec)?;
-    let ledger = Ledger::open(&state).map_err(from_exec)?;
-    let tenant = tenant_text(&ledger, &state, read).map_err(from_exec)?;
+    let (ledger, _, tenant) = Ledger::open_selected(&state, read).map_err(from_exec)?;
     Ok((ledger, tenant))
 }
 

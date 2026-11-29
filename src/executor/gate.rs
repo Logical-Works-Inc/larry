@@ -239,8 +239,8 @@ pub(super) fn policy_names(text: Option<&str>) -> Result<BTreeSet<Scope>, ExecEr
 }
 
 /// The scopes one task requires: repository read and process spawn always,
-/// and file write, model invoke and network egress when the task carries a brief
-/// the model writes.
+/// file write, model invoke and network egress when the task carries a brief
+/// the model writes, and network egress when it asks for its commands' network.
 pub(super) fn required_scopes(task: &Task) -> BTreeSet<Scope> {
     let mut scopes = BTreeSet::new();
     scopes.insert(Scope::FileRead);
@@ -248,6 +248,9 @@ pub(super) fn required_scopes(task: &Task) -> BTreeSet<Scope> {
     if task.brief().is_some() {
         scopes.insert(Scope::FileWrite);
         scopes.insert(Scope::ModelInvoke);
+        scopes.insert(Scope::NetworkEgress);
+    }
+    if task.network() {
         scopes.insert(Scope::NetworkEgress);
     }
     scopes
@@ -359,8 +362,8 @@ pub(super) fn admit_and_run(
         bounded
     };
     let expiry = run_settings.validity.valid_until;
-    let holder = identity::worker_of(&tenant);
-    let (run_id, operation, command_id) = identity::ids_of(task_id);
+    let holder = identity::worker_of(&tenant)?;
+    let (run_id, operation, command_id) = identity::ids_of(task_id)?;
 
     let proposal = WorkProposal::new(
         run_id,

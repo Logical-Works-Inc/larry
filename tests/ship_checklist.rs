@@ -187,6 +187,18 @@ fn the_no_scope_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The confinement decision is ticked with its own pull request (larry#498): its number was
+/// taken past the ones open pull requests already held.
+#[test]
+fn the_confinement_default_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0182): PR #723,"),
+        "the ADR 0182 entry names PR #723"
+    );
+    Ok(())
+}
+
 /// The decode decision is ticked with its own pull request (larry#478).
 #[test]
 fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
@@ -204,8 +216,8 @@ fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
 fn the_floor_line_names_the_pull_request_that_shipped_it() -> TestResult {
     let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
     assert!(
-        checklist.contains("(ADR 0185): PR #725,"),
-        "the ADR 0185 entry names PR #725"
+        checklist.contains("(ADR 0191): PR #725,"),
+        "the ADR 0191 entry names PR #725"
     );
     Ok(())
 }

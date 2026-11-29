@@ -1,8 +1,8 @@
-//! The Linux session of a confined command (larry#386, ADR 0091). Landlock leaves `/dev`
-//! readable, because it is a sibling on the walk to the state directory, so a command that
-//! kept the person's controlling terminal could open `/dev/tty` and read their keys. A command
-//! in a session of its own has no controlling terminal: setsid(2), setsid(1) and the POSIX
-//! definition of a controlling terminal (IEEE Std 1003.1, 11.1.3).
+//! The Linux session of a confined command (larry#386, ADR 0091). Landlock grants no
+//! `/dev/tty`, but a command that kept the person's controlling terminal still holds it
+//! through anything it inherits. A command in a session of its own has no controlling
+//! terminal: setsid(2), setsid(1) and the POSIX definition of a controlling terminal
+//! (IEEE Std 1003.1, 11.1.3).
 //!
 //! A wrapper also answers for the program behind it, so the program is looked up before the
 //! wrapper (larry#598): execvp(3) and the PATH rules of IEEE Std 1003.1, 8.3.
@@ -20,6 +20,7 @@ use super::{
     ConfineError, Platform, SANDBOX_EXEC, SETSID, confined, layout, shell, supported_with,
 };
 use crate::executor::ExecError;
+use crate::executor::rlimit::CommandLimits;
 use crate::executor::run::{Place, command_for};
 use crate::sim_error::SimError;
 
@@ -28,6 +29,9 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// Seeds the program-lookup simulation sweeps.
 const LOOKUP_SEEDS: u64 = 256;
+
+/// The limits these commands are built under: a tenant's shipped row (larry#499).
+const ROW: CommandLimits = CommandLimits::SHIPPED;
 
 /// The directories one lookup seed draws its PATH from.
 const LOOKUP_DIRS: [&str; 4] = ["first", "second", "third", "fourth"];
@@ -76,7 +80,7 @@ fn lookup_answer(
     path_env: &str,
 ) -> Result<Option<io::ErrorKind>, ExecError> {
     let argv = [String::from(program)];
-    match command_for(&argv, Place::Open(workspace), path_env) {
+    match command_for(&argv, Place::Open(workspace), path_env, ROW) {
         Ok(_) => Ok(None),
         Err(ExecError::Spawn { argv0, source }) => {
             assert_eq!(
@@ -168,6 +172,7 @@ fn sim_a_confined_program_the_host_lacks_is_refused_typed() -> TestResult {
                 &[String::from(program)],
                 Place::Confined(&confine),
                 "/usr/bin:/bin",
+                ROW,
             )
         };
         for missing in ["larry-no-such-tool", "/larry-no-such-directory/tool"] {
@@ -219,17 +224,18 @@ fn sim_confine_linux_needs_setsid_and_starts_its_own_session() -> TestResult {
         Some(SETSID),
         "the Linux wrapper starts the session before Landlock"
     );
-    let (built, program) = command_for(&command, Place::Confined(&linux), "/usr/bin:/bin")?;
+    let (built, program) = command_for(&command, Place::Confined(&linux), "/usr/bin:/bin", ROW)?;
     assert_eq!(program, SETSID, "the session tool is the program");
-    // The first three words are the start gate's own (larry#645); the launch follows them.
-    let mut launched = built.get_args().skip(3);
+    // The first nine words are the start gate's own (larry#645) and its six limits
+    // (larry#499); the launch follows them.
+    let mut launched = built.get_args().skip(9);
     assert_eq!(launched.next(), Some(OsStr::new(SETSID)));
     assert!(
         launched.all(|word| word != SETSID),
         "the command runs through exactly one setsid"
     );
     let mac = confined(Platform::Macos, &state, &tree, &tmp)?;
-    let (_, mac_program) = command_for(&command, Place::Confined(&mac), "/usr/bin:/bin")?;
+    let (_, mac_program) = command_for(&command, Place::Confined(&mac), "/usr/bin:/bin", ROW)?;
     assert_eq!(
         mac_program, SANDBOX_EXEC,
         "macOS runs its own wrapper first"
@@ -526,7 +532,7 @@ fn verdict(error: io::Error) -> Result<Verdict, SimError> {
 
 /// What the spawn owner answers for `program` in `place`.
 fn owner_answer(program: &str, place: Place<'_>, path_env: &str) -> Result<Verdict, SimError> {
-    match command_for(&[String::from(program)], place, path_env) {
+    match command_for(&[String::from(program)], place, path_env, ROW) {
         Ok(_) => Ok(Verdict::Runs),
         Err(ExecError::Spawn { argv0, source }) => {
             assert_eq!(argv0, program, "the refusal names the command's program");

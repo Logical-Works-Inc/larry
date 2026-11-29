@@ -36,10 +36,14 @@ mod held_group;
 mod http_wire;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
+#[path = "executor_journey/limits.rs"]
+mod limits;
 #[path = "executor_journey/lock.rs"]
 mod lock;
 #[path = "support/mock_model.rs"]
 mod mock_model;
+#[path = "support/read_grant.rs"]
+mod read_grant;
 #[path = "executor_journey/record_window.rs"]
 mod record_window;
 #[path = "support/executor_residency_journey.rs"]
@@ -57,13 +61,14 @@ use std::time::{Duration, Instant};
 use exec_cli::deadline::{await_fifo_writer, await_group_exit};
 use exec_cli::{
     TempDir, TestResult, assert_refused, fixture, flag_of, live_group_pid_through, make_fifo,
-    millis, number_of, percentile, report_of, result_at, run_exec, spawn_exec, spawn_larry_args,
-    task_json, text_of,
+    millis, number_of, percentile, report_of, result_at, run_exec, spawn_exec, spawn_exec_in,
+    spawn_larry_args, task_json, text_of,
 };
 use gate::brief_json;
 use held_group::{ledger_rows, spawn_held_command};
 use lgwks_deps::storefront::rusqlite::{Connection, OpenFlags};
 use lgwks_std::seeded::Seeded;
+use read_grant::path_with;
 use tree_digest::tree_digest;
 
 /// Runs the latency case samples.
@@ -328,7 +333,9 @@ fn a_timed_out_command_has_its_whole_group_killed() -> TestResult {
         never.display()
     );
     let task = task_json(origin.path(), "HEAD", &acceptance);
-    let report = report_of(&run_exec(state.path(), &task, Some(300))?)?;
+    let path = path_with(scratch.path())?;
+    let child = spawn_exec_in(Some(state.path()), Some(300), &task, &[("PATH", &path)])?;
+    let report = report_of(&child.wait_with_output()?)?;
     let result = result_at(&report, 0)?;
     assert!(
         flag_of(result, "timed_out")?,
@@ -416,7 +423,11 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
         hold.display()
     );
     let task = task_json(origin.path(), "HEAD", &acceptance);
-    let mut child = spawn_exec(Some(state.path()), None, &task)?;
+    // The marker must outlive the workspace, so it lies outside it and the command runs under
+    // the operator's opt-out (larry#498). The next start opts out too: a rerun of the body
+    // would then write the marker again instead of being refused and passing unseen.
+    let open = [("LARRY_EXEC_OPEN", "1")];
+    let mut child = spawn_exec_in(Some(state.path()), None, &task, &open)?;
     // The command opens the fifo's read end only after it writes the marker, and the write end
     // opens only once that read end is open: the marker is on disk when this returns (larry#268).
     let _hold = await_fifo_writer(&hold)?;
@@ -437,7 +448,8 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
         .write_all(torn)?;
 
     let next = task_json(origin.path(), "HEAD", r#"[["true"]]"#);
-    report_of(&run_exec(state.path(), &next, None)?)?;
+    let started = spawn_exec_in(Some(state.path()), None, &next, &open)?;
+    report_of(&started.wait_with_output()?)?;
     assert_eq!(
         journals(state.path(), "journal")?,
         Vec::<std::path::PathBuf>::new(),

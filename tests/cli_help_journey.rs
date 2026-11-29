@@ -28,7 +28,7 @@ mod temp_dir;
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Output, Stdio};
+use std::process::Stdio;
 
 use deadline::await_event;
 use larry_cli::{spawn_larry_args, spawn_larry_on, stderr_of};
@@ -39,7 +39,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// Every subcommand the binary dispatches, as its arms name them (larry#228).
 /// A new arm that help forgets fails `help_lists_every_subcommand_with_its_env`.
-const SUBCOMMANDS: [&str; 14] = [
+const SUBCOMMANDS: [&str; 15] = [
     "help",
     "mcp",
     "acp",
@@ -48,6 +48,7 @@ const SUBCOMMANDS: [&str; 14] = [
     "verify",
     "key",
     "route",
+    "limits",
     "eval",
     "governance",
     "tracker",
@@ -58,7 +59,7 @@ const SUBCOMMANDS: [&str; 14] = [
 
 /// The `LARRY_*` variables a user must be able to find in help: one per command
 /// that reads one, and the two wildcards the executor and the routes use.
-const VARIABLES: [&str; 12] = [
+const VARIABLES: [&str; 11] = [
     "LARRY_STATE_DIR",
     "LARRY_POLICY",
     "LARRY_EXEC_TIMEOUT_MS",
@@ -67,16 +68,10 @@ const VARIABLES: [&str; 12] = [
     "LARRY_MODEL_KEY",
     "LARRY_RECEIPT_KEY",
     "LARRY_SERVE_ADDR",
-    "LARRY_SERVE_PLAINTEXT",
     "LARRY_EVAL_PRICE_IN",
     "LARRY_EVAL_PRICE_OUT",
     "LARRY_KEY_*",
 ];
-
-/// Runs `larry <word>` to its end with no environment beyond PATH.
-fn run_word(word: &str) -> Result<Output, Box<dyn Error>> {
-    Ok(spawn_larry_args(&[word], &[], b"")?.wait_with_output()?)
-}
 
 /// The first word of each help line indented by two spaces, in order.
 fn help_rows(help: &str) -> Vec<&str> {
@@ -91,7 +86,7 @@ fn help_rows(help: &str) -> Vec<&str> {
 #[test]
 fn help_lists_every_subcommand_with_its_env() -> TestResult {
     for spelling in ["help", "--help", "-h"] {
-        let output = run_word(spelling)?;
+        let output = spawn_larry_args(&[spelling], &[], b"")?.wait_with_output()?;
         assert_eq!(
             output.status.code(),
             Some(0),
@@ -116,6 +111,11 @@ fn help_lists_every_subcommand_with_its_env() -> TestResult {
                 "{spelling} names {variable}: {help}"
             );
         }
+        // No setting opens a plaintext bind off loopback (larry#728).
+        assert!(
+            !help.contains("LARRY_SERVE_PLAINTEXT"),
+            "{spelling} offers no plaintext opt-in: {help}"
+        );
         for line in help.lines().filter(|line| line.starts_with("  ")) {
             assert!(
                 line.contains("(env: "),
@@ -130,7 +130,7 @@ fn help_lists_every_subcommand_with_its_env() -> TestResult {
 /// first-time user with a typo is never left without a next step.
 #[test]
 fn an_unknown_word_is_refused_and_names_help() -> TestResult {
-    let output = run_word("nonsense")?;
+    let output = spawn_larry_args(&["nonsense"], &[], b"")?.wait_with_output()?;
     assert_eq!(output.status.code(), Some(1), "a refusal exits 1");
     let stderr = stderr_of(&output);
     assert_eq!(stderr.lines().count(), 1, "one refusal line: {stderr:?}");
@@ -462,9 +462,7 @@ fn the_codebook_names_the_serve_launcher_module() -> TestResult {
 fn each_serve_verb_runs_only_under_its_own_word() -> TestResult {
     let state = TempDir::new()?;
     let env = [("LARRY_STATE_DIR", state.path().as_os_str())];
-    let serve = |verb: &str, operand: &str| -> Result<Output, Box<dyn Error>> {
-        Ok(spawn_larry_args(&["serve", verb, operand], &env, b"")?.wait_with_output()?)
-    };
+    let serve = |verb: &str, operand: &str| spawn_larry_args(&["serve", verb, operand], &env, b"");
 
     for verb in ["key", "revoke", "provision"] {
         let mut near: Vec<String> = (0..verb.len())
@@ -475,7 +473,7 @@ fn each_serve_verb_runs_only_under_its_own_word() -> TestResult {
             .collect();
         near.extend([verb.to_uppercase(), format!("{verb}s")]);
         for word in near {
-            let output = serve(&word, "t1")?;
+            let output = serve(&word, "t1")?.wait_with_output()?;
             assert_eq!(output.status.code(), Some(1), "{word:?} is refused");
             assert!(
                 stderr_of(&output).contains("unknown arguments"),
@@ -491,18 +489,18 @@ fn each_serve_verb_runs_only_under_its_own_word() -> TestResult {
         "a refused word writes nothing"
     );
 
-    let issued = serve("key", "t1")?;
+    let issued = serve("key", "t1")?.wait_with_output()?;
     assert_eq!(issued.status.code(), Some(0), "{}", stderr_of(&issued));
     let issued = String::from_utf8(issued.stdout)?;
     assert!(issued.contains("shown"), "`key` issues: {issued}");
-    let revoked = serve("revoke", "t1")?;
+    let revoked = serve("revoke", "t1")?.wait_with_output()?;
     assert_eq!(revoked.status.code(), Some(0), "{}", stderr_of(&revoked));
     let revoked = String::from_utf8(revoked.stdout)?;
     assert!(
         revoked.contains("takes_effect"),
         "`revoke` revokes: {revoked}"
     );
-    let provision = serve("provision", "/")?;
+    let provision = serve("provision", "/")?.wait_with_output()?;
     assert_eq!(provision.status.code(), Some(1), "no policy is a refusal");
     assert!(
         stderr_of(&provision).contains("LARRY_POLICY"),

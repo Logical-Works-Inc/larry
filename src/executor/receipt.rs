@@ -175,10 +175,22 @@ pub(super) fn diff_cut(body: &Value) -> bool {
     }
 }
 
-/// Whether one command result exited 0 inside its timeout.
+/// Whether one command result exited 0 inside its timeout and past none of its limits.
 pub(super) fn passed(result: &Value) -> bool {
     result.get("exit_code").and_then(Value::as_i64) == Some(0)
         && result.get("timed_out").and_then(Value::as_bool) == Some(false)
+        && within_limits(result)
+}
+
+/// Whether a result passed no limit (larry#499): one sealed before the member existed names
+/// none, and a member that does not say its list is not within them.
+fn within_limits(result: &Value) -> bool {
+    result.get("limits").is_none_or(|limits| {
+        limits
+            .get("exceeded")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    })
 }
 
 /// Seals a report body: inserts its derived verdict, then the receipt over both.

@@ -275,14 +275,15 @@ pub mod fixture {
         use lgwks_bot::kernel::gate::GrantSet;
 
         use super::{EffectOwner, ScriptedOwner};
+        use crate::admitted::admitted;
 
         // Source: specification D21/D43 and ADR-R04: an owner that cannot say
         // what happened reports unknown, so reconciliation stays open instead
         // of a receipt being published for an effect nobody observed.
         #[test]
         fn an_exhausted_script_reports_unknown_never_success() {
-            let first = OperationId::from_bytes([1; 16]);
-            let second = OperationId::from_bytes([2; 16]);
+            let first = admitted(OperationId::from_bytes, [1; 16]);
+            let second = admitted(OperationId::from_bytes, [2; 16]);
             let mut owner =
                 ScriptedOwner::scripted([EffectOutcome::Succeeded { operation: first }]);
             assert!(matches!(
@@ -309,10 +310,10 @@ pub mod fixture {
                 .grant_expiring(Cap::new("larry.test"), Duration::ZERO)
                 .issue_at(&[Cap::new("larry.test")], &clock)?;
             let intent = EffectIntent::new(
-                EffectId::from_bytes([3; 16]),
-                OperationId::from_bytes([3; 16]),
-                RunId::from_bytes([3; 16]),
-                TenantId::from_bytes([3; 16]),
+                admitted(EffectId::from_bytes, [3; 16]),
+                admitted(OperationId::from_bytes, [3; 16]),
+                admitted(RunId::from_bytes, [3; 16]),
+                admitted(TenantId::from_bytes, [3; 16]),
                 ReconciliationStrategy::Queryable,
                 SecurityEpoch::INITIAL,
             );
@@ -340,10 +341,10 @@ pub mod fixture {
                     .grant_expiring(granted.clone(), Duration::from_secs(60))
                     .issue_at(std::slice::from_ref(&granted), &clock)?;
                 let intent = EffectIntent::new(
-                    EffectId::from_bytes([seed; 16]),
-                    OperationId::from_bytes([seed; 16]),
-                    RunId::from_bytes([seed; 16]),
-                    TenantId::from_bytes([seed; 16]),
+                    admitted(EffectId::from_bytes, [seed; 16]),
+                    admitted(OperationId::from_bytes, [seed; 16]),
+                    admitted(RunId::from_bytes, [seed; 16]),
+                    admitted(TenantId::from_bytes, [seed; 16]),
                     ReconciliationStrategy::Queryable,
                     SecurityEpoch::INITIAL,
                 );

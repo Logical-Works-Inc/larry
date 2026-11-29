@@ -59,6 +59,9 @@ pub(crate) fn remote_settings(
 pub(crate) enum Reply {
     /// A finished completion whose content is the text.
     Said(String),
+    /// A 200 whose body is exactly this document: a reply in any shape, such as
+    /// one that calls tools.
+    Document(String),
     /// A finished completion that also reports what it spent.
     Spent {
         /// The completion's content.
@@ -233,6 +236,7 @@ fn respond(stream: &TcpStream, reply: &Reply) -> io::Result<Value> {
             })
             .to_string(),
         ),
+        Reply::Document(ref document) => (200, document.clone()),
         Reply::Refused { status, ref body } => (status, body.clone()),
         Reply::Dropped => return Ok(request),
     };

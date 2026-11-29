@@ -11,6 +11,7 @@
 
 use lgwks_std::json::Value;
 
+use super::super::rlimit::CommandLimits;
 use super::super::run::Place;
 use super::super::session::{Approval, Stop};
 use super::super::sim_gateway::{Cancel, Reply, Scripted, StubGateway, TestResult};
@@ -77,10 +78,11 @@ fn drive_with(
         client: &client,
         settings: &settings,
         ledger: &ledger,
+        limits: CommandLimits::SHIPPED,
         task_id: "sim-turn",
         place: Place::Open(&work),
         redactor: settings.redactor(&ledger)?,
-        system: String::from(super::SYSTEM),
+        template: None,
         observer: &mut observer,
     };
     let (steps, requests) = gateway.serve_while(replies, || Ok(turn.run("a simulated task")))?;
@@ -362,9 +364,7 @@ fn sim_a_refused_reply_tells_the_model_its_exact_fault() -> TestResult<()> {
         );
         assert_eq!(
             message(&driven.requests, 1, 3)?,
-            format!(
-                "Your reply was refused: {fault}. Reply with exactly one JSON object: {{\"command\": \"...\"}} or {{\"done\": \"...\"}}."
-            ),
+            format!("Your reply was refused: {fault}. Call exactly one tool."),
             "the model is told why"
         );
     }

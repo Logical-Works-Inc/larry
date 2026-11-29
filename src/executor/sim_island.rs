@@ -20,6 +20,7 @@ use crate::executor::gate::{self, Subject, admit_and_run};
 use crate::executor::prepared::prepare;
 use crate::executor::receipt::Seal;
 use crate::executor::recovery::journal_path;
+use crate::executor::rlimit::CommandLimits;
 use crate::executor::run::{CommandResult, RunHooks, run_command};
 use crate::executor::session::run_session;
 use crate::executor::sim_tree::{
@@ -92,7 +93,7 @@ fn sim_a_copy_is_confined_with_its_scratch_beside_the_tree() -> TestResult {
             &format!("confine-over-{seed}"),
             &rig.settings.path,
         )?;
-        let confine = confine_over(Platform::host(), &rig.settings, &workspace)?;
+        let confine = confine_over(Platform::host(), &rig.settings, &workspace, false)?;
         assert!(confine.scratch().is_dir(), "seed {seed}: made before a run");
         assert!(
             !confine.scratch().starts_with(workspace.path()),
@@ -147,7 +148,7 @@ impl Rig {
             Duration::from_secs(60),
             &self.ledger,
             id,
-            RunHooks::new(&|| false, None),
+            RunHooks::new(&|| false, None, CommandLimits::SHIPPED),
         )
     }
 

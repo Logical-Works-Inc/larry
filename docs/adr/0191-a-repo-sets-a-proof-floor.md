@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0185: a repository sets a proof floor, and a run under it is rejected"
+title: "ADR 0191: a repository sets a proof floor, and a run under it is rejected"
 description: The floor is a policy row per tenant and repository root, judged by the one derivation the seal and larry verify share.
-resource: /docs/adr/0185-a-repo-sets-a-proof-floor.md
+resource: /docs/adr/0191-a-repo-sets-a-proof-floor.md
 tags: [larry, adr, executor, receipt, mutation-testing, policy]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -10,7 +10,7 @@ status: accepted
 stale_after: 2027-05-28
 sources: [larry#711, larry#301]
 ---
-# ADR 0185: a repository sets a proof floor
+# ADR 0191: a repository sets a proof floor
 
 ## Status
 
@@ -25,7 +25,7 @@ one place, so the floor goes there.
 
 ## Decision
 
-- The floor is a row of `proof_floors` per tenant and repository root, ledger migration 15:
+- The floor is a row of `proof_floors` per tenant and repository root, ledger migration 16:
   viable mutants per 100 changed lines (0 to 1,000), percent of them killed (0 to 100) and
   passing journeys (0 to 16). A tenant holds at most 64. The deepest root holding the repo binds.
 - `larry floor <repo>` shows the floor that binds. `larry floor <repo> <mutants> <killed>

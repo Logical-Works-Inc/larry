@@ -7,7 +7,8 @@ use larry_runtime::error::RuntimeError;
 use lgwks_macros::Error;
 
 use super::{
-    AuthorFault, ConfineError, FloorError, ReceiptError, SessionError, SessionStoreError, TaskError,
+    AuthorFault, ConfineError, FloorError, LimitError, ReceiptError, SessionError,
+    SessionStoreError, TaskError,
 };
 use crate::model::{ModelError, RouteError};
 
@@ -67,6 +68,17 @@ pub enum ExecError {
     DeadlinePassed {
         /// The deadline, in milliseconds.
         deadline_ms: u64,
+    },
+    /// A command limit was refused: a `larry limits` word or a stored row outside its
+    /// bounds. Nothing was written and nothing ran (larry#499).
+    #[error("exec {0}")]
+    Limit(#[source] LimitError),
+    /// `LARRY_EXEC_OPEN` is set to something other than `1`, so it decides nothing
+    /// (larry#498).
+    #[error("exec LARRY_EXEC_OPEN must be unset or exactly 1: {value}")]
+    BadOpen {
+        /// The value that was refused.
+        value: String,
     },
     /// `LARRY_POLICY` names a scope the executor does not know.
     #[error("exec LARRY_POLICY is not a scope name: {value}")]
@@ -229,6 +241,17 @@ pub enum ExecError {
         /// The name that was refused.
         value: String,
     },
+    /// `LARRY_TENANT` spells the nil or max UUID, which names nobody
+    /// (larry#480).
+    #[error("exec LARRY_TENANT is refused: {cause}")]
+    ReservedTenant {
+        /// Which reserved value it spelt.
+        #[source]
+        cause: larry_contracts::error::IdError,
+    },
+    /// A stored or derived identifier is the nil or max UUID (larry#480).
+    #[error("exec identifier refused: {0}")]
+    Identifier(#[source] larry_contracts::error::IdError),
     /// A clock reading does not fit the store's integer: fail closed, never
     /// wrapped or saturated (larry#211).
     #[error("exec integer out of range: {0}")]

@@ -1,6 +1,7 @@
 //! A terminal session's turn loop (larry#93, larry#586, larry#606, larry#624):
 //! one model reply after another, each a command, a read, an edit, a patch or
-//! done, until the model says it is done. Every step runs only after the person
+//! done, until the model says it is done. A route that takes function tools is
+//! offered the steps as tools (ADR 0185). Every step runs only after the person
 //! approves it. Every command runs in its own process group under the
 //! executor's timeout and is recorded in `results`, which the session's verdict
 //! reads; every read, edit and patch is recorded in `changes`. The loop stops at
@@ -14,16 +15,17 @@ use lgwks_std::json::{Value, json};
 use super::ExecError;
 use super::Ledger;
 use super::Settings;
-use super::compact::{Answer, Conversation};
+use super::compact::{Answer, Conversation, Said};
 use super::edit::{Edit, EditError, FileView, apply_edit, read_file};
 use super::patch::{FileReceipt, Patch, Undo, apply_patch};
 use super::redact::Redactor;
+use super::rlimit::CommandLimits;
 use super::run::{
     CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip, run_command,
 };
-use super::session::reply::{Reply, parse_reply};
+use super::session::reply::{Reply, ReplyFault, parse_heard, tools};
 use super::session::{Approval, MAX_REPLY_BYTES, OBSERVED_BYTES, Observer, Stop};
-use crate::model::{Completion, ModelClient, ModelError, Usage};
+use crate::model::{Called, Completion, ModelClient, ModelError, Usage};
 
 /// Most steps one session takes before it stops with `MaxTurnRequests`. The
 /// conversation is bounded by compaction, not by this; it bounds the report, whose
@@ -36,6 +38,9 @@ const MAX_REFUSED: usize = 3;
 
 /// The standing instruction of every session.
 pub(super) const SYSTEM: &str = "You are Larry, a terminal agent. You work in the directory named below. Reply with exactly one JSON object and nothing else: {\"command\": \"<one shell command>\"} runs it with sh -c in that directory and shows you its exit status and output; {\"read\": \"<repo-relative path>\"} shows you that file and its digest; {\"edit\": {\"path\": \"<repo-relative path>\", \"old\": \"<text in the file>\", \"new\": \"<its replacement>\", \"expect_digest\": \"<the digest your last read or edit of the file showed>\"}} replaces the one place old matches, and is refused when the digest is stale or the match is missing or ambiguous; {\"patch\": {\"text\": \"<a patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections>\", \"expect_digests\": {\"<path you update or delete>\": \"<its digest>\"}}} changes up to 16 files, all or none; {\"done\": \"<one-line summary>\"} ends the task. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves. Send one object per reply.";
+
+/// The standing instruction of a session that offers its steps as tools.
+pub(super) const SYSTEM_TOOLS: &str = "You are Larry, a terminal agent. You work in the directory named below. Call exactly one tool per reply: shell runs a command, read shows a file and its digest, edit and apply_patch change files, done ends the task. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves.";
 
 /// What the model is shown for a command the person declined.
 const DECLINED: &str = "not run: the person declined this command";
@@ -83,6 +88,8 @@ pub(super) struct Steps {
     pub(super) usage: Vec<Option<Usage>>,
     /// What compaction did.
     pub(super) compaction: Value,
+    /// The protocol the session ended in: `tools` or `json`.
+    pub(super) protocol: &'static str,
 }
 
 /// What one reply came to: what the model is shown for it, if anything, and the
@@ -97,6 +104,8 @@ pub(super) struct Turn<'a> {
     pub(super) settings: &'a Settings,
     /// The ledger every command group is recorded in.
     pub(super) ledger: &'a Ledger,
+    /// What every command of the session may use: the tenant's row (larry#499).
+    pub(super) limits: CommandLimits,
     /// The run's identity.
     pub(super) task_id: &'a str,
     /// Where every step happens: the directory itself, or its confined copy.
@@ -104,8 +113,8 @@ pub(super) struct Turn<'a> {
     /// What is kept from the model: every observation passes through it before
     /// it is cut or sent (larry#589).
     pub(super) redactor: Redactor,
-    /// The system turn: the route's template when it names one, then the standing instruction.
-    pub(super) system: String,
+    /// The route's prompt template, which leads the system turn when it names one.
+    pub(super) template: Option<&'a str>,
     /// Who hears the session's progress.
     pub(super) observer: &'a mut dyn Observer,
 }
@@ -117,6 +126,12 @@ fn status(result: &CommandResult) -> String {
         (false, false, None) => String::from("ended by a signal"),
         (true, false, _) => String::from("timed out; its process group was killed"),
         (_, true, _) => String::from("interrupted by the person; its process group was killed"),
+    };
+    let passed = result.exceeded();
+    let ended = if passed.is_empty() {
+        ended
+    } else {
+        format!("{ended}; it passed its limit: {}", passed.join(", "))
     };
     if result.truncated() {
         let shown = SHOWN_HEAD_BYTES.saturating_add(SHOWN_TAIL_BYTES);
@@ -143,6 +158,25 @@ fn kept_reply(reply: &str) -> String {
     } else {
         reply.to_owned()
     }
+}
+
+/// What a completion says: the reply as the conversation keeps it and the step
+/// it parses into. Only a call that parsed is kept as a call; any other is
+/// kept as text, so the next request never carries a call with no result.
+fn heard(completion: &Completion) -> (Said, Result<Reply, ReplyFault>) {
+    let content = completion.content();
+    let parsed = parse_heard(content, completion.called());
+    let said = match *completion.called() {
+        Called::Nothing => Said::Text(kept_reply(content)),
+        Called::One(ref call) if parsed.is_ok() => Said::Called(call.clone()),
+        Called::One(ref call) => Said::Text(kept_reply(&format!(
+            "(called {} with {})",
+            call.name, call.arguments
+        ))),
+        Called::Several(count) => Said::Text(format!("({count} calls in one reply)")),
+        Called::Torn => Said::Text(String::from("(an unreadable call)")),
+    };
+    (said, parsed)
 }
 
 /// What the person approves for an edit: the path first, so a frontend's title
@@ -193,6 +227,16 @@ fn render_view(view: &FileView, redactor: &Redactor) -> String {
 }
 
 impl Turn<'_> {
+    /// The system turn: the route's template when it names one, then the
+    /// standing instruction of the protocol.
+    fn system(&self, offered: bool) -> String {
+        let standing = if offered { SYSTEM_TOOLS } else { SYSTEM };
+        match self.template {
+            Some(template) => format!("{template}\n{standing}"),
+            None => String::from(standing),
+        }
+    }
+
     /// Asks, runs and observes until a stop, and returns it with each step's
     /// record, what compaction did and what each completion cost.
     pub(super) fn run(&mut self, instruction: &str) -> Result<Steps, ExecError> {
@@ -200,7 +244,12 @@ impl Turn<'_> {
         // words reach it with their keys masked (larry#589).
         let asked = self.redactor.masked(instruction);
         let task = format!("Working directory: .\n\nTask:\n{asked}");
-        let mut conversation = Conversation::new(&self.system, task, self.client.request_bound());
+        let native = self.client.native_tools();
+        let system = self.system(native);
+        let mut conversation = Conversation::new(&system, task, self.client.request_bound());
+        if native {
+            conversation = conversation.offering(tools());
+        }
         let mut tally = Tally::default();
         let mut usage = Vec::new();
         let mut refused = 0_usize;
@@ -216,11 +265,10 @@ impl Turn<'_> {
             if self.observer.cancelled() {
                 break Stop::Cancelled;
             }
-            let reply = completion.content();
             // A reply past the bound is refused below; only its length enters the
             // conversation, so it cannot grow the next request.
-            let kept = kept_reply(reply);
-            match parse_reply(reply) {
+            let (kept, parsed) = heard(&completion);
+            match parsed {
                 Ok(parsed) => {
                     refused = 0;
                     let (answer, stop) = self.take_step(&mut tally, parsed)?;
@@ -248,6 +296,11 @@ impl Turn<'_> {
             tally,
             usage,
             compaction: conversation.json(),
+            protocol: if conversation.offers_tools() {
+                "tools"
+            } else {
+                "json"
+            },
         })
     }
 
@@ -342,7 +395,7 @@ impl Turn<'_> {
             self.settings.timeout,
             self.ledger,
             self.task_id,
-            RunHooks::new(&|| self.observer.cancelled(), stream.as_ref()),
+            RunHooks::new(&|| self.observer.cancelled(), stream.as_ref(), self.limits),
         );
         self.observer.stream_dropped();
         let result = result?;
@@ -359,8 +412,8 @@ impl Turn<'_> {
             status: status(&shown),
             output: Some(streams(&shown)),
         };
-        let passed = result.exit_code() == Some(0) && !result.timed_out() && !result.interrupted();
-        self.observer.finished(step, &answer.text(), passed);
+        self.observer
+            .finished(step, &answer.text(), result.passed());
         Ok((answer, result))
     }
 
@@ -503,6 +556,18 @@ impl Turn<'_> {
                 Err(cause) if cause.is_context_overflow() => conversation
                     .shrink(request.bytes(), cause.window())
                     .map_err(|overflow| self.refuse(format!("model: {cause}; {overflow}")))?,
+                // A gateway that takes no tools (a 400, 404 or 422 whose code or
+                // reason says `tool`, as OpenRouter, vLLM and Ollama word it) is
+                // asked again in the JSON protocol, once, before anything was
+                // said in tools (ADR 0185).
+                Err(ModelError::Client {
+                    status: 400 | 404 | 422,
+                    ref detail,
+                }) if conversation.may_drop_tools()
+                    && detail.to_ascii_lowercase().contains("tool") =>
+                {
+                    conversation.drop_tools(&self.system(false));
+                }
                 Err(cause) => return Err(self.refuse(format!("model: {cause}"))),
             }
         }
