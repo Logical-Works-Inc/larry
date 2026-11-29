@@ -66,6 +66,47 @@ impl Spec {
         }
     }
 
+    /// A session's model call at `at` (larry#771), bound to the session digest and the bytes
+    /// it sends.
+    pub(in crate::executor) fn asked(task_id: &str, at: usize, bytes: Vec<u8>) -> Spec {
+        Spec {
+            id: format!("{task_id}/model/{at}"),
+            scopes: BTreeSet::from([Scope::ModelInvoke, Scope::NetworkEgress]),
+            adapter: b"larry.executor.model/v1",
+            bytes,
+            slot: Slot::Model(at),
+        }
+    }
+
+    /// A session's step `at` (larry#771): a command, read, edit or patch, bound to the
+    /// session digest and what the person approved.
+    pub(in crate::executor) fn step(
+        task_id: &str,
+        at: usize,
+        scopes: BTreeSet<Scope>,
+        bytes: Vec<u8>,
+    ) -> Spec {
+        Spec {
+            id: format!("{task_id}/step/{at}"),
+            scopes,
+            adapter: b"larry.executor.step/v1",
+            bytes,
+            slot: Slot::Command(at),
+        }
+    }
+
+    /// The apply of a session's change to the person's folder, after `steps` steps
+    /// (larry#771), bound to the session digest and the diff the person read.
+    pub(in crate::executor) fn apply(task_id: &str, steps: usize, bytes: Vec<u8>) -> Spec {
+        Spec {
+            id: format!("{task_id}/apply"),
+            scopes: BTreeSet::from([Scope::FileWrite]),
+            adapter: b"larry.executor.step/v1",
+            bytes,
+            slot: Slot::Command(steps),
+        }
+    }
+
     /// The acceptance command at `ordinal`, bound to the task digest and its argv.
     pub(in crate::executor) fn command(
         task_id: &str,

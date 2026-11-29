@@ -21,6 +21,8 @@ mod budget;
 mod coverage;
 #[path = "support/acp_egress.rs"]
 mod egress;
+#[path = "support/acp_intents.rs"]
+mod intents;
 #[path = "support/json_at.rs"]
 mod json_at;
 use json_at::At;
@@ -625,9 +627,7 @@ fn a_request_before_initialize_and_a_relative_cwd_are_refused() -> TestResult {
 
 /// Writes one protocol message as its line and flushes it.
 fn send_line(out: &mut impl Write, message: &Value) -> TestResult {
-    let mut line = message.to_string();
-    line.push('\n');
-    out.write_all(line.as_bytes())?;
+    out.write_all(format!("{message}\n").as_bytes())?;
     Ok(out.flush()?)
 }
 

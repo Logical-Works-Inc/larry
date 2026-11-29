@@ -21,7 +21,7 @@ part, linked here.
 
 - [contracts](/docs/codebook/contracts.md)
 - [runtime](/docs/codebook/runtime.md)
-- [executor](/docs/codebook/executor.md)
+- [executor](/docs/codebook/executor.md): `larry exec` and terminal sessions, each effect gated (ADR 0201)
 - [model](/docs/codebook/model.md)
 - [tui](/docs/codebook/tui.md)
 - [mcp and acp](/docs/codebook/mcp-acp.md)

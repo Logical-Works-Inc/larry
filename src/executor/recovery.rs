@@ -32,7 +32,7 @@ use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::journal::JournalError;
 
 use super::ExecError;
-use super::gate::{lease_start, task_settings, with_expiry};
+use super::gate::{lease_start, session_settings, with_expiry};
 use super::journal_key::HostKey;
 use crate::faults::{Fault, Faults};
 
@@ -201,7 +201,7 @@ fn live_between(
     if !path.try_exists().map_err(ExecError::Journals)? {
         return Ok(false);
     }
-    let capacity = task_settings(policy).journal_capacity;
+    let capacity = session_settings(policy).journal_capacity;
     match key.open(&path, capacity) {
         Err(RuntimeError::Durable(JournalError::Locked { .. })) => Ok(true),
         Ok(_) => Ok(false),
@@ -300,7 +300,8 @@ const fn unknown(intent: &EffectIntent) -> EffectOutcome {
 fn recover_one(path: &Path, policy: &BTreeSet<Scope>, key: &HostKey) -> Result<(), RuntimeError> {
     // One clock: the lease starts at its reading and the restored runtime ticks on it (larry#436).
     let clock = larry_runtime::live_clock()?;
-    let run_settings = with_expiry(task_settings(policy), lease_start(&clock)?)?;
+    // A session's bounds: they hold whatever a task's journal or a session's holds (larry#771).
+    let run_settings = with_expiry(session_settings(policy), lease_start(&clock)?)?;
     let journal = key.open(path, run_settings.journal_capacity)?;
     let mut runtime = restore::<FoldProjection, _>(run_settings, Recovered, clock, journal)?;
     runtime.tick()?;

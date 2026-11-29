@@ -1,0 +1,266 @@
+//! What each effect of a terminal session does (larry#771): the model call, the command,
+//! the read, the edit and the patch. The loop (`super`) asks the fence for each one, and
+//! the work here runs only inside the gate's reach for it. Every observation is redacted
+//! before it is cut or shown (larry#589).
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+
+use lgwks_std::json::{Value, json};
+
+use super::super::ExecError;
+use super::super::compact::Answer;
+use super::super::edit::{Edit, EditError, FileView, apply_edit, read_file};
+use super::super::patch::{FileReceipt, Patch, Undo, apply_patch};
+use super::super::redact::Redactor;
+use super::super::run::{
+    CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip, run_command,
+};
+use super::super::session::{OBSERVED_BYTES, Observer};
+use super::Bench;
+use crate::model::{Completion, Request};
+
+/// A read's, an edit's or a patch's record, and what the model is shown for it.
+pub(super) type Closed = (Value, Answer);
+
+/// What an effect's work holds, shared so each effect owns its copy while the loop keeps
+/// its own.
+#[derive(Clone)]
+pub(super) struct Hands<'a> {
+    /// What every effect works with.
+    pub(super) bench: Bench<'a>,
+    /// What is kept from the model.
+    pub(super) redactor: Rc<Redactor>,
+    /// Who hears the session's progress, borrowed only for the length of one call.
+    pub(super) observer: Rc<RefCell<&'a mut dyn Observer>>,
+}
+
+/// The status line the model is shown for one clipped command result.
+fn status(result: &CommandResult) -> String {
+    let ended = match (result.timed_out(), result.interrupted(), result.exit_code()) {
+        (false, false, Some(code)) => format!("exit status {code}"),
+        (false, false, None) => String::from("ended by a signal"),
+        (true, false, _) => String::from("timed out; its process group was killed"),
+        (_, true, _) => String::from("interrupted by the person; its process group was killed"),
+    };
+    let passed = result.exceeded();
+    let ended = if passed.is_empty() {
+        ended
+    } else {
+        format!("{ended}; it passed its limit: {}", passed.join(", "))
+    };
+    if result.truncated() {
+        let shown = SHOWN_HEAD_BYTES.saturating_add(SHOWN_TAIL_BYTES);
+        format!("{ended} (a stream over {shown} bytes was cut in the middle)")
+    } else {
+        ended
+    }
+}
+
+/// The streams the model is shown for one clipped command result, under its status.
+fn streams(result: &CommandResult) -> String {
+    format!("stdout:\n{}\nstderr:\n{}", result.stdout(), result.stderr())
+}
+
+/// One file of a patch as the model is shown it.
+fn receipt_line(receipt: &FileReceipt) -> String {
+    let side = |digest: &Option<String>| match *digest {
+        Some(ref digest) => digest.clone(),
+        None => String::from("none"),
+    };
+    format!(
+        "{} {} -> {}",
+        receipt.path,
+        side(&receipt.before_digest),
+        side(&receipt.after_digest)
+    )
+}
+
+/// What the model is shown for a file it read: the digest of the whole file,
+/// then the file, redacted whole and then cut like a command's output when it is
+/// long. The digest and length are the file's own, so an edit can name them.
+fn render_view(view: &FileView, redactor: &Redactor) -> String {
+    let head = format!("digest {} ({} bytes)", view.digest, view.text.len());
+    let mut text = redactor.observed(&view.text);
+    if clip(&mut text, OBSERVED_BYTES) {
+        format!("{head}, only the first {OBSERVED_BYTES} bytes shown\n{text}")
+    } else {
+        format!("{head}\n{text}")
+    }
+}
+
+impl Hands<'_> {
+    /// Whether the person has cancelled the session.
+    pub(super) fn cancelled(&self) -> bool {
+        self.observer.borrow().cancelled()
+    }
+
+    /// Sends `request`; the person's cancel ends the call in flight, not only the next one
+    /// (larry#522).
+    pub(super) fn send(&self, request: &Request) -> Result<Completion, ExecError> {
+        let interrupts = || self.observer.borrow().interrupts_call();
+        self.bench
+            .client
+            .send_unless(request, Some(&interrupts))
+            .map_err(ExecError::Call)
+    }
+
+    /// Runs `command` as step `step` and observes it: live output streams while the
+    /// command runs (larry#252), and the person's cancel ends its whole group (larry#242).
+    pub(super) fn run_step(
+        &self,
+        step: usize,
+        command: String,
+    ) -> Result<(Answer, CommandResult), ExecError> {
+        self.observer.borrow_mut().started(step, &command);
+        let argv = [String::from("sh"), String::from("-c"), command.clone()];
+        let stream = self.observer.borrow_mut().stream_callback();
+        let result = run_command(
+            &argv,
+            self.bench.place,
+            &self.bench.settings.path,
+            self.bench.settings.timeout,
+            self.bench.ledger,
+            self.bench.task_id,
+            RunHooks::new(
+                &|| self.cancelled(),
+                stream.as_ref(),
+                self.bench.limits,
+                self.bench.tenant,
+            ),
+        );
+        self.observer.borrow_mut().stream_dropped();
+        let result = result?;
+        // The model's view is redacted from the whole capture and cut after, so
+        // a cut never leaves part of a key; the report keeps the real bytes.
+        let shown = result
+            .clone()
+            .rewritten(|stream| self.redactor.observed(stream))
+            .clipped()?;
+        let result = result.clipped()?;
+        let answer = Answer::Observed {
+            step,
+            command,
+            status: status(&shown),
+            output: Some(streams(&shown)),
+        };
+        self.observer
+            .borrow_mut()
+            .finished(step, &answer.text(), result.passed());
+        Ok((answer, result))
+    }
+
+    /// The directory reads and edits happen in: the folder itself, or its confined copy.
+    fn tree(&self) -> &Path {
+        match self.bench.place {
+            Place::Open(path) => path,
+            Place::Confined(confine) => confine.tree(),
+        }
+    }
+
+    /// Reads one approved file and shows the model its digest and text, or the
+    /// typed refusal. The report keeps the digest and length, never the file.
+    pub(super) fn run_read(&self, step: usize, command: String, path: &str) -> Closed {
+        self.observer.borrow_mut().started(step, &command);
+        let outcome = read_file(self.tree(), path).map(|view| {
+            let record = json!({
+                "step": step,
+                "kind": "read",
+                "path": path,
+                "digest": view.digest.as_str(),
+                "bytes": view.text.len(),
+            });
+            (record, "read", render_view(&view, &self.redactor))
+        });
+        let refused = json!({"step": step, "kind": "read", "path": path});
+        self.close(step, command, outcome, refused)
+    }
+
+    /// Applies one approved edit to the session tree and shows the model the
+    /// digest it left, or the typed refusal, which wrote nothing. The report
+    /// keeps both digests, never the texts.
+    pub(super) fn run_edit(&self, step: usize, edit: &Edit) -> Closed {
+        let path = edit.path.as_str();
+        let command = format!("edit {path}");
+        self.observer.borrow_mut().started(step, &command);
+        let outcome = apply_edit(self.tree(), edit).map(|receipt| {
+            let record = json!({
+                "step": step,
+                "kind": "edit",
+                "path": path,
+                "before_digest": receipt.before_digest.as_str(),
+                "after_digest": receipt.after_digest.as_str(),
+            });
+            let shown = format!(
+                "digest {} -> {}",
+                receipt.before_digest, receipt.after_digest
+            );
+            (record, "edited", shown)
+        });
+        let refused = json!({"step": step, "kind": "edit", "path": path});
+        self.close(step, command, outcome, refused)
+    }
+
+    /// Applies one approved patch to the session tree and shows the model each
+    /// file's digests, or the typed refusal, which wrote nothing. The report
+    /// keeps one record with a receipt per file, never the patch text.
+    pub(super) fn run_patch(&self, step: usize, patch: &Patch) -> Closed {
+        let command = String::from("patch");
+        self.observer.borrow_mut().started(step, &command);
+        let log = Undo {
+            ledger: self.bench.ledger,
+            task_id: self.bench.task_id,
+        };
+        let outcome = apply_patch(self.tree(), patch, &log).map(|receipts| {
+            let files: Vec<Value> = receipts
+                .iter()
+                .map(|receipt| {
+                    json!({
+                        "path": receipt.path.as_str(),
+                        "before_digest": receipt.before_digest.as_deref(),
+                        "after_digest": receipt.after_digest.as_deref(),
+                    })
+                })
+                .collect();
+            let record = json!({"step": step, "kind": "patch", "files": files});
+            let shown: Vec<String> = receipts.iter().map(receipt_line).collect();
+            (record, "patched", shown.join("\n"))
+        });
+        let refused = json!({"step": step, "kind": "patch"});
+        self.close(step, command, outcome, refused)
+    }
+
+    /// Ends a read's, an edit's or a patch's step: its record is `refused` with
+    /// the reason when it was refused, and the observer hears the step end once.
+    fn close(
+        &self,
+        step: usize,
+        command: String,
+        outcome: Result<(Value, &str, String), EditError>,
+        mut refused: Value,
+    ) -> Closed {
+        let passed = outcome.is_ok();
+        let (record, status, output) = match outcome {
+            Ok(done) => done,
+            Err(cause) => {
+                let refusal = cause.to_string();
+                if let Some(record) = refused.as_object_mut() {
+                    record.insert(String::from("refusal"), json!(refusal.as_str()));
+                }
+                // A refusal can name a path of this host; the report keeps it.
+                (refused, "refused", self.redactor.observed(&refusal))
+            }
+        };
+        let answer = Answer::Observed {
+            step,
+            command,
+            status: status.to_owned(),
+            output: Some(output),
+        };
+        self.observer
+            .borrow_mut()
+            .finished(step, &answer.text(), passed);
+        (record, answer)
+    }
+}

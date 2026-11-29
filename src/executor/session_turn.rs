@@ -7,25 +7,40 @@
 //! reads; every read, edit and patch is recorded in `changes`. The loop stops at
 //! the model's `done`, at 256 steps, at three refused replies in a row, at a
 //! model refusal, or at a cancellation.
+//!
+//! Each model call, each approved step and the apply of the change is its own effect
+//! on the session's runtime (larry#771, ADR 0201): its work (`hands`) runs only inside
+//! the gate's reach for it, so a withdrawal between two of them stops the second.
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::rc::Rc;
 
-use lgwks_std::json::{Value, json};
+use larry_contracts::authority::Scope;
+use lgwks_std::json::{self, Value, json};
 
+use self::hands::{Closed, Hands};
 use super::ExecError;
 use super::Ledger;
 use super::Settings;
 use super::compact::{Answer, Conversation, Said};
-use super::edit::{Edit, EditError, FileView, apply_edit, read_file};
-use super::patch::{FileReceipt, Patch, Undo, apply_patch};
+use super::digest_hex;
+use super::edit::Edit;
+use super::gate::steps::{Commands, Reach, Spec};
+use super::island::{Island, Outcome as Offered};
+use super::patch::Patch;
 use super::redact::Redactor;
 use super::rlimit::CommandLimits;
-use super::run::{
-    CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip, run_command,
-};
+use super::run::Place;
 use super::session::reply::{Reply, ReplyFault, parse_heard, tools};
-use super::session::{Approval, MAX_REPLY_BYTES, OBSERVED_BYTES, Observer, Stop};
+use super::session::{Approval, MAX_REPLY_BYTES, Observer, Stop};
+use super::workspace::Diff;
 use crate::model::{Called, Completion, ModelClient, ModelError, Usage};
+
+/// What each effect of a session does (larry#771).
+#[path = "session_hands.rs"]
+mod hands;
 
 /// Most steps one session takes before it stops with `MaxTurnRequests`. The
 /// conversation is bounded by compaction, not by this; it bounds the report, whose
@@ -53,6 +68,27 @@ const DECLINED_EDIT: &str = "not run: the person declined this edit";
 
 /// What the model is shown for a patch the person declined.
 const DECLINED_PATCH: &str = "not run: the person declined this patch";
+
+/// Where a session's effects are admitted, one at a time (larry#771): the work of each runs
+/// only inside the gate's reach for it.
+pub(super) trait Fence<'env> {
+    /// Runs `work` as the effect `spec`, or says what refused it.
+    fn reach<R: 'env>(
+        &mut self,
+        spec: Spec,
+        work: impl FnOnce() -> Result<R, ExecError> + 'env,
+    ) -> Result<Reach<R>, ExecError>;
+}
+
+impl<'env> Fence<'env> for Commands<'env, '_> {
+    fn reach<R: 'env>(
+        &mut self,
+        spec: Spec,
+        work: impl FnOnce() -> Result<R, ExecError> + 'env,
+    ) -> Result<Reach<R>, ExecError> {
+        self.effect(spec, work)
+    }
+}
 
 /// What the session's steps did, as the report records it.
 #[derive(Default)]
@@ -90,14 +126,21 @@ pub(super) struct Steps {
     pub(super) compaction: Value,
     /// The protocol the session ended in: `tools` or `json`.
     pub(super) protocol: &'static str,
+    /// The line of the effect the gate refused, which ended the session (larry#771).
+    pub(super) denied: Option<String>,
+    /// What became of the change made in the copy of the person's folder.
+    pub(super) handoff: Offered,
+    /// That change, when the session ended by its own `done` in a copy.
+    pub(super) diff: Option<Diff>,
 }
 
 /// What one reply came to: what the model is shown for it, if anything, and the
 /// stop that ends the session, if it ended.
 type Outcome = (Option<Answer>, Option<Stop>);
 
-/// One session's loop state.
-pub(super) struct Turn<'a> {
+/// What every effect of one session works with, shared by its door and its loop.
+#[derive(Clone, Copy)]
+pub(super) struct Bench<'a> {
     /// The model gateway.
     pub(super) client: &'a ModelClient,
     /// The executor's settings: the PATH and the command timeout.
@@ -112,6 +155,18 @@ pub(super) struct Turn<'a> {
     pub(super) tenant: &'a str,
     /// Where every step happens: the directory itself, or its confined copy.
     pub(super) place: Place<'a>,
+}
+
+/// One session's loop: what it works with, built by its door.
+pub(super) struct Turn<'a> {
+    /// What every effect works with.
+    pub(super) bench: Bench<'a>,
+    /// The session document's digest, which every effect's bytes bind to (larry#771).
+    pub(super) session: &'a str,
+    /// The copy the session works in, whose change is offered when it is done.
+    pub(super) island: Option<&'a Island>,
+    /// The person's folder, which only an applied change from a copy writes.
+    pub(super) origin: &'a Path,
     /// What is kept from the model: every observation passes through it before
     /// it is cut or sent (larry#589).
     pub(super) redactor: Redactor,
@@ -121,31 +176,22 @@ pub(super) struct Turn<'a> {
     pub(super) observer: &'a mut dyn Observer,
 }
 
-/// The status line the model is shown for one clipped command result.
-fn status(result: &CommandResult) -> String {
-    let ended = match (result.timed_out(), result.interrupted(), result.exit_code()) {
-        (false, false, Some(code)) => format!("exit status {code}"),
-        (false, false, None) => String::from("ended by a signal"),
-        (true, false, _) => String::from("timed out; its process group was killed"),
-        (_, true, _) => String::from("interrupted by the person; its process group was killed"),
-    };
-    let passed = result.exceeded();
-    let ended = if passed.is_empty() {
-        ended
-    } else {
-        format!("{ended}; it passed its limit: {}", passed.join(", "))
-    };
-    if result.truncated() {
-        let shown = SHOWN_HEAD_BYTES.saturating_add(SHOWN_TAIL_BYTES);
-        format!("{ended} (a stream over {shown} bytes was cut in the middle)")
-    } else {
-        ended
-    }
-}
-
-/// The streams the model is shown for one clipped command result, under its status.
-fn streams(result: &CommandResult) -> String {
-    format!("stdout:\n{}\nstderr:\n{}", result.stdout(), result.stderr())
+/// The loop's own state: what it asks the fence for and what it has done.
+struct Loop<'a, 'fence, F> {
+    /// What every effect's work holds.
+    hands: Hands<'a>,
+    /// The session document's digest.
+    session: &'a str,
+    /// The route's prompt template.
+    template: Option<&'a str>,
+    /// Where each effect is admitted.
+    fence: &'fence mut F,
+    /// The records and counts of the steps.
+    tally: Tally,
+    /// How many model calls have been asked for, each its own effect.
+    calls: usize,
+    /// The line of the effect the gate refused.
+    denied: Option<String>,
 }
 
 /// The model reply as the conversation keeps it: the reply itself, or only its
@@ -201,101 +247,72 @@ fn patch_proposal(patch: &Patch) -> String {
     format!("patch\n{}{digests}", patch.text.trim_end())
 }
 
-/// One file of a patch as the model is shown it.
-fn receipt_line(receipt: &FileReceipt) -> String {
-    let side = |digest: &Option<String>| match *digest {
-        Some(ref digest) => digest.clone(),
-        None => String::from("none"),
-    };
-    format!(
-        "{} {} -> {}",
-        receipt.path,
-        side(&receipt.before_digest),
-        side(&receipt.after_digest)
-    )
-}
-
-/// What the model is shown for a file it read: the digest of the whole file,
-/// then the file, redacted whole and then cut like a command's output when it is
-/// long. The digest and length are the file's own, so an edit can name them.
-fn render_view(view: &FileView, redactor: &Redactor) -> String {
-    let head = format!("digest {} ({} bytes)", view.digest, view.text.len());
-    let mut text = redactor.observed(&view.text);
-    if clip(&mut text, OBSERVED_BYTES) {
-        format!("{head}, only the first {OBSERVED_BYTES} bytes shown\n{text}")
-    } else {
-        format!("{head}\n{text}")
+/// The system turn: the route's template when it names one, then the standing
+/// instruction of the protocol.
+fn system(template: Option<&str>, offered: bool) -> String {
+    let standing = if offered { SYSTEM_TOOLS } else { SYSTEM };
+    match template {
+        Some(template) => format!("{template}\n{standing}"),
+        None => String::from(standing),
     }
 }
 
-impl Turn<'_> {
-    /// The system turn: the route's template when it names one, then the
-    /// standing instruction of the protocol.
-    fn system(&self, offered: bool) -> String {
-        let standing = if offered { SYSTEM_TOOLS } else { SYSTEM };
-        match self.template {
-            Some(template) => format!("{template}\n{standing}"),
-            None => String::from(standing),
-        }
-    }
-
-    /// Asks, runs and observes until a stop, and returns it with each step's
-    /// record, what compaction did and what each completion cost.
-    pub(super) fn run(&mut self, instruction: &str) -> Result<Steps, ExecError> {
+impl<'a> Turn<'a> {
+    /// Asks, runs and observes until a stop, each model call, step and apply as its own
+    /// effect on `fence`, and returns the stop with each step's record, what compaction
+    /// did, what each completion cost and what became of the change.
+    pub(super) fn run<F: Fence<'a>>(
+        self,
+        instruction: &str,
+        fence: &mut F,
+    ) -> Result<Steps, ExecError> {
+        let Turn {
+            bench,
+            session,
+            island,
+            origin,
+            redactor,
+            template,
+            observer,
+        } = self;
         // The model works in `.`, wherever that is on this host, and the person's
         // words reach it with their keys masked (larry#589).
-        let asked = self.redactor.masked(instruction);
+        let asked = redactor.masked(instruction);
         let task = format!("Working directory: .\n\nTask:\n{asked}");
-        let native = self.client.native_tools();
-        let system = self.system(native);
-        let mut conversation = Conversation::new(&system, task, self.client.request_bound());
+        let native = bench.client.native_tools();
+        let mut conversation = Conversation::new(
+            &system(template, native),
+            task,
+            bench.client.request_bound(),
+        );
         if native {
             conversation = conversation.offering(tools());
         }
-        let mut tally = Tally::default();
-        let mut usage = Vec::new();
-        let mut refused = 0_usize;
-        let stop = loop {
-            if tally.step().saturating_add(tally.declined) >= MAX_STEPS {
-                break Stop::MaxTurnRequests;
-            }
-            let completion = match self.ask(&mut conversation) {
-                Ok(completion) => completion,
-                Err(stop) => break stop,
-            };
-            usage.push(completion.usage());
-            if self.observer.cancelled() {
-                break Stop::Cancelled;
-            }
-            // A reply past the bound is refused below; only its length enters the
-            // conversation, so it cannot grow the next request.
-            let (kept, parsed) = heard(&completion);
-            match parsed {
-                Ok(parsed) => {
-                    refused = 0;
-                    let (answer, stop) = self.take_step(&mut tally, parsed)?;
-                    if let Some(answer) = answer {
-                        conversation.push(kept, answer);
-                    }
-                    if let Some(stop) = stop {
-                        break stop;
-                    }
-                }
-                Err(fault) => {
-                    refused = refused.saturating_add(1);
-                    if refused >= MAX_REFUSED {
-                        break self.refuse(format!(
-                            "model: {MAX_REFUSED} replies in a row refused: {fault}"
-                        ));
-                    }
-                    let fault = fault.to_string();
-                    conversation.push(kept, Answer::Refused { fault });
-                }
-            }
+        let mut turn = Loop {
+            hands: Hands {
+                bench,
+                redactor: Rc::new(redactor),
+                observer: Rc::new(RefCell::new(observer)),
+            },
+            session,
+            template,
+            fence,
+            tally: Tally::default(),
+            calls: 0,
+            denied: None,
         };
+        let mut usage = Vec::new();
+        let mut stop = turn.converse(&mut conversation, &mut usage)?;
+        let mut handoff = Offered::None;
+        let mut diff = None;
+        if let Some(isle) = island
+            && stop == Stop::EndTurn
+        {
+            (handoff, diff) = turn.offer(isle, origin, &mut stop)?;
+        }
         Ok(Steps {
             stop,
-            tally,
+            tally: turn.tally,
             usage,
             compaction: conversation.json(),
             protocol: if conversation.offers_tools() {
@@ -303,71 +320,190 @@ impl Turn<'_> {
             } else {
                 "json"
             },
+            denied: turn.denied,
+            handoff,
+            diff,
         })
+    }
+}
+
+impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
+    /// One reply after another until a stop.
+    fn converse(
+        &mut self,
+        conversation: &mut Conversation,
+        usage: &mut Vec<Option<Usage>>,
+    ) -> Result<Stop, ExecError> {
+        let mut refused = 0_usize;
+        loop {
+            if self.tally.step().saturating_add(self.tally.declined) >= MAX_STEPS {
+                return Ok(Stop::MaxTurnRequests);
+            }
+            let completion = match self.ask(conversation)? {
+                Ok(completion) => completion,
+                Err(stop) => return Ok(stop),
+            };
+            usage.push(completion.usage());
+            if self.hands.cancelled() {
+                return Ok(Stop::Cancelled);
+            }
+            // A reply past the bound is refused below; only its length enters the
+            // conversation, so it cannot grow the next request.
+            let (kept, parsed) = heard(&completion);
+            match parsed {
+                Ok(parsed) => {
+                    refused = 0;
+                    let (answer, stop) = self.take_step(parsed)?;
+                    if let Some(answer) = answer {
+                        conversation.push(kept, answer);
+                    }
+                    if let Some(stop) = stop {
+                        return Ok(stop);
+                    }
+                }
+                Err(fault) => {
+                    refused = refused.saturating_add(1);
+                    if refused >= MAX_REFUSED {
+                        return Ok(self.refuse(format!(
+                            "model: {MAX_REFUSED} replies in a row refused: {fault}"
+                        )));
+                    }
+                    let fault = fault.to_string();
+                    conversation.push(kept, Answer::Refused { fault });
+                }
+            }
+        }
     }
 
     /// Takes one parsed reply: done ends the session; everything else is put to
-    /// the person and runs only on a yes.
-    fn take_step(&mut self, tally: &mut Tally, reply: Reply) -> Result<Outcome, ExecError> {
-        let step = tally.step();
+    /// the person and runs only on a yes, as its own effect.
+    fn take_step(&mut self, reply: Reply) -> Result<Outcome, ExecError> {
+        let step = self.tally.step();
         match reply {
             Reply::Done(summary) => {
-                self.observer.message(&summary);
+                self.hands.observer.borrow_mut().message(&summary);
                 Ok((None, Some(Stop::EndTurn)))
             }
             Reply::Command(command) => {
-                if let Some(withheld) = self.consent(tally, step, &command, DECLINED) {
+                if let Some(withheld) = self.consent(step, &command, DECLINED) {
                     return Ok(withheld);
                 }
-                let (answer, result) = self.run_step(step, command)?;
+                // A host command reaches whatever the host does; a confined one only its copy.
+                let scopes = match self.hands.bench.place {
+                    Place::Open(_) => BTreeSet::from([
+                        Scope::ProcessSpawn,
+                        Scope::ModelCommand,
+                        Scope::NetworkEgress,
+                    ]),
+                    Place::Confined(_) => BTreeSet::from([Scope::ProcessSpawn]),
+                };
+                let asked = command.clone();
+                let ran = self.stepped(step, scopes, &command, move |hands| {
+                    hands.run_step(step, asked)
+                })?;
+                let (answer, result) = match ran {
+                    Ok(ran) => ran,
+                    Err(stop) => return Ok((None, Some(stop))),
+                };
                 let interrupted = result.interrupted();
-                tally.results.push(result.into_json());
+                self.tally.results.push(result.into_json());
                 if interrupted {
-                    tally.interrupted = tally.interrupted.saturating_add(1);
+                    self.tally.interrupted = self.tally.interrupted.saturating_add(1);
                 }
                 Ok((Some(answer), interrupted.then_some(Stop::Cancelled)))
             }
             Reply::Read { path } => {
                 let summary = format!("read {path}");
-                if let Some(withheld) = self.consent(tally, step, &summary, DECLINED_READ) {
+                if let Some(withheld) = self.consent(step, &summary, DECLINED_READ) {
                     return Ok(withheld);
                 }
-                Ok((Some(self.run_read(tally, step, summary, &path)), None))
+                let command = summary.clone();
+                let scopes = BTreeSet::from([Scope::FileRead]);
+                let ran = self.stepped(step, scopes, &summary, move |hands| {
+                    Ok(hands.run_read(step, command, &path))
+                })?;
+                Ok(self.recorded(ran, |tally| &mut tally.reads))
             }
             Reply::Edit(edit) => {
-                if let Some(withheld) = self.consent(tally, step, &proposal(&edit), DECLINED_EDIT) {
+                let summary = proposal(&edit);
+                if let Some(withheld) = self.consent(step, &summary, DECLINED_EDIT) {
                     return Ok(withheld);
                 }
-                Ok((Some(self.run_edit(tally, step, &edit)), None))
+                let scopes = BTreeSet::from([Scope::FileWrite]);
+                let ran = self.stepped(step, scopes, &summary, move |hands| {
+                    Ok(hands.run_edit(step, &edit))
+                })?;
+                Ok(self.recorded(ran, |tally| &mut tally.edits))
             }
             Reply::Patch(patch) => {
                 let summary = patch_proposal(&patch);
-                if let Some(withheld) = self.consent(tally, step, &summary, DECLINED_PATCH) {
+                if let Some(withheld) = self.consent(step, &summary, DECLINED_PATCH) {
                     return Ok(withheld);
                 }
-                Ok((Some(self.run_patch(tally, step, &patch)), None))
+                let scopes = BTreeSet::from([Scope::FileWrite]);
+                let ran = self.stepped(step, scopes, &summary, move |hands| {
+                    Ok(hands.run_patch(step, &patch))
+                })?;
+                Ok(self.recorded(ran, |tally| &mut tally.edits))
             }
         }
+    }
+
+    /// Keeps a read's, an edit's or a patch's record and counts it on `count`, or ends the
+    /// session at the refusal of its effect.
+    fn recorded(
+        &mut self,
+        ran: Result<Closed, Stop>,
+        count: fn(&mut Tally) -> &mut usize,
+    ) -> Outcome {
+        match ran {
+            Ok((record, answer)) => {
+                let counted = count(&mut self.tally);
+                *counted = counted.saturating_add(1);
+                self.tally.changes.push(record);
+                (Some(answer), None)
+            }
+            Err(stop) => (None, Some(stop)),
+        }
+    }
+
+    /// The bytes one effect binds to: the session's digest and `named`.
+    fn bound(&self, named: &Value) -> Result<Vec<u8>, ExecError> {
+        json::to_vec(&json!({"session": self.session, "effect": named}))
+            .map_err(|cause| ExecError::Gate(cause.into()))
+    }
+
+    /// Runs `work` as step `step`'s own effect, which needs `scopes` and is bound to what
+    /// the person `approved`; the stop when the gate refuses it.
+    fn stepped<R: 'a>(
+        &mut self,
+        step: usize,
+        scopes: BTreeSet<Scope>,
+        approved: &str,
+        work: impl FnOnce(Hands<'a>) -> Result<R, ExecError> + 'a,
+    ) -> Result<Result<R, Stop>, ExecError> {
+        let bytes = self.bound(&json!({"step": step, "approved": approved}))?;
+        let spec = Spec::step(self.hands.bench.task_id, step, scopes, bytes);
+        let hands = self.hands.clone();
+        Ok(match self.fence.reach(spec, move || work(hands))? {
+            Reach::Ran(ran) => Ok(ran),
+            Reach::Refused(line) => Err(self.withdrawn(line)),
+        })
     }
 
     /// Puts `summary` to the person as step `step`. `None` means run it;
     /// otherwise the outcome of not running it: a decline the model is told of
     /// with `status`, a refusal when nobody could answer, or a cancellation that
     /// arrived while the person decided.
-    fn consent(
-        &mut self,
-        tally: &mut Tally,
-        step: usize,
-        summary: &str,
-        status: &str,
-    ) -> Option<Outcome> {
-        match self.observer.approve(step, summary) {
+    fn consent(&mut self, step: usize, summary: &str, status: &str) -> Option<Outcome> {
+        let approval = self.hands.observer.borrow_mut().approve(step, summary);
+        match approval {
             Approval::Run => self
-                .observer
+                .hands
                 .cancelled()
                 .then_some((None, Some(Stop::Cancelled))),
             Approval::Decline => {
-                tally.declined = tally.declined.saturating_add(1);
+                self.tally.declined = self.tally.declined.saturating_add(1);
                 let answer = Answer::Observed {
                     step,
                     command: summary.to_owned(),
@@ -380,209 +516,108 @@ impl Turn<'_> {
         }
     }
 
-    /// Runs `command` as step `step` and observes it: live output streams while the
-    /// command runs (larry#252), and the person's cancel ends its whole group (larry#242).
-    fn run_step(
-        &mut self,
-        step: usize,
-        command: String,
-    ) -> Result<(Answer, CommandResult), ExecError> {
-        self.observer.started(step, &command);
-        let argv = [String::from("sh"), String::from("-c"), command.clone()];
-        let stream = self.observer.stream_callback();
-        let result = run_command(
-            &argv,
-            self.place,
-            &self.settings.path,
-            self.settings.timeout,
-            self.ledger,
-            self.task_id,
-            RunHooks::new(
-                &|| self.observer.cancelled(),
-                stream.as_ref(),
-                self.limits,
-                self.tenant,
-            ),
-        );
-        self.observer.stream_dropped();
-        let result = result?;
-        // The model's view is redacted from the whole capture and cut after, so
-        // a cut never leaves part of a key; the report keeps the real bytes.
-        let shown = result
-            .clone()
-            .rewritten(|stream| self.redactor.observed(stream))
-            .clipped()?;
-        let result = result.clipped()?;
-        let answer = Answer::Observed {
-            step,
-            command,
-            status: status(&shown),
-            output: Some(streams(&shown)),
-        };
-        self.observer
-            .finished(step, &answer.text(), result.passed());
-        Ok((answer, result))
-    }
-
-    /// The directory reads and edits happen in: the folder itself, or its confined copy.
-    fn tree(&self) -> &Path {
-        match self.place {
-            Place::Open(path) => path,
-            Place::Confined(confine) => confine.tree(),
-        }
-    }
-
-    /// Reads one approved file and shows the model its digest and text, or the
-    /// typed refusal. The report keeps the digest and length, never the file.
-    fn run_read(&mut self, tally: &mut Tally, step: usize, command: String, path: &str) -> Answer {
-        self.observer.started(step, &command);
-        tally.reads = tally.reads.saturating_add(1);
-        let outcome = read_file(self.tree(), path).map(|view| {
-            let record = json!({
-                "step": step,
-                "kind": "read",
-                "path": path,
-                "digest": view.digest.as_str(),
-                "bytes": view.text.len(),
-            });
-            (record, "read", render_view(&view, &self.redactor))
-        });
-        let refused = json!({"step": step, "kind": "read", "path": path});
-        self.close(tally, step, command, outcome, refused)
-    }
-
-    /// Applies one approved edit to the session tree and shows the model the
-    /// digest it left, or the typed refusal, which wrote nothing. The report
-    /// keeps both digests, never the texts.
-    fn run_edit(&mut self, tally: &mut Tally, step: usize, edit: &Edit) -> Answer {
-        let path = edit.path.as_str();
-        let command = format!("edit {path}");
-        self.observer.started(step, &command);
-        tally.edits = tally.edits.saturating_add(1);
-        let outcome = apply_edit(self.tree(), edit).map(|receipt| {
-            let record = json!({
-                "step": step,
-                "kind": "edit",
-                "path": path,
-                "before_digest": receipt.before_digest.as_str(),
-                "after_digest": receipt.after_digest.as_str(),
-            });
-            let shown = format!(
-                "digest {} -> {}",
-                receipt.before_digest, receipt.after_digest
-            );
-            (record, "edited", shown)
-        });
-        let refused = json!({"step": step, "kind": "edit", "path": path});
-        self.close(tally, step, command, outcome, refused)
-    }
-
-    /// Applies one approved patch to the session tree and shows the model each
-    /// file's digests, or the typed refusal, which wrote nothing. The report
-    /// keeps one record with a receipt per file, never the patch text.
-    fn run_patch(&mut self, tally: &mut Tally, step: usize, patch: &Patch) -> Answer {
-        let command = String::from("patch");
-        self.observer.started(step, &command);
-        tally.edits = tally.edits.saturating_add(1);
-        let log = Undo {
-            ledger: self.ledger,
-            task_id: self.task_id,
-        };
-        let outcome = apply_patch(self.tree(), patch, &log).map(|receipts| {
-            let files: Vec<Value> = receipts
-                .iter()
-                .map(|receipt| {
-                    json!({
-                        "path": receipt.path.as_str(),
-                        "before_digest": receipt.before_digest.as_deref(),
-                        "after_digest": receipt.after_digest.as_deref(),
-                    })
-                })
-                .collect();
-            let record = json!({"step": step, "kind": "patch", "files": files});
-            let shown: Vec<String> = receipts.iter().map(receipt_line).collect();
-            (record, "patched", shown.join("\n"))
-        });
-        let refused = json!({"step": step, "kind": "patch"});
-        self.close(tally, step, command, outcome, refused)
-    }
-
-    /// Ends a read's, an edit's or a patch's step: its record is kept, `refused`
-    /// with the reason when it was refused, and the observer hears the step end
-    /// once.
-    fn close(
-        &mut self,
-        tally: &mut Tally,
-        step: usize,
-        command: String,
-        outcome: Result<(Value, &str, String), EditError>,
-        mut refused: Value,
-    ) -> Answer {
-        let passed = outcome.is_ok();
-        let (record, status, output) = match outcome {
-            Ok(done) => done,
-            Err(cause) => {
-                let refusal = cause.to_string();
-                if let Some(record) = refused.as_object_mut() {
-                    record.insert(String::from("refusal"), json!(refusal.as_str()));
-                }
-                // A refusal can name a path of this host; the report keeps it.
-                (refused, "refused", self.redactor.observed(&refusal))
-            }
-        };
-        tally.changes.push(record);
-        let answer = Answer::Observed {
-            step,
-            command,
-            status: status.to_owned(),
-            output: Some(output),
-        };
-        self.observer.finished(step, &answer.text(), passed);
-        answer
-    }
-
     /// One completion over `conversation`, compacted first when it needs it and
     /// again each time the gateway answers that the request is past the model's
-    /// window; the stop, said to the person, when there is none.
-    fn ask(&mut self, conversation: &mut Conversation) -> Result<Completion, Stop> {
+    /// window; the stop, said to the person, when there is none. Each send is its
+    /// own effect, bound to the bytes it sends.
+    fn ask(
+        &mut self,
+        conversation: &mut Conversation,
+    ) -> Result<Result<Completion, Stop>, ExecError> {
         loop {
-            if self.observer.cancelled() {
-                return Err(Stop::Cancelled);
+            if self.hands.cancelled() {
+                return Ok(Err(Stop::Cancelled));
             }
-            let request = conversation
-                .prepare(self.client)
-                .map_err(|overflow| self.refuse(format!("model: {overflow}")))?;
-            // The person's cancel ends the call in flight, not only the next one (larry#522).
-            let observer = &self.observer;
-            let sent = self
-                .client
-                .send_unless(&request, Some(&|| observer.interrupts_call()));
-            match sent {
-                Ok(completion) => return Ok(completion),
-                Err(ModelError::Cancelled) => return Err(Stop::Cancelled),
-                Err(cause) if cause.is_context_overflow() => conversation
-                    .shrink(request.bytes(), cause.window())
-                    .map_err(|overflow| self.refuse(format!("model: {cause}; {overflow}")))?,
+            let request = match conversation.prepare(self.hands.bench.client) {
+                Ok(request) => request,
+                Err(overflow) => return Ok(Err(self.refuse(format!("model: {overflow}")))),
+            };
+            let size = request.bytes();
+            let at = self.calls;
+            self.calls = self.calls.saturating_add(1);
+            let bytes = self.bound(&json!({"call": at, "request": digest_hex(request.body())}))?;
+            let spec = Spec::asked(self.hands.bench.task_id, at, bytes);
+            let hands = self.hands.clone();
+            let cause = match self.fence.reach(spec, move || hands.send(&request)) {
+                Ok(Reach::Ran(completion)) => return Ok(Ok(completion)),
+                Ok(Reach::Refused(line)) => return Ok(Err(self.withdrawn(line))),
+                Err(ExecError::Call(cause)) => cause,
+                Err(other) => return Err(other),
+            };
+            match cause {
+                ModelError::Cancelled => return Ok(Err(Stop::Cancelled)),
+                cause if cause.is_context_overflow() => {
+                    if let Err(overflow) = conversation.shrink(size, cause.window()) {
+                        return Ok(Err(self.refuse(format!("model: {cause}; {overflow}"))));
+                    }
+                }
                 // A gateway that takes no tools (a 400, 404 or 422 whose code or
                 // reason says `tool`, as OpenRouter, vLLM and Ollama word it) is
                 // asked again in the JSON protocol, once, before anything was
                 // said in tools (ADR 0185).
-                Err(ModelError::Client {
+                ModelError::Client {
                     status: 400 | 404 | 422,
                     ref detail,
-                }) if conversation.may_drop_tools()
+                } if conversation.may_drop_tools()
                     && detail.to_ascii_lowercase().contains("tool") =>
                 {
-                    conversation.drop_tools(&self.system(false));
+                    conversation.drop_tools(&system(self.template, false));
                 }
-                Err(cause) => return Err(self.refuse(format!("model: {cause}"))),
+                cause => return Ok(Err(self.refuse(format!("model: {cause}")))),
             }
         }
     }
 
+    /// Offers the change the session made in its copy and, on the person's yes, applies it
+    /// as its own effect; a refused apply writes nothing and ends the session as that
+    /// refusal.
+    fn offer(
+        &mut self,
+        island: &'a Island,
+        origin: &'a Path,
+        stop: &mut Stop,
+    ) -> Result<(Offered, Option<Diff>), ExecError> {
+        let diff = island.diff()?;
+        let asked = island
+            .proposed(diff.as_ref(), &mut **self.hands.observer.borrow_mut())
+            .map(|yes| Diff {
+                text: yes.text.clone(),
+                truncated: yes.truncated,
+                bytes: yes.bytes,
+                digest: yes.digest.clone(),
+            });
+        let yes = match asked {
+            Ok(yes) => yes,
+            Err(settled) => return Ok((settled, diff)),
+        };
+        let bytes = self.bound(&json!({"apply": yes.digest.as_str()}))?;
+        let spec = Spec::apply(self.hands.bench.task_id, self.tally.step(), bytes);
+        let hands = self.hands.clone();
+        let applying = self.fence.reach(spec, move || {
+            Ok(island.apply(origin, &yes, &mut **hands.observer.borrow_mut()))
+        })?;
+        Ok(match applying {
+            Reach::Ran(outcome) => (outcome, diff),
+            Reach::Refused(line) => {
+                self.hands.observer.borrow_mut().handed(
+                    &format!("not applied: {line}; your folder is unchanged"),
+                    false,
+                );
+                *stop = self.withdrawn(line);
+                (Offered::Failed, diff)
+            }
+        })
+    }
+
+    /// Ends the session at an effect the gate refused, which the report names.
+    fn withdrawn(&mut self, line: String) -> Stop {
+        self.denied = Some(line.clone());
+        self.refuse(line)
+    }
+
     /// Says `line` to the person and returns it as the session's refusal.
     fn refuse(&mut self, line: String) -> Stop {
-        self.observer.message(&line);
+        self.hands.observer.borrow_mut().message(&line);
         Stop::Refusal(line)
     }
 }
