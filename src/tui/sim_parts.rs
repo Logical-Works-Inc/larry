@@ -17,6 +17,9 @@ use super::worker::{Decision, Event};
 #[path = "sim_ask.rs"]
 mod asking;
 
+#[path = "sim_composer.rs"]
+mod composing;
+
 #[path = "sim_paint.rs"]
 mod painting;
 

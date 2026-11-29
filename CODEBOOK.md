@@ -23,7 +23,7 @@ part, linked here.
 - [runtime](/docs/codebook/runtime.md)
 - [executor](/docs/codebook/executor.md)
 - [model](/docs/codebook/model.md)
-- [tui](/docs/codebook/tui.md)
+- [tui](/docs/codebook/tui.md): the terminal, its frame, the composer and its cursor, and sessions
 - [mcp and acp](/docs/codebook/mcp-acp.md)
 - [serve](/docs/codebook/serve.md)
 - [eval](/docs/codebook/eval.md)
