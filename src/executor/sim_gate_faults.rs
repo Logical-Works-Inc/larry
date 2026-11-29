@@ -165,6 +165,10 @@ fn denied_line(case: &Denial) -> Result<String, DenialSimError> {
             lgwks_std::json::to_vec(&proposal)?.into_boxed_slice(),
         ),
     )?;
+    let principal = runtime
+        .principal_issuer()
+        .map_err(RuntimeError::from)?
+        .authenticate(tenant, admitted(WorkerId::from_bytes, [7; 16]));
     let offer = ProtocolOffer::new(
         tenant,
         runtime.settings().protocol_range(),
@@ -172,7 +176,7 @@ fn denied_line(case: &Denial) -> Result<String, DenialSimError> {
         true,
         false,
     )
-    .authenticated(admitted(WorkerId::from_bytes, [7; 16]));
+    .authenticated(principal);
     runtime.submit_protocol(&offer, command, None)?;
     let tick = runtime.tick()?;
     assert!(tick.authorized().is_empty(), "a denied command ran");

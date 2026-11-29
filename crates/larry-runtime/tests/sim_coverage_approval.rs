@@ -22,7 +22,7 @@ use larry_contracts::replay::DenialReason;
 use larry_runtime::error::RuntimeError;
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::protocol::{
-    MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, ProtocolCapability, ProtocolOffer,
+    MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, PrincipalIssuer, ProtocolCapability, ProtocolOffer,
     ProtocolVersionRange,
 };
 use larry_runtime::runtime::{Answer, Decision, Question, QuestionError, Subject, restore};
@@ -41,8 +41,8 @@ fn outlined<F>(func: F) -> F {
     std::hint::black_box(func)
 }
 
-/// A question-capable offer for `tenant`, authenticated as `principal`.
-fn asking_offer(tenant: TenantId, principal: WorkerId) -> ProtocolOffer {
+/// A question-capable offer for `tenant`, authenticated by `issuer` as `principal`.
+fn asking_offer(issuer: &PrincipalIssuer, tenant: TenantId, principal: WorkerId) -> ProtocolOffer {
     ProtocolOffer::new(
         tenant,
         ProtocolVersionRange::new(MIN_PROTOCOL_VERSION, MAX_PROTOCOL_VERSION),
@@ -55,7 +55,7 @@ fn asking_offer(tenant: TenantId, principal: WorkerId) -> ProtocolOffer {
         false,
         true,
     )
-    .authenticated(principal)
+    .authenticated(issuer.authenticate(tenant, principal))
 }
 
 /// The `Ask` command `id` about `subject`, asked by `requester` of `respondent`.
@@ -182,11 +182,12 @@ fn sim_expired_reflexive_and_duplicate_questions_are_refused() -> Outcome {
     } = world;
 
     let mut runtime = runtime()?;
+    let issuer = runtime.principal_issuer()?;
     let before = runtime.journal().len();
 
     // An Ask that already expired is refused before anything is written.
     let stale = runtime.submit_protocol(
-        &asking_offer(tenant, respondent),
+        &asking_offer(&issuer, tenant, respondent),
         ask_command(
             command_id(1),
             tenant,
@@ -213,7 +214,7 @@ fn sim_expired_reflexive_and_duplicate_questions_are_refused() -> Outcome {
 
     // A question whose respondent is its requester authorizes nothing.
     let reflexive = runtime.submit_protocol(
-        &asking_offer(tenant, requester),
+        &asking_offer(&issuer, tenant, requester),
         ask_command(
             command_id(2),
             tenant,
@@ -237,12 +238,12 @@ fn sim_expired_reflexive_and_duplicate_questions_are_refused() -> Outcome {
 
     // A live question is asked, then asked again: the second is a duplicate.
     runtime.submit_protocol(
-        &asking_offer(world.tenant, world.respondent),
+        &asking_offer(&issuer, world.tenant, world.respondent),
         ask_open_command(command_id(3), &world)?,
         None,
     )?;
     let again = runtime.submit_protocol(
-        &asking_offer(world.tenant, world.respondent),
+        &asking_offer(&issuer, world.tenant, world.respondent),
         ask_open_command(command_id(4), &world)?,
         None,
     );
@@ -263,8 +264,9 @@ fn sim_expired_reflexive_and_duplicate_questions_are_refused() -> Outcome {
 fn sim_answers_are_bound_to_their_respondent_and_count_once() -> Outcome {
     let world = question_world()?;
     let mut runtime = runtime()?;
+    let issuer = runtime.principal_issuer()?;
     runtime.submit_protocol(
-        &asking_offer(world.tenant, world.respondent),
+        &asking_offer(&issuer, world.tenant, world.respondent),
         ask_open_command(command_id(3), &world)?,
         None,
     )?;
@@ -282,7 +284,7 @@ fn sim_answers_are_bound_to_their_respondent_and_count_once() -> Outcome {
     // The requester answering its own question is refused: a worker never
     // approves itself, and no other principal answers for the respondent.
     let answered_by_requester = runtime.submit_protocol(
-        &asking_offer(tenant, requester),
+        &asking_offer(&issuer, tenant, requester),
         answer_command(
             command_id(5),
             tenant,
@@ -305,7 +307,7 @@ fn sim_answers_are_bound_to_their_respondent_and_count_once() -> Outcome {
 
     // The respondent approves, then approves again: the second is refused.
     runtime.submit_protocol(
-        &asking_offer(tenant, respondent),
+        &asking_offer(&issuer, tenant, respondent),
         answer_command(
             command_id(6),
             tenant,
@@ -317,7 +319,7 @@ fn sim_answers_are_bound_to_their_respondent_and_count_once() -> Outcome {
         None,
     )?;
     let twice = runtime.submit_protocol(
-        &asking_offer(tenant, respondent),
+        &asking_offer(&issuer, tenant, respondent),
         answer_command(
             command_id(7),
             tenant,
@@ -357,11 +359,12 @@ fn sim_late_answer_is_refused() -> Outcome {
         expiry: _,
     } = world;
     let mut expiring = support::runtime()?;
+    let issuer = expiring.principal_issuer()?;
     let short = epoch()?
         .checked_add(Duration::from_secs(30))
         .ok_or("time")?;
     expiring.submit_protocol(
-        &asking_offer(tenant, respondent),
+        &asking_offer(&issuer, tenant, respondent),
         ask_command(
             command_id(8),
             tenant,
@@ -380,8 +383,9 @@ fn sim_late_answer_is_refused() -> Outcome {
         lgwks_bot::kernel::clock::Clock::virtual_at(Duration::from_secs(1_700_000_000 + 3_600)),
         journal,
     )?;
+    let issuer = late.principal_issuer()?;
     let past = late.submit_protocol(
-        &asking_offer(tenant, respondent),
+        &asking_offer(&issuer, tenant, respondent),
         answer_command(
             command_id(9),
             tenant,
@@ -421,8 +425,9 @@ fn sim_rejected_question_denies_its_submit() -> Outcome {
     } = world;
     // A submitted effect whose question was rejected is denied, never run.
     let mut refused_run = support::runtime()?;
+    let issuer = refused_run.principal_issuer()?;
     refused_run.submit_protocol(
-        &asking_offer(tenant, respondent),
+        &asking_offer(&issuer, tenant, respondent),
         ask_command(
             command_id(11),
             tenant,
@@ -435,7 +440,7 @@ fn sim_rejected_question_denies_its_submit() -> Outcome {
         None,
     )?;
     refused_run.submit_protocol(
-        &asking_offer(tenant, respondent),
+        &asking_offer(&issuer, tenant, respondent),
         answer_command(
             command_id(12),
             tenant,
@@ -499,12 +504,13 @@ fn closing_run_denies_its_submit(held_first: bool) -> Outcome {
     );
     let digest = submit(command_id(20), &body)?.content().digest();
     let mut runtime = runtime()?;
+    let issuer = runtime.principal_issuer()?;
     let expiry = epoch()?
         .checked_add(Duration::from_secs(3_600))
         .ok_or("time")?;
     let scopes: BTreeSet<Scope> = [Scope::FileRead].into_iter().collect();
     runtime.submit_protocol(
-        &asking_offer(tenant, respondent),
+        &asking_offer(&issuer, tenant, respondent),
         ask_command(
             command_id(21),
             tenant,
