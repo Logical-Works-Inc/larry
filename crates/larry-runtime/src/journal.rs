@@ -29,9 +29,10 @@
 //!
 //! A journal does not hold its whole history for life (larry#489). A retired
 //! run's entries leave, and `retired::Retired` keeps what still refuses a replay
-//! of them. A journal file is then rewritten beside itself and renamed over, so
-//! a crash leaves one whole file (larry#792), and an entry the store's own
-//! ceilings cannot take is refused before the index takes it.
+//! of them in a database, not in memory (larry#786). A journal file is then
+//! rewritten beside itself and renamed over, so a crash leaves one whole file
+//! (larry#792), and an entry the store's own ceilings cannot take is refused
+//! before the index takes it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -208,6 +209,7 @@ impl Journal {
                 durable::Held::Kept(kept) => journal.take_back(kept),
             }
         }
+        journal.reopen_retired(&backing.retired_path())?;
         journal.durable = Some(backing);
         Ok(journal)
     }
@@ -219,8 +221,9 @@ impl Journal {
         self.durable.is_some()
     }
 
-    /// Writes a journal file anew with the retired answers and the entries left,
-    /// each at its own sequence. A memory journal has nothing to write.
+    /// Writes a journal file anew with the seal of the retired answers, each
+    /// tenant's totals and the entries left, each at its own sequence. A memory
+    /// journal has nothing to write.
     ///
     /// # Errors
     ///
@@ -583,7 +586,7 @@ impl Journal {
         principal: Option<WorkerId>,
     ) -> Result<CommandAcceptance, RuntimeError> {
         self.refuse_if_refused()?;
-        if let Some((run, expected)) = self.retired.command(command.id()) {
+        if let Some((run, expected)) = self.retired.command(command.id())? {
             if expected != command.tenant() {
                 return Err(CommandError::TenantMismatch {
                     command: command.id(),

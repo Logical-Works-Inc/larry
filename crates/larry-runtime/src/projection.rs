@@ -26,7 +26,6 @@ use larry_contracts::replay::{EffectRequest, ReplayRecord};
 use larry_contracts::state::{RunState, transition};
 
 use crate::error::RuntimeError;
-use crate::journal::retired::Sealed;
 use crate::journal::{Journal, JournalEntry};
 use crate::payload::{
     CommandAcceptedPayload, CommandRefusal, CommandRefusedPayload, JournaledIntent, OutcomePayload,
@@ -89,8 +88,9 @@ pub trait ProjectionBackend {
     /// Same conditions as [`ProjectionBackend::rebuild`].
     fn apply(&mut self, event: &Event) -> Result<(), RuntimeError>;
 
-    /// The current state of `run`; a retired run answers the state it ended
-    /// in (larry#489).
+    /// The current state of `run` while the view tracks it. A retired run has
+    /// left the view: [`crate::runtime::Runtime::status`] answers it
+    /// (larry#786).
     fn run_state(&self, run: RunId) -> Option<RunState>;
 
     /// The tenant `run` was recorded under, as the *event* carried it.
@@ -246,8 +246,6 @@ fn claim(event: &Event, holds: bool, claim: &'static str) -> Result<(), RuntimeE
 pub struct FoldProjection {
     /// Run views keyed in deterministic identity order.
     runs: BTreeMap<RunId, RunView>,
-    /// What each retired run still answers; it holds no view (larry#489).
-    sealed: BTreeMap<RunId, Sealed>,
     /// The run that reserved each operation, used by the tick's hot effect
     /// lookups, and the intent it reserved, which its later records must match.
     operation_runs: BTreeMap<OperationId, (RunId, EffectIntent)>,
@@ -281,7 +279,6 @@ impl FoldProjection {
     pub fn new(capacity: usize) -> Self {
         Self {
             runs: BTreeMap::new(),
-            sealed: BTreeMap::new(),
             operation_runs: BTreeMap::new(),
             receipts: Vec::new(),
             receipt_operations: BTreeSet::new(),
@@ -537,9 +534,8 @@ impl ProjectionBackend for FoldProjection {
         self.intents.clear();
         self.presented.clear();
         self.refusals.clear();
-        // Retired runs keep no entries, only what they still answer and what
-        // they spent (larry#489).
-        self.sealed.clone_from(journal.retired().runs());
+        // Retired runs keep no entries and no view; what they spent stays
+        // reserved (larry#489).
         self.reserved.extend(
             journal
                 .retired()
@@ -568,17 +564,11 @@ impl ProjectionBackend for FoldProjection {
     }
 
     fn run_state(&self, run: RunId) -> Option<RunState> {
-        match self.runs.get(&run) {
-            Some(view) => Some(view.state),
-            None => self.sealed.get(&run).map(|sealed| sealed.state),
-        }
+        self.runs.get(&run).map(|view| view.state)
     }
 
     fn run_tenant(&self, run: RunId) -> Option<TenantId> {
-        match self.runs.get(&run) {
-            Some(view) => view.tenant,
-            None => self.sealed.get(&run).map(|sealed| sealed.tenant),
-        }
+        self.runs.get(&run).and_then(|view| view.tenant)
     }
 
     fn run_count(&self) -> usize {

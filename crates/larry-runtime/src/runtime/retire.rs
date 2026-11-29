@@ -50,7 +50,8 @@ where
             return Ok(());
         }
         let gone: BTreeSet<RunId> = leaving.keys().copied().collect();
-        self.journal.retire(leaving.into_iter().collect())?;
+        let leaving: Vec<(RunId, Tombstone)> = leaving.into_iter().collect();
+        self.journal.retire(&leaving)?;
         self.projection.rebuild(&self.journal)?;
         self.live
             .retain(|_, live| !gone.contains(&live.intent.run()));
