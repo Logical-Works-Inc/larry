@@ -17,6 +17,8 @@
 //!   reorders its causal citations still replays idempotently, while any
 //!   semantic difference diverges loudly.
 
+#[cfg(feature = "serde")]
+use crate::decode::{DecodeError, same_digest};
 use crate::error::{CommandError, OrderingError};
 use crate::event::{CausalRef, MAX_CAUSAL_PARENTS};
 use crate::ids::{CommandId, ContentDigest, TenantId};
@@ -64,14 +66,11 @@ impl CommandKind {
     }
 }
 
-/// The command payload plus its content identity.
-///
-/// The BLAKE3 digest over the kind tag and payload bytes is computed at
-/// construction and is the content half of the canonical envelope digest.
+/// What a [`CommandContent`] holds, in memory and on the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
-pub struct CommandContent {
+struct CommandContentFields {
     /// Declared reducer action.
     kind: CommandKind,
     /// Owned canonical payload bytes.
@@ -80,45 +79,64 @@ pub struct CommandContent {
     digest: ContentDigest,
 }
 
+/// The command payload plus its content identity.
+///
+/// The BLAKE3 digest over the kind tag and payload bytes is computed at
+/// construction and is the content half of the canonical envelope digest.
+/// A decode computes it again and refuses a stored one that differs (larry#478).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
+#[cfg_attr(feature = "serde", serde(try_from = "CommandContentFields"))]
+pub struct CommandContent(CommandContentFields);
+
+#[cfg(feature = "serde")]
+impl TryFrom<CommandContentFields> for CommandContent {
+    type Error = DecodeError;
+
+    fn try_from(stored: CommandContentFields) -> Result<Self, Self::Error> {
+        let content = Self::new(stored.kind, stored.payload);
+        same_digest("command content", stored.digest, content.digest())?;
+        Ok(content)
+    }
+}
+
 impl CommandContent {
     /// Builds content and computes its BLAKE3 digest.
     #[must_use]
     pub fn new(kind: CommandKind, payload: Box<[u8]>) -> Self {
         let digest = ContentDigest::over(&[&[kind.tag()], &payload]);
-        Self {
+        Self(CommandContentFields {
             kind,
             payload,
             digest,
-        }
+        })
     }
 
     /// What the command asks the reducer to do.
     #[must_use]
     pub const fn kind(&self) -> CommandKind {
-        self.kind
+        self.0.kind
     }
 
     /// The payload bytes.
     #[must_use]
     pub fn payload(&self) -> &[u8] {
-        &self.payload
+        &self.0.payload
     }
 
     /// The BLAKE3 digest over kind tag and payload bytes.
     #[must_use]
     pub const fn digest(&self) -> ContentDigest {
-        self.digest
+        self.0.digest
     }
 }
 
-/// A command envelope: identity, tenant, causal citations and content.
-///
-/// Construction validates the causal-parent bound; the canonical envelope
-/// digest is derived at construction and drives duplicate suppression.
+/// What a [`Command`] holds, in memory and on the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
-pub struct Command {
+struct CommandFields {
     /// Caller-retained idempotency identity.
     id: CommandId,
     /// Authenticated envelope scope.
@@ -129,6 +147,37 @@ pub struct Command {
     content: CommandContent,
     /// Digest binding all semantic envelope fields.
     envelope_digest: ContentDigest,
+}
+
+/// A command envelope: identity, tenant, causal citations and content.
+///
+/// Construction validates the causal-parent bound; the canonical envelope
+/// digest is derived at construction and drives duplicate suppression.
+/// A decoded command is rebuilt by [`Command::new`] (larry#478).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
+#[cfg_attr(feature = "serde", serde(try_from = "CommandFields"))]
+pub struct Command(CommandFields);
+
+#[cfg(feature = "serde")]
+impl TryFrom<CommandFields> for Command {
+    type Error = DecodeError;
+
+    fn try_from(stored: CommandFields) -> Result<Self, Self::Error> {
+        let command = Self::new(
+            stored.id,
+            stored.tenant,
+            stored.causal_parents,
+            stored.content,
+        )?;
+        same_digest(
+            "command envelope",
+            stored.envelope_digest,
+            command.envelope_digest(),
+        )?;
+        Ok(command)
+    }
 }
 
 impl Command {
@@ -164,13 +213,13 @@ impl Command {
         };
         let envelope_digest =
             Self::canonical_digest(tenant, &parents, parent_count, content.digest());
-        Ok(Self {
+        Ok(Self(CommandFields {
             id,
             tenant,
             causal_parents: parents,
             content,
             envelope_digest,
-        })
+        }))
     }
 
     /// Hashes the scoped envelope in stable field order.
@@ -194,25 +243,25 @@ impl Command {
     /// The command identity.
     #[must_use]
     pub const fn id(&self) -> CommandId {
-        self.id
+        self.0.id
     }
 
     /// The tenant the command belongs to.
     #[must_use]
     pub const fn tenant(&self) -> TenantId {
-        self.tenant
+        self.0.tenant
     }
 
     /// The canonicalized causal parents, sorted and duplicate-free.
     #[must_use]
     pub fn causal_parents(&self) -> &[CausalRef] {
-        &self.causal_parents
+        &self.0.causal_parents
     }
 
     /// The command content.
     #[must_use]
     pub const fn content(&self) -> &CommandContent {
-        &self.content
+        &self.0.content
     }
 
     /// The canonical envelope digest: tenant, sorted causal parents, kind
@@ -221,7 +270,7 @@ impl Command {
     /// conflicting retry.
     #[must_use]
     pub const fn envelope_digest(&self) -> ContentDigest {
-        self.envelope_digest
+        self.0.envelope_digest
     }
 }
 
@@ -258,6 +307,7 @@ pub fn accept(
     let Some(prev) = existing else {
         return Ok(CommandAcceptance::Initial);
     };
+    let (prev, incoming) = (&prev.0, &incoming.0);
     if prev.id != incoming.id {
         return Err(CommandError::IdentityMismatch {
             existing: prev.id,
