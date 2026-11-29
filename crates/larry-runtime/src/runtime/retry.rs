@@ -84,7 +84,7 @@ pub(super) fn decide(
     authority_live: bool,
     window: Option<Duration>,
 ) -> Result<RetryDecision, RuntimeError> {
-    let operation = live.intent.operation;
+    let operation = live.intent.operation();
     let lease = span(live.admitted_at, live.valid_until);
     let elapsed = span(live.admitted_at, at);
     let dispatched = match live.dispatched {
@@ -94,7 +94,7 @@ pub(super) fn decide(
         None => effect_key(&live.intent, live.dispatches.max(1))?,
     };
     let proposed = effect_key(&live.intent, live.dispatches.saturating_add(1))?.digest();
-    let scope = match DedupScope::new(live.intent.tenant.to_string()) {
+    let scope = match DedupScope::new(live.intent.tenant().to_string()) {
         Ok(scope) => scope,
         Err(_) => {
             return Err(RuntimeError::EffectIdentity {

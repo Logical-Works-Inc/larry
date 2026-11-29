@@ -207,7 +207,8 @@ fn assert_authorized(
         return Err("authorized proposal did not leave a durable intent".into());
     };
     assert_eq!(
-        intent.tenant, authenticated_tenant,
+        intent.tenant(),
+        authenticated_tenant,
         "seed {seed}: the intent uses the envelope tenant, not the proposal claim"
     );
     assert_eq!(
