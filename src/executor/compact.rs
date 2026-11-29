@@ -23,7 +23,9 @@ use lgwks_macros::Error;
 use lgwks_std::json::{Value, json};
 
 use super::run::clip;
-use crate::model::{MAX_MESSAGES, Message, ModelClient, Request, Role, WindowRefusal};
+use crate::model::{
+    MAX_MESSAGES, Message, ModelClient, Request, Role, Tool, ToolCall, WindowRefusal,
+};
 
 /// Observations kept whole at the tail; older ones keep their status line only.
 const KEEP_OBSERVED: usize = 4;
@@ -55,6 +57,8 @@ const REFUSED: &str = "Your reply was refused: ";
 /// What closes it.
 const REFUSED_ASK: &str =
     ". Reply with exactly one JSON object: {\"command\": \"...\"} or {\"done\": \"...\"}.";
+/// What closes it when the session offers tools.
+const REFUSED_CALL: &str = ". Call exactly one tool.";
 
 const _: () = assert!(
     MAX_MESSAGES.checked_sub(4 + 2 * MAX_EXCHANGES).is_some(),
@@ -198,11 +202,36 @@ fn one_line(text: &str) -> String {
     line
 }
 
+/// One model reply as the conversation keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Said {
+    /// Its text.
+    Text(String),
+    /// A call of a tool that parsed into a step.
+    Called(ToolCall),
+}
+
+impl From<String> for Said {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl Said {
+    /// The bytes of its own text the turn carries.
+    fn len(&self) -> usize {
+        match *self {
+            Self::Text(ref text) => text.len(),
+            Self::Called(ref call) => call.name.len().saturating_add(call.arguments.len()),
+        }
+    }
+}
+
 /// One model reply and the user turn that answered it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Exchange {
     /// The reply as the conversation keeps it.
-    reply: String,
+    reply: Said,
     /// What answered it.
     answer: Answer,
 }
@@ -250,6 +279,8 @@ pub(super) struct Conversation {
     exchanges: VecDeque<Exchange>,
     /// The most bytes a request may carry.
     window: usize,
+    /// The tools every request offers; none in the JSON protocol.
+    tools: Vec<Tool>,
     /// What compaction did.
     tally: Tally,
 }
@@ -265,13 +296,46 @@ impl Conversation {
             record: VecDeque::new(),
             exchanges: VecDeque::new(),
             window,
+            tools: Vec::new(),
             tally: Tally::default(),
         }
     }
 
+    /// The same conversation, every request offering `tools`.
+    pub(super) fn offering(mut self, tools: Vec<Tool>) -> Self {
+        self.tools = tools;
+        self
+    }
+
+    /// Whether its requests offer tools.
+    pub(super) fn offers_tools(&self) -> bool {
+        !self.tools.is_empty()
+    }
+
+    /// Whether it can still turn to the JSON protocol: it offers tools and
+    /// holds no exchange said in them.
+    pub(super) fn may_drop_tools(&self) -> bool {
+        self.offers_tools() && self.exchanges.is_empty()
+    }
+
+    /// Turns to the JSON protocol, whose standing instruction is `system`.
+    pub(super) fn drop_tools(&mut self, system: &str) {
+        self.tools.clear();
+        let [ref mut first, _] = self.head;
+        *first = Message::new(Role::System, system);
+    }
+
     /// Appends `reply` and the turn that answered it.
-    pub(super) fn push(&mut self, reply: String, answer: Answer) {
-        self.exchanges.push_back(Exchange { reply, answer });
+    pub(super) fn push(&mut self, reply: impl Into<Said>, answer: Answer) {
+        self.exchanges.push_back(Exchange {
+            reply: reply.into(),
+            answer,
+        });
+    }
+
+    /// The next request as `client` encodes it now.
+    fn encoded(&self, client: &ModelClient) -> Request {
+        client.encode_offering(&self.render(), &self.tools)
     }
 
     /// The report object for what compaction did.
@@ -292,7 +356,7 @@ impl Conversation {
     ///
     /// [`Overflow::Irreducible`] when even the compacted request is over the window.
     pub(super) fn prepare(&mut self, client: &ModelClient) -> Result<Request, Overflow> {
-        let mut request = client.encode(&self.render());
+        let mut request = self.encoded(client);
         if request.bytes() > quarters(self.window, 3) || self.exchanges.len() > MAX_EXCHANGES {
             request = self.compact(client, quarters(self.window, 2));
         }
@@ -326,7 +390,7 @@ impl Conversation {
     fn compact(&mut self, client: &ModelClient, target: usize) -> Request {
         self.tally.runs = self.tally.runs.saturating_add(1);
         self.clear(KEEP_OBSERVED);
-        let mut request = client.encode(&self.render());
+        let mut request = self.encoded(client);
         // A pass re-measures what the last one left: the first fold also adds
         // the record turn, which its estimate cannot see. A pass that shortens
         // nothing ends the stage, and each stage has at most one pass per item.
@@ -336,11 +400,11 @@ impl Conversation {
             if self.exchanges.len() == before {
                 break;
             }
-            request = client.encode(&self.render());
+            request = self.encoded(client);
         }
         if request.bytes() > target {
             self.clear(0);
-            request = client.encode(&self.render());
+            request = self.encoded(client);
         }
         for _ in 0..self.record.len() {
             let before = self.record.len();
@@ -348,7 +412,7 @@ impl Conversation {
             if self.record.len() == before {
                 break;
             }
-            request = client.encode(&self.render());
+            request = self.encoded(client);
         }
         request
     }
@@ -442,8 +506,27 @@ impl Conversation {
             messages.push(Message::new(Role::User, CONTINUE));
         }
         for exchange in &self.exchanges {
-            messages.push(Message::new(Role::Assistant, exchange.reply.clone()));
-            messages.push(Message::new(Role::User, exchange.answer.text()));
+            let answer = match exchange.answer {
+                Answer::Refused { ref fault } => {
+                    let ask = if self.offers_tools() {
+                        REFUSED_CALL
+                    } else {
+                        REFUSED_ASK
+                    };
+                    format!("{REFUSED}{fault}{ask}")
+                }
+                Answer::Observed { .. } => exchange.answer.text(),
+            };
+            match exchange.reply {
+                Said::Text(ref text) => {
+                    messages.push(Message::new(Role::Assistant, text.clone()));
+                    messages.push(Message::new(Role::User, answer));
+                }
+                Said::Called(ref call) => {
+                    messages.push(Message::called(call.clone()));
+                    messages.push(Message::answered(&call.id, answer));
+                }
+            }
         }
         messages
     }

@@ -80,7 +80,37 @@ pub(crate) fn completion(
             }
         }),
     };
-    Ok(json::to_vec(&reply)?)
+    match scripted.and_then(|text| call_of(text)) {
+        Some((name, arguments)) if path == "/v1/chat/completions" => {
+            Ok(json::to_vec(&with_call(reply, name, arguments)?)?)
+        }
+        _ => Ok(json::to_vec(&reply)?),
+    }
+}
+
+/// The tool and the arguments text a script entry `call:<tool> <arguments>`
+/// names (larry#712).
+fn call_of(scripted: &str) -> Option<(&str, &str)> {
+    scripted.strip_prefix("call:")?.split_once(' ')
+}
+
+/// The chat reply `reply` calling `name` with `arguments` in place of its text.
+fn with_call(mut reply: Value, name: &str, arguments: &str) -> Result<Value, Failure> {
+    let id = reply.get("id").cloned().ok_or(Failure::Table)?;
+    let choice = reply
+        .get_mut("choices")
+        .and_then(|choices| choices.get_mut(0_usize))
+        .ok_or(Failure::Table)?;
+    *choice = json!({
+        "index": 0,
+        "message": {"role": "assistant", "content": null, "tool_calls": [{
+            "id": id,
+            "type": "function",
+            "function": {"name": name, "arguments": arguments},
+        }]},
+        "finish_reason": "tool_calls"
+    });
+    Ok(reply)
 }
 
 /// `good` with its top-level `usage` block removed, the way proxies that never

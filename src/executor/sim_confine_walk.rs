@@ -1,62 +1,149 @@
-//! The Linux read walk on a crowded home folder (larry#382, ADR 0092). Landlock is an
-//! allowlist, so the walk grants each sibling on the path to the state directory. A home
-//! folder holds hundreds of entries, files among them, and each one is a rule: the bound is
-//! the estate's `LandlockRules::MAX_RULES`, and a file takes the file rights alone, because
-//! landlock(7) refuses a directory right on a file.
+//! The read allowlist of a confined command (larry#498): the system, the `PATH`
+//! directories that neither touch the state directory nor are or hold the person's home, and
+//! nothing else. The reference here says which entries grant, and every seed draws a `PATH`
+//! of hostile entries against it. The bound is the estate's `LandlockRules::MAX_RULES`
+//! (larry#382). Sources: CWE-22, CWE-250, CWE-426 (untrusted search path), landlock(7).
 
+use std::collections::BTreeSet;
 use std::io::Write as _;
+use std::path::PathBuf;
 
 use lgwks_bot::rt::process::LandlockRules;
+use lgwks_std::seeded::Seeded;
 
-use super::super::read_roots_bounded;
-use super::{Confine, ConfineError, MAX_READ_ROOTS, Platform, link_shared, read_roots_below};
+use super::super::{MAX_READ_ROOTS, bounded, read_roots};
+use super::{Confine, ConfineError, Platform, Reach, reach};
 use crate::executor::sim_tree::scratch;
 
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-/// The read-root count stays under its named bound with many siblings, and past it the
-/// confinement is refused typed rather than built unbounded (larry#322).
+/// Seeds of the drawn `PATH`.
+const SEEDS: u64 = 256;
+
+/// One drawn entry and whether it grants a read root.
+const ENTRIES: [(&str, bool); 12] = [
+    ("tools", true),
+    ("tools/bin", true),
+    ("other", true),
+    ("person/bin", true),
+    ("link-to-tools", true),
+    ("person", false),
+    (".", false),
+    ("state", false),
+    ("state/ws", false),
+    ("absent", false),
+    ("a-file", false),
+    ("link-to-person", false),
+];
+
+/// For every seed a `PATH` of drawn entries grants exactly what the reference says: a
+/// toolchain directory, inside the home too, and never the home, an ancestor of it, the state
+/// directory, anything beneath or above it, a file or a name that is not there. A link grants
+/// where it points, a relative entry and `/` grant nothing, and nothing granted lies beneath
+/// another grant.
+#[test]
+fn sim_confine_a_path_grants_toolchains_and_never_the_home_or_the_state() -> TestResult {
+    let root = scratch("allowlist")?;
+    let root = std::fs::canonicalize(&root)?;
+    for directory in ["tools/bin", "other", "person/bin", "state/ws"] {
+        std::fs::create_dir_all(root.join(directory))?;
+    }
+    std::fs::write(root.join("a-file"), b"")?;
+    std::os::unix::fs::symlink(root.join("tools"), root.join("link-to-tools"))?;
+    std::os::unix::fs::symlink(root.join("person"), root.join("link-to-person"))?;
+    let state = root.join("state");
+    let home = root.join("person").display().to_string();
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let mut entries = vec![String::from("/"), String::from("tools")];
+        let mut want = BTreeSet::new();
+        for _ in 0..rng.index(8)? {
+            let (name, grants) = *ENTRIES.get(rng.index(ENTRIES.len())?).ok_or("an entry")?;
+            let entry = root.join(name);
+            if grants {
+                want.insert(std::fs::canonicalize(&entry)?);
+            }
+            entries.push(entry.display().to_string());
+        }
+        let nested = root.join("tools/bin");
+        if want.contains(&root.join("tools")) {
+            want.remove(&nested);
+        }
+        let path_env = entries.join(":");
+        let granted = read_roots(
+            &[],
+            &state,
+            Reach {
+                path_env: &path_env,
+                home: Some(&home),
+                network: false,
+            },
+        )?;
+        assert_eq!(
+            granted,
+            want.into_iter().collect::<Vec<PathBuf>>(),
+            "seed {seed}: {path_env}"
+        );
+    }
+    Ok(())
+}
+
+/// A system directory that holds the state directory, or lies beneath it, is refused by name,
+/// and one that is not there is passed over. A home that does not resolve still bars the
+/// directory it names.
+#[test]
+fn sim_confine_a_state_in_a_system_directory_is_refused() -> TestResult {
+    let root = scratch("exposed")?;
+    let root = std::fs::canonicalize(&root)?;
+    let state = root.join("system/state");
+    std::fs::create_dir_all(state.join("ws"))?;
+    for system in [root.join("system"), state.join("ws")] {
+        let named = system.display().to_string();
+        match read_roots(&[&named], &state, reach(false)) {
+            Err(ConfineError::StateExposed {
+                root: exposed,
+                state: named_state,
+            }) => assert_eq!((exposed, named_state), (system, state.clone())),
+            other => return Err(format!("{named}: {other:?}").into()),
+        }
+    }
+    let absent = root.join("absent").display().to_string();
+    let granted = read_roots(&[&absent], &state, reach(false))?;
+    assert!(
+        !granted.iter().any(|path| path.starts_with(&root)),
+        "{granted:?}"
+    );
+    let beside = root.join("beside");
+    std::fs::create_dir(&beside)?;
+    let home = beside.join("not-made-yet").display().to_string();
+    let path_env = beside.display().to_string();
+    let reach = Reach {
+        path_env: &path_env,
+        home: Some(&home),
+        network: false,
+    };
+    assert_eq!(read_roots(&[], &state, reach)?, Vec::<PathBuf>::new());
+    Ok(())
+}
+
+/// At the bound the allowlist holds and one past it is refused typed with both counts; the
+/// bound is the estate's allowlist less the five fixed rules (larry#382).
 #[test]
 fn sim_confine_read_roots_stay_under_their_bound() -> TestResult {
-    let root = scratch("many")?;
-    let state = root.join("state");
-    std::fs::create_dir_all(&state)?;
-    for n in 0..15 {
-        std::fs::create_dir_all(root.join(format!("sib-{n}")))?;
-    }
-    let roots = read_roots_below(&root, &state)?;
-    let mut errors = std::io::stderr().lock();
-    writeln!(
-        errors,
-        "{{\"metric\":\"read_roots\",\"siblings\":15,\"rules\":{}}}",
-        roots.len()
-    )?;
-    assert!(
-        roots.iter().any(|granted| granted == &root.join("sib-0")),
-        "a sibling of the state directory is a read root: {roots:?}"
-    );
-    // At the bound the walk holds, one root past it is refused typed with both counts, and the
-    // shipped bound is the estate's allowlist less the five fixed rules (larry#382).
-    assert_eq!(
-        read_roots_bounded(&root, &state, 15)?.len(),
-        15,
-        "at the bound every sibling is a root"
-    );
-    assert!(
-        matches!(
-            read_roots_bounded(&root, &state, 14),
-            Err(ConfineError::TooManyRoots {
-                roots: 15,
-                bound: 14
-            })
-        ),
-        "past the bound the confinement is refused typed"
-    );
+    let roots = vec![PathBuf::from("/a"); 15];
+    assert_eq!(bounded(roots.clone(), 15)?.len(), 15);
+    assert!(matches!(
+        bounded(roots, 14),
+        Err(ConfineError::TooManyRoots {
+            roots: 15,
+            bound: 14
+        })
+    ));
     assert_eq!(
         MAX_READ_ROOTS.checked_add(5),
         Some(LandlockRules::MAX_RULES),
-        "the walk's bound is the estate's, less the fixed rules"
+        "the bound is the estate's, less the fixed rules"
     );
     Ok(())
 }
@@ -64,112 +151,49 @@ fn sim_confine_read_roots_stay_under_their_bound() -> TestResult {
 /// Directories and files the fake home folder holds beside `.gitconfig`, each.
 const HALF: usize = 250;
 
-/// A state directory under a home folder of 501 entries, half directories and half files, is
-/// confined within the estate's allowlist, a file beside it is a read rule of its own, and the
-/// state directory stays refused, by the rule list and on Linux by the kernel.
+/// A state directory under a home folder of 501 entries is confined by as many rules as one
+/// under an empty home: the home is never listed, so its crowd neither fills the allowlist nor
+/// becomes readable, `.gitconfig` included (larry#382, larry#498).
 #[test]
-fn sim_confine_a_crowded_home_confines_and_its_files_stay_readable() -> TestResult {
+fn sim_confine_a_crowded_home_is_never_read() -> TestResult {
     let root = scratch("crowded-home")?;
-    let fake = root.join("fake");
-    let home = fake.join("home").join("person");
+    let root = std::fs::canonicalize(&root)?;
+    let home = root.join("person");
     let state = home.join(".local").join("state").join("larry");
     let tree = state.join("ws").join("t").join("tree");
     let tmp = state.join("ws").join("t").join("tmp");
-    for dir in [&tree, &tmp] {
-        std::fs::create_dir_all(dir)?;
+    for directory in [&tree, &tmp] {
+        std::fs::create_dir_all(directory)?;
     }
-    for n in 0..HALF {
-        std::fs::create_dir_all(home.join(format!(".cache-{n}")))?;
-        std::fs::write(home.join(format!(".rc-{n}")), b"rc")?;
+    let rules = || -> Result<usize, ConfineError> {
+        let confine = Confine::new(Platform::Linux, &state, &tree, &tmp, reach(false))?;
+        Ok(confine.wrap(&[]).len())
+    };
+    let empty = rules()?;
+    for entry in 0..HALF {
+        std::fs::create_dir_all(home.join(format!(".cache-{entry}")))?;
+        std::fs::write(home.join(format!(".rc-{entry}")), b"rc")?;
     }
-    let gitconfig = home.join(".gitconfig");
-    std::fs::write(&gitconfig, b"readable")?;
-    std::fs::write(state.join("executor.db"), b"signing seed beside")?;
-    link_shared(&fake)?;
-    let roots = read_roots_below(&fake, &state)?;
+    std::fs::write(home.join(".gitconfig"), b"private")?;
+    assert_eq!(rules()?, empty, "the home's entries are no rules");
+    let argv = Confine::new(Platform::Linux, &state, &tree, &tmp, reach(false))?.wrap(&[]);
+    let home_text = home.display().to_string();
+    let beneath_home: Vec<&String> = argv
+        .iter()
+        .filter(|word| word.starts_with("path-beneath:") && word.contains(&home_text))
+        .collect();
+    assert_eq!(
+        beneath_home.len(),
+        3,
+        "only the copy, its tree and its scratch directory: {beneath_home:?}"
+    );
     let mut errors = std::io::stderr().lock();
     writeln!(
         errors,
-        "{{\"metric\":\"read_roots\",\"home_entries\":{},\"rules\":{},\"bound\":{MAX_READ_ROOTS}}}",
+        "{{\"metric\":\"read_rules\",\"home_entries\":{},\"argv_words\":{}}}",
         HALF.saturating_mul(2).saturating_add(1),
-        roots.len()
+        argv.len()
     )?;
-    assert!(
-        roots.len() > HALF.saturating_mul(2) && roots.len() <= MAX_READ_ROOTS,
-        "every entry beside the walk is a rule, inside the bound: {}",
-        roots.len()
-    );
-    assert!(
-        roots.contains(&std::fs::canonicalize(&gitconfig)?),
-        "a file beside the state directory is a read root"
-    );
-    let canonical = std::fs::canonicalize(&state)?;
-    assert!(
-        roots
-            .iter()
-            .all(|granted| !granted.starts_with(&canonical) && !canonical.starts_with(granted)),
-        "no read root holds the state directory or lies beneath it"
-    );
-    // The Linux argv on any host: a file's rule carries the file rights alone, because
-    // landlock(7) refuses a directory right on a file, and a directory's carries read-dir.
-    let argv = Confine::within(Platform::Linux, &fake, &state, &tree, &tmp)?.wrap(&[]);
-    for (path, list) in [
-        (std::fs::canonicalize(&gitconfig)?, "execute,read-file"),
-        (
-            std::fs::canonicalize(home.join(".cache-0"))?,
-            "execute,read-file,read-dir",
-        ),
-    ] {
-        let rule = format!("path-beneath:{list}:{}", path.display());
-        assert!(argv.contains(&rule), "the argv carries `{rule}`");
-    }
-    #[cfg(target_os = "linux")]
-    kernel::reads_beside_and_refuses_the_state(&fake, &state, &tree, &tmp, &gitconfig)?;
+    assert!(!argv.iter().any(|word| word.ends_with(".gitconfig")));
     Ok(())
-}
-
-/// The kernel as the oracle: the confined command reads the file beside the state directory
-/// and is refused the key store inside it.
-#[cfg(target_os = "linux")]
-mod kernel {
-    use std::path::Path;
-
-    use super::super::{Confine, Platform, run_confined, shell};
-    use super::TestResult;
-    use crate::executor::sim_tree::path_env;
-
-    /// `cat` of `beside` succeeds and `cat` of the state's `executor.db` is refused, both
-    /// under the confinement walked from `fake`.
-    pub(super) fn reads_beside_and_refuses_the_state(
-        fake: &Path,
-        state: &Path,
-        tree: &Path,
-        tmp: &Path,
-        beside: &Path,
-    ) -> TestResult {
-        let confine = Confine::within(Platform::host(), fake, state, tree, tmp)?;
-        let path = path_env()?;
-        let read = run_confined(
-            &confine,
-            &shell(&format!("cat {}", beside.display())),
-            &path,
-            tmp,
-        )?;
-        assert!(
-            read.status.success() && read.stdout == b"readable",
-            "the kernel lets a file beside the state directory be read: {}",
-            String::from_utf8_lossy(&read.stderr)
-        );
-        let db = run_confined(
-            &confine,
-            &shell(&format!("cat {}/executor.db", state.display())),
-            &path,
-            tmp,
-        )?;
-        assert!(
-            !db.status.success() && !String::from_utf8_lossy(&db.stdout).contains("signing seed"),
-            "the state directory is refused"
-        );
-        Ok(())
-    }
 }
