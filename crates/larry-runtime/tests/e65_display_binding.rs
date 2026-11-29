@@ -556,13 +556,15 @@ fn e65_bounds_epochs_and_integrity() -> Result {
         "digest",
         lgwks_std::json::to_value(&ContentDigest::over(&[b"forged"]))?,
     );
-    let corrupt: larry_contracts::binding::EffectBinding = lgwks_std::json::from_value(wire)?;
-    assert_eq!(
-        corrupt.verify_runtime(17, instant(0)?),
-        Err(BindingError::Changed {
-            field: BindingField::DisplayDigest
-        }),
-        "corrupt record must refuse"
+    // The forged record never becomes a binding to verify (larry#478).
+    let corrupt = lgwks_std::json::from_value::<larry_contracts::binding::EffectBinding>(wire)
+        .err()
+        .map(|error| error.to_string());
+    assert!(
+        corrupt
+            .as_deref()
+            .is_some_and(|told| told.contains("stored effect binding digest")),
+        "corrupt record must refuse: {corrupt:?}"
     );
     assert_eq!(
         display.binding().verify_runtime(18, instant(0)?),
