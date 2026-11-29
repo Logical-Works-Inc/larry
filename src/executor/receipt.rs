@@ -3,17 +3,18 @@
 //! The body `larry exec` prints (task id, task digest, every command's result,
 //! the diff, the denials and the verdict) is the run's journal. It is sealed
 //! once, at the end of the run, with `lgwks_std::sign`: ed25519 over [`TAG`]
-//! and the BLAKE3 of the body's RFC 8785 bytes. Compact JSON over this body is
-//! RFC 8785: every key is ASCII and sorted (no `preserve_order`), every number
-//! is an integer, and strings carry only the minimal escapes. A verifier
-//! rebuilds the body without its `receipt` member, checks the seal under the
-//! key it trusts, then re-derives the verdict, so a seal over a success claim
-//! the results contradict is refused too.
+//! and the BLAKE3 of the body's RFC 8785 bytes, which [`super::canon`] writes
+//! for the seal and for the verifier alike. A verifier takes the canonical
+//! bytes of the report without its `receipt` member, checks the seal under the
+//! key it trusts, and only then reads them into a value tree and re-derives the
+//! verdict, so a seal over a success claim the results contradict is refused
+//! too, and a report nobody trusted sealed never becomes a tree (larry#503).
 
 use lgwks_macros::Error;
 use lgwks_std::json::{self, Value};
 use lgwks_std::sign::{self, PublicKey, SecretKey, Signature};
 
+use super::canon;
 use super::proof;
 use super::workspace::DIFF_LIMIT;
 
@@ -47,6 +48,10 @@ pub(crate) const KEY_ID: &str = "kid";
 /// largest honest report is under 199 MiB.
 pub const MAX_REPORT_BYTES: usize = 268_435_456;
 
+/// Largest `receipt` member, in canonical bytes. One names an algorithm, a key, a key id and a
+/// signature, under 300 bytes; it is read into a tree before anything is trusted.
+pub(super) const MAX_RECEIPT_BYTES: usize = 4_096;
+
 /// Why a receipt was refused. A refused receipt is never a success.
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -69,6 +74,12 @@ pub enum ReceiptError {
     /// The report carried no receipt.
     #[error("receipt is missing from the report")]
     MissingReceipt,
+    /// The `receipt` member exceeded its bound.
+    #[error("receipt member is too large ({len} bytes)")]
+    OversizeReceipt {
+        /// Its canonical length in bytes.
+        len: usize,
+    },
     /// The receipt named an algorithm other than ed25519.
     #[error("receipt algorithm is not ed25519")]
     BadAlgorithm,
@@ -204,7 +215,15 @@ pub(crate) fn seal(mut body: Value, key: &SecretKey, key_id: i64) -> (Value, boo
         return (body, false);
     };
     object.insert(ACCEPTED.to_owned(), Value::Bool(accepted));
-    let signature = sign::sign(key, TAG, body.to_string().as_bytes());
+    // A body with no canonical form (an object past the member bound the verifier reads) is
+    // left unsealed and unaccepted: no verifier could check a seal over it.
+    let Ok(signed) = canon::canonical(&body.to_string(), Some(RECEIPT)) else {
+        if let Some(object) = body.as_object_mut() {
+            object.insert(ACCEPTED.to_owned(), Value::Bool(false));
+        }
+        return (body, false);
+    };
+    let signature = sign::sign(key, TAG, &signed.bytes);
     let receipt = json::json!({
         "alg": ALGORITHM,
         "key": lgwks_std::hex::encode(key.public_key().to_bytes()),
@@ -219,18 +238,34 @@ pub(crate) fn seal(mut body: Value, key: &SecretKey, key_id: i64) -> (Value, boo
 
 /// The key id a sealed report names: what `seal` writes as `kid`, or 1 for a
 /// report sealed before key ids existed. Refuses a mistyped member rather than
-/// guessing which key sealed it.
-pub(crate) fn key_id_of(body: &Value) -> Result<i64, ReceiptError> {
-    let Some(receipt) = body.get(RECEIPT) else {
-        return Err(ReceiptError::MissingReceipt);
-    };
-    match receipt.get(KEY_ID) {
+/// guessing which key sealed it. Every other member is read past, so asking which
+/// key to look up builds no tree of the report (larry#503).
+pub(crate) fn key_id_of(bytes: &[u8]) -> Result<i64, ReceiptError> {
+    let held = canon::member(text_of(bytes)?, RECEIPT).map_err(ReceiptError::Malformed)?;
+    match receipt_member(held)?.get(KEY_ID) {
         None => Ok(1),
         Some(member) => member
             .as_i64()
             .filter(|id| *id >= 1)
             .ok_or(ReceiptError::BadKeyId),
     }
+}
+
+/// The text of a report within [`MAX_REPORT_BYTES`].
+fn text_of(bytes: &[u8]) -> Result<&str, ReceiptError> {
+    if bytes.len() > MAX_REPORT_BYTES {
+        return Err(ReceiptError::TooLarge { len: bytes.len() });
+    }
+    std::str::from_utf8(bytes).map_err(ReceiptError::NotUtf8)
+}
+
+/// The `receipt` member `held` apart from its report, read into a tree once its size is known.
+fn receipt_member(held: Option<Vec<u8>>) -> Result<Value, ReceiptError> {
+    let held = held.ok_or(ReceiptError::MissingReceipt)?;
+    if held.len() > MAX_RECEIPT_BYTES {
+        return Err(ReceiptError::OversizeReceipt { len: held.len() });
+    }
+    json::from_slice(&held).map_err(ReceiptError::Malformed)
 }
 
 /// What a run seals under: the tenant's active receipt key id and secret.
@@ -258,19 +293,13 @@ fn parse_signature(text: &str) -> Result<Signature, ReceiptError> {
 
 /// Verifies a printed report against the key the caller trusts.
 pub fn verify(bytes: &[u8], trusted: &PublicKey) -> Result<Verdict, ReceiptError> {
-    if bytes.len() > MAX_REPORT_BYTES {
-        return Err(ReceiptError::TooLarge { len: bytes.len() });
+    // The sealed bytes are the canonical form of every member but the receipt.
+    let sealed =
+        canon::canonical(text_of(bytes)?, Some(RECEIPT)).map_err(ReceiptError::Malformed)?;
+    if sealed.bytes.first() != Some(&b'{') {
+        return Err(ReceiptError::NotAnObject);
     }
-    let text = std::str::from_utf8(bytes).map_err(ReceiptError::NotUtf8)?;
-    let mut body = json::from_str::<Value>(text).map_err(ReceiptError::Malformed)?;
-    // The body is every member but the receipt. Its map is sorted (no
-    // `preserve_order`; `sim_canonical_bytes_roundtrip_for_every_seed` holds
-    // that), so removing a member leaves exactly the bytes that were sealed.
-    let receipt = body
-        .as_object_mut()
-        .ok_or(ReceiptError::NotAnObject)?
-        .remove(RECEIPT)
-        .ok_or(ReceiptError::MissingReceipt)?;
+    let receipt = receipt_member(sealed.apart)?;
     if receipt.get("alg").and_then(Value::as_str) != Some(ALGORITHM) {
         return Err(ReceiptError::BadAlgorithm);
     }
@@ -289,8 +318,9 @@ pub fn verify(bytes: &[u8], trusted: &PublicKey) -> Result<Verdict, ReceiptError
             .and_then(Value::as_str)
             .ok_or(ReceiptError::MissingSignature)?,
     )?;
-    sign::verify_strict(trusted, TAG, body.to_string().as_bytes(), &signature)
-        .map_err(ReceiptError::Mismatch)?;
+    sign::verify_strict(trusted, TAG, &sealed.bytes, &signature).map_err(ReceiptError::Mismatch)?;
+    // The verdict is derived from the bytes the seal covers, never from the text as presented.
+    let body = json::from_slice::<Value>(&sealed.bytes).map_err(ReceiptError::Malformed)?;
     let accepted = acceptance(&body);
     let claimed = body.get(ACCEPTED).and_then(Value::as_bool);
     if claimed == Some(true) && diff_cut(&body) {

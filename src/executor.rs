@@ -3,6 +3,7 @@
 
 mod author;
 mod body;
+mod canon;
 mod ceiling;
 mod cgroup;
 mod compact;

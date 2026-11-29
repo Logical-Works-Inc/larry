@@ -235,13 +235,24 @@ fn sim_a_receipt_key_id_boundary_keeps_one() -> Result<(), Box<dyn std::error::E
     use crate::executor::receipt::{ReceiptError, key_id_of};
     use lgwks_std::json::json;
     let one = json!({ "receipt": { "kid": 1 } });
-    assert_eq!(key_id_of(&one)?, 1, "key id one is kept");
+    assert_eq!(
+        key_id_of(one.to_string().as_bytes())?,
+        1,
+        "key id one is kept"
+    );
     let legacy = json!({ "receipt": {} });
-    assert_eq!(key_id_of(&legacy)?, 1, "legacy seals read as one");
+    assert_eq!(
+        key_id_of(legacy.to_string().as_bytes())?,
+        1,
+        "legacy seals read as one"
+    );
     for refused in [0, -1] {
         let body = json!({ "receipt": { "kid": refused } });
         assert!(
-            matches!(key_id_of(&body), Err(ReceiptError::BadKeyId)),
+            matches!(
+                key_id_of(body.to_string().as_bytes()),
+                Err(ReceiptError::BadKeyId)
+            ),
             "zero is refused typed"
         );
     }
