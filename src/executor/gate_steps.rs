@@ -19,7 +19,7 @@ use larry_runtime::error::RuntimeError;
 use larry_runtime::owner::EffectOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer};
+use larry_runtime::protocol::{PrincipalProof, ProtocolCapability, ProtocolOffer};
 use larry_runtime::runtime::Runtime;
 
 use super::owner::{Finished, Next, Step, TaskOwner};
@@ -115,6 +115,8 @@ pub(in crate::executor) struct Commands<'env, 'run> {
     pub(super) tenant: TenantId,
     /// The worker each grant is held by.
     pub(super) holder: WorkerId,
+    /// The proof each effect's offer presents for that worker.
+    pub(super) principal: PrincipalProof,
     /// The operator's policy every grant is attenuated by.
     pub(super) policy: &'run BTreeSet<Scope>,
     /// The operator's one host fence action.
@@ -198,8 +200,8 @@ impl<'env> Commands<'env, '_> {
         // The ingress negotiates before the command is queued (E47): the
         // executor offers the runtime's own configured version range and the
         // SubmitCommand capability only, and it is headless — a task's question can
-        // wait for no human here. It binds the worker it holds as the offer's
-        // principal, the same host-authenticated identity the display carries.
+        // wait for no human here. It binds the proof of the worker it holds, the
+        // same identity the display carries.
         let offer = ProtocolOffer::new(
             self.tenant,
             self.runtime.settings().protocol_range(),
@@ -207,7 +209,7 @@ impl<'env> Commands<'env, '_> {
             true,
             false,
         )
-        .authenticated(self.holder);
+        .authenticated(self.principal.clone());
         let acceptance = match self.runtime.submit_protocol(&offer, command, Some(shown)) {
             Ok((acceptance, _version)) => acceptance,
             // A protocol refusal is a sealed denial exactly like a policy

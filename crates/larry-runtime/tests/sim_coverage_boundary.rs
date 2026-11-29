@@ -356,7 +356,7 @@ fn sim_unbound_reaches_are_refused_missing_display() -> Outcome {
         }
         fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
             EffectOutcome::Unknown {
-                operation: intent.operation,
+                operation: intent.operation(),
             }
         }
     }
@@ -397,7 +397,7 @@ fn sim_owner_defaults_refuse_and_report_nothing() -> Outcome {
     impl EffectOwner for BareOwner {
         fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
             EffectOutcome::Unknown {
-                operation: intent.operation,
+                operation: intent.operation(),
             }
         }
     }

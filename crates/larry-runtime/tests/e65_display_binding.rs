@@ -646,13 +646,13 @@ impl EffectOwner for ResolverOnly {
         validate_proof(credential, required)?;
         self.legacy_calls = self.legacy_calls.saturating_add(1);
         Ok(EffectOutcome::Succeeded {
-            operation: unbound.operation,
+            operation: unbound.operation(),
         })
     }
 
     fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
         EffectOutcome::Succeeded {
-            operation: intent.operation,
+            operation: intent.operation(),
         }
     }
 }
