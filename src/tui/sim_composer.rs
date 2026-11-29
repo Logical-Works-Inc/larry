@@ -1,5 +1,5 @@
 //! Seeded simulations of the composer's rows and cursor against a reference wrap and the
-//! painted grid (larry#799).
+//! painted grid (larry#799, ADR 0216).
 //!
 //! Source: GNU Readline's redisplay, where the cursor sits on the character it precedes, and
 //! UAX #11, which gives a combining mark no cell of its own.
