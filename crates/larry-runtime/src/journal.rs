@@ -12,9 +12,10 @@
 //! - a recorded [`Event`], gap-free per run and carrying its own payload
 //!   digest.
 //!
-//! The journal never grows without bound: it has a fixed entry ceiling and
-//! refuses the append that would exceed it. Refusal is backpressure, not a
-//! silent drop (Cell 05).
+//! The journal never grows without bound: it has a fixed entry ceiling and a
+//! byte quota over its retained entries, decoded, and refuses the append that
+//! would pass either. Refusal is backpressure, not a silent drop (Cell 05,
+//! larry#764).
 //!
 //! A journal opened with [`Journal::open`] is durable (larry#75): each entry
 //! the index takes is staged, and [`Journal::sync`] puts every staged entry in
@@ -44,8 +45,20 @@ use larry_contracts::error::CommandError;
 use larry_contracts::event::{Event, EventSequence, assign_sequence, validate_append};
 use larry_contracts::ids::{CommandId, RunId, WorkerId};
 
+use crate::consumer::{command_size, decoded_size};
 use crate::error::RuntimeError;
 use retired::Retired;
+
+/// The part of each ceiling new work leaves free, and where retiring starts.
+const WARNED: usize = 5;
+
+/// The part of each ceiling a run that starts leaves free.
+const STARTED: usize = 10;
+
+/// `most` less one `part`th of it.
+fn all_but(most: usize, part: usize) -> usize {
+    most.saturating_sub(most.div_euclid(part))
+}
 
 /// One recorded journal entry, in the order it was recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +96,15 @@ pub struct Journal {
     pub(crate) consumer_index: crate::consumer::ConsumerIndex,
     /// Maximum retained entries.
     capacity: usize,
+    /// The retained entries' decoded bytes.
+    bytes: usize,
+    /// Maximum retained decoded bytes.
+    quota: usize,
+    /// Set when an append was refused for room; a retirement clears it.
+    starved: bool,
+    /// Set when a fact arrived that no admission has swept for yet: only a fact
+    /// can finish a run.
+    unswept: bool,
     /// What still refuses the runs whose entries left.
     retired: Retired,
     /// The file every entry reaches before the index, when opened durable.
@@ -110,6 +132,10 @@ impl Clone for Journal {
             last_sequence: self.last_sequence.clone(),
             consumer_index: self.consumer_index.clone(),
             capacity: self.capacity,
+            bytes: self.bytes,
+            quota: self.quota,
+            starved: self.starved,
+            unswept: self.unswept,
             retired: self.retired.clone(),
             durable: None,
             refused: self.refused,
@@ -138,8 +164,10 @@ impl Journal {
     /// at its position,
     /// [`RuntimeError::Codec`] for a record that does not decode,
     /// [`RuntimeError::DurableRepeat`] for a command recorded twice,
-    /// [`RuntimeError::Sequence`] for an event out of order, and
-    /// [`RuntimeError::JournalFull`] when the file holds more than `capacity`.
+    /// [`RuntimeError::Sequence`] for an event out of order,
+    /// [`RuntimeError::JournalFull`] when the file holds more than `capacity`,
+    /// and [`RuntimeError::JournalBytesFull`] when it holds more than the
+    /// largest byte quota.
     pub fn open(path: &Path, capacity: usize, key: &JournalKey) -> Result<Self, RuntimeError> {
         Self::replayed(path, capacity, key, false)
     }
@@ -304,6 +332,10 @@ impl Journal {
             principals: BTreeMap::new(),
             last_sequence: BTreeMap::new(),
             capacity,
+            bytes: 0,
+            quota: crate::MAX_JOURNAL_BYTES,
+            starved: false,
+            unswept: false,
             retired: Retired::default(),
             durable: None,
             refused: false,
@@ -339,6 +371,77 @@ impl Journal {
             consumer_index,
             ..self
         })
+    }
+
+    /// The same history held to `quota` retained bytes, as the runtime that
+    /// owns it was configured (larry#764).
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::JournalBytesFull`] when the history already holds more.
+    pub(crate) fn within(mut self, quota: usize) -> Result<Self, RuntimeError> {
+        if self.bytes > quota {
+            return Err(RuntimeError::JournalBytesFull {
+                limit: quota,
+                needed: self.bytes,
+            });
+        }
+        self.quota = quota;
+        Ok(self)
+    }
+
+    /// Whether finished runs should leave now: the journal is past four fifths
+    /// of either ceiling, where Cell 05 warns, or refused an append for room
+    /// since its last retirement.
+    pub(crate) fn is_pressed(&self) -> bool {
+        self.starved
+            || self.entries.len() >= all_but(self.capacity, WARNED)
+            || self.bytes >= all_but(self.quota, WARNED)
+    }
+
+    /// Takes `command` as new work only while a fifth of each ceiling stays free
+    /// for the facts that finish what is already admitted (Cell 05, larry#764).
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::JournalFull`] or [`RuntimeError::JournalBytesFull`],
+    /// naming the line of the reserve; the journal is then pressed.
+    pub(crate) fn admit_room(&mut self, command: &Command) -> Result<(), RuntimeError> {
+        let room = self.spare(command_size(command), WARNED);
+        self.starved = self.starved || room.is_err();
+        room
+    }
+
+    /// True once for each batch of facts: a refused admission retires finished
+    /// runs only when one could have finished since it last looked, so a caller
+    /// retrying against a full journal costs no walk of its history.
+    pub(crate) fn take_unswept(&mut self) -> bool {
+        std::mem::take(&mut self.unswept)
+    }
+
+    /// Whether a run may start: a tenth of each ceiling stays free for its facts
+    /// and those of the work already started (larry#764).
+    ///
+    /// # Errors
+    ///
+    /// As [`Journal::admit_room`].
+    pub(crate) fn start_room(&self) -> Result<(), RuntimeError> {
+        self.spare(0, STARTED)
+    }
+
+    /// Refused when one more entry of `bytes` bytes would leave less than one
+    /// `part`th of either ceiling free.
+    fn spare(&self, bytes: usize, part: usize) -> Result<(), RuntimeError> {
+        let entries = all_but(self.capacity, part);
+        if self.entries.len() >= entries {
+            return Err(RuntimeError::JournalFull { capacity: entries });
+        }
+        let limit = all_but(self.quota, part);
+        let needed = self.bytes.saturating_add(bytes);
+        if needed > limit {
+            return Err(RuntimeError::JournalBytesFull { limit, needed });
+        }
+        Ok(())
     }
 
     /// The number of recorded entries.
@@ -418,7 +521,9 @@ impl Journal {
     /// Returns [`RuntimeError::Command`] for a same-identity/different-content
     /// retry or a cross-tenant retry, [`RuntimeError::RunRetired`] for the
     /// identity of a retired run's command, [`RuntimeError::JournalFull`] when
-    /// the append would exceed the ceiling, and the refusal of
+    /// the append would exceed the ceiling,
+    /// [`RuntimeError::JournalBytesFull`] when it would pass the byte quota,
+    /// and the refusal of
     /// [`Journal::sync`] while an earlier sync is refused (larry#209). A
     /// refused call moves nothing, not even for a retry of a journaled command.
     pub fn accept_command(&mut self, command: Command) -> Result<CommandAcceptance, RuntimeError> {
@@ -451,7 +556,6 @@ impl Journal {
         }
         let acceptance = accept(self.command(command.id()), &command)?;
         if acceptance == CommandAcceptance::Initial {
-            self.reserve_one()?;
             let id = command.id();
             let index = self.entries.len();
             self.append_indexed(JournalEntry::Command(command), principal)?;
@@ -473,15 +577,16 @@ impl Journal {
     /// # Errors
     ///
     /// Returns [`RuntimeError::Sequence`] when the candidate would introduce
-    /// a gap or reuse a number, and [`RuntimeError::JournalFull`] when the
-    /// append would exceed the ceiling.
+    /// a gap or reuse a number, [`RuntimeError::JournalFull`] when the append
+    /// would exceed the ceiling, and [`RuntimeError::JournalBytesFull`] when it
+    /// would pass the byte quota.
     pub fn record(&mut self, event: Event) -> Result<(), RuntimeError> {
         self.refuse_if_refused()?;
         let run = event.run();
         validate_append(self.last_sequence(run), event.sequence())?;
-        self.reserve_one()?;
         let sequence = event.sequence();
         self.append_indexed(JournalEntry::Event(event), None)?;
+        self.unswept = true;
         self.last_sequence.insert(run, sequence);
         Ok(())
     }
@@ -492,15 +597,20 @@ impl Journal {
     ///
     /// # Errors
     ///
+    /// The ceiling's refusal, before anything is staged, and
     /// [`RuntimeError::Codec`] when the entry does not encode.
     fn append_indexed(
         &mut self,
         entry: JournalEntry,
         principal: Option<WorkerId>,
     ) -> Result<(), RuntimeError> {
+        let held = self.reserve(&entry);
+        self.starved = self.starved || held.is_err();
+        let held = held?;
         if let Some(backing) = self.durable.as_mut() {
             backing.stage(&entry, principal)?;
         }
+        self.bytes = held;
         self.issued = self.issued.saturating_add(1);
         self.sequences.push(self.issued);
         self.entries.push(entry);
@@ -515,13 +625,21 @@ impl Journal {
             .sync_to(&self.entries, &self.sequences, shed);
     }
 
-    /// Refuses an append once the configured entry bound is reached.
-    fn reserve_one(&self) -> Result<(), RuntimeError> {
+    /// The bytes the journal holds once `entry` is in, refused past the entry
+    /// bound or the byte quota.
+    fn reserve(&self, entry: &JournalEntry) -> Result<usize, RuntimeError> {
         if self.is_full() {
             return Err(RuntimeError::JournalFull {
                 capacity: self.capacity,
             });
         }
-        Ok(())
+        let needed = self.bytes.saturating_add(decoded_size(entry));
+        if needed > self.quota {
+            return Err(RuntimeError::JournalBytesFull {
+                limit: self.quota,
+                needed,
+            });
+        }
+        Ok(needed)
     }
 }

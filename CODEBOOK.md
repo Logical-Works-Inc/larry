@@ -35,7 +35,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 
 | Module | Owns |
 |---|---|
-| `journal` | The bounded append-only authoritative record; `journal::durable` its `RecordJournal` file, group-committed (larry#75, ADR 0023); `journal::key` the `JournalKey` every record of that file is tagged under, checked before a byte is decoded; `Journal::adopt` the one read of a file written before records were keyed (larry#487, ADR 0193), simulated in `tests/sim_keyed_journal.rs`; `journal::retired` the entries a memory journal lets go and the tombstones and spend that still refuse a retired run (larry#489) |
+| `journal` | The bounded append-only authoritative record; `journal::durable` its `RecordJournal` file, group-committed (larry#75, ADR 0023); `journal::key` the `JournalKey` every record of that file is tagged under, checked before a byte is decoded; `Journal::adopt` the one read of a file written before records were keyed (larry#487, ADR 0193), simulated in `tests/sim_keyed_journal.rs`; `journal::retired` the entries a memory journal lets go and the tombstones and spend that still refuse a retired run (larry#489); the byte quota over the retained entries and the reserve new work leaves for the facts that finish admitted work, simulated in `tests/sim_runtime_lifetime/quota.rs` (larry#764, ADR 0202) |
 | `payload` | The typed bodies of the closed event vocabulary, including each outcome's dispatch count (larry#182, ADR 0036) |
 | `projection` | The fold, which judges each record against the folded state before applying it (larry#486, ADR 0199), operation-to-run and receipt indexes, effect phases, each effect's recorded dispatch count and the replay report (larry#182, larry#216) |
 | `protocol` | E47 version and capability negotiation: the offer, its typed refusals, and the principal an offer names, `PrincipalIssuer` and the `PrincipalProof` only it makes (larry#488, ADR 0204) |
@@ -54,7 +54,7 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 | `runtime::reconcile` | Stage 3 reconciliation and stage 4 cancellation |
 | `runtime::reach` | The one owner reach: the warrant, the checked `cap::Auth` proof and required capabilities, the handoff re-check, owner proof read, call and count (larry#76, #77, #461) |
 | `runtime::retry` | The retry decision on `lgwks_bot::retry` over `fence::effect_key` (larry#78, ADR 0017) |
-| `runtime::writers`, `runtime::retire` | Every journal writer and the run-state `advance`; `retire` picks the sealed runs a full run table lets go (larry#489) |
+| `runtime::writers`, `runtime::retire` | Every journal writer and the run-state `advance`; `retire` picks the sealed runs a full run table, or a journal short of room, lets go (larry#489, larry#764) |
 
 ## Root crate (the `larry` binary)
 
