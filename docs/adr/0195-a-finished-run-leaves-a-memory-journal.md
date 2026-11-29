@@ -1,17 +1,17 @@
 ---
 type: ADR
-title: "ADR 0192: a finished run leaves a memory journal"
+title: "ADR 0195: a finished run leaves a memory journal"
 description: Why a full run table retires finished runs, what is kept of each and why a journal file keeps its history.
-resource: /docs/adr/0192-a-finished-run-leaves-a-memory-journal.md
+resource: /docs/adr/0195-a-finished-run-leaves-a-memory-journal.md
 tags: [larry, adr, runtime, journal, projection, capacity]
 generated: {by: claude-code, at: 2026-11-28}
-verified: {by: claude-code, method: seven new sims red on main's source then green; 811 runtime tests on the build box, 2026-11-28}
+verified: {by: claude-code, method: seven new sims red on main's source then green; 932 runtime and contracts tests on the build box after merging main, 2026-11-29}
 status: accepted
 stale_after: 2027-05-28
 sources: [larry#755, larry#489, larry#475, E35]
 ---
 
-# 0192: a finished run leaves a memory journal
+# 0195: a finished run leaves a memory journal
 
 Status: accepted, 2026-11-28 (larry#755, part 1 of larry#489).
 
