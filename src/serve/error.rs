@@ -120,4 +120,10 @@ pub enum ServeError {
     /// The app edge refused the app or failed while serving.
     #[error("serve: {0}")]
     Host(#[source] AppError),
+    /// The event line writer could not start, or panicked (larry#727).
+    #[error("serve: the event line writer failed: {cause}")]
+    Writer {
+        /// The operating system's refusal or the panic's message.
+        cause: String,
+    },
 }
