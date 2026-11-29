@@ -130,6 +130,8 @@ fn sim_responses_function_calls_seal_the_same_receipt_as_the_json_path() -> Test
         assert_eq!(called.observer.messages, json_path.observer.messages);
         assert_eq!(member(&called, "/session/stop")?, &json!("end_turn"));
         assert_eq!(member(&called, "/session/commands")?, &json!(1));
+        assert_eq!(member(&called, "/session/reads")?, &json!(1));
+        assert_eq!(member(&called, "/session/edits")?, &json!(2));
         assert_eq!(member(&called, "/session/protocol")?, &json!("tools"));
 
         let first = called.requests.first().ok_or("a first request")?;
