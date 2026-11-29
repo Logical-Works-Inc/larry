@@ -211,9 +211,10 @@ impl Composer {
     }
 
     /// Up: the popup's previous row, else the previous history entry when the
-    /// cursor is on the first line.
+    /// cursor is on the first line. A recalled entry keeps the arrows on the
+    /// history, even a slash command that matches the popup (larry#784).
     pub(crate) fn up(&mut self) {
-        if self.popup().is_some() {
+        if self.recall.is_none() && self.popup().is_some() {
             self.selected = self.selected.saturating_sub(1);
             return;
         }
@@ -235,7 +236,9 @@ impl Composer {
 
     /// Down: the popup's next row, else the next history entry, else an empty box.
     pub(crate) fn down(&mut self) {
-        if let Some(rows) = self.popup() {
+        if self.recall.is_none()
+            && let Some(rows) = self.popup()
+        {
             self.selected = self
                 .selected
                 .saturating_add(1)
@@ -281,11 +284,13 @@ impl Composer {
         self.selected
     }
 
-    /// Tab: completes the selected command.
+    /// Tab: completes the selected command. The completed word's popup has its
+    /// own rows, so the selection starts over as after any edit (larry#784).
     pub(crate) fn complete(&mut self) {
         if let Some(name) = self.selected() {
             self.text = name.to_owned();
             self.cursor = self.text.len();
+            self.edited();
         }
     }
 
