@@ -516,6 +516,7 @@ fn sim_batches_stay_in_the_message_bound_and_the_newest_stays_whole() -> TestRes
                     id: format!("call-{index}-{at}"),
                     name: String::from("shell"),
                     arguments: String::from("{}"),
+                    items: Vec::new(),
                 })
                 .collect();
             let mut answers = Vec::with_capacity(size);
@@ -577,7 +578,8 @@ fn sim_batches_stay_in_the_message_bound_and_the_newest_stays_whole() -> TestRes
 }
 
 /// The fold's estimate counts a kept reply's bytes: a text reply's own, a
-/// call's name and arguments (OpenAI chat `tool_calls`).
+/// call's name and arguments (OpenAI chat `tool_calls`) and the items it goes
+/// back with (OpenAI Responses).
 #[test]
 fn sim_a_kept_call_counts_its_name_and_arguments() -> TestResult {
     for seed in 0..SEEDS {
@@ -587,6 +589,7 @@ fn sim_a_kept_call_counts_its_name_and_arguments() -> TestResult {
             id: "i".repeat(7),
             name: String::from("shell"),
             arguments: "a".repeat(size),
+            items: Vec::new(),
         };
         assert_eq!(
             Said::Called(vec![call.clone()]).len(),
@@ -594,9 +597,20 @@ fn sim_a_kept_call_counts_its_name_and_arguments() -> TestResult {
             "{seed}"
         );
         assert_eq!(
-            Said::Called(vec![call.clone(), call]).len(),
+            Said::Called(vec![call.clone(), call.clone()]).len(),
             size.saturating_add(5).saturating_mul(2),
             "{seed}: every call of a batch"
+        );
+        // `{"t":"…"}` is eight bytes round its text.
+        let item = lgwks_std::json::json!({"t": "r".repeat(size)});
+        let kept = ToolCall {
+            items: vec![item.clone(), item],
+            ..call
+        };
+        assert_eq!(
+            Said::Called(vec![kept]).len(),
+            size.saturating_mul(3).saturating_add(21),
+            "{seed}: every item it goes back with"
         );
         assert_eq!(Said::from("b".repeat(size)).len(), size, "{seed}");
     }

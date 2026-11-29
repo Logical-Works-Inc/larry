@@ -273,12 +273,11 @@ impl Turn<'_> {
         // words reach it with their keys masked (larry#589).
         let asked = self.redactor.masked(instruction);
         let task = format!("Working directory: .\n\nTask:\n{asked}");
-        let native = self.client.native_tools();
-        let system = self.system(native);
-        let mut conversation = Conversation::new(&system, task, self.client.request_bound());
-        if native {
-            conversation = conversation.offering(tools());
-        }
+        // Every route kind speaks tools; a gateway that refuses them turns the
+        // session to the JSON protocol (see `ask`).
+        let system = self.system(true);
+        let mut conversation =
+            Conversation::new(&system, task, self.client.request_bound()).offering(tools());
         let mut tally = Tally::default();
         let mut usage = Vec::new();
         let mut refused = 0_usize;

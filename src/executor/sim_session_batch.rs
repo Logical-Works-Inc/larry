@@ -12,10 +12,11 @@ use super::super::super::super::sim_gateway::{Cancel, Reply, Scripted, TestResul
 use super::super::super::{Approval, Stop};
 use super::super::{HOST_POLICY, Ran, member, session_of};
 use super::messages::{block, message};
+use super::responses::{function_call, input, response};
 use super::{completion, turns};
 
 /// The route kinds that speak tools.
-const KINDS: [&str; 2] = ["openai-chat", "anthropic-messages"];
+const KINDS: [&str; 3] = ["openai-chat", "anthropic-messages", "openai-responses"];
 
 /// What a call of a tool the session does not offer is answered.
 const UNKNOWN: &str = "refused: the tool is not shell, read, edit, apply_patch or done\n";
@@ -36,6 +37,14 @@ fn batch(kind: &str, calls: &[(&str, Value)]) -> Reply {
             .collect();
         return completion(&calls, "tool_calls");
     }
+    if kind == "openai-responses" {
+        let items: Vec<Value> = calls
+            .iter()
+            .enumerate()
+            .map(|(at, call)| function_call(&id(kind, at), call.0, &call.1.to_string()))
+            .collect();
+        return response(&Value::Array(items));
+    }
     let blocks: Vec<Value> = calls
         .iter()
         .enumerate()
@@ -46,12 +55,21 @@ fn batch(kind: &str, calls: &[(&str, Value)]) -> Reply {
 
 /// The id [`batch`] gives the call at `at`.
 fn id(kind: &str, at: usize) -> String {
-    let prefix = if kind == "openai-chat" {
-        "call"
-    } else {
+    let prefix = if kind == "anthropic-messages" {
         "toolu"
+    } else {
+        "call"
     };
     format!("{prefix}_{at}")
+}
+
+/// The turns of the request at `at`, under whichever member `kind` sends them.
+fn history<'r>(kind: &str, ran: &'r Ran, at: usize) -> TestResult<&'r Vec<Value>> {
+    if kind == "openai-responses" {
+        input(ran, at)
+    } else {
+        turns(ran, at)
+    }
 }
 
 /// A single `done` call.
@@ -72,9 +90,17 @@ fn run(kind: &str, label: &str, replies: Vec<Reply>, observer: Scripted) -> Test
 }
 
 /// Every call the history of request `at` holds: its id, name and arguments.
-fn called(ran: &Ran, at: usize) -> TestResult<Vec<(String, String, Value)>> {
+fn called(kind: &str, ran: &Ran, at: usize) -> TestResult<Vec<(String, String, Value)>> {
     let mut calls = Vec::new();
-    for turn in turns(ran, at)? {
+    for turn in history(kind, ran, at)? {
+        if turn.get("type") == Some(&json!("function_call")) {
+            let member = |name: &str| turn.get(name).and_then(Value::as_str);
+            calls.push((
+                member("call_id").ok_or("an id")?.into(),
+                member("name").ok_or("a name")?.into(),
+                lgwks_std::json::from_str(member("arguments").ok_or("arguments")?)?,
+            ));
+        }
         let chat = turn.get("tool_calls").and_then(Value::as_array);
         for call in chat.into_iter().flatten() {
             let function = call.get("function").ok_or("a function")?;
@@ -114,26 +140,26 @@ fn called(ran: &Ran, at: usize) -> TestResult<Vec<(String, String, Value)>> {
 
 /// Every result the history of request `at` holds: the id it answers and its
 /// text, and, for Messages, in how many user turns they ride.
-fn answered(ran: &Ran, at: usize) -> TestResult<(Vec<(String, String)>, usize)> {
+fn answered(kind: &str, ran: &Ran, at: usize) -> TestResult<(Vec<(String, String)>, usize)> {
     let mut results = Vec::new();
     let mut carriers = 0_usize;
-    let pair = |turn: &Value, id: &str| -> TestResult<(String, String)> {
+    let pair = |turn: &Value, id: &str, text: &str| -> TestResult<(String, String)> {
         let id = turn.get(id).and_then(Value::as_str).ok_or("an id")?;
-        let text = turn
-            .get("content")
-            .and_then(Value::as_str)
-            .ok_or("a text")?;
+        let text = turn.get(text).and_then(Value::as_str).ok_or("a text")?;
         Ok((id.into(), text.into()))
     };
-    for turn in turns(ran, at)? {
+    for turn in history(kind, ran, at)? {
         if turn.get("role") == Some(&json!("tool")) {
-            results.push(pair(turn, "tool_call_id")?);
+            results.push(pair(turn, "tool_call_id", "content")?);
+        }
+        if turn.get("type") == Some(&json!("function_call_output")) {
+            results.push(pair(turn, "call_id", "output")?);
         }
         let blocks = turn.get("content").and_then(Value::as_array);
         let before = results.len();
         for block in blocks.into_iter().flatten() {
             if block.get("type") == Some(&json!("tool_result")) {
-                results.push(pair(block, "tool_use_id")?);
+                results.push(pair(block, "tool_use_id", "content")?);
             }
         }
         carriers = carriers.saturating_add(usize::from(results.len() > before));
@@ -205,7 +231,7 @@ fn sim_a_batch_with_a_decline_and_a_refused_member_answers_each_call() -> TestRe
                 &json!(ran_commands.len())
             );
 
-            let (results, carriers) = answered(&ran, 1)?;
+            let (results, carriers) = answered(kind, &ran, 1)?;
             let mut observed = ran.observer.observations.iter();
             let mut expected = Vec::new();
             for (at, &fate) in fates.iter().enumerate() {
@@ -234,7 +260,7 @@ fn sim_a_batch_with_a_decline_and_a_refused_member_answers_each_call() -> TestRe
                     (id(kind, at), call.0.to_owned(), arguments)
                 })
                 .collect();
-            assert_eq!(called(&ran, 1)?, kept, "{case}: the calls as made");
+            assert_eq!(called(kind, &ran, 1)?, kept, "{case}: the calls as made");
         }
     }
     Ok(())
@@ -283,7 +309,7 @@ fn sim_a_done_in_a_batch_ends_only_after_calls_that_ran() -> TestResult {
             assert!(matches!(ran.ended.stop, Stop::EndTurn), "{kind}");
             assert_eq!(ran.requests.len(), 2, "{kind}: the early done is not taken");
             assert_eq!(ran.observer.messages, ["late"], "{kind}");
-            let (results, _) = answered(&ran, 1)?;
+            let (results, _) = answered(kind, &ran, 1)?;
             assert_eq!(results.get(1), Some(&(id(kind, 1), String::from(HELD))));
         }
         let ran = run(
@@ -330,8 +356,11 @@ fn sim_a_batch_that_cannot_be_answered_runs_nothing() -> TestResult {
                 Scripted::new(vec![Approval::Run; 2]),
             )?;
             assert!(ran.observer.started.is_empty(), "{kind} {fault}");
-            assert!(called(&ran, 1)?.is_empty(), "{kind} {fault}: no call kept");
-            let last = turns(&ran, 1)?.last().ok_or("a last turn")?;
+            assert!(
+                called(kind, &ran, 1)?.is_empty(),
+                "{kind} {fault}: no call kept"
+            );
+            let last = history(kind, &ran, 1)?.last().ok_or("a last turn")?;
             let told = last.get("content").and_then(Value::as_str);
             assert_eq!(
                 told,

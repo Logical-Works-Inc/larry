@@ -63,8 +63,9 @@ fn openai_members(model: &str, temperature: Option<f64>, messages: &[Message]) -
 }
 
 /// A request of `kind` that offers `offered` as tools, a reply free to call
-/// several (ADR 0203). The Responses shape has no tool members yet (larry#714),
-/// so it keeps its plain body.
+/// several (ADR 0203). A Responses request also asks the gateway to store
+/// nothing, so its reasoning comes back sealed and goes with the next request
+/// (larry#714).
 pub(super) fn tool_request_body(
     kind: Kind,
     model: &str,
@@ -83,7 +84,12 @@ pub(super) fn tool_request_body(
             object.insert(String::from("tools"), tools::declared_inputs(offered));
             object
         }
-        Kind::OpenAiResponses => return responses_body(model, temperature, messages),
+        Kind::OpenAiResponses => {
+            let mut object = responses_members(model, temperature, messages);
+            object.insert(String::from("tools"), tools::declared_functions(offered));
+            object.insert(String::from("store"), json!(false));
+            object
+        }
     };
     Value::Object(object).to_string().into_bytes()
 }
@@ -118,15 +124,19 @@ fn anthropic_members(model: &str, temperature: Option<f64>, messages: &[Message]
 }
 
 /// The OpenAI Responses shape: the turns ride as `input`, with the same roles
-/// the chat shape uses.
+/// the chat shape uses, and calls and results as their own items.
 fn responses_body(model: &str, temperature: Option<f64>, messages: &[Message]) -> Vec<u8> {
-    let turns: Vec<Value> = messages
-        .iter()
-        .map(|turn| json!({ "role": turn.role.as_str(), "content": turn.content }))
-        .collect();
+    Value::Object(responses_members(model, temperature, messages))
+        .to_string()
+        .into_bytes()
+}
+
+/// The members of a Responses request.
+fn responses_members(model: &str, temperature: Option<f64>, messages: &[Message]) -> Map {
+    let items = tools::input_items(messages);
     let mut object = body_base(model, temperature);
-    object.insert(String::from("input"), Value::Array(turns));
-    Value::Object(object).to_string().into_bytes()
+    object.insert(String::from("input"), Value::Array(items));
+    object
 }
 
 /// `finish_reason` values that say the model ended its reply itself, compared ignoring ASCII
@@ -148,7 +158,7 @@ pub(super) fn parse_completion(kind: Kind, body: &[u8]) -> Result<Completion, Mo
     match kind {
         Kind::OpenAiChat => parse_chat(text, false),
         Kind::AnthropicMessages => parse_anthropic(text, false),
-        Kind::OpenAiResponses => parse_responses(text),
+        Kind::OpenAiResponses => parse_responses(text, false),
     }
 }
 
@@ -159,7 +169,7 @@ pub(super) fn parse_called(kind: Kind, body: &[u8]) -> Result<Completion, ModelE
     match kind {
         Kind::OpenAiChat => parse_chat(text, true),
         Kind::AnthropicMessages => parse_anthropic(text, true),
-        Kind::OpenAiResponses => parse_responses(text),
+        Kind::OpenAiResponses => parse_responses(text, true),
     }
 }
 
@@ -238,9 +248,11 @@ fn parse_anthropic(text: &str, offered: bool) -> Result<Completion, ModelError> 
     })
 }
 
-/// One OpenAI Responses reply: the `output_text` of its message outputs
-/// joined, refused unless `status` is `completed`, with the input/output counts.
-fn parse_responses(text: &str) -> Result<Completion, ModelError> {
+/// One OpenAI Responses reply, to a request that did or did not offer tools:
+/// the `output_text` of its message outputs joined and, when tools were
+/// offered, the calls its `function_call` items make. Refused unless `status`
+/// is `completed`. Carries the input/output counts.
+fn parse_responses(text: &str, offered: bool) -> Result<Completion, ModelError> {
     let document = json::from_str::<Value>(text.trim()).map_err(|cause| ModelError::NotJson {
         column: cause.column(),
     })?;
@@ -276,10 +288,15 @@ fn parse_responses(text: &str) -> Result<Completion, ModelError> {
             }
         }
     }
+    let called = if offered {
+        tools::output_calls(outputs)
+    } else {
+        Called::Nothing
+    };
     Ok(Completion {
         content,
         usage: responses_usage(&document),
-        called: Called::Nothing,
+        called,
     })
 }
 

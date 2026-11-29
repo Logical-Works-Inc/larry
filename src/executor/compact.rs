@@ -229,9 +229,12 @@ impl Said {
         match *self {
             Self::Text(ref text) => text.len(),
             Self::Called(ref calls) => calls.iter().fold(0, |bytes: usize, call| {
-                bytes
-                    .saturating_add(call.name.len())
-                    .saturating_add(call.arguments.len())
+                call.items.iter().fold(
+                    bytes
+                        .saturating_add(call.name.len())
+                        .saturating_add(call.arguments.len()),
+                    |bytes, item| bytes.saturating_add(item.to_string().len()),
+                )
             }),
         }
     }

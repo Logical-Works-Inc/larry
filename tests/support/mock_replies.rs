@@ -85,8 +85,26 @@ pub(crate) fn completion(
             Ok(json::to_vec(&with_calls(reply, &calls)?)?)
         }
         Some(calls) if path == "/v1/messages" => Ok(json::to_vec(&with_uses(reply, &calls)?)?),
+        Some(calls) if path == "/v1/responses" => Ok(json::to_vec(&with_items(reply, &calls)?)?),
         _ => Ok(json::to_vec(&reply)?),
     }
+}
+
+/// The Responses reply `reply` with a reasoning item and a `function_call` item
+/// for each of `calls` in place of its message (larry#714).
+fn with_items(mut reply: Value, calls: &[(&str, &str)]) -> Result<Value, Failure> {
+    let id = call_id(&reply, 0)?;
+    let mut items = vec![json!({"type": "reasoning", "id": format!("rs_{id}"),
+        "summary": [], "encrypted_content": format!("sealed-{id}")})];
+    for (at, call) in calls.iter().enumerate() {
+        let id = call_id(&reply, at)?;
+        items.push(
+            json!({"type": "function_call", "id": format!("fc_{id}"), "call_id": id,
+            "name": call.0, "arguments": call.1, "status": "completed"}),
+        );
+    }
+    *reply.get_mut("output").ok_or(Failure::Table)? = Value::Array(items);
+    Ok(reply)
 }
 
 /// The tool and the arguments text of each line `call:<tool> <arguments>` of a
