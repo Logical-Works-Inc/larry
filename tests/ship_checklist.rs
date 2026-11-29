@@ -216,8 +216,8 @@ fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
 fn the_floor_line_names_the_pull_request_that_shipped_it() -> TestResult {
     let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
     assert!(
-        checklist.contains("(ADR 0191): PR #725,"),
-        "the ADR 0191 entry names PR #725"
+        checklist.contains("(ADR 0194): PR #725,"),
+        "the ADR 0194 entry names PR #725"
     );
     Ok(())
 }
