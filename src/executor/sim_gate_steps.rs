@@ -345,6 +345,7 @@ fn sim_a_keyed_body_runs_once_whatever_the_store_refuses() -> TestResult {
                     ledger: &prepared.ledger,
                     tenant: &prepared.tenant_text,
                     clock: &clock,
+                    settle_own: false,
                 }),
             };
             let subject = Subject {
