@@ -7,19 +7,63 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Where Linux keeps the file system in memory that every user shares (shm_overview(7)).
+const MEMORY: &str = "/dev/shm";
+
+/// The smallest sized mount a scratch is made in, in KiB: a container's 64 MiB would fill.
+const MEMORY_FLOOR_KIB: u64 = 1 << 20;
+
 /// The directory a scratch is made in: the configured temp dir, unless a scratch there would not
 /// stand alone. Two places are left for `/var/tmp`, the shared scratch directory that stays on
 /// disk (FHS 3.0, 5.15): on Linux a plain directory, which the confinement lists (larry#577), and
 /// anywhere inside a git checkout, which every git call in a scratch would climb to (larry#595).
-/// A temp dir that cannot be read is the caller's error.
+/// A default temp dir then gives way to memory where [`memory_base`] can (larry#789).
+/// A temp dir or mount table that cannot be read is the caller's error.
 pub(crate) fn guard_base(configured: PathBuf) -> io::Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
     let plain = cfg!(target_os = "linux")
         && fs::metadata(&configured)?.permissions().mode() & 0o1002 != 0o1002;
-    Ok(if plain || in_checkout(&configured)? {
-        PathBuf::from("/var/tmp")
+    if plain || in_checkout(&configured)? {
+        return Ok(PathBuf::from("/var/tmp"));
+    }
+    let mounts = if cfg!(target_os = "linux") {
+        fs::read_to_string("/proc/mounts")?
+    } else {
+        String::new()
+    };
+    Ok(memory_base(configured, &mounts))
+}
+
+/// [`MEMORY`] in place of `configured` when that is the `/tmp` nobody chose and the mount table
+/// `mounts` holds a scratch there, else `configured`. No test cuts the power and `kill -9` keeps
+/// what a program wrote on any file system, so a scratch on disk only bought a sync no assertion
+/// reads (larry#789).
+pub(crate) fn memory_base(configured: PathBuf, mounts: &str) -> PathBuf {
+    if configured == Path::new("/tmp") && memory_holds_scratch(mounts) {
+        PathBuf::from(MEMORY)
     } else {
         configured
+    }
+}
+
+/// Whether the last file system `mounts` (the lines of `/proc/mounts`, proc(5)) puts at
+/// [`MEMORY`] is a writable tmpfs a program can run from, unsized (half the memory, tmpfs(5))
+/// or sized at the floor or more. A size this cannot read is refused.
+fn memory_holds_scratch(mounts: &str) -> bool {
+    let top = mounts.lines().rev().find_map(|line| {
+        let mut fields = line.split_ascii_whitespace().skip(1);
+        (fields.next() == Some(MEMORY)).then(|| (fields.next(), fields.next()))
+    });
+    let Some((Some("tmpfs"), Some(options))) = top else {
+        return false;
+    };
+    options.split(',').all(|option| match option {
+        "ro" | "noexec" => false,
+        _ => option.strip_prefix("size=").is_none_or(|size| {
+            size.strip_suffix('k')
+                .and_then(|kib| kib.parse::<u64>().ok())
+                .is_some_and(|kib| kib >= MEMORY_FLOOR_KIB)
+        }),
     })
 }
 
