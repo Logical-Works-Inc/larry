@@ -171,7 +171,9 @@ where
     /// question book holds it, and a restore is what admits it, once. After a
     /// sync refusal every later admit in this process, a retry included, is
     /// refused with the journal's typed error before the index moves (larry#209),
-    /// so no path in this process admits the command.
+    /// so no path in this process admits the command. A new `Submit`, `Steer` or
+    /// `Ask` past the journal's reserve is refused as
+    /// [`RuntimeError::JournalFull`] or [`RuntimeError::JournalBytesFull`].
     pub(super) fn admit(
         &mut self,
         command: Command,
@@ -227,6 +229,15 @@ where
                 // (E30, larry#331).
                 let at = sample(&self.clock)?;
                 self.check_question(&command, at, principal)?;
+            }
+            // New work stops at the journal's reserve, so what is admitted can
+            // finish; a cancellation or an answer ends work and may use it
+            // (larry#764).
+            if matches!(
+                kind,
+                CommandKind::Submit | CommandKind::Steer | CommandKind::Ask
+            ) {
+                self.make_room(run, &command)?;
             }
         }
         let held = command.clone();
@@ -338,6 +349,23 @@ where
             .collect()
     }
 
+    /// Room in the journal for `command` as new work on `run`. A journal at its
+    /// reserve retires its finished runs first, so a caller is refused only
+    /// when open work holds the room (larry#764).
+    fn make_room(&mut self, run: RunId, command: &Command) -> Result<(), RuntimeError> {
+        let refused = match self.journal.admit_room(command) {
+            Ok(()) => return Ok(()),
+            Err(refused) => refused,
+        };
+        if !self.journal.take_unswept() {
+            return Err(refused);
+        }
+        self.retire_if_due()?;
+        // The command's own run may have just left.
+        self.ensure_not_retired(run)?;
+        self.journal.admit_room(command)
+    }
+
     /// Stage 2: reduces pending commands in journal order, at most
     /// `max_runs_per_tick` of them (E28).
     ///
@@ -378,6 +406,21 @@ where
                 // The command stays pending; the report names the refusal and
                 // every other run's command still passes (larry#329).
                 self.refuse(report, TickItem::Command(next.command.id()), error)?;
+                index = index.saturating_add(1);
+                continue;
+            }
+            // A run starts only while its facts have room. It waits, with its
+            // run's later work, for the retirement that makes some; a cancel
+            // still passes (larry#764).
+            // A full journal is not held: its refused record ends the tick, as
+            // the host must hear (larry#219).
+            if next.command.content().kind() == CommandKind::Submit
+                && !self.journal.is_full()
+                && let Err(error) = self.journal.start_room()
+            {
+                let item = TickItem::Command(next.command.id());
+                report.refused.push((item, error));
+                blocked.entry(run).or_insert(Hold::Answer);
                 index = index.saturating_add(1);
                 continue;
             }
