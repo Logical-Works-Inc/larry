@@ -24,7 +24,9 @@ use super::run::{
     CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip, run_command,
 };
 use super::session::reply::{Reply, ReplyFault, parse_heard, tools};
-use super::session::{Approval, MAX_REPLY_BYTES, OBSERVED_BYTES, Observer, Stop};
+use super::session::{
+    Approval, MAX_PATCH_REPLY_BYTES, MAX_REPLY_BYTES, OBSERVED_BYTES, Observer, Stop,
+};
 use crate::model::{Called, Completion, ModelClient, ModelError, Usage};
 
 /// Most steps one session takes before it stops with `MaxTurnRequests`. The
@@ -149,13 +151,13 @@ fn streams(result: &CommandResult) -> String {
 }
 
 /// The model reply as the conversation keeps it: the reply itself, or only its
-/// length when it is past the bound, so an oversized reply cannot grow the
-/// next request. A blank reply is named, because the Messages API refuses an
-/// empty turn.
-fn kept_reply(reply: &str) -> String {
+/// length when it is past `bound`, so an oversized reply cannot grow the next
+/// request. A blank reply is named, because the Messages API refuses an empty
+/// turn.
+fn kept_reply(reply: &str, bound: usize) -> String {
     if reply.trim().is_empty() {
         String::from("(an empty reply)")
-    } else if reply.len() > MAX_REPLY_BYTES {
+    } else if reply.len() > bound {
         format!(
             "(a reply of {} bytes, over the bound, was dropped)",
             reply.len()
@@ -172,12 +174,21 @@ fn heard(completion: &Completion) -> (Said, Result<Reply, ReplyFault>) {
     let content = completion.content();
     let parsed = parse_heard(content, completion.called());
     let said = match *completion.called() {
-        Called::Nothing => Said::Text(kept_reply(content)),
+        // A patch the session took is kept whole, so the model sees what it
+        // changed (ADR 0219).
+        Called::Nothing => {
+            let bound = if matches!(parsed, Ok(Reply::Patch(_))) {
+                MAX_PATCH_REPLY_BYTES
+            } else {
+                MAX_REPLY_BYTES
+            };
+            Said::Text(kept_reply(content, bound))
+        }
         Called::One(ref call) if parsed.is_ok() => Said::Called(call.clone()),
-        Called::One(ref call) => Said::Text(kept_reply(&format!(
-            "(called {} with {})",
-            call.name, call.arguments
-        ))),
+        Called::One(ref call) => Said::Text(kept_reply(
+            &format!("(called {} with {})", call.name, call.arguments),
+            MAX_REPLY_BYTES,
+        )),
         Called::Several(count) => Said::Text(format!("({count} calls in one reply)")),
         Called::Torn => Said::Text(String::from("(an unreadable call)")),
     };
@@ -593,3 +604,28 @@ impl Turn<'_> {
 #[cfg(test)]
 #[path = "sim_turn.rs"]
 mod sim;
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_PATCH_REPLY_BYTES, MAX_REPLY_BYTES, kept_reply};
+
+    /// Source: CWE-193, an off-by-one at a bound (larry#716, ADR 0219).
+    /// Requirement proved: a reply of exactly its bound is kept whole and one
+    /// byte past it is only counted.
+    #[test]
+    fn a_reply_is_kept_whole_up_to_its_bound_and_counted_past_it() {
+        for bound in [MAX_REPLY_BYTES, MAX_PATCH_REPLY_BYTES] {
+            let whole = "x".repeat(bound);
+            assert_eq!(kept_reply(&whole, bound), whole, "at the bound");
+            let past = "x".repeat(bound.saturating_add(1));
+            assert_eq!(
+                kept_reply(&past, bound),
+                format!(
+                    "(a reply of {} bytes, over the bound, was dropped)",
+                    past.len()
+                ),
+                "one past the bound"
+            );
+        }
+    }
+}

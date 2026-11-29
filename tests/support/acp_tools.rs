@@ -7,7 +7,82 @@
 //! a JSON reply, answers each call by its id, runs nothing for a call it cannot
 //! read, and seals a report that names the protocol.
 
-use super::{At, TestResult, Value, Write, harbor_runs, json, message_text, said};
+use super::{
+    At, TempDir, TestResult, Value, Write, acp_session, fs, harbor_runs, json, message_text,
+    mock_model, prompt, said, scripted,
+};
+
+/// The 20,480 bytes of the file a session writes in one patch (larry#716): 640
+/// lines of 32 bytes each, quoted so the wire has to escape them.
+fn large_file() -> String {
+    (0..640_u32)
+        .map(|line| format!("\"{line:029}\"\n"))
+        .collect()
+}
+
+/// Source: the Codex `apply_patch` shape. Requirement proved (larry#716): the
+/// shipped `larry acp` writes a 20 KiB file from one patch, said as a tool call
+/// or as the JSON object, keeps that reply whole in the next request, and seals
+/// a record that holds the file's digests and never its text.
+#[test]
+fn a_session_writes_a_twenty_kibibyte_file_through_apply_patch() -> TestResult {
+    let file = large_file();
+    assert_eq!(file.len(), 20_480, "the file of the proof");
+    let added: String = file.lines().map(|line| format!("+{line}\n")).collect();
+    let text = format!("*** Begin Patch\n*** Add File: big.txt\n{added}*** End Patch\n");
+    let patch = json!({"text": text, "expect_digests": {}});
+    let arguments = patch.to_string();
+    let call = format!("call:apply_patch {arguments}");
+    let object = json!({ "patch": patch }).to_string();
+    let done_call = "call:done {\"summary\":\"wrote big.txt\"}";
+    let done_object = "{\"done\":\"wrote big.txt\"}";
+    for (seed, said_as, done) in [(1, &call, done_call), (2, &object, done_object)] {
+        let state = TempDir::new()?;
+        let work = TempDir::new()?;
+        mock_model::run(scripted(seed, &[said_as, done]), |mock| -> TestResult {
+            let mut acp = acp_session::on(state.path(), mock, "openai-chat")?;
+            let session = acp.open(work.path())?;
+            let (_, reply) = acp.call(&prompt(2, &session, "Write big.txt."))?;
+            assert_eq!(*reply.at("/result/stopReason")?, "end_turn", "{reply}");
+            let requests = mock.requests();
+            let next = requests.get(1).ok_or("a second request")?;
+            assert!(
+                !std::str::from_utf8(next)?.contains("the reply is over"),
+                "the patch reply is taken, not refused for its length"
+            );
+            assert_eq!(
+                fs::read_to_string(work.path().join("big.txt"))?,
+                file,
+                "the folder holds the whole file"
+            );
+            if *said_as == call {
+                let asked = json::from_slice::<Value>(next)?;
+                let kept = asked.at("/messages/2/tool_calls/0/function/arguments")?;
+                assert_eq!(kept.as_str(), Some(arguments.as_str()), "the call whole");
+            } else {
+                assert_eq!(message_text(next, 2)?, object, "the object whole");
+            }
+            let report = reply.at("/result/_meta/larry/report")?;
+            let record = report.at("/changes/0")?;
+            assert_eq!(*record.at("/kind")?, "patch", "{record}");
+            assert_eq!(*record.at("/files/0/path")?, "big.txt", "{record}");
+            assert!(record.to_string().len() < 256, "digests only: {record}");
+            let diff = report.at("/diff")?.as_str().ok_or("the diff")?;
+            let last = format!("+\"{:029}\"", 639);
+            assert!(diff.contains(&last), "the report seals the whole change");
+            writeln!(
+                std::io::stdout().lock(),
+                "20 KiB patch: reply {} bytes, next request {} bytes, report {} bytes",
+                said_as.len(),
+                next.len(),
+                report.to_string().len()
+            )?;
+            assert_eq!(acp.finish()?, Some(0), "end of input is a clean exit");
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
 
 /// A call of an unknown tool, the command, the read and the summary.
 const REPLIES: [&str; 4] = [
