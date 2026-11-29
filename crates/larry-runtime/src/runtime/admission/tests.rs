@@ -17,7 +17,7 @@ use lgwks_bot::kernel::journal::JournalError;
 
 use crate::MAX_READY_WORK;
 use crate::error::RuntimeError;
-use crate::journal::{Journal, JournalEntry};
+use crate::journal::{Journal, JournalEntry, JournalKey};
 use crate::owner::fixture::ScriptedOwner;
 use crate::payload::{CommandAcceptedPayload, WorkProposal};
 use crate::projection::{FoldProjection, ProjectionBackend};
@@ -39,6 +39,9 @@ type Rt = Runtime<FoldProjection, ScriptedOwner>;
 
 /// The instant every runtime here starts at.
 const START_SECS: u64 = 1_700_000_000;
+
+/// The key every durable journal here is tagged under.
+const JOURNAL_KEY: JournalKey = JournalKey::new([3; 32]);
 
 fn ids(byte: u8, seed: u64) -> [u8; 16] {
     let mut bytes = [byte; 16];
@@ -71,7 +74,7 @@ fn memory(owner: ScriptedOwner) -> Result<Rt, Box<dyn std::error::Error>> {
 
 fn durable(owner: ScriptedOwner, path: &Path) -> Result<Rt, Box<dyn std::error::Error>> {
     let settings = settings()?;
-    let journal = Journal::open(path, settings.journal_capacity)?;
+    let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
     Ok(restore(settings, owner, clock(), journal)?)
 }
 
@@ -478,7 +481,8 @@ fn sim_a_sync_refusal_admits_nothing_and_a_restore_admits_once() -> Outcome {
         // whose confirmation was lost does: the bytes landed, the caller was
         // told nothing was durable.
         let settings = settings()?;
-        let journal = Journal::open(&path, settings.journal_capacity)?.lost_acknowledgement();
+        let journal =
+            Journal::open(&path, settings.journal_capacity, &JOURNAL_KEY)?.lost_acknowledgement();
         let mut runtime: Rt = restore(settings, ScriptedOwner::new(), clock(), journal)?;
         let refused = runtime.ack(command);
         assert!(
@@ -551,7 +555,8 @@ fn sim_a_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once() -> Ou
             "seed {seed}: the executor's offer is headless, so it serves no question"
         );
         let settings = settings()?;
-        let journal = Journal::open(&path, settings.journal_capacity)?.lost_acknowledgement();
+        let journal =
+            Journal::open(&path, settings.journal_capacity, &JOURNAL_KEY)?.lost_acknowledgement();
         let mut runtime: Rt = restore(settings, ScriptedOwner::new(), clock(), journal)?;
         let refused = runtime.submit_protocol(&offer(tenant), first.clone(), None);
         assert!(

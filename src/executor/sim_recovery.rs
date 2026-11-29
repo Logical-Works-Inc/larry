@@ -11,17 +11,13 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use larry_contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
+use larry_contracts::authority::{Scope, SecurityEpoch};
 use larry_contracts::binding::BindingError;
-use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
 use larry_contracts::ids::{EffectId, OperationId, RunId, TenantId};
 use larry_contracts::state::RunState;
-use larry_runtime::journal::Journal;
 use larry_runtime::owner::EffectOwner;
-use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer};
 use larry_runtime::runtime::restore;
 use lgwks_bot::kernel::cap::Cap;
 use lgwks_bot::kernel::gate::GrantSet;
@@ -29,17 +25,16 @@ use lgwks_std::seeded::Seeded;
 
 use super::super::ExecError;
 use super::super::gate::{finish, lease_start, policy, task_settings, with_expiry};
-use super::super::identity;
 use super::{
-    JOURNALS_DIR, KeptCause, Recovered, Recovery, RunLock, journal_live, journal_path,
-    live_between, recovered_evidence, run_held,
+    JOURNALS_DIR, KeptCause, Recovered, RunLock, journal_live, journal_path, live_between,
+    recovered_evidence, run_held,
 };
 use crate::faults::Faults;
 
-/// [`super::recover`] on the operator's channel of `state`.
-fn recover(state: &std::path::Path, policy: &BTreeSet<Scope>) -> Result<Recovery, ExecError> {
-    super::recover(&Faults::operator(Some(state)), state, policy)
-}
+/// The keyed journals these simulations write and the refusals of the ones they did not.
+#[path = "sim_recovery/keyed.rs"]
+mod keyed;
+use keyed::{HOST, admitted_but_never_ticked, recover};
 
 /// What every simulation here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -76,18 +71,18 @@ fn sim_a_journal_is_live_only_while_its_lock_is_held() -> TestResult {
     let state = scratch_directory()?;
     let id = "018f0000-0000-7000-8000-000000000001";
     assert!(
-        !journal_live(&state, &scopes, id)?,
+        !journal_live(&state, &scopes, &HOST, id)?,
         "an absent journal is not live"
     );
     let path = journal_path(&state, id);
-    let held = Journal::open(&path, capacity)?;
+    let held = HOST.open(&path, capacity)?;
     assert!(
-        journal_live(&state, &scopes, id)?,
+        journal_live(&state, &scopes, &HOST, id)?,
         "a journal whose lock is held is live"
     );
     drop(held);
     assert!(
-        !journal_live(&state, &scopes, id)?,
+        !journal_live(&state, &scopes, &HOST, id)?,
         "a journal whose lock was released is not live"
     );
     Ok(())
@@ -108,11 +103,11 @@ fn sim_a_held_run_lock_is_live_before_its_journal_is_locked() -> TestResult {
     assert!(!run_held(&state, &starting), "no lock file is no live run");
     let lock = RunLock::take(&state, &starting)?.ok_or("the first take holds the lock")?;
     // The journal exists and is unlocked, as it is between a run's create and its lock.
-    drop(Journal::open(&journal_path(&state, &starting), capacity)?);
-    drop(Journal::open(&journal_path(&state, dead), capacity)?);
+    drop(HOST.open(&journal_path(&state, &starting), capacity)?);
+    drop(HOST.open(&journal_path(&state, dead), capacity)?);
     assert!(run_held(&state, &starting), "a held run lock is a live run");
     assert!(
-        journal_live(&state, &scopes, &starting)?,
+        journal_live(&state, &scopes, &HOST, &starting)?,
         "the workspace sweep reads a held run lock as live"
     );
     let swept = recover(&state, &scopes)?;
@@ -152,7 +147,7 @@ fn sim_an_unopenable_run_lock_reads_as_held_and_keeps_its_journal() -> TestResul
         let [ref directory, ref closed, ref fifo, ref free] = ids;
         let lock_of = |id: &str| journal_path(&state, id).with_extension("lock");
         for id in &ids {
-            drop(Journal::open(&journal_path(&state, id), capacity)?);
+            drop(HOST.open(&journal_path(&state, id), capacity)?);
         }
         std::fs::create_dir(lock_of(directory))?;
         std::fs::write(lock_of(closed), b"")?;
@@ -213,8 +208,8 @@ fn sim_recover_skips_a_held_journal_and_sets_every_other_aside() -> TestResult {
     let broken_id = "018f0000-0000-7000-8000-000000000004";
     let note = journals.join("0000.note");
     std::fs::write(&note, b"not a journal")?;
-    let held = Journal::open(&journal_path(&state, held_id), capacity)?;
-    drop(Journal::open(&journal_path(&state, dead_id), capacity)?);
+    let held = HOST.open(&journal_path(&state, held_id), capacity)?;
+    drop(HOST.open(&journal_path(&state, dead_id), capacity)?);
     let broken = journal_path(&state, broken_id);
     std::fs::write(&broken, b"not a journal")?;
 
@@ -261,7 +256,7 @@ fn sim_a_dead_journal_directory_is_set_aside_exactly_for_every_seed() -> TestRes
             let valid = seeded.below(2)? == 1;
             let path = journal_path(&state, &id);
             if valid {
-                drop(Journal::open(&path, capacity)?);
+                drop(HOST.open(&path, capacity)?);
             } else {
                 let text = format!(
                     "garbage-{}-{}",
@@ -308,14 +303,14 @@ fn sim_two_state_directories_never_set_aside_each_others_journals() -> TestResul
         let right_count = 1_usize.saturating_add(seeded.index(3)?);
         let mut right_ids = Vec::with_capacity(right_count);
         for index in 0..left_count {
-            drop(Journal::open(
+            drop(HOST.open(
                 &journal_path(&left, &format!("left-{seed}-{index}")),
                 capacity,
             )?);
         }
         for index in 0..right_count {
             let id = format!("right-{seed}-{index}");
-            drop(Journal::open(&journal_path(&right, &id), capacity)?);
+            drop(HOST.open(&journal_path(&right, &id), capacity)?);
             right_ids.push(id);
         }
         assert_eq!(
@@ -356,13 +351,13 @@ fn sim_each_recovery_fault_class_keeps_or_sets_aside_its_journal() -> TestResult
         let damaged = format!("damaged-{seed}");
         let faulted = format!("faulted-{seed}");
         let held_id = format!("held-{seed}");
-        drop(Journal::open(&journal_path(&state, &sound), capacity)?);
+        drop(HOST.open(&journal_path(&state, &sound), capacity)?);
         let noise = format!("garbage-{}", seeded.index(100_000)?);
         std::fs::write(journal_path(&state, &damaged), noise.as_bytes())?;
-        drop(Journal::open(&journal_path(&state, &faulted), capacity)?);
+        drop(HOST.open(&journal_path(&state, &faulted), capacity)?);
         let faulted_path = journal_path(&state, &faulted);
         std::fs::set_permissions(&faulted_path, std::fs::Permissions::from_mode(0o000))?;
-        let held = Journal::open(&journal_path(&state, &held_id), capacity)?;
+        let held = HOST.open(&journal_path(&state, &held_id), capacity)?;
 
         let first = recover(&state, &scopes)?;
         std::fs::set_permissions(&faulted_path, std::fs::Permissions::from_mode(0o600))?;
@@ -432,7 +427,7 @@ fn sim_a_run_finishing_as_the_sweep_probes_it_leaves_no_journal() -> TestResult 
         let id = format!("018f0000-0000-7000-8000-{:012x}", rng.below(1 << 40)?);
         let path = journal_path(&state, &id);
         let lock = RunLock::take(&state, &id)?.ok_or("a fresh run takes its lock")?;
-        let journal = Journal::open(&path, capacity)?;
+        let journal = HOST.open(&path, capacity)?;
         // The run's own end, in the gate's order: the journal goes, then the lock.
         let end = move || -> Result<(), ExecError> {
             drop(journal);
@@ -442,9 +437,9 @@ fn sim_a_run_finishing_as_the_sweep_probes_it_leaves_no_journal() -> TestResult 
         let early = rng.below(2)? == 0;
         let live = if early {
             end()?;
-            live_between(&state, &scopes, &id, || Ok(()))?
+            live_between(&state, &scopes, &HOST, &id, || Ok(()))?
         } else {
-            live_between(&state, &scopes, &id, end)?
+            live_between(&state, &scopes, &HOST, &id, end)?
         };
         assert_eq!(
             live, !early,
@@ -600,7 +595,7 @@ fn sim_every_lock_path_fault_is_a_typed_journals_error() -> TestResult {
             "seed {seed:#x}: an unopenable lock is never no live run"
         );
         assert_eq!(
-            journals_kind(journal_live(&state, &scopes, &id))?,
+            journals_kind(journal_live(&state, &scopes, &HOST, &id))?,
             ErrorKind::IsADirectory,
             "seed {seed:#x}: the sweep's probe is typed too"
         );
@@ -618,49 +613,6 @@ fn sim_every_lock_path_fault_is_a_typed_journals_error() -> TestResult {
         );
     }
     Ok(())
-}
-
-/// Admits `id`'s command into its durable journal under `scopes` and stops there, as a run killed
-/// right after the acknowledgement leaves it. The command is submitted without a display, so its
-/// reduce reaches the owner recovery hands it. Returns the run the command names.
-fn admitted_but_never_ticked(
-    state: &std::path::Path,
-    scopes: &BTreeSet<Scope>,
-    id: &str,
-) -> Result<RunId, Box<dyn std::error::Error>> {
-    let tenant = TenantId::from_bytes([9; 16]);
-    let holder = identity::worker_of(&tenant);
-    let (run_id, operation, command_id) = identity::ids_of(id);
-    let clock = larry_runtime::live_clock()?;
-    let run_settings = with_expiry(task_settings(scopes), lease_start(&clock)?)?;
-    let proposal = WorkProposal::new(
-        run_id,
-        tenant,
-        operation,
-        scopes.clone(),
-        1,
-        BudgetUnit::Requests,
-        ReconciliationStrategy::RequiresHuman,
-    );
-    let payload = lgwks_std::json::to_vec(&proposal)?;
-    let command = Command::new(
-        command_id,
-        tenant,
-        Vec::new(),
-        CommandContent::new(CommandKind::Submit, payload.into_boxed_slice()),
-    )?;
-    let journal = Journal::open(&journal_path(state, id), run_settings.journal_capacity)?;
-    let mut runtime = restore::<FoldProjection, _>(run_settings, Recovered, clock, journal)?;
-    let offer = ProtocolOffer::new(
-        tenant,
-        runtime.settings().protocol_range(),
-        BTreeSet::from([ProtocolCapability::SubmitCommand]),
-        true,
-        false,
-    )
-    .authenticated(holder);
-    runtime.submit_protocol(&offer, command, None)?;
-    Ok(run_id)
 }
 
 /// The kill right after the acknowledgement: for every seed a run admitted its command and died
@@ -697,7 +649,7 @@ fn sim_a_command_a_dead_run_never_reduced_is_recovered_without_success() -> Test
             replay_settings,
             Recovered,
             clock,
-            Journal::open(&kept, capacity)?,
+            HOST.open(&kept, capacity)?,
         )?;
         assert_eq!(
             runtime.projection().run_state(run),
@@ -724,7 +676,7 @@ fn sim_a_probe_error_is_typed_and_never_dead_or_absent() -> TestResult {
     let path = journal_path(&state, id);
     std::fs::write(&path, b"not a journal")?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))?;
-    match journal_live(&state, &scopes, id) {
+    match journal_live(&state, &scopes, &HOST, id) {
         Err(ExecError::Journal(_)) => {}
         Ok(live) => {
             return Err(

@@ -91,10 +91,11 @@ struct Subcommand {
 }
 
 /// The variables a command reads that runs a task through the executor: the
-/// state directory, the tenant, the policy, the command timeout, the fence control and the model settings.
+/// state directory, the journal key file, the tenant, the policy, the command timeout, the fence control
+/// and the model settings.
 macro_rules! executor_env {
     () => {
-        "LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*"
+        "LARRY_STATE_DIR, LARRY_JOURNAL_KEY_FILE, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*"
     };
 }
 
@@ -107,7 +108,7 @@ const EXEC_ENV: &str = concat!(executor_env!(), ", LARRY_EXEC_OPEN");
 
 /// What `larry acp` reads: the executor's variables and how long it waits for
 /// the client's permission answer (larry#507).
-const ACP_ENV: &str = "LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*, LARRY_ACP_PERMISSION_MS";
+const ACP_ENV: &str = concat!(executor_env!(), ", LARRY_ACP_PERMISSION_MS");
 
 /// The variables `larry model` reads: one gateway, one key, the retry knobs, the
 /// tenant budgets and the price overrides a route without a table is priced from.
@@ -183,7 +184,7 @@ static COMMANDS: [Subcommand; 14] = [
     Subcommand {
         name: "eval",
         summary: "run a matched task set as one priced arm",
-        env: "LARRY_STATE_DIR, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_EXEC_OPEN, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
+        env: "LARRY_STATE_DIR, LARRY_JOURNAL_KEY_FILE, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_EXEC_OPEN, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
         run: |rest| bare(rest).and_then(|()| ran("", eval_once())),
     },
     Subcommand {
@@ -231,7 +232,7 @@ fn help_text() -> String {
          usage: larry [<subcommand> [args...]]\n\
          \n\
          With no subcommand, larry runs the terminal session and asks before every command\n\
-         (env: LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_MODEL_*, LARRY_KEY_*).\n\
+         (env: LARRY_STATE_DIR, LARRY_JOURNAL_KEY_FILE, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_MODEL_*, LARRY_KEY_*).\n\
          \n\
          subcommands:\n",
     );

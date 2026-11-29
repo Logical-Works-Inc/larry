@@ -29,7 +29,8 @@ use larry_runtime::projection::replay_authorizations;
 use larry_runtime::runtime::restore;
 use lgwks_bot::kernel::journal::JournalError;
 use sim_kit::{
-    Offer, Sim, dispatch, fresh_journal, read_work, reader, remove, reopen, replay, trace, work,
+    JOURNAL_KEY, Offer, Sim, dispatch, fresh_journal, read_work, reader, remove, reopen, replay,
+    trace, work,
 };
 use support::{
     Client, TestRuntime, assert_state, cancel, clock, command_id, operation, proposal, run,
@@ -465,7 +466,7 @@ fn sim_crash_unknown_permanent_stays_unknown() -> Outcome {
 /// the file already holds.
 fn durable(owner: ScriptedOwner, path: &Path) -> Sim<TestRuntime> {
     let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
-    let journal = Journal::open(path, settings.journal_capacity)?;
+    let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
     Ok(restore(settings, owner, clock()?, journal)?)
 }
 
@@ -504,7 +505,7 @@ fn sim_crash_restore_from_the_file_after_a_drop_keeps_every_acknowledged_entry()
         let after = trace(restored.journal());
         drop(restored);
         assert_eq!(
-            trace(&Journal::open(&path, 4096)?),
+            trace(&Journal::open(&path, 4096, &JOURNAL_KEY)?),
             after,
             "seed {seed}: the reconciliation reached the file"
         );
@@ -604,7 +605,7 @@ fn sim_a_second_opener_is_refused_while_the_first_holds_the_file() -> Outcome {
         let mut first = durable(owner, &path)?;
         let strat = ReconciliationStrategy::IdempotentRetrySafe;
         dispatch(&mut first, 26, 26, &[Scope::FileRead], 1, strat)?;
-        match Journal::open(&path, 4096) {
+        match Journal::open(&path, 4096, &JOURNAL_KEY) {
             Err(RuntimeError::Durable(JournalError::Locked { .. })) => {}
             other => {
                 return Err(
@@ -616,7 +617,7 @@ fn sim_a_second_opener_is_refused_while_the_first_holds_the_file() -> Outcome {
         let held = first.journal().len();
         drop(first);
         assert_eq!(
-            Journal::open(&path, 4096)?.len(),
+            Journal::open(&path, 4096, &JOURNAL_KEY)?.len(),
             held,
             "seed {seed}: the holder kept appending"
         );
@@ -632,8 +633,8 @@ fn sim_a_second_opener_is_refused_while_the_first_holds_the_file() -> Outcome {
 #[test]
 fn sim_only_the_journal_bytes_refuse_the_record() -> Outcome {
     let (_guard, path) = fresh_journal("refuse", 192)?;
-    let held = Journal::open(&path, 4096)?;
-    let locked = match Journal::open(&path, 4096) {
+    let held = Journal::open(&path, 4096, &JOURNAL_KEY)?;
+    let locked = match Journal::open(&path, 4096, &JOURNAL_KEY) {
         Err(refusal) => refusal,
         Ok(_) => return Err("a second opener must be locked out".into()),
     };
@@ -660,6 +661,10 @@ fn sim_only_the_journal_bytes_refuse_the_record() -> Outcome {
     assert!(
         RuntimeError::DurableRepeat { index: 0 }.refuses_the_record(),
         "a repeated record refuses the record"
+    );
+    assert!(
+        RuntimeError::JournalUnauthenticated { index: 0 }.refuses_the_record(),
+        "a record this host did not write refuses the record"
     );
     remove(&path)?;
     Ok(())

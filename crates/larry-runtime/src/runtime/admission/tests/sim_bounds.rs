@@ -15,7 +15,8 @@ use lgwks_bot::kernel::broker::Authority;
 use lgwks_bot::kernel::cap::Cap;
 
 use super::{
-    Ack, Outcome, Rt, START_SECS, clock, command, ids, memory, seeded_submit, settings, work_body,
+    Ack, JOURNAL_KEY, Outcome, Rt, START_SECS, clock, command, ids, memory, seeded_submit,
+    settings, work_body,
 };
 use crate::MAX_READY_WORK;
 use crate::error::RuntimeError;
@@ -369,7 +370,7 @@ fn sim_lost_acknowledgement_at_the_reach_fails_the_tick() -> Outcome {
     for seed in 0..8_u64 {
         let (_guard, path, _id, command) = seeded_submit(seed, "reachsync")?;
         let settings = settings()?;
-        let mut journal = Journal::open(&path, settings.journal_capacity)?;
+        let mut journal = Journal::open(&path, settings.journal_capacity, &JOURNAL_KEY)?;
         journal.accept_command(command)?;
         let journal = journal.lost_acknowledgement();
         let mut runtime: Rt = restore(settings, ScriptedOwner::new(), clock(), journal)?;

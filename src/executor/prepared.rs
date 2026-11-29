@@ -55,12 +55,22 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     super::patch::undo::recover(&ledger, state)?;
     let policy = &settings.policy;
     let faults = settings.faults();
+    // Read before any journal is, so a key that cannot be used refuses the run
+    // with every journal where it was (larry#487).
+    let key = settings.host_key()?.for_start(state)?;
     for fault in sweep(faults, state, &ledger.live_tasks()?, |task| {
-        recovery::journal_live(state, policy, task)
+        recovery::journal_live(state, policy, &key, task)
     })? {
         fault.report(faults);
     }
-    recovery::recover(faults, state, &settings.policy)?;
+    // A journal kept for the next start may still be unkeyed, so the adoption
+    // goes on until a recovery keeps none.
+    if recovery::recover(faults, state, policy, &key)?
+        .kept
+        .is_empty()
+    {
+        key.end_adoption()?;
+    }
     Ok(Prepared {
         ledger,
         tenant,

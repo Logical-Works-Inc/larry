@@ -286,6 +286,10 @@ pub enum ExecError {
     /// is never reported as dead (larry#334).
     #[error("exec journal: {0}")]
     Journal(#[source] RuntimeError),
+    /// The host's journal key could not be used, so no run journal is read or
+    /// written (larry#487).
+    #[error("exec journal key (LARRY_JOURNAL_KEY_FILE): {0}")]
+    JournalKey(#[from] super::KeyFault),
     /// A terminal session was refused before anything ran (larry#93).
     #[error("session: {0}")]
     Session(#[source] SessionError),
