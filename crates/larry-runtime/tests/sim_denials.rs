@@ -446,26 +446,45 @@ fn reference(
 }
 
 /// D36: over 512 seeds, the gate's coverage verdict matches the reference rule exactly, for
-/// random scope subsets including the empty and the full set. Same seed, same result.
+/// random scope subsets including the full set; the empty set is refused before the gate
+/// (larry#476). Same seed, same result.
 ///
 /// Source: the fixed check order of D36 (policy before capability) and the lgwks_bot
 /// `GrantSet::admit` coverage the gate now delegates to (larry#77).
 #[test]
 fn sim_denials_coverage_matches_the_reference_rule_for_every_seed() {
     let mut verdicts = Vec::with_capacity(512);
+    let mut unscoped = 0_u32;
     for seed in 0..512_u64 {
         let mut state = seed.saturating_add(0x77);
         let required = subset(&mut state);
         let policy = subset(&mut state);
         let capabilities = subset(&mut state);
+        let request = larry_contracts::replay::EffectRequest::new(
+            operation(30),
+            required.clone(),
+            1,
+            larry_contracts::authority::BudgetUnit::Requests,
+            SystemTime::UNIX_EPOCH + Duration::from_secs(100),
+        );
+        let request = match request {
+            Ok(request) => {
+                assert!(!required.is_empty(), "seed {seed}: no scope, no effect");
+                request
+            }
+            Err(refused) => {
+                assert!(required.is_empty(), "seed {seed}: {refused}");
+                assert_eq!(
+                    refused,
+                    larry_contracts::error::AuthorityError::NoScope,
+                    "seed {seed}"
+                );
+                unscoped = unscoped.saturating_add(1);
+                continue;
+            }
+        };
         let pinned = larry_contracts::replay::PinnedInputs::new(
-            larry_contracts::replay::EffectRequest::new(
-                operation(30),
-                required.clone(),
-                1,
-                larry_contracts::authority::BudgetUnit::Requests,
-                SystemTime::UNIX_EPOCH + Duration::from_secs(100),
-            ),
+            request,
             larry_contracts::replay::PolicySnapshot::new(1, policy.clone()),
             larry_contracts::replay::BudgetSnapshot::new(
                 10,
@@ -500,6 +519,7 @@ fn sim_denials_coverage_matches_the_reference_rule_for_every_seed() {
         denied > 0 && denied < verdicts.len(),
         "the seeds cover both verdicts"
     );
+    assert!(unscoped > 0, "the seeds draw the empty set");
 }
 
 /// D36: seeded scope and authority sets authorize exactly when allowed.

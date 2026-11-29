@@ -192,30 +192,37 @@ fn sim_contract_constructors_execute_out_of_line_with_exact_values() -> Outcome 
     let caps = new_caps(scopes(&[Scope::NetworkEgress]));
     assert!(held_of(&caps).contains(&Scope::NetworkEgress));
 
-    // EffectRequest::new and every getter, at hostile values.
-    let new_request: fn(
-        OperationId,
-        BTreeSet<Scope>,
-        u64,
-        BudgetUnit,
-        SystemTime,
-    ) -> EffectRequest = outlined(EffectRequest::new);
+    // EffectRequest::new and every getter, at hostile values. The pointer takes the
+    // constructor's own signature; only the indirection is this test's.
+    let new_request: fn(_, _, _, _, _) -> Result<EffectRequest, AuthorityError> =
+        outlined(EffectRequest::new);
     let operation = OperationId::from_bytes([0xA5; 16]);
     let before_epoch = SystemTime::UNIX_EPOCH
         .checked_sub(Duration::from_secs(1))
         .ok_or("the platform must hold one second before the epoch")?;
+    assert_eq!(
+        new_request(
+            operation,
+            scopes(&[]),
+            u64::MAX,
+            BudgetUnit::Tokens,
+            before_epoch,
+        ),
+        Err(AuthorityError::NoScope),
+        "an effect naming no scope is never built (larry#476)"
+    );
     let request = new_request(
         operation,
-        scopes(&[]),
+        scopes(&[Scope::NetworkEgress]),
         u64::MAX,
         BudgetUnit::Tokens,
         before_epoch,
-    );
+    )?;
     let operation_of: fn(&EffectRequest) -> OperationId = outlined(EffectRequest::operation);
     assert_eq!(operation_of(&request), operation);
     let required_of: fn(&EffectRequest) -> &BTreeSet<Scope> =
         outlined(EffectRequest::required_scopes);
-    assert!(required_of(&request).is_empty());
+    assert_eq!(required_of(&request), &scopes(&[Scope::NetworkEgress]));
     let cost_of: fn(&EffectRequest) -> u64 = outlined(EffectRequest::cost);
     assert_eq!(cost_of(&request), u64::MAX, "the maximum cost is kept");
     let unit_of: fn(&EffectRequest) -> BudgetUnit = outlined(EffectRequest::unit);
@@ -239,7 +246,7 @@ fn sim_contract_constructors_execute_out_of_line_with_exact_values() -> Outcome 
             10,
             BudgetUnit::Requests,
             instant(500)?,
-        ),
+        )?,
         new_policy(1, scopes(&[Scope::FileRead])),
         new_budget(50, BudgetUnit::Requests),
         new_caps(scopes(&[Scope::FileRead])),
@@ -295,7 +302,7 @@ fn sim_model_command_scope_maps_to_its_own_capability() -> Outcome {
         1,
         BudgetUnit::Requests,
         instant(100)?,
-    );
+    )?;
     let policy = PolicySnapshot::new(1, scopes(&[Scope::FileRead]));
     let decision = decide(
         &request,

@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0175: /init proposes a scaffold as a diff"
+title: "ADR 0180: /init proposes a scaffold as a diff"
 description: "/init reads a folder with no model call and proposes its AGENTS.md as a diff that lands only through the review path."
-resource: /docs/adr/0175-init-proposes-a-scaffold.md
+resource: /docs/adr/0180-init-proposes-a-scaffold.md
 tags: [larry, adr, tui, init]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-28}
