@@ -389,6 +389,7 @@ fn sim_answer_hold_passes_stop_control_but_holds_work() -> Outcome {
     );
     let digest = submit(command_id(80), &body)?.content().digest();
     let mut runtime = runtime()?;
+    let issuer = runtime.principal_issuer()?;
     let expiry = epoch()?
         .checked_add(Duration::from_secs(3_600))
         .ok_or("time")?;
@@ -405,7 +406,7 @@ fn sim_answer_hold_passes_stop_control_but_holds_work() -> Outcome {
         false,
         true,
     )
-    .authenticated(respondent);
+    .authenticated(issuer.authenticate(tenant, respondent));
     let question = Question::new(
         Subject::new(run, operation, digest, ContentDigest::over(&[b"s"])),
         requester,
@@ -490,7 +491,11 @@ fn sim_garbage_payloads_are_refused_typed_and_write_nothing() -> Outcome {
         false,
         true,
     )
-    .authenticated(admitted(WorkerId::from_bytes, [0xA9; 16]));
+    .authenticated(
+        runtime
+            .principal_issuer()?
+            .authenticate(tenant, admitted(WorkerId::from_bytes, [0xA9; 16])),
+    );
     let refused_ask = runtime.submit_protocol(&offer, bad_ask, None);
     assert!(
         matches!(refused_ask, Err(RuntimeError::Codec(_))),

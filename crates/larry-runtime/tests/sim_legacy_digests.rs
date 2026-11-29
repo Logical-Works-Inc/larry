@@ -10,20 +10,19 @@ use std::time::Duration;
 
 use larry_contracts::authority::Scope;
 use larry_contracts::command::{Command, CommandContent, CommandKind};
-use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::event::{Event, EventKind};
 use larry_contracts::ids::{ContentDigest, TenantId, WorkerId};
 use larry_contracts::replay::DenialReason;
 use larry_runtime::journal::{Journal, JournalEntry};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
-use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersionRange};
+use larry_runtime::protocol::{PrincipalIssuer, ProtocolOffer};
 use larry_runtime::runtime::{Answer, Decision, Question, Runtime, Subject, restore};
 
 use support::admitted::admitted;
 use support::{
-    Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, seeded, settings,
-    submit, succeeded, tenant,
+    Client, TestRuntime, clock, command_id, epoch, file_read as work, human_as, operation, run,
+    seeded, settings, succeeded, tenant,
 };
 
 /// What a test returns.
@@ -40,36 +39,18 @@ fn unframed(parts: &[&[u8]]) -> Outcome<(String, ContentDigest)> {
     Ok((hex, digest))
 }
 
-/// A client with a human at it, authenticated as the respondent's host.
-fn human(tenant_id: TenantId) -> ProtocolOffer {
-    ProtocolOffer::new(
-        tenant_id,
-        ProtocolVersionRange::new(1, 1),
-        BTreeSet::from([
-            ProtocolCapability::SubmitCommand,
-            ProtocolCapability::HumanQuestion,
-        ]),
-        false,
-        false,
-    )
-    .authenticated(admitted(WorkerId::from_bytes, [1; 16]))
-}
-
-/// A `Submit` of one file read by tenant `byte`, on its own run and operation.
-fn work(byte: u8) -> Outcome<Command> {
-    let body = proposal(
-        run(byte),
-        tenant(byte),
-        operation(byte),
-        &[Scope::FileRead],
-        1,
-        ReconciliationStrategy::Queryable,
-    );
-    submit(command_id(byte), &body)
+/// A client with a human at it, authenticated by `issuer` as the respondent.
+fn human(issuer: &PrincipalIssuer, tenant_id: TenantId) -> ProtocolOffer {
+    human_as(issuer, tenant_id, admitted(WorkerId::from_bytes, [1; 16]))
 }
 
 /// Asks about `subject` and approves it, as the two commands an old binary journaled.
-fn approve(runtime: &mut TestRuntime, byte: u8, subject: Subject) -> Outcome {
+fn approve(
+    runtime: &mut TestRuntime,
+    issuer: &PrincipalIssuer,
+    byte: u8,
+    subject: Subject,
+) -> Outcome {
     let tenant_id = tenant(byte);
     let respondent = admitted(WorkerId::from_bytes, [1; 16]);
     let expires = epoch()?
@@ -95,7 +76,7 @@ fn approve(runtime: &mut TestRuntime, byte: u8, subject: Subject) -> Outcome {
     ] {
         let content = CommandContent::new(kind, body.into_boxed_slice());
         let command = Command::new(id, tenant_id, Vec::new(), content)?;
-        runtime.submit_protocol(&human(tenant_id), command, None)?;
+        runtime.submit_protocol(&human(issuer, tenant_id), command, None)?;
     }
     Ok(())
 }
@@ -132,15 +113,17 @@ fn sim_an_approval_recorded_before_framing_still_releases_its_effect() -> Outcom
             let (_, exact) = unframed(&[&tag, work(1)?.content().payload()])?;
             let (_, other) = unframed(&[&tag, b"some other effect"])?;
             let (_, schema) = unframed(&[b"larry/e30/schema/approve-file-read/v1"])?;
+            let issuer = runtime.principal_issuer()?;
             for (byte, effect) in [(1, exact), (2, other)] {
                 let subject = Subject::new(run(byte), operation(byte), effect, schema);
-                approve(&mut runtime, byte, subject)?;
+                approve(&mut runtime, &issuer, byte, subject)?;
             }
 
             let owner = ScriptedOwner::scripted([succeeded(operation(1))]);
             let mut runtime = restarted(runtime.into_journal(), owner)?;
+            let issuer = runtime.principal_issuer()?;
             for byte in [1, 2] {
-                runtime.submit_protocol(&human(tenant(byte)), work(byte)?, None)?;
+                runtime.submit_protocol(&human(&issuer, tenant(byte)), work(byte)?, None)?;
             }
             let report = runtime.tick()?;
             assert_eq!(report.authorized(), &[operation(1)], "seed {seed}");

@@ -39,6 +39,32 @@ fn tui_journey_queued_turns_send_in_order() -> Journey {
     Ok(())
 }
 
+/// The popup and the history through the shipped binary (larry#784): `/st`, Down, Tab,
+/// Enter runs `/stop`, and Up twice past a recalled `/help` runs it again.
+#[test]
+fn tui_journey_a_completed_popup_row_runs_that_command() -> Journey {
+    let idle = "No background command is running.";
+    let ran = frame(scripted(7, &[r#"{"done":"unused"}"#]), |pty, mock, _| {
+        pty.wait_for(READY)?;
+        pty.send("/st")?;
+        pty.wait_for("end background commands")?;
+        pty.send("\x1b[B\t\r")?;
+        pty.wait_for(idle)?;
+        pty.send("/help\r")?;
+        pty.wait_for("/ps lists background commands")?;
+        pty.send("\x1b[A\x1b[A\r")?;
+        pty.wait_for(idle)?;
+        assert_eq!(mock.served(), 0, "no command reaches the model");
+        Ok(())
+    })?;
+    assert!(
+        ran.status.success(),
+        "Ctrl+C on an empty box exits 0: {}",
+        ran.status
+    );
+    Ok(())
+}
+
 /// `/stop` ends the running command's process group: the mock model asks
 /// for a command with a background member, the person approves it, `/ps` lists it,
 /// `/stop` kills the whole group, the frame says Interrupted, the background pid is

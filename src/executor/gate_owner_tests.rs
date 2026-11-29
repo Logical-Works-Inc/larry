@@ -257,7 +257,7 @@ fn a_reach_for_another_operation_runs_nothing() -> Result<(), Box<dyn std::error
     assert_eq!(
         owner.dispatch_bound(&other, &proof, &required, SystemTime::UNIX_EPOCH),
         Ok(EffectOutcome::Unknown {
-            operation: other.operation
+            operation: other.operation()
         })
     );
     assert_body_never_ran(&ran, &slot);
@@ -265,7 +265,7 @@ fn a_reach_for_another_operation_runs_nothing() -> Result<(), Box<dyn std::error
     assert_eq!(
         owner.dispatch_bound(&own, &proof, &required, SystemTime::UNIX_EPOCH),
         Ok(EffectOutcome::Failed {
-            operation: own.operation
+            operation: own.operation()
         })
     );
     assert!(ran.get(), "its own operation still runs it");
