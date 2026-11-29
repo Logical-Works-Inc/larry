@@ -69,8 +69,9 @@ struct Case {
     capacity: usize,
 }
 
-/// Runs B's commands, then admits A's, and returns the runtime after A's tick
-/// failed.
+/// Admits B's commands and then A's behind them, while there is room (new work
+/// stops at the reserve, larry#764), and returns the runtime after the tick
+/// whose B records took it and left A's acceptance none.
 fn drive_to_failure(seed: u64, mut runtime: Rt) -> Result<Case, Box<dyn std::error::Error>> {
     let (mut b_ids, mut b_runs) = (Vec::new(), Vec::new());
     let mut tenant_b = None;
@@ -81,8 +82,6 @@ fn drive_to_failure(seed: u64, mut runtime: Rt) -> Result<Case, Box<dyn std::err
         b_runs.push(run);
         runtime.ack(cmd)?;
     }
-    runtime.tick()?;
-    let b_states = b_states_of(&runtime, &b_runs);
     let (first, run_a) = work(seed, 0, 0)?;
     runtime.ack(first.clone())?;
     let capacity = runtime.journal().capacity();
@@ -91,6 +90,7 @@ fn drive_to_failure(seed: u64, mut runtime: Rt) -> Result<Case, Box<dyn std::err
         matches!(failed, Err(RuntimeError::JournalFull { capacity: held }) if held == capacity),
         "seed {seed}: the acceptance record has no room: {failed:?}"
     );
+    let b_states = b_states_of(&runtime, &b_runs);
     Ok(Case {
         tenant_b: tenant_b.ok_or("B ran nothing")?,
         runtime,
