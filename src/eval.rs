@@ -24,7 +24,7 @@ use crate::executor::{
     Approval, AuthorFault, ExecError, Isolation, Ledger, Observer, Place, Report, RunHooks,
     SessionDoor, Settings, Stop, Task, execute_eval, run_command, run_session,
 };
-use crate::executor::{hold_origin, origin_lock_path};
+use crate::executor::{hold_origin, origin_lock_path, private_tree};
 use crate::faults::{Fault, Faults};
 use crate::model::RouteError;
 pub(crate) use score::parse_price;
@@ -158,10 +158,9 @@ impl Origin {
             id: task.id.clone(),
             cause,
         };
-        let eval = settings.state_dir().join("eval");
+        let eval = private_tree(settings.state_dir(), &["eval"]).map_err(failed)?;
         let name = format!("origin-{}-{index}", std::process::id());
         let dir = eval.join(&name);
-        fs::create_dir_all(&eval).map_err(failed)?;
         // The lock is taken before the directory exists, so no sweep can see an unlocked origin.
         let held = hold_origin(&eval, &name).map_err(|cause| EvalError::Exec {
             id: task.id.clone(),
