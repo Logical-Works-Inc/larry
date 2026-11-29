@@ -123,6 +123,11 @@ impl Kind {
     }
 }
 
+/// The name of the artifact one shard uploads its outcomes as.
+pub(super) fn outcomes_artifact(arch: &str, shard: usize) -> String {
+    format!("mutants-outcomes-{arch}-{shard}")
+}
+
 /// A shard number as the matrix writes it: one to six digits with no leading zero.
 fn shard_number(digits: &str) -> Option<usize> {
     if digits.is_empty()
@@ -273,7 +278,7 @@ pub(super) fn shard_outcomes(
     arch: &'static str,
     shard: usize,
 ) -> Result<Vec<(Mutant, Outcome)>, Fault> {
-    let relative = Path::new(&format!("mutants-outcomes-{arch}-{shard}")).join("outcomes.json");
+    let relative = Path::new(&outcomes_artifact(arch, shard)).join("outcomes.json");
     let path = root.join(&relative);
     let value = parse(&path, &read(root, &relative)?)?;
     judged(&value).map_err(|fault| match fault {

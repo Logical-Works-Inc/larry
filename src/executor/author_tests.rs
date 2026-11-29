@@ -11,7 +11,6 @@ use super::sim::scratch;
 use super::{AuthorFault, checked_target, file_text};
 use crate::executor::ExecError;
 use crate::executor::Task;
-use crate::executor::Watch;
 use crate::model::{Message, ModelError, Role};
 
 /// What every test returns.
@@ -153,10 +152,10 @@ fn a_brief_file_holding_a_token_is_refused_before_any_request() -> TestResult {
         return Err("a brief task builds a model step".into());
     };
     let redactor = settings.redactor(&ledger)?;
-    let written = step.write(&tree, "tenant", &redactor, Watch::unwatched());
+    let refused = step.read(&tree, "tenant", &redactor).err();
     assert!(
-        matches!(written, Err(ExecError::BriefSecret { ref part }) if part == "held.txt"),
-        "refused by the file's name: {written:?}"
+        matches!(refused, Some(ExecError::BriefSecret { ref part }) if part == "held.txt"),
+        "refused by the file's name before any call exists: {refused:?}"
     );
     assert!(gateway.accept().is_err(), "nothing was sent");
     assert_eq!(fs::read_to_string(tree.join("held.txt"))?, held);
