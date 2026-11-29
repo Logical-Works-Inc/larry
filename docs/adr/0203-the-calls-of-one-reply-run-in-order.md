@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-29}
 status: accepted
 stale_after: 2027-05-29
-sources: [larry#715, larry#511, "https://platform.openai.com/docs/guides/function-calling", "https://docs.anthropic.com/en/api/messages", CWE-20, CWE-770, ADR 0185, ADR 0196, ADR 0202]
+sources: [larry#715, larry#511, "https://platform.openai.com/docs/guides/function-calling", "https://docs.anthropic.com/en/api/messages", CWE-20, CWE-770, ADR 0185, ADR 0196, ADR 0209]
 ---
 
 # ADR 0203: the calls of one reply run in order

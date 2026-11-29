@@ -29,6 +29,9 @@ execution_cells: 13\naxes: 9\nplanned_crash_cases: E01 E02 E03 E04 E05 E06\n";
 /// The specification index; the rows live in its parts under `docs/specification/`.
 const SPECIFICATION: &str = "# Larry specification\n\nThe parts of this document hold the \
 requirements, decisions, falsifiers, cells and axes.\n";
+/// The codebook index; its rows live in its part under `docs/codebook/` (larry#763).
+const CODEBOOK: &str = "# Larry codebook\n\nOne part per organ, [serve](/docs/codebook/serve.md) \
+first.\n";
 /// The tracker template; the page is its render, which the caller writes.
 const TEMPLATE: &str = "<!doctype html>\n<script>const tracker = __TRACKER_DATA__;</script>\n";
 
@@ -51,8 +54,8 @@ pub(crate) fn governed(root: &Path, retained: &Path) -> io::Result<()> {
     write(root, "tools/tracker/template.html", TEMPLATE)
 }
 
-/// The seven top-level documents, in the checker's load order.
-fn documents() -> [(&'static str, String); 7] {
+/// The eight top-level documents, in the checker's load order.
+fn documents() -> [(&'static str, String); 8] {
     [
         (
             "README.md",
@@ -82,12 +85,20 @@ fn documents() -> [(&'static str, String); 7] {
         ),
         ("log.md", document("log", LOG)),
         ("specification.md", document("specification", SPECIFICATION)),
+        ("CODEBOOK.md", document("codebook", CODEBOOK)),
     ]
 }
 
-/// The specification's parts, each under 120 lines so every file meets the size law.
+/// The parts of the split documents, each under 120 lines so every file meets the size law.
 fn parts() -> Vec<(String, String)> {
     vec![
+        (
+            String::from("docs/codebook/serve.md"),
+            document(
+                "serve",
+                "# Larry codebook: serve\n\n| `serve` | The host |\n",
+            ),
+        ),
         (
             String::from("docs/specification/part-01-requirements.md"),
             requirements(),
