@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::app::{App, Effect, Input, Key, MAX_ENTRIES};
 use super::buffer::Buffer;
 use super::cells::{Entry, Header, OUTPUT_TAIL, split_observation};
-use super::composer::Composer;
+use super::composer::{Composer, HISTORY};
 use super::paint::{compact, hints};
 use super::style::{Style, text_width};
 use super::worker::{Decision, Event};
@@ -202,6 +202,47 @@ fn sim_composer_edits_match_the_readline_model() {
             assert_eq!(composer.is_empty(), expected.is_empty());
         }
     }
+}
+
+/// The long day (larry#732, CWE-770): for every seed up to twice as many submissions as the
+/// history holds, blanks and repeats among them; Up shows the newest [`HISTORY`] kept ones,
+/// newest first, and no older one. Catches a history that grows without a bound or drops the
+/// wrong end.
+#[test]
+fn sim_composer_history_keeps_only_the_newest_entries() {
+    let mut overflowed = 0_u64;
+    for seed in 0..SEEDS {
+        let mut draw = Draw(seed);
+        let mut composer = Composer::default();
+        let mut model: Vec<String> = Vec::new();
+        for step in 0..HISTORY.saturating_add(draw.pick(HISTORY)) {
+            let text = match draw.pick(8) {
+                0 => String::from("  "),
+                1 => model.last().into_iter().cloned().collect(),
+                _ => format!("task {step}"),
+            };
+            composer.insert(&text);
+            composer.take();
+            if !text.trim().is_empty() && model.last() != Some(&text) {
+                model.push(text);
+            }
+        }
+        overflowed = overflowed.saturating_add(u64::from(model.len() > HISTORY));
+        let newest: Vec<String> = model.iter().rev().take(HISTORY).cloned().collect();
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..=HISTORY {
+            composer.up();
+            if seen.last().map(String::as_str) == Some(composer.text()) {
+                break;
+            }
+            seen.push(composer.text().to_owned());
+        }
+        assert_eq!(seen, newest, "seed {seed}");
+    }
+    assert!(
+        overflowed > 0,
+        "no seed passed the bound, so nothing was dropped"
+    );
 }
 
 /// The line endings a paste carries for one line break: xterm's bracketed paste (mode 2004)
