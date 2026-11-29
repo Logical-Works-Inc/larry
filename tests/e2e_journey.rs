@@ -18,6 +18,8 @@ mod http_wire;
 mod input;
 #[path = "support/journey.rs"]
 mod journey;
+#[path = "e2e_journey/mcp.rs"]
+mod mcp;
 #[path = "support/mock_model.rs"]
 mod mock_model;
 #[path = "support/origin.rs"]

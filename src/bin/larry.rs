@@ -19,6 +19,7 @@ use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use larry_demo::executor::mcp_servers::{ServerError, run as mcp_run};
 use larry_demo::executor::routes::{RouteCliError, run as route_run};
 use larry_demo::executor::{
     ExecError, MAX_REPORT_BYTES, Report, Settings, Task, Verdict, admit_egress, execute,
@@ -117,14 +118,9 @@ static COMMANDS: [Subcommand; 14] = [
     },
     Subcommand {
         name: "mcp",
-        summary: "serve MCP over stdin and stdout",
+        summary: "serve MCP over stdin and stdout; `mcp add|list|remove` keep your MCP servers",
         env: EXECUTOR_ENV,
-        run: |rest| {
-            bare(rest)?;
-            // Task runners write too, so the server takes the handle, not one thread's lock.
-            let served = larry_demo::mcp::serve(io::stdin().lock(), io::stdout());
-            ran("MCP server failed", served)
-        },
+        run: run_mcp,
     },
     Subcommand {
         name: "acp",
@@ -365,6 +361,26 @@ fn verify_once() -> Result<bool, ExecError> {
         "proof": verdict.proof(),
     }))?;
     Ok(verdict.accepted())
+}
+
+/// `larry mcp` serves MCP; `larry mcp add|list|remove` keep your MCP servers (larry#726).
+fn run_mcp(rest: &[OsString]) -> Result<ExitCode, Refusal> {
+    let word = rest.first().and_then(|word| word.to_str());
+    if matches!(word, Some("add" | "list" | "remove")) {
+        return ran("", mcp_servers_once(rest));
+    }
+    bare(rest)?;
+    // Task runners write too, so the server takes the handle, not one thread's lock.
+    let served = larry_demo::mcp::serve(io::stdin().lock(), io::stdout());
+    ran("MCP server failed", served)
+}
+
+/// Keeps the tenant's MCP servers in the state directory. Every word must be UTF-8 text.
+fn mcp_servers_once(rest: &[OsString]) -> Result<(), Failed<ServerError>> {
+    let words: Option<Vec<&str>> = rest.iter().map(|word| word.to_str()).collect();
+    let words = words.ok_or(Failed::Run(ServerError::Usage))?;
+    let read = process_env().map_err(Failed::Env)?;
+    mcp_run(&read, &words, &mut io::stdout().lock()).map_err(Failed::Run)
 }
 
 /// `larry route add|list|remove|default|resolve`: the tenant's model routes in the
