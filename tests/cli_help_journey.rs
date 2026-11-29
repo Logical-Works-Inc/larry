@@ -472,11 +472,16 @@ fn the_codebook_names_the_serve_launcher_module() -> TestResult {
         source.contains("fn run_serve"),
         "{module} owns the serve verbs"
     );
-    let codebook = std::fs::read_to_string(root.join("CODEBOOK.md"))?;
-    assert!(codebook.contains(module), "CODEBOOK.md names {module}");
+    // The code map is the CODEBOOK.md index over one part per organ (ADR 0205).
+    let launcher = std::fs::read_to_string(root.join("docs/codebook/launcher.md"))?;
     assert!(
-        codebook.contains("`serve::front`"),
-        "CODEBOOK.md names the TLS front the serve verbs start (larry#505)"
+        launcher.contains(module),
+        "the launcher part of the code map names {module}"
+    );
+    let serve = std::fs::read_to_string(root.join("docs/codebook/serve.md"))?;
+    assert!(
+        serve.contains("`serve::front`"),
+        "the serve part names the TLS front the serve verbs start (larry#505)"
     );
     Ok(())
 }

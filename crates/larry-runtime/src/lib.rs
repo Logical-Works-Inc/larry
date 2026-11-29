@@ -108,6 +108,15 @@ pub const MAX_READY_WORK: usize = 256;
 /// retained data, explicit overflow behaviour).
 pub const MAX_JOURNAL_ENTRIES: usize = 65_536;
 
+/// The default byte quota of a journal's retained entries, decoded: a quarter of
+/// Cell 05's 512 MiB steady bound for a control-plane process, which is 2 KiB for
+/// each entry at the default entry ceiling (larry#764).
+pub(crate) const DEFAULT_JOURNAL_BYTES: usize = 134_217_728;
+
+/// The largest byte quota a host may set: Cell 05's 1 GiB control-plane peak.
+/// `RuntimeSettings::validate` refuses more with `BadSetting`.
+pub(crate) const MAX_JOURNAL_BYTES: usize = 1_073_741_824;
+
 /// Maximum runs the projection tracks.
 pub const MAX_TRACKED_RUNS: usize = 1_024;
 

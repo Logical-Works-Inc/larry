@@ -603,18 +603,15 @@ fn sim_a_ledger_write_on_a_busy_store_waits_without_spinning() -> TestResult {
     Ok(())
 }
 
-/// A store left at the receipt signer step, sixteen (larry#501), holds no floor table. The
-/// next open adds it behind that step and keeps the rows already written (larry#711): a
-/// floor placed at sixteen would never reach such a store.
-#[test]
-fn sim_a_store_at_the_signer_step_gains_the_floor_table() -> TestResult {
+/// Takes a store back to `earlier` (SQL that drops the newer tables and sets the step it
+/// stopped at), reopens it, and holds that the floor table is there and the rows written
+/// before are kept (larry#711): a floor placed at or below that step would never reach it.
+fn assert_the_floor_table_reaches(earlier: &str) -> TestResult {
     let directory = scratch_directory()?;
     {
         let ledger = Ledger::open(&directory)?;
         ledger.keep_report("before", "digest", b"kept")?;
-        ledger
-            .conn
-            .execute_batch("DROP TABLE proof_floors; PRAGMA user_version = 16")?;
+        ledger.conn.execute_batch(earlier)?;
     }
     let reopened = Ledger::open(&directory)?;
     let root = std::fs::canonicalize(&*directory)?;
@@ -623,6 +620,18 @@ fn sim_a_store_at_the_signer_step_gains_the_floor_table() -> TestResult {
     assert_eq!(reopened.proof_floor("t", &root)?, Some(floor));
     assert_eq!(reopened.report("before", 4)?, Some(b"kept".to_vec()));
     Ok(())
+}
+
+/// A store left at the receipt signer step, sixteen (larry#501).
+#[test]
+fn sim_a_store_at_the_signer_step_gains_the_floor_table() -> TestResult {
+    assert_the_floor_table_reaches("DROP TABLE proof_floors; PRAGMA user_version = 16")
+}
+
+/// A store main left at the added-server step, seventeen (larry#685).
+#[test]
+fn sim_a_store_at_the_added_server_step_gains_the_floor_table() -> TestResult {
+    assert_the_floor_table_reaches("DROP TABLE proof_floors; PRAGMA user_version = 17")
 }
 
 /// A state directory that cannot be made is the typed state-directory error, naming the

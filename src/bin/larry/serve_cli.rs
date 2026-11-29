@@ -4,13 +4,12 @@
 //! tenant's key digest, and `serve provision <root>` records the operator's policy for the doors.
 
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Write};
 use std::process::ExitCode;
 
 use larry_demo::executor::{ExecError, process_env};
 use larry_demo::serve::ServeError;
 
-use super::{Failed, Refusal, print_line, ran};
+use super::{Failed, Refusal, print_line, ran, write_line};
 
 /// `larry serve`: bind `LARRY_SERVE_ADDR` (loopback by default), TLS with `LARRY_SERVE_TLS_CERT`
 /// and `_KEY`, print one JSON line naming the origin, liveness path, tenant probe and how many
@@ -26,8 +25,7 @@ fn serve_once() -> Result<(), Failed<ServeError>> {
             "probe": format!("{origin}/t/{{tenant}}{path}"),
             "keyed_tenants": keyed,
         });
-        let mut out = io::stdout().lock();
-        writeln!(out, "{line}").and_then(|()| out.flush())
+        write_line(&line)
     })
     .map_err(Failed::Run)
 }
@@ -42,10 +40,7 @@ fn serve_key_once(tenant: &str) -> Result<(), Failed<ServeError>> {
         "key": key,
         "shown": "once: only its digest is stored; issuing again rotates it",
     });
-    let mut out = io::stdout().lock();
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(|cause| Failed::Run(ServeError::Announce(cause)))
+    write_line(&line).map_err(|cause| Failed::Run(ServeError::Announce(cause)))
 }
 
 /// `larry serve revoke <tenant>`: delete the tenant's key digest from `LARRY_STATE_DIR`, so a
@@ -58,10 +53,7 @@ fn serve_revoke_once(tenant: &str) -> Result<(), Failed<ServeError>> {
         "revoked": true,
         "takes_effect": "a running serve on SIGHUP; a stopped one at its next start",
     });
-    let mut out = io::stdout().lock();
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(|cause| Failed::Run(ServeError::Announce(cause)))
+    write_line(&line).map_err(|cause| Failed::Run(ServeError::Announce(cause)))
 }
 
 /// `larry serve provision <root>`: persist the current operator policy and one

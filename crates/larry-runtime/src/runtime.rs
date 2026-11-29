@@ -264,7 +264,7 @@ where
         // bounded below it would refuse a run the runtime already tracks
         // (larry#212).
         let projection = P::with_capacity(settings.run_capacity);
-        let journal = Journal::new(settings.journal_capacity)?;
+        let journal = Journal::new(settings.journal_capacity)?.within(settings.journal_bytes)?;
         let fence = RevocationFence::new(settings.security_epoch, settings.offline_dispatch_bound)?;
         Ok(Self {
             journal,
@@ -598,9 +598,12 @@ fn restored_run_tables<P: ProjectionBackend>(
 ///
 /// # Errors
 ///
-/// Returns [`RuntimeError::Codec`] or [`RuntimeError::FoldDivergence`] from
-/// the rebuild, and [`RuntimeError::RunNotTracked`] for a run the projection
-/// tracks but recorded no tenant for.
+/// Returns [`RuntimeError::Codec`], [`RuntimeError::FoldDivergence`],
+/// [`RuntimeError::ForgedRecord`], [`RuntimeError::ReceiptAlreadyPublished`] or
+/// [`RuntimeError::ForgedAnswer`] from the rebuild, before the runtime exists,
+/// [`RuntimeError::RunNotTracked`] for a run the projection tracks but
+/// recorded no tenant for, and [`RuntimeError::JournalFull`] or
+/// [`RuntimeError::JournalBytesFull`] for a history past either ceiling.
 pub fn restore<P, O>(
     settings: RuntimeSettings,
     owner: O,
@@ -616,7 +619,9 @@ where
     // exists to perform.
     let settings = settings.pinned();
     settings.validate()?;
-    let journal = journal.reopen(settings.journal_capacity)?;
+    let journal = journal
+        .reopen(settings.journal_capacity)?
+        .within(settings.journal_bytes)?;
 
     // The projection is rebuilt at the configured capacity, not `P::default()`:
     // a host set above 1,024 runs writes a journal its own default projection
@@ -628,7 +633,7 @@ where
     let pending = admission::recover(&journal)?;
     // Questions and answers are commands, so the book is a fold over the
     // journal in order, never the dead process's memory (E30).
-    let questions = approval::Book::rebuild(&journal);
+    let questions = approval::Book::rebuild(&journal)?;
     // The fence is live state the journal does not hold, so a runtime resuming
     // recorded history counts its whole offline allowance spent until the host
     // reaches the authority source (E71): neither a restart nor settings older

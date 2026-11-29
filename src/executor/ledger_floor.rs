@@ -1,4 +1,4 @@
-//! The proof floor of each tenant's repository roots (larry#711, ADR 0199): the policy row a
+//! The proof floor of each tenant's repository roots (larry#711, ADR 0208): the policy row a
 //! delegated run is sealed against.
 
 use std::fs;
@@ -9,7 +9,7 @@ use lgwks_deps::storefront::rusqlite;
 use super::{ExecError, Ledger};
 use crate::executor::proof::Floor;
 
-/// Schema of the per-tenant, per-root proof floor, ledger step 17.
+/// Schema of the per-tenant, per-root proof floor, ledger step 18.
 pub(super) const FLOOR_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS proof_floors(tenant TEXT NOT NULL, \
     root TEXT NOT NULL CHECK (length(root) <= 4096), \
     mutants_per_100 INTEGER NOT NULL CHECK (mutants_per_100 BETWEEN 0 AND 1000), \
