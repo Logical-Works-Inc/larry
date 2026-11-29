@@ -19,7 +19,7 @@ use lgwks_std::json::{Value, json};
 use super::ContainerProof;
 use super::ExecError;
 use super::Settings;
-use super::confine::{Confine, Platform, supported};
+use super::confine::{Confine, Platform, Reach, supported};
 use super::gate;
 use super::run::Place;
 use super::session::{Handoff, Observer};
@@ -102,17 +102,30 @@ impl Isolation {
 
 /// The confinement of `workspace`'s tree on `platform`, for a session and a one-shot
 /// run alike: its scratch directory is made beside the tree, so a command's scratch
-/// files never enter the diff, and the host proves it enforces the confinement before
-/// anything runs there (larry#243).
+/// files never enter the diff, `network` says whether the task holds a network grant
+/// (larry#498), and the host proves it enforces the confinement before anything runs there
+/// (larry#243).
 pub(super) fn confine_over(
     platform: Platform,
     settings: &Settings,
     workspace: &Workspace,
+    network: bool,
 ) -> Result<Confine, ExecError> {
     let scratch = workspace.scratch();
     std::fs::create_dir_all(&scratch).map_err(ExecError::Workspace)?;
-    let confine = Confine::new(platform, &settings.state_dir, workspace.path(), &scratch)
-        .map_err(ExecError::Confine)?;
+    let reach = Reach {
+        path_env: &settings.path,
+        home: settings.home.as_deref(),
+        network,
+    };
+    let confine = Confine::new(
+        platform,
+        &settings.state_dir,
+        workspace.path(),
+        &scratch,
+        reach,
+    )
+    .map_err(ExecError::Confine)?;
     confine.probe(&settings.path).map_err(ExecError::Confine)?;
     Ok(confine)
 }
@@ -172,7 +185,8 @@ impl Island {
         let (mut workspace, copied) =
             Workspace::snapshot(&settings.state_dir, origin, task_id, &settings.path)?;
         workspace.faults = settings.faults().clone();
-        let confine = confine_over(platform, settings, &workspace)?;
+        // A session asks the person per command and holds no network grant (larry#498).
+        let confine = confine_over(platform, settings, &workspace, false)?;
         let base = workspace.head()?;
         Ok(Island {
             workspace,

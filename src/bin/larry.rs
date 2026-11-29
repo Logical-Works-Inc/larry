@@ -93,7 +93,18 @@ struct Subcommand {
 
 /// The variables a command reads that runs a task through the executor: the
 /// state directory, the tenant, the policy, the command timeout, the fence control and the model settings.
-const EXECUTOR_ENV: &str = "LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*";
+macro_rules! executor_env {
+    () => {
+        "LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*"
+    };
+}
+
+/// What the doors with no operator beside them read: `larry mcp`.
+const EXECUTOR_ENV: &str = executor_env!();
+
+/// What `larry exec` reads: the executor's variables and the operator's confinement opt-out
+/// (larry#498).
+const EXEC_ENV: &str = concat!(executor_env!(), ", LARRY_EXEC_OPEN");
 
 /// What `larry acp` reads: the executor's variables and how long it waits for
 /// the client's permission answer (larry#507).
@@ -114,7 +125,7 @@ static COMMANDS: [Subcommand; 14] = [
         summary: "print this help and exit",
         env: NO_ENV,
         // Words after it still get the help, so `larry help me` helps.
-        run: |_rest| ran("larry help", help_once()),
+        run: |_rest| ran("larry help", write_line(&help_text().trim_end())),
     },
     Subcommand {
         name: "mcp",
@@ -144,7 +155,7 @@ static COMMANDS: [Subcommand; 14] = [
     Subcommand {
         name: "exec",
         summary: "run a task document from stdin",
-        env: EXECUTOR_ENV,
+        env: EXEC_ENV,
         run: |rest| bare(rest).and_then(|()| judged(exec_once())),
     },
     Subcommand {
@@ -168,7 +179,7 @@ static COMMANDS: [Subcommand; 14] = [
     Subcommand {
         name: "eval",
         summary: "run a matched task set as one priced arm",
-        env: "LARRY_STATE_DIR, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
+        env: "LARRY_STATE_DIR, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_EXEC_OPEN, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
         run: |rest| bare(rest).and_then(|()| ran("", eval_once())),
     },
     Subcommand {
@@ -236,11 +247,10 @@ fn help_text() -> String {
     text
 }
 
-/// `larry help`, `larry --help` and `larry -h`: print the help and exit 0.
-fn help_once() -> io::Result<()> {
+/// Writes one line to standard output and flushes it.
+fn write_line(line: &dyn fmt::Display) -> io::Result<()> {
     let mut out = io::stdout().lock();
-    out.write_all(help_text().as_bytes())
-        .and_then(|()| out.flush())
+    writeln!(out, "{line}").and_then(|()| out.flush())
 }
 
 /// Why `larry model` failed; each variant keeps its cause.
@@ -293,10 +303,7 @@ fn model_once() -> Result<(), ModelCheck> {
     let completion: Completion = client
         .complete(&[Message::new(Role::User, prompt)])
         .map_err(|error: ModelError| ModelCheck::Exchange(error))?;
-    let mut out = io::stdout().lock();
-    writeln!(out, "{}", completion.content())
-        .and_then(|()| out.flush())
-        .map_err(ModelCheck::Reply)
+    write_line(&completion.content()).map_err(ModelCheck::Reply)
 }
 
 /// Writes one diagnostic line to standard error, never to the protocol stream.
@@ -321,10 +328,7 @@ fn read_stdin(limit: u64) -> Result<Vec<u8>, ExecError> {
 
 /// Writes one line to standard output.
 fn print_line(line: &dyn fmt::Display) -> Result<(), ExecError> {
-    let mut out = io::stdout().lock();
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(ExecError::Output)
+    write_line(line).map_err(ExecError::Output)
 }
 
 /// `larry exec`: parse the task document on standard input, run it in a fresh clone,
@@ -449,8 +453,7 @@ fn serve_once() -> Result<(), Failed<larry_demo::serve::ServeError>> {
             "probe": format!("http://{addr}/t/{{tenant}}{path}"),
             "keyed_tenants": keyed,
         });
-        let mut out = io::stdout().lock();
-        writeln!(out, "{line}").and_then(|()| out.flush())
+        write_line(&line)
     })
     .map_err(Failed::Run)
 }
@@ -465,10 +468,7 @@ fn serve_key_once(tenant: &str) -> Result<(), Failed<larry_demo::serve::ServeErr
         "key": key,
         "shown": "once: only its digest is stored; issuing again rotates it",
     });
-    let mut out = io::stdout().lock();
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
+    write_line(&line).map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
 }
 
 /// `larry serve revoke <tenant>`: delete the tenant's key digest from `LARRY_STATE_DIR`, so a
@@ -481,10 +481,7 @@ fn serve_revoke_once(tenant: &str) -> Result<(), Failed<larry_demo::serve::Serve
         "revoked": true,
         "takes_effect": "a running serve on SIGHUP; a stopped one at its next start",
     });
-    let mut out = io::stdout().lock();
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
+    write_line(&line).map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
 }
 
 /// `larry serve provision <root>`: persist the current operator policy and one

@@ -13,7 +13,9 @@ use super::exchange::{Cancel, Exchanges};
 use super::pacing::{self, Jitter};
 use super::route::Kind;
 use super::wire;
-use super::{Completion, Limiter, MAX_MESSAGES, MAX_REPLY_BYTES, Message, ModelError, RouteError};
+use super::{
+    Completion, Limiter, MAX_MESSAGES, MAX_REPLY_BYTES, Message, ModelError, RouteError, Tool,
+};
 
 /// The `User-Agent` every request names itself with (larry#230): a gateway that
 /// meters or routes by client sees Larry and its version, not the HTTP library's.
@@ -35,6 +37,8 @@ pub(crate) struct Request {
     body: Vec<u8>,
     /// The messages it carries.
     messages: usize,
+    /// Whether it offers tools, so its reply may call one.
+    offered: bool,
 }
 
 impl Request {
@@ -161,14 +165,30 @@ impl ModelClient {
     /// The request for `messages`, encoded once: a terminal session measures the
     /// bytes it would send and then sends exactly those (larry#235).
     pub(crate) fn encode(&self, messages: &[Message]) -> Request {
+        self.encode_offering(messages, &[])
+    }
+
+    /// Whether a terminal session offers this client's route its steps as
+    /// function tools. The Messages and Responses shapes keep the JSON protocol
+    /// until their own adapters speak tools (larry#713, larry#714, ADR 0185).
+    pub(crate) const fn native_tools(&self) -> bool {
+        matches!(self.config.kind(), Kind::OpenAiChat)
+    }
+
+    /// [`ModelClient::encode`] offering `tools` in the chat shape; a caller
+    /// passes none for a route [`ModelClient::native_tools`] refuses.
+    pub(crate) fn encode_offering(&self, messages: &[Message], tools: &[Tool]) -> Request {
+        let offered = !tools.is_empty();
+        let (model, temperature) = (self.config.model(), self.config.temperature());
+        let body = if offered {
+            wire::tool_request_body(model, temperature, messages, tools)
+        } else {
+            wire::request_body(self.config.kind(), model, temperature, messages)
+        };
         Request {
-            body: wire::request_body(
-                self.config.kind(),
-                self.config.model(),
-                self.config.temperature(),
-                messages,
-            ),
+            body,
             messages: messages.len(),
+            offered,
         }
     }
 
@@ -223,7 +243,7 @@ impl ModelClient {
             reserve_tokens,
             reserve_micros,
         )?;
-        let completion = match self.with_retry(&request.body, cancel) {
+        let completion = match self.with_retry(request, cancel) {
             Ok(completion) => completion,
             Err(refusal) => {
                 // A cancelled call may already be billed upstream, so it settles at its hold,
@@ -297,14 +317,14 @@ impl ModelClient {
     /// spent on the injected clock since the first try (larry#436).
     fn with_retry(
         &self,
-        body: &[u8],
+        request: &Request,
         cancel: Option<Cancel<'_>>,
     ) -> Result<Completion, ModelError> {
         let policy = self.config.retry();
         let started = self.clock.now();
         let mut failures: u32 = 0;
         loop {
-            let refusal = match self.attempt(body, cancel) {
+            let refusal = match self.attempt(request, cancel) {
                 Ok(completion) => return Ok(completion),
                 Err(refusal) => refusal,
             };
@@ -333,7 +353,11 @@ impl ModelClient {
     }
 
     /// One exchange: post the body, read the reply, and map the outcome.
-    fn attempt(&self, body: &[u8], cancel: Option<Cancel<'_>>) -> Result<Completion, ModelError> {
+    fn attempt(
+        &self,
+        request: &Request,
+        cancel: Option<Cancel<'_>>,
+    ) -> Result<Completion, ModelError> {
         // `timeout` bounds each phase; `deadline` bounds the whole exchange, so a
         // gateway trickling bytes cannot hold one attempt past the configured bound.
         let kind = self.config.kind();
@@ -359,7 +383,7 @@ impl ModelClient {
             }
         }
         let url = format!("{}{}", self.config.base_url(), kind.path());
-        let response = self.exchanges.post(url, body, options, cancel)?;
+        let response = self.exchanges.post(url, &request.body, options, cancel)?;
         if !(200..300).contains(&response.status()) {
             let retry_after = response
                 .headers()
@@ -372,7 +396,11 @@ impl ModelClient {
                 response.body(),
             ));
         }
-        wire::parse_completion(kind, response.body())
+        if request.offered {
+            wire::parse_called(response.body())
+        } else {
+            wire::parse_completion(kind, response.body())
+        }
     }
 }
 

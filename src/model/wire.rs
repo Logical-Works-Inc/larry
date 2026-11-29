@@ -8,7 +8,11 @@
 use lgwks_std::json::{self, Map, Value, json};
 
 use super::route::Kind;
-use super::{Completion, Message, ModelError, Usage};
+use super::{Called, Completion, Message, ModelError, Tool, Usage};
+
+/// The tool members of the chat shape (ADR 0185).
+#[path = "wire_tools.rs"]
+mod tools;
 
 /// The `max_tokens` an Anthropic Messages request carries: the API refuses a
 /// request without one, and the per-route context bound stays `request_bytes`,
@@ -45,12 +49,30 @@ fn body_base(model: &str, temperature: Option<f64>) -> Map {
 
 /// The OpenAI chat-completions shape: model, messages and the temperature when pinned.
 fn openai_body(model: &str, temperature: Option<f64>, messages: &[Message]) -> Vec<u8> {
-    let turns: Vec<Value> = messages
-        .iter()
-        .map(|turn| json!({ "role": turn.role.as_str(), "content": turn.content }))
-        .collect();
+    Value::Object(openai_members(model, temperature, messages))
+        .to_string()
+        .into_bytes()
+}
+
+/// The members of a chat-completions request.
+fn openai_members(model: &str, temperature: Option<f64>, messages: &[Message]) -> Map {
+    let turns: Vec<Value> = messages.iter().map(tools::chat_turn).collect();
     let mut object = body_base(model, temperature);
     object.insert(String::from("messages"), Value::Array(turns));
+    object
+}
+
+/// A chat-completions request that offers `offered` as function tools, one call
+/// to a reply (larry#715 runs several).
+pub(super) fn tool_request_body(
+    model: &str,
+    temperature: Option<f64>,
+    messages: &[Message],
+    offered: &[Tool],
+) -> Vec<u8> {
+    let mut object = openai_members(model, temperature, messages);
+    object.insert(String::from("tools"), tools::declared(offered));
+    object.insert(String::from("parallel_tool_calls"), json!(false));
     Value::Object(object).to_string().into_bytes()
 }
 
@@ -104,26 +126,49 @@ const FINISHED: [&str; 3] = ["stop", "end_turn", "stop_sequence"];
 pub(super) fn parse_completion(kind: Kind, body: &[u8]) -> Result<Completion, ModelError> {
     let text = std::str::from_utf8(body).map_err(ModelError::NotUtf8)?;
     match kind {
-        Kind::OpenAiChat => parse_chat(text),
+        Kind::OpenAiChat => parse_chat(text, false),
         Kind::AnthropicMessages => parse_anthropic(text),
         Kind::OpenAiResponses => parse_responses(text),
     }
 }
 
-/// One OpenAI chat-completions reply.
-fn parse_chat(text: &str) -> Result<Completion, ModelError> {
+/// Read the reply to a chat request that offered tools: it may finish with
+/// `tool_calls` and carry no content (ADR 0185).
+pub(super) fn parse_called(body: &[u8]) -> Result<Completion, ModelError> {
+    parse_chat(
+        std::str::from_utf8(body).map_err(ModelError::NotUtf8)?,
+        true,
+    )
+}
+
+/// One OpenAI chat-completions reply, to a request that did or did not offer tools.
+fn parse_chat(text: &str, offered: bool) -> Result<Completion, ModelError> {
     let document = leading_document(text)?;
-    finished(&document)?;
-    let content = document
+    finished(&document, offered)?;
+    let choice = document
         .get("choices")
-        .and_then(|choices| choices.get(0_usize))
+        .and_then(|choices| choices.get(0_usize));
+    let called = match choice.filter(|_| offered) {
+        Some(choice) => tools::called(choice),
+        None => Called::Nothing,
+    };
+    let said = choice
         .and_then(|choice| choice.get("message"))
         .and_then(|message| message.get("content"))
-        .and_then(Value::as_str)
-        .ok_or(ModelError::Malformed("the reply has no message content"))?;
+        .and_then(Value::as_str);
+    let content = match said {
+        Some(content) => content,
+        None => {
+            if called == Called::Nothing {
+                return Err(ModelError::Malformed("the reply has no message content"));
+            }
+            ""
+        }
+    };
     Ok(Completion {
         content: content.to_owned(),
         usage: usage_of(&document),
+        called,
     })
 }
 
@@ -160,6 +205,7 @@ fn parse_anthropic(text: &str) -> Result<Completion, ModelError> {
     Ok(Completion {
         content,
         usage: anthropic_usage(&document),
+        called: Called::Nothing,
     })
 }
 
@@ -204,6 +250,7 @@ fn parse_responses(text: &str) -> Result<Completion, ModelError> {
     Ok(Completion {
         content,
         usage: responses_usage(&document),
+        called: Called::Nothing,
     })
 }
 
@@ -225,8 +272,9 @@ pub(crate) fn structured_content(text: &str) -> Result<String, ModelError> {
 
 /// Refuses a reply whose first choice does not say the model finished it. A missing or `null`
 /// reason is a cut reply named `absent`: no served route is documented to omit it, so silence
-/// is no proof (larry#513). A reason that is not text is malformed (larry#396).
-fn finished(document: &Value) -> Result<(), ModelError> {
+/// is no proof (larry#513). A reason that is not text is malformed (larry#396). A request
+/// that offered tools is also finished by `tool_calls` (ADR 0185).
+fn finished(document: &Value, offered: bool) -> Result<(), ModelError> {
     let reason = match document
         .get("choices")
         .and_then(|choices| choices.get(0_usize))
@@ -244,6 +292,7 @@ fn finished(document: &Value) -> Result<(), ModelError> {
     if FINISHED
         .iter()
         .any(|done| reason.eq_ignore_ascii_case(done))
+        || (offered && reason == "tool_calls")
     {
         return Ok(());
     }
@@ -357,6 +406,7 @@ fn leading_document(text: &str) -> Result<Value, ModelError> {
     let mut chunks = 0_usize;
     let mut usage = Value::Null;
     let mut finish = Value::Null;
+    let mut calls = tools::Assembly::default();
     for (number, line) in text.lines().enumerate() {
         let Some(payload) = line.trim_start().strip_prefix("data:") else {
             continue;
@@ -382,12 +432,20 @@ fn leading_document(text: &str) -> Result<Value, ModelError> {
         {
             finish = reason.clone();
         }
-        if let Some(delta) = choice
-            .and_then(|choice| choice.get("delta"))
+        let delta = choice.and_then(|choice| choice.get("delta"));
+        let said = delta
             .and_then(|delta| delta.get("content"))
-            .and_then(Value::as_str)
-        {
-            assembled.push_str(delta);
+            .and_then(Value::as_str);
+        if let Some(said) = said {
+            assembled.push_str(said);
+        }
+        let parts = delta
+            .and_then(|delta| delta.get("tool_calls"))
+            .and_then(Value::as_array);
+        if let Some(parts) = parts {
+            calls.absorb(parts);
+        }
+        if said.is_some() || parts.is_some() {
             chunks = chunks.saturating_add(1);
         }
     }
@@ -396,8 +454,9 @@ fn leading_document(text: &str) -> Result<Value, ModelError> {
             "the reply is not a completion document",
         ));
     }
+    let message = json!({ "content": assembled, "tool_calls": calls.into_calls() });
     Ok(json!({
-        "choices": [{ "message": { "content": assembled }, "finish_reason": finish }],
+        "choices": [{ "message": message, "finish_reason": finish }],
         "usage": usage,
     }))
 }

@@ -8,6 +8,8 @@
 
 #[path = "e2e_journey/ask.rs"]
 mod asking;
+#[path = "e2e_journey/confine_default.rs"]
+mod confine_default;
 #[path = "support/coverage.rs"]
 mod coverage;
 #[path = "e2e_journey/edit.rs"]
@@ -18,6 +20,10 @@ mod http_wire;
 mod input;
 #[path = "support/journey.rs"]
 mod journey;
+#[path = "support/larry_cli.rs"]
+mod larry_cli;
+#[path = "support/larry_guard.rs"]
+mod larry_guard;
 #[path = "e2e_journey/mcp.rs"]
 mod mcp;
 #[path = "support/mock_model.rs"]
@@ -34,6 +40,8 @@ mod pty;
 mod quit;
 #[path = "e2e_journey/read.rs"]
 mod read;
+#[path = "support/sealed_report.rs"]
+mod sealed_report;
 #[path = "e2e_journey/sessions.rs"]
 mod sessions;
 #[path = "support/terminal_cases.rs"]
