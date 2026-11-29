@@ -1,8 +1,10 @@
 //! Sealed runs leave the runtime (larry#489).
 //!
-//! A tick that starts with a full run table retires every run that can never do
-//! anything again: a terminal run, or one still in `Draft` that no question
-//! tracks, with no command pending and every reserved effect reconciled. Its
+//! A tick that starts with a full run table, or with a journal past four fifths
+//! of either ceiling or refused an append for room (larry#764), retires every
+//! run that can never do anything again: a terminal run, or one still in `Draft`
+//! that no question tracks, with no command pending and every reserved effect
+//! reconciled. An admission refused at the journal's reserve does the same. Its
 //! entries leave a memory journal, its view leaves the projection, and the
 //! journal keeps what still answers for it and refuses a replay: the projection
 //! reports the run's last state and tenant. Open work is never retired,
@@ -29,7 +31,8 @@ where
     P: ProjectionBackend + Default,
     O: EffectOwner,
 {
-    /// Retires what can leave, when the run table of a memory journal is full.
+    /// Retires what can leave, when the run table of a memory journal is full or
+    /// the journal is pressed for room.
     ///
     /// # Errors
     ///
@@ -37,7 +40,8 @@ where
     pub(super) fn retire_if_due(&mut self) -> Result<(), RuntimeError> {
         // Every tracked run has a view, so the views alone say when the table
         // can be full.
-        if self.journal.is_durable() || self.projection.run_count() < self.settings.run_capacity {
+        let roomy = self.projection.run_count() < self.settings.run_capacity;
+        if self.journal.is_durable() || (roomy && !self.journal.is_pressed()) {
             return Ok(());
         }
         let leaving = self.retirable()?;
@@ -55,7 +59,7 @@ where
                 *count = count.saturating_sub(1);
             }
         }
-        self.questions = approval::Book::rebuild(&self.journal);
+        self.questions = approval::Book::rebuild(&self.journal)?;
         Ok(())
     }
 

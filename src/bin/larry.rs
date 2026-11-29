@@ -8,6 +8,7 @@ use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use larry_demo::executor::mcp_servers::{ServerError, run as mcp_run};
 use larry_demo::executor::routes::{RouteCliError, run as route_run};
 use larry_demo::executor::{
     ExecError, MAX_REPORT_BYTES, Report, Settings, Task, Verdict, admit_egress, command_limits,
@@ -115,18 +116,13 @@ static COMMANDS: [Subcommand; 15] = [
         summary: "print this help and exit",
         env: NO_ENV,
         // Words after it still get the help, so `larry help me` helps.
-        run: |_rest| ran("larry help", help_once()),
+        run: |_rest| ran("larry help", write_line(&help_text().trim_end())),
     },
     Subcommand {
         name: "mcp",
-        summary: "serve MCP over stdin and stdout",
+        summary: "serve MCP over stdin and stdout; `mcp add|list|remove` keep your MCP servers",
         env: EXECUTOR_ENV,
-        run: |rest| {
-            bare(rest)?;
-            // Task runners write too, so the server takes the handle, not one thread's lock.
-            let served = larry_demo::mcp::serve(io::stdin().lock(), io::stdout());
-            ran("MCP server failed", served)
-        },
+        run: run_mcp,
     },
     Subcommand {
         name: "acp",
@@ -248,11 +244,10 @@ fn help_text() -> String {
     text
 }
 
-/// `larry help`, `larry --help` and `larry -h`: print the help and exit 0.
-fn help_once() -> io::Result<()> {
+/// Writes one line to standard output and flushes it.
+fn write_line(line: &dyn fmt::Display) -> io::Result<()> {
     let mut out = io::stdout().lock();
-    out.write_all(help_text().as_bytes())
-        .and_then(|()| out.flush())
+    writeln!(out, "{line}").and_then(|()| out.flush())
 }
 
 /// Why `larry model` failed; each variant keeps its cause.
@@ -305,10 +300,7 @@ fn model_once() -> Result<(), ModelCheck> {
     let completion: Completion = client
         .complete(&[Message::new(Role::User, prompt)])
         .map_err(|error: ModelError| ModelCheck::Exchange(error))?;
-    let mut out = io::stdout().lock();
-    writeln!(out, "{}", completion.content())
-        .and_then(|()| out.flush())
-        .map_err(ModelCheck::Reply)
+    write_line(&completion.content()).map_err(ModelCheck::Reply)
 }
 
 /// Writes one diagnostic line to standard error, never to the protocol stream.
@@ -333,10 +325,7 @@ fn read_stdin(limit: u64) -> Result<Vec<u8>, ExecError> {
 
 /// Writes one line to standard output.
 fn print_line(line: &dyn fmt::Display) -> Result<(), ExecError> {
-    let mut out = io::stdout().lock();
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(ExecError::Output)
+    write_line(line).map_err(ExecError::Output)
 }
 
 /// `larry exec`: parse the task document on standard input, run it in a fresh clone,
@@ -373,6 +362,26 @@ fn verify_once() -> Result<bool, ExecError> {
         "proof": verdict.proof(),
     }))?;
     Ok(verdict.accepted())
+}
+
+/// `larry mcp` serves MCP; `larry mcp add|list|remove` keep your MCP servers (larry#726).
+fn run_mcp(rest: &[OsString]) -> Result<ExitCode, Refusal> {
+    let word = rest.first().and_then(|word| word.to_str());
+    if matches!(word, Some("add" | "list" | "remove")) {
+        return ran("", mcp_servers_once(rest));
+    }
+    bare(rest)?;
+    // Task runners write too, so the server takes the handle, not one thread's lock.
+    let served = larry_demo::mcp::serve(io::stdin().lock(), io::stdout());
+    ran("MCP server failed", served)
+}
+
+/// Keeps the tenant's MCP servers in the state directory. Every word must be UTF-8 text.
+fn mcp_servers_once(rest: &[OsString]) -> Result<(), Failed<ServerError>> {
+    let words: Option<Vec<&str>> = rest.iter().map(|word| word.to_str()).collect();
+    let words = words.ok_or(Failed::Run(ServerError::Usage))?;
+    let read = process_env().map_err(Failed::Env)?;
+    mcp_run(&read, &words, &mut io::stdout().lock()).map_err(Failed::Run)
 }
 
 /// `larry route add|list|remove|default|resolve`: the tenant's model routes in the
@@ -416,14 +425,10 @@ fn key_rotate_once() -> Result<(), ExecError> {
 /// `larry key` with no word prints the key; `larry key rotate` rotates it; any
 /// other shape is refused before anything is minted.
 fn key_run(rest: &[OsString]) -> Result<ExitCode, Refusal> {
-    let words: Option<Vec<&str>> = rest.iter().map(|word| word.to_str()).collect();
-    let words = words.ok_or(Refusal::Unknown)?;
-    if words.is_empty() {
-        ran("", key_once())
-    } else if words.as_slice() == ["rotate"] {
-        ran("", key_rotate_once())
-    } else {
-        Err(Refusal::Unknown)
+    match *rest {
+        [] => ran("", key_once()),
+        [ref sub] if sub == "rotate" => ran("", key_rotate_once()),
+        _ => Err(Refusal::Unknown),
     }
 }
 
@@ -452,8 +457,7 @@ fn serve_once() -> Result<(), Failed<larry_demo::serve::ServeError>> {
             "probe": format!("{origin}/t/{{tenant}}{path}"),
             "keyed_tenants": keyed,
         });
-        let mut out = io::stdout().lock();
-        writeln!(out, "{line}").and_then(|()| out.flush())
+        write_line(&line)
     })
     .map_err(Failed::Run)
 }
@@ -468,10 +472,7 @@ fn serve_key_once(tenant: &str) -> Result<(), Failed<larry_demo::serve::ServeErr
         "key": key,
         "shown": "once: only its digest is stored; issuing again rotates it",
     });
-    let mut out = io::stdout().lock();
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
+    write_line(&line).map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
 }
 
 /// `larry serve revoke <tenant>`: delete the tenant's key digest from `LARRY_STATE_DIR`, so a
@@ -484,10 +485,7 @@ fn serve_revoke_once(tenant: &str) -> Result<(), Failed<larry_demo::serve::Serve
         "revoked": true,
         "takes_effect": "a running serve on SIGHUP; a stopped one at its next start",
     });
-    let mut out = io::stdout().lock();
-    writeln!(out, "{line}")
-        .and_then(|()| out.flush())
-        .map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
+    write_line(&line).map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
 }
 
 /// `larry serve provision <root>`: persist the current operator policy and one
