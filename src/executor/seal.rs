@@ -1,5 +1,5 @@
 //! What one finished run seals: its results, its diff, its proof and, when the whole-task
-//! deadline spent it, the spent deadline beside the results (larry#439, larry#701).
+//! deadline spent it, the spent deadline beside the results (larry#439, larry#701, larry#711).
 
 use super::Report;
 use super::proof::PROOF;
@@ -22,8 +22,8 @@ pub(super) struct SealedRun<'a> {
     pub(super) authored: Option<Vec<lgwks_std::json::Value>>,
     /// The change as it stood after the acceptance commands, or `None` when the tree is gone.
     pub(super) diff: Option<Diff>,
-    /// What the proof commands did; the seal derives the strength from it. `None` when the run
-    /// was stopped before them.
+    /// The floor and what the proof commands did; the seal derives the strength from it.
+    /// `None` when the run was stopped before them.
     pub(super) proof: Option<lgwks_std::json::Value>,
     /// The spent whole-task deadline, when one ended the run.
     pub(super) deadline_ms: Option<u64>,
@@ -36,8 +36,8 @@ pub(super) struct SealedRun<'a> {
 /// Seals `seal` under the tenant's key: the results, the diff, the proof and, when the
 /// deadline spent the run, the spent deadline beside the results, so a run that already wrote
 /// is accounted for (larry#439). `accepted` derives false whenever the deadline member is
-/// present, and `larry verify` re-derives it and the proof's strength. The receipt names the
-/// key id that sealed it, so a rotated key verifies old receipts by id (larry#211).
+/// present or the proof is under its floor, and `larry verify` re-derives it. The receipt
+/// names the key id that sealed it, so a rotated key verifies old receipts by id (larry#211).
 pub(super) fn seal_run(seal: SealedRun<'_>, id: i64, key: &lgwks_std::sign::SecretKey) -> Report {
     let mut body = lgwks_std::json::json!({
         "task_id": seal.task_id,

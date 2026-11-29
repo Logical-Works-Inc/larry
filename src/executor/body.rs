@@ -1,7 +1,7 @@
 //! What the admission gate runs for one task, effect by effect (larry#768): the clone, the
 //! "before" numbers and the reading of a brief's files are the task's own effect; each model call
-//! of the brief is its own (larry#769), as is each acceptance command; the proof commands are
-//! one; then the one seal (larry#439, larry#701).
+//! of the brief is its own (larry#769), as is each acceptance command; the proof commands, which
+//! the repo's floor is judged on, are one; then the one seal (larry#439, larry#701, larry#711).
 
 use std::path::Path;
 use std::rc::Rc;
@@ -70,6 +70,8 @@ pub(super) struct Stage<'env> {
     brief: Option<author::Authoring<'env>>,
     /// The "before" numbers.
     before: Vec<Option<String>>,
+    /// The repo's proof floor as the proof seals it, `null` when no root has one.
+    floor: Value,
     /// Whether the deadline is already spent.
     spent: bool,
     /// Whether the commands run confined.
@@ -88,12 +90,12 @@ pub(super) fn prepare_task<'env>(
 ) -> Result<Stage<'env>, ExecError> {
     let TaskRun {
         task,
+        repository,
         settings,
         task_id,
         limits,
         prepared,
         watch,
-        ..
     } = run;
     let ledger = &prepared.ledger;
     let deadline = ceiling::Deadline::start(clock, limits);
@@ -108,6 +110,11 @@ pub(super) fn prepare_task<'env>(
     if confined {
         confine::supported(confine::Platform::host()).map_err(ExecError::Confine)?;
     }
+    // The repo's floor is read before anything runs: a store that cannot answer runs nothing.
+    let floor = match ledger.proof_floor(&prepared.tenant_text, repository)? {
+        Some(floor) => floor.to_json(),
+        None => Value::Null,
+    };
     let step = author::model_step(task, settings, ledger, task_id)?;
     deadline.cap(limits.timeout)?;
     let workspace = clone(run, task_id)?;
@@ -139,6 +146,7 @@ pub(super) fn prepare_task<'env>(
         confine,
         brief,
         before,
+        floor,
         spent,
         confined,
         network,
@@ -169,6 +177,7 @@ pub(super) fn finish_task<'env>(
         confine,
         brief,
         before,
+        floor,
         spent,
         confined,
         network,
@@ -200,7 +209,7 @@ pub(super) fn finish_task<'env>(
     // A run the gate stopped measured nothing, so it seals no proof.
     let proof = match ran.denied {
         Some(_) => None,
-        None => effects.prove(commands, before, &mut ran)?,
+        None => effects.prove(commands, floor, before, &mut ran)?,
     };
     let tenant_seal = prepared.seal();
     Ok(seal_run(
@@ -354,11 +363,13 @@ impl<'env> Effects<'env> {
         Ok(())
     }
 
-    /// The report's proof member: the proof commands run as one effect, or `None` when the
-    /// gate refused it. A plan that starts no command records its claims and is no effect.
+    /// The report's proof member beside the repo's `floor`: the proof commands run as one
+    /// effect, or `None` when the gate refused it. A plan that starts no command records its
+    /// claims and is no effect.
     fn prove(
         &self,
         commands: &mut Commands<'env, '_>,
+        floor: Value,
         before: Vec<Option<String>>,
         ran: &mut Ran,
     ) -> Result<Option<Value>, ExecError> {
@@ -369,7 +380,7 @@ impl<'env> Effects<'env> {
         let work = move || {
             let mut runner = run.runner(&deadline, spent);
             let place = place((*confine).as_ref(), tree.path());
-            let proof = runner.after(plan, &before, place, tree.path())?;
+            let proof = runner.after(plan, &floor, &before, place, tree.path())?;
             Ok((proof, runner.spent))
         };
         let reach = if plan.runs_commands() {

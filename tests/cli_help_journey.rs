@@ -28,7 +28,7 @@ mod temp_dir;
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Output, Stdio};
+use std::process::Stdio;
 
 use deadline::await_event;
 use larry_cli::{spawn_larry_args, spawn_larry_on, stderr_of};
@@ -39,7 +39,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// Every subcommand the binary dispatches, as its arms name them (larry#228).
 /// A new arm that help forgets fails `help_lists_every_subcommand_with_its_env`.
-const SUBCOMMANDS: [&str; 14] = [
+const SUBCOMMANDS: [&str; 15] = [
     "help",
     "mcp",
     "acp",
@@ -53,6 +53,7 @@ const SUBCOMMANDS: [&str; 14] = [
     "governance",
     "tracker",
     "mascot",
+    "floor",
     "serve",
 ];
 
@@ -74,11 +75,6 @@ const VARIABLES: [&str; 13] = [
     "LARRY_KEY_*",
 ];
 
-/// Runs `larry <word>` to its end with no environment beyond PATH.
-fn run_word(word: &str) -> Result<Output, Box<dyn Error>> {
-    Ok(spawn_larry_args(&[word], &[], b"")?.wait_with_output()?)
-}
-
 /// The first word of each help line indented by two spaces, in order.
 fn help_rows(help: &str) -> Vec<&str> {
     help.lines()
@@ -92,7 +88,7 @@ fn help_rows(help: &str) -> Vec<&str> {
 #[test]
 fn help_lists_every_subcommand_with_its_env() -> TestResult {
     for spelling in ["help", "--help", "-h"] {
-        let output = run_word(spelling)?;
+        let output = spawn_larry_args(&[spelling], &[], b"")?.wait_with_output()?;
         assert_eq!(
             output.status.code(),
             Some(0),
@@ -136,7 +132,7 @@ fn help_lists_every_subcommand_with_its_env() -> TestResult {
 /// and each of those words name the variable that moves it (larry#487).
 #[test]
 fn help_names_the_journal_key_file_for_every_door_that_runs_a_task() -> TestResult {
-    let output = run_word("help")?;
+    let output = spawn_larry_args(&["help"], &[], b"")?.wait_with_output()?;
     let help = String::from_utf8(output.stdout)?;
     let named = |opening: &str| {
         help.lines()
@@ -156,7 +152,7 @@ fn help_names_the_journal_key_file_for_every_door_that_runs_a_task() -> TestResu
 /// first-time user with a typo is never left without a next step.
 #[test]
 fn an_unknown_word_is_refused_and_names_help() -> TestResult {
-    let output = run_word("nonsense")?;
+    let output = spawn_larry_args(&["nonsense"], &[], b"")?.wait_with_output()?;
     assert_eq!(output.status.code(), Some(1), "a refusal exits 1");
     let stderr = stderr_of(&output);
     assert_eq!(stderr.lines().count(), 1, "one refusal line: {stderr:?}");
@@ -461,6 +457,86 @@ fn a_dropped_larry_guard_leaves_no_orphan() -> TestResult {
     assert!(
         ps::sample(&pid).is_none(),
         "larry {pid} is gone with its guard"
+    );
+    Ok(())
+}
+
+/// The `serve` verbs are their own launcher module and the code map names it, so a change
+/// to them is found where the map says (size law, Director 2026-10-10; ADR 0054).
+#[test]
+fn the_codebook_names_the_serve_launcher_module() -> TestResult {
+    let module = "src/bin/larry/serve_cli.rs";
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = std::fs::read_to_string(root.join(module))?;
+    assert!(
+        source.contains("fn run_serve"),
+        "{module} owns the serve verbs"
+    );
+    // The code map is the CODEBOOK.md index over one part per organ (ADR 0205).
+    let launcher = std::fs::read_to_string(root.join("docs/codebook/launcher.md"))?;
+    assert!(
+        launcher.contains(module),
+        "the launcher part of the code map names {module}"
+    );
+    let serve = std::fs::read_to_string(root.join("docs/codebook/serve.md"))?;
+    assert!(
+        serve.contains("`serve::front`"),
+        "the serve part names the TLS front the serve verbs start (larry#505)"
+    );
+    Ok(())
+}
+
+/// Each `serve` verb runs only under its own word: `key` issues, `revoke` revokes and
+/// `provision` records a root. Every near miss of a verb (one letter dropped, upper case,
+/// a trailing letter) is refused with nothing written (larry#88, ADR 0054; POSIX exit status).
+#[test]
+fn each_serve_verb_runs_only_under_its_own_word() -> TestResult {
+    let state = TempDir::new()?;
+    let env = [("LARRY_STATE_DIR", state.path().as_os_str())];
+    let serve = |verb: &str, operand: &str| spawn_larry_args(&["serve", verb, operand], &env, b"");
+
+    for verb in ["key", "revoke", "provision"] {
+        let mut near: Vec<String> = (0..verb.len())
+            .map(|dropped| {
+                let kept = verb.char_indices().filter(|&(at, _)| at != dropped);
+                kept.map(|(_, letter)| letter).collect()
+            })
+            .collect();
+        near.extend([verb.to_uppercase(), format!("{verb}s")]);
+        for word in near {
+            let output = serve(&word, "t1")?.wait_with_output()?;
+            assert_eq!(output.status.code(), Some(1), "{word:?} is refused");
+            assert!(
+                stderr_of(&output).contains("unknown arguments"),
+                "{word:?} is no verb: {}",
+                stderr_of(&output)
+            );
+            assert!(output.stdout.is_empty(), "{word:?} prints nothing");
+        }
+    }
+    assert_eq!(
+        std::fs::read_dir(state.path())?.count(),
+        0,
+        "a refused word writes nothing"
+    );
+
+    let issued = serve("key", "t1")?.wait_with_output()?;
+    assert_eq!(issued.status.code(), Some(0), "{}", stderr_of(&issued));
+    let issued = String::from_utf8(issued.stdout)?;
+    assert!(issued.contains("shown"), "`key` issues: {issued}");
+    let revoked = serve("revoke", "t1")?.wait_with_output()?;
+    assert_eq!(revoked.status.code(), Some(0), "{}", stderr_of(&revoked));
+    let revoked = String::from_utf8(revoked.stdout)?;
+    assert!(
+        revoked.contains("takes_effect"),
+        "`revoke` revokes: {revoked}"
+    );
+    let provision = serve("provision", "/")?.wait_with_output()?;
+    assert_eq!(provision.status.code(), Some(1), "no policy is a refusal");
+    assert!(
+        stderr_of(&provision).contains("LARRY_POLICY"),
+        "`provision` asks for the policy it records: {}",
+        stderr_of(&provision)
     );
     Ok(())
 }
