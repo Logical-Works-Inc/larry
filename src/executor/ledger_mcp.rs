@@ -7,7 +7,7 @@ use lgwks_deps::storefront::rusqlite::{self, OptionalExtension as _};
 use super::Ledger;
 use crate::executor::ExecError;
 
-/// Schema of the added MCP servers, migration step 16 (larry#685).
+/// Schema of the added MCP servers, migration step 17 (larry#685).
 pub(super) const MCP_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS mcp_servers(tenant TEXT NOT NULL, \
     name TEXT NOT NULL, argv TEXT NOT NULL, PRIMARY KEY(tenant, name));";
 

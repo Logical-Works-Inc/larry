@@ -212,19 +212,19 @@ impl Report {
     }
 
     /// The report a ledger recorded, re-derived rather than trusted: its seal is
-    /// checked under this state directory's key and its verdict re-derived, so a
-    /// retry never answers with a record this state directory did not seal
-    /// (larry#182 defect 3).
+    /// checked under `key`, the tenant's key of the id the report names, and its
+    /// verdict re-derived, so a retry never answers with a record this tenant did
+    /// not seal (larry#182 defect 3), and a rotation strands none (larry#501).
     ///
     /// # Errors
     ///
-    /// [`ExecError::Receipt`] when the recorded bytes are not a report this
-    /// directory's key seals.
+    /// [`ExecError::Receipt`] when the recorded bytes are not a report `key`
+    /// sealed.
     pub(crate) fn parse(
         bytes: &[u8],
-        key: &lgwks_std::sign::SecretKey,
+        key: &lgwks_std::sign::PublicKey,
     ) -> Result<Report, ExecError> {
-        let verdict = receipt::verify(bytes, &key.public_key()).map_err(ExecError::Receipt)?;
+        let verdict = receipt::verify(bytes, key).map_err(ExecError::Receipt)?;
         let json = lgwks_std::json::from_slice(bytes)
             .map_err(|cause| ExecError::Receipt(ReceiptError::Malformed(cause)))?;
         Ok(Report {
@@ -543,7 +543,9 @@ fn execute_prepared(
     // (larry#182 defect 3).
     let resumable = task.idempotency_key().is_some();
     if resumable && let Some(earlier) = ledger.report(&task_id, MAX_REPORT_BYTES)? {
-        return Report::parse(&earlier, seal.key);
+        let host = settings.host_key()?;
+        let key = keys::named_key(ledger, host, &prepared.tenant_text, &earlier)?;
+        return Report::parse(&earlier, &key);
     }
     if task.has_model_commands() {
         let report = Report::sealed(

@@ -1,5 +1,5 @@
-//! One receipt key per tenant, and the stored tenant of one state directory
-//! (larry#211).
+//! The tenant a call runs as, and the stored tenant of one state directory
+//! (larry#211). Each tenant's receipt keys are `ledger_receipts`.
 //!
 //! The store keeps one `dir_tenant` row: the default tenant, drawn once from OS
 //! entropy and never derived from a path, so moving the directory keeps every
@@ -8,17 +8,9 @@
 //! ids; a fresh directory draws random. `LARRY_TENANT` selects a named tenant,
 //! derived from the name alone, so two tenants share one state directory and
 //! each seals under its own key.
-//!
-//! Receipt keys live in `receipt_keys(tenant, key_id)`: one active row per
-//! tenant, older rows kept for verification up to [`MAX_KEY_HISTORY`].
-//! `larry key` reads the active public key and never mints; only a run path
-//! mints, at most key id 1 on first use, and `larry key rotate` appends the
-//! next id. A receipt names its `kid`, so a rotated key verifies old receipts
-//! by id and seals new ones under the new id.
 
 use larry_contracts::ids::TenantId;
 use lgwks_deps::storefront::rusqlite::{self, OptionalExtension};
-use lgwks_std::sign::{PublicKey, SecretKey};
 
 use super::Ledger;
 use crate::executor::ExecError;
@@ -41,9 +33,6 @@ pub(super) const STEP_TEN: &str = "CREATE TABLE IF NOT EXISTS dir_tenant(id INTE
 
 /// The empty tenant placeholder step 8 files old rows under before the rename.
 const UNCLAIMED: &str = "";
-
-/// Key ids a tenant keeps for verification, newest first.
-const MAX_KEY_HISTORY: i64 = 16;
 
 impl Ledger {
     /// The store's default tenant: the stored row, drawn once from OS entropy
@@ -156,107 +145,6 @@ impl Ledger {
             None => self.dir_tenant(state)?,
         };
         Ok((tenant, lgwks_std::hex::encode(tenant.as_bytes())))
-    }
-
-    /// The receipt signing key this tenant seals under: the active (newest) row,
-    /// or a fresh key id 1 minted from OS entropy. Only a run path calls this;
-    /// reads use [`Ledger::active_receipt_key`], which never mints.
-    pub(crate) fn signing_key_for(&self, tenant: &str) -> Result<(i64, SecretKey), ExecError> {
-        if let Some(active) = self.active_row(tenant)? {
-            return Ok(active);
-        }
-        let seed = lgwks_std::random::bytes::<32>().map_err(ExecError::Entropy)?;
-        self.conn
-            .execute(
-                "INSERT OR IGNORE INTO receipt_keys (tenant, key_id, seed) VALUES (?1, 1, ?2)",
-                rusqlite::params![tenant, seed.as_slice()],
-            )
-            .map_err(ExecError::Sql)?;
-        self.active_row(tenant)?.ok_or(ExecError::KeyMissing)
-    }
-
-    /// The active receipt key id and public key, if this tenant holds one; a
-    /// tenant with no key yet reads as none, and no seed is drawn (larry#211).
-    pub(crate) fn active_receipt_key(
-        &self,
-        tenant: &str,
-    ) -> Result<Option<(i64, PublicKey)>, ExecError> {
-        Ok(self
-            .active_row(tenant)?
-            .map(|(id, secret)| (id, secret.public_key())))
-    }
-
-    /// Every receipt public key this tenant holds, newest first, for verifying
-    /// a receipt by its key id.
-    pub(crate) fn receipt_public_keys(
-        &self,
-        tenant: &str,
-    ) -> Result<Vec<(i64, PublicKey)>, ExecError> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT key_id, seed FROM receipt_keys WHERE tenant = ?1 ORDER BY key_id DESC")
-            .map_err(ExecError::Sql)?;
-        let mapped = statement
-            .query_map(rusqlite::params![tenant], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
-            })
-            .map_err(ExecError::Sql)?;
-        let mut keys = Vec::new();
-        for entry in mapped {
-            let (id, stored) = entry.map_err(ExecError::Sql)?;
-            let seed = <[u8; 32]>::try_from(stored.as_slice()).map_err(ExecError::KeySeedLength)?;
-            keys.push((id, SecretKey::from_seed(seed).public_key()));
-        }
-        Ok(keys)
-    }
-
-    /// Appends this tenant's next key id and returns it with its secret, so new
-    /// seals move while old receipts still verify by id. History past
-    /// [`MAX_KEY_HISTORY`] is dropped, oldest first.
-    pub(crate) fn rotate_receipt_key(&self, tenant: &str) -> Result<(i64, SecretKey), ExecError> {
-        let next = self
-            .conn
-            .query_row(
-                "SELECT COALESCE(MAX(key_id), 0) + 1 FROM receipt_keys WHERE tenant = ?1",
-                rusqlite::params![tenant],
-                |row| row.get::<_, i64>(0),
-            )
-            .map_err(ExecError::Sql)?;
-        let seed = lgwks_std::random::bytes::<32>().map_err(ExecError::Entropy)?;
-        self.conn
-            .execute(
-                "INSERT INTO receipt_keys (tenant, key_id, seed) VALUES (?1, ?2, ?3)",
-                rusqlite::params![tenant, next, seed.as_slice()],
-            )
-            .map_err(ExecError::Sql)?;
-        self.conn
-            .execute(
-                "DELETE FROM receipt_keys WHERE tenant = ?1 AND key_id NOT IN \
-                 (SELECT key_id FROM receipt_keys WHERE tenant = ?1 ORDER BY key_id DESC LIMIT ?2)",
-                rusqlite::params![tenant, MAX_KEY_HISTORY],
-            )
-            .map_err(ExecError::Sql)?;
-        Ok((next, SecretKey::from_seed(seed)))
-    }
-
-    /// The active (newest) receipt key row, if this tenant holds one; a row
-    /// whose seed is not 32 bytes is damage.
-    fn active_row(&self, tenant: &str) -> Result<Option<(i64, SecretKey)>, ExecError> {
-        self.conn
-            .query_row(
-                "SELECT key_id, seed FROM receipt_keys WHERE tenant = ?1 ORDER BY key_id DESC LIMIT 1",
-                rusqlite::params![tenant],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
-            )
-            .optional()
-            .map_err(ExecError::Sql)?
-            .map(|(id, stored)| {
-                <[u8; 32]>::try_from(stored.as_slice())
-                    .map(SecretKey::from_seed)
-                    .map(|secret| (id, secret))
-                    .map_err(ExecError::KeySeedLength)
-            })
-            .transpose()
     }
 }
 
