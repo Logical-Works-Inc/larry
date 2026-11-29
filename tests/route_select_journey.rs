@@ -17,8 +17,9 @@
 //! ranker's pinned model hash go into the sealed record; without the `rerank`
 //! feature the resolver uses the tenant's default and the record says so).
 //! Requirement proved: a task whose routes all break the tenant rule is
-//! refused before the mock counts a request; the sole eligible route wins and
-//! the record says `sole`; the eligible default wins and the record says
+//! refused before the mock counts a request; the stored residency policy
+//! filters before the choice (larry#743); the sole eligible route wins and the
+//! record says `sole`; the eligible default wins and the record says
 //! `default`; a named route wins past the rule and the record says `named`;
 //! the same task chooses the same route twice; a delayed or padded gateway
 //! still seals the choice; a gateway fault never reads as a selection refusal.
@@ -230,6 +231,62 @@ fn selection_ranks_the_eligible_routes_and_seals_the_winner() -> TestResult {
         ca.assert_sealed_under(&output, "ca")?;
         Ok(())
     })
+}
+
+/// The tenant's stored policy filters before the choice: with only Canada
+/// allowed, the unnamed task passes over the German default to the Canadian
+/// route, and the record says `sole` (larry#743).
+#[test]
+fn selection_passes_over_a_default_outside_the_stored_policy() -> TestResult {
+    let (state, origin) = fixture()?;
+    run(Config::seeded(19), |mock| -> TestResult {
+        let (de, ca) = two_routes(&state, &origin, mock)?;
+        make_default(&state, "de")?;
+        allow_only_canada(&state)?;
+        let output = ca.exec(&de.briefed(None, None)?)?;
+        assert_eq!(selection_method(&output, "ca")?, "sole");
+        ca.assert_sealed_under(&output, "ca")?;
+        Ok(())
+    })
+}
+
+/// With the ranker built, the route that best describes the task but breaks the
+/// stored policy never ranks: the German default loses, the two Canadian routes
+/// rank, and the record says `ranked` with the eligible winner (larry#743, ADR
+/// 0131). Only the Canadian key is in the child's environment.
+#[cfg(feature = "rerank")]
+#[test]
+fn selection_ranks_only_the_routes_the_stored_policy_allows() -> TestResult {
+    let (state, origin) = fixture()?;
+    run(Config::seeded(20), |mock| -> TestResult {
+        let (de, ca) = two_routes(&state, &origin, mock)?;
+        de.add_described("de", Some("writes notes into text files"))?;
+        ca.add_described("ca", Some("writes short text documents"))?;
+        ca.add_described("ca-db", Some("migrates relational databases between hosts"))?;
+        make_default(&state, "de")?;
+        allow_only_canada(&state)?;
+        let output = ca.exec(&de.briefed(None, None)?)?;
+        assert_eq!(selection_method(&output, "ca")?, "ranked");
+        let report = report_of(&output)?;
+        assert_eq!(
+            *report.at("/authored/0/route_selection/ranking")?,
+            lgwks_std::json::json!(["ca", "ca-db"]),
+            "the ranking holds the allowed routes alone"
+        );
+        ca.assert_sealed_under(&output, "ca")?;
+        Ok(())
+    })
+}
+
+/// Stores `CA` as the tenant's residency policy through the shipped binary.
+fn allow_only_canada(state: &TempDir) -> TestResult {
+    let output = larry_route(state.path(), &[], &["residency", "CA"])?;
+    assert!(
+        output.status.success(),
+        "route residency CA: {}",
+        stderr_of(&output)
+    );
+    Ok(())
 }
 
 /// An explicit route always wins: a task naming the German route is served
