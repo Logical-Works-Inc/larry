@@ -239,7 +239,8 @@ fn sim_bounds_per_tick_admission_gated() -> Outcome {
     })
 }
 
-/// Cell 05: 256 commands fill the pending set; the 257th backpressures.
+/// Cell 05: 256 commands fill the pending set; the 257th backpressures, and a
+/// retry of a held one, which takes no place, is answered (larry#491).
 #[test]
 fn sim_bounds_pending_set_backpressures() -> Outcome {
     replay(16_u64..18, |_| -> Sim<usize> {
@@ -249,7 +250,11 @@ fn sim_bounds_pending_set_backpressures() -> Outcome {
             runtime.offer(identity, &body)?;
         }
         let extra = read_work(7, 0, ReconciliationStrategy::Queryable);
-        let full = runtime.submit(submit(command_id(7), &extra)?);
+        let retried = runtime.submit(submit(command_id(7), &extra)?)?;
+        assert_eq!(retried, CommandAcceptance::DuplicateReplay);
+        // Every one-byte identity is taken, so the 257th command has this one.
+        let unused = admitted(CommandId::from_bytes, 257_u128.to_be_bytes());
+        let full = runtime.submit(submit(unused, &extra)?);
         assert!(
             matches!(
                 full,

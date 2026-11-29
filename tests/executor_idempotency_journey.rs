@@ -24,6 +24,8 @@ use json_at::At;
 mod exec_cli;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
+#[path = "executor_idempotency_journey/run_id.rs"]
+mod run_id;
 
 use std::error::Error;
 use std::fs;
@@ -271,144 +273,107 @@ fn executor_owner_reads_proof_tenant_before_running_task() -> TestResult {
     Ok(())
 }
 
-/// The version the run id of `report` declares, or `None` for a text with no RFC variant.
-fn declared_version(report: &Value) -> Result<Option<u8>, Box<dyn Error>> {
-    Ok(lgwks_std::id::Uuid::parse(text_of(report, "task_id")?)?.version())
+/// Runs `sql` on the state directory's store, as the disk or another writer would change it.
+fn on_the_store(state: &Path, sql: &str) -> TestResult {
+    Connection::open(state.join("executor.db"))?.execute_batch(sql)?;
+    Ok(())
 }
 
 #[test]
-fn a_keyed_run_id_parses_with_its_declared_version() -> TestResult {
-    // RFC 9562 sections 4.1, 4.2 and 5.8: a UUID states its version and variant, and a value
-    // derived by an application's own rule is version 8. The fresh id of an unkeyed task is
-    // version 7. Eight keys, so a hash that lands on the bits by chance passes nothing (larry#497).
+fn a_report_the_store_refuses_never_runs_the_command_again() -> TestResult {
+    // larry#834. Source: the Idempotent Receiver pattern (the record of a processed request
+    // outlives the processing) and SQLite's SQLITE_FULL. The store refuses the write that
+    // keeps the sealed report, after the command ran: the run journal is then the only
+    // evidence, so it stays, and the keyed retry answers from it and runs nothing.
     let (state, origin) = fixture()?;
     let marker = TempDir::new()?;
     let count = marker.path().join("runs");
-    for key in 0..8 {
-        let task = keyed_document(origin.path(), &format!("version-{key}"), &count);
-        let report = report_of(&run_counted(state.path(), &task)?)?;
-        assert_eq!(
-            declared_version(&report)?,
-            Some(8),
-            "a keyed run id is a version 8 UUID: {}",
-            text_of(&report, "task_id")?
-        );
-    }
-    let unkeyed = keyed_document(origin.path(), "", &count);
-    let report = report_of(&run_counted(state.path(), &unkeyed)?)?;
+    let limits = [("LARRY_STATE_DIR", state.path().as_os_str())];
+    let made = spawn_larry_args(&["limits"], &limits, b"")?.wait_with_output()?;
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+    on_the_store(
+        state.path(),
+        "CREATE TRIGGER full_disk BEFORE UPDATE OF report ON reports \
+         BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+    )?;
+    let task = keyed_document(origin.path(), "full-1", &count);
+    assert_refused(&run_counted(state.path(), &task)?, "disk is full");
+    assert_eq!(fs::read_to_string(&count)?, "ran\n", "the command ran once");
     assert_eq!(
-        declared_version(&report)?,
-        Some(7),
-        "an unkeyed run id is version 7"
+        journal_entries(state.path())?,
+        1,
+        "a report the store refused keeps the run's journal"
+    );
+
+    on_the_store(state.path(), "DROP TRIGGER full_disk;")?;
+    let retry = report_of(&run_counted(state.path(), &task)?)?;
+    assert_eq!(
+        fs::read_to_string(&count)?,
+        "ran\n",
+        "the keyed retry must not run the command whose report was refused"
+    );
+    assert!(
+        !flag_of(&retry, "accepted")?,
+        "a run whose report was lost is never accepted"
+    );
+    assert!(
+        denial_lines(&retry)?
+            .first()
+            .is_some_and(|line| line.contains("recovered")),
+        "the retry answers from the journal it kept: {retry}"
     );
     Ok(())
 }
 
-/// The first sixteen bytes of the BLAKE3 digest of `parts`.
-fn first_sixteen(parts: &[&[u8]]) -> Result<[u8; 16], Box<dyn Error>> {
-    let mut hasher = lgwks_std::hash::Hasher::new();
-    for part in parts {
-        hasher.update(part);
-    }
-    Ok(*hasher
-        .finalize()
-        .as_bytes()
-        .first_chunk::<16>()
-        .ok_or("a BLAKE3 digest is 32 bytes")?)
-}
-
-/// The id a build before larry#497 filed the keyed run of `tenant` under: the hash with no
-/// version or variant bits, computed here as that build computed it.
-fn unversioned_id(tenant: &str, digest: &str, key: &str) -> Result<String, Box<dyn Error>> {
-    let tenant = first_sixteen(&[b"larry/executor/tenant/v1\0", tenant.as_bytes()])?;
-    let bytes = first_sixteen(&[
-        b"larry/executor/idempotency/v1\0",
-        &tenant,
-        digest.as_bytes(),
-        key.as_bytes(),
-    ])?;
-    Ok(lgwks_std::id::Uuid::from(bytes).to_string())
-}
-
 #[test]
-fn a_retry_across_the_upgrade_is_answered_from_what_the_earlier_build_kept() -> TestResult {
-    // The idempotency key outlives the binary: draft-ietf-httpapi-idempotency-key-header-07
-    // section 2. A report row, a recovered journal or a journal a fault kept, each filed by an
-    // earlier build under the unversioned id, still answers the retry and nothing runs again.
-    use std::os::unix::fs::PermissionsExt;
-
+fn a_keyed_retry_beside_a_live_run_is_refused_as_still_running() -> TestResult {
+    // larry#834. Source: draft-ietf-httpapi-idempotency-key-header-07 section 2.6 (a retry
+    // of a request still being processed is its own conflict answer, never a second run).
     let (state, origin) = fixture()?;
-    let marker = TempDir::new()?;
-    let count = marker.path().join("runs");
-    let task = keyed_document(origin.path(), "upgrade-1", &count);
-    let env = [("LARRY_EXEC_OPEN", "1"), ("LARRY_TENANT", "upgrade")];
-    let run = || -> Result<Output, Box<dyn Error>> {
-        Ok(spawn_exec_in(Some(state.path()), None, &task, &env)?.wait_with_output()?)
-    };
-    let first = run()?;
-    let first_report = report_of(&first)?;
-    let current = text_of(&first_report, "task_id")?.to_owned();
-    let former = unversioned_id(
-        "upgrade",
-        text_of(&first_report, "task_digest")?,
-        "upgrade-1",
+    let scratch = TempDir::new()?;
+    let count = scratch.path().join("runs");
+    let hold = scratch.path().join("hold");
+    make_fifo(&hold)?;
+    let document = lgwks_std::json::json!({
+        "repo": origin.path().to_string_lossy(),
+        "base": "HEAD",
+        "idempotency_key": "live-1",
+        "acceptance": [["sh", "-c", format!(
+            "echo ran >> {}; cat < {}",
+            count.display(),
+            hold.display()
+        )]],
+    })
+    .to_string();
+    let first = spawn_exec_in(
+        Some(state.path()),
+        None,
+        &document,
+        &[("LARRY_EXEC_OPEN", "1")],
     )?;
-    assert_ne!(former, current, "the two derivations name two ids");
-
-    let store = Connection::open(state.path().join("executor.db"))?;
-    let moved = store.execute(
-        "UPDATE reports SET task_id = ?1 WHERE task_id = ?2",
-        [&former, &current],
-    )?;
-    assert_eq!(moved, 1, "the run kept one row under its id");
+    let release = await_fifo_writer(&hold)?;
+    assert_refused(&run_counted(state.path(), &document)?, "still running");
     assert_eq!(
-        run()?.stdout,
-        first.stdout,
-        "the earlier build's row answers the retry"
+        journal_entries(state.path())?,
+        1,
+        "the refused retry leaves the live run's journal alone"
     );
-    assert_eq!(
-        fs::read_to_string(&count)?,
-        "ran\n",
-        "nothing ran for the row"
-    );
-
-    store.execute("DELETE FROM reports", [])?;
-    let journals = state.path().join("journals");
-    let recovered = journals.join(format!("{former}.recovered"));
-    fs::write(&recovered, b"")?;
-    let answered = report_of(&run()?)?;
-    assert_eq!(text_of(&answered, "task_id")?, former);
+    drop(release);
+    let finished = first.wait_with_output()?;
     assert!(
-        denial_lines(&answered)?
-            .first()
-            .is_some_and(|line| line.contains("recovered")),
-        "the earlier build's recovered journal answers the retry"
+        flag_of(&report_of(&finished)?, "accepted")?,
+        "the live run is not disturbed by the retry"
     );
-    fs::remove_file(&recovered)?;
-
-    store.execute("DELETE FROM reports", [])?;
-    let kept = journals.join(format!("{former}.journal"));
-    fs::write(&kept, b"")?;
-    fs::set_permissions(&kept, fs::Permissions::from_mode(0o000))?;
-    let faulted = run()?;
-    fs::set_permissions(&kept, fs::Permissions::from_mode(0o600))?;
-    assert_ne!(
-        faulted.status.code(),
-        Some(0),
-        "a journal a fault keeps is never run over"
+    assert_eq!(
+        run_counted(state.path(), &document)?.stdout,
+        finished.stdout,
+        "a later retry answers the first run's own report"
     );
     assert_eq!(
         fs::read_to_string(&count)?,
         "ran\n",
-        "nothing ran for a journal"
+        "one keyed request ran its command once"
     );
-    fs::remove_file(&kept)?;
-
-    // With no evidence left the key is the new request it looks like, under the new id.
-    store.execute("DELETE FROM reports", [])?;
-    let fresh = report_of(&run()?)?;
-    assert_eq!(text_of(&fresh, "task_id")?, current);
-    assert_eq!(fs::read_to_string(&count)?, "ran\nran\n");
     Ok(())
 }
 
