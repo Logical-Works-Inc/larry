@@ -33,8 +33,8 @@ use lgwks_bot::kernel::clock::Clock;
 use support::admitted::admitted;
 use support::temp_dir::TempDir;
 use support::{
-    TestRuntime, cancel, clock, command_id, epoch, operation, proposal, run, seeded, settings,
-    submit, succeeded, tenant,
+    TestRuntime, cancel, clock, command_id, epoch, human_as, operation, proposal, run, seeded,
+    settings, submit, succeeded, tenant,
 };
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -65,19 +65,6 @@ fn offer(
         headless,
         false,
     )
-}
-
-/// A client with a human at it, authenticated by `issuer` as `principal`.
-fn human_as(issuer: &PrincipalIssuer, tenant_id: TenantId, principal: WorkerId) -> ProtocolOffer {
-    offer(
-        tenant_id,
-        &[
-            ProtocolCapability::SubmitCommand,
-            ProtocolCapability::HumanQuestion,
-        ],
-        false,
-    )
-    .authenticated(issuer.authenticate(tenant_id, principal))
 }
 
 /// A client with a human at it, authenticated by `issuer` as `worker(1)`.

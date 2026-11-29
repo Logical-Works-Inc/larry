@@ -10,22 +10,19 @@ use std::time::Duration;
 
 use larry_contracts::authority::Scope;
 use larry_contracts::command::{Command, CommandContent, CommandKind};
-use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::event::{Event, EventKind};
 use larry_contracts::ids::{ContentDigest, TenantId, WorkerId};
 use larry_contracts::replay::DenialReason;
 use larry_runtime::journal::{Journal, JournalEntry};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
-use larry_runtime::protocol::{
-    PrincipalIssuer, ProtocolCapability, ProtocolOffer, ProtocolVersionRange,
-};
+use larry_runtime::protocol::{PrincipalIssuer, ProtocolOffer};
 use larry_runtime::runtime::{Answer, Decision, Question, Runtime, Subject, restore};
 
 use support::admitted::admitted;
 use support::{
-    Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, seeded, settings,
-    submit, succeeded, tenant,
+    Client, TestRuntime, clock, command_id, epoch, file_read as work, human_as, operation, run,
+    seeded, settings, succeeded, tenant,
 };
 
 /// What a test returns.
@@ -44,30 +41,7 @@ fn unframed(parts: &[&[u8]]) -> Outcome<(String, ContentDigest)> {
 
 /// A client with a human at it, authenticated by `issuer` as the respondent.
 fn human(issuer: &PrincipalIssuer, tenant_id: TenantId) -> ProtocolOffer {
-    ProtocolOffer::new(
-        tenant_id,
-        ProtocolVersionRange::new(1, 1),
-        BTreeSet::from([
-            ProtocolCapability::SubmitCommand,
-            ProtocolCapability::HumanQuestion,
-        ]),
-        false,
-        false,
-    )
-    .authenticated(issuer.authenticate(tenant_id, admitted(WorkerId::from_bytes, [1; 16])))
-}
-
-/// A `Submit` of one file read by tenant `byte`, on its own run and operation.
-fn work(byte: u8) -> Outcome<Command> {
-    let body = proposal(
-        run(byte),
-        tenant(byte),
-        operation(byte),
-        &[Scope::FileRead],
-        1,
-        ReconciliationStrategy::Queryable,
-    );
-    submit(command_id(byte), &body)
+    human_as(issuer, tenant_id, admitted(WorkerId::from_bytes, [1; 16]))
 }
 
 /// Asks about `subject` and approves it, as the two commands an old binary journaled.

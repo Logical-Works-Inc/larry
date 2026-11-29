@@ -23,9 +23,7 @@ use larry_runtime::error::RuntimeError;
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_runtime::protocol::{
-    PrincipalIssuer, ProtocolCapability, ProtocolOffer, ProtocolVersionRange,
-};
+use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersionRange};
 use larry_runtime::runtime::{
     Question, QuestionError, Runtime, RuntimeSettings, Subject, TickItem, restore,
 };
@@ -33,8 +31,8 @@ use larry_runtime::runtime::{
 use sim_kit::{Sim, replay};
 use support::admitted::admitted;
 use support::{
-    Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, settings, submit,
-    succeeded, tenant, unknown,
+    Client, TestRuntime, clock, command_id, epoch, human_as as human, operation, proposal, run,
+    settings, submit, succeeded, tenant, unknown,
 };
 
 /// Two tenants share every cap. The run table holds eight, so each holds four;
@@ -78,21 +76,6 @@ fn read(tenant: TenantId, run: RunId, op: OperationId) -> WorkProposal {
         1,
         ReconciliationStrategy::Queryable,
     )
-}
-
-/// A client with a human at it, authenticated by `issuer` as `principal`.
-fn human(issuer: &PrincipalIssuer, tenant: TenantId, principal: WorkerId) -> ProtocolOffer {
-    ProtocolOffer::new(
-        tenant,
-        ProtocolVersionRange::new(1, 1),
-        BTreeSet::from([
-            ProtocolCapability::SubmitCommand,
-            ProtocolCapability::HumanQuestion,
-        ]),
-        false,
-        false,
-    )
-    .authenticated(issuer.authenticate(tenant, principal))
 }
 
 /// A client that only submits commands, headless.
