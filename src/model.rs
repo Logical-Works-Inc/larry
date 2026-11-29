@@ -434,8 +434,8 @@ pub struct Message {
 enum Link {
     /// Plain text.
     Plain,
-    /// The model's call of a tool.
-    Called(ToolCall),
+    /// The model's calls of tools, in order.
+    Called(Vec<ToolCall>),
     /// The result of the call with this id.
     Answered(String),
 }
@@ -451,12 +451,12 @@ impl Message {
         }
     }
 
-    /// The assistant turn that made `call`.
-    pub(crate) fn called(call: ToolCall) -> Self {
+    /// The assistant turn that made `calls`.
+    pub(crate) fn called(calls: Vec<ToolCall>) -> Self {
         Self {
             role: Role::Assistant,
             content: String::new(),
-            link: Link::Called(call),
+            link: Link::Called(calls),
         }
     }
 
