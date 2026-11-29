@@ -1,8 +1,9 @@
-//! The host key every run journal of this host is tagged under (larry#487, ADR 0193).
+//! The host key every run journal of this host is tagged under (larry#487, ADR 0193)
+//! and every receipt signing seed is derived from (larry#501, ADR 0198).
 //!
 //! The key file is `LARRY_JOURNAL_KEY_FILE`, or `.config/larry/journal.key`
 //! under the home directory, and never inside the state directory: whoever
-//! writes there must not hold it (RFC 2104). The first run makes it once,
+//! reads or writes there must not hold it (RFC 2104). The first run makes it once,
 //! owner-only, from 32 random bytes; every later run reads it through the
 //! governance reader (no link, bounded). A task's journal is tagged under a key
 //! derived from it and the task id, so a journal moved under another task's
@@ -187,31 +188,37 @@ impl HostKey {
         read: &dyn Fn(&str) -> Option<String>,
         state: &Path,
     ) -> Result<Self, KeyFault> {
-        let set = |name: &str| read(name).filter(|value| !value.is_empty());
-        let path = match set(KEY_FILE_VARIABLE) {
-            Some(named) => PathBuf::from(named),
-            None => match set("HOME") {
-                Some(home) => PathBuf::from(home),
-                None => std::env::home_dir().ok_or(KeyFault::NoHome)?,
-            }
-            .join(DEFAULT_KEY_FILE),
-        };
-        let climbs = path.components().any(|part| part == Component::ParentDir);
-        if !path.is_absolute() || climbs {
-            return Err(KeyFault::NotAbsolute { path });
+        let path = file_of(read, state)?;
+        if stored(&path)?.is_none() {
+            make(&path)?;
         }
-        if resolves_into(&path, state).map_err(|cause| io_fault(&path, cause))? {
-            return Err(KeyFault::InsideState { path });
-        }
-        let mut key = match stored(&path)? {
-            Some(key) => key,
-            None => {
-                make(&path)?;
-                stored(&path)?.ok_or_else(|| io_fault(&path, io::ErrorKind::NotFound.into()))?
-            }
-        };
+        Self::held(path)
+    }
+
+    /// The key already in that file: a read never makes one (larry#501).
+    ///
+    /// # Errors
+    ///
+    /// As [`HostKey::from_env`]; a host with no key file is [`KeyFault::Io`] naming it.
+    pub(crate) fn existing(
+        read: &dyn Fn(&str) -> Option<String>,
+        state: &Path,
+    ) -> Result<Self, KeyFault> {
+        Self::held(file_of(read, state)?)
+    }
+
+    /// The key the file at `path` holds; no file is [`KeyFault::Io`].
+    fn held(path: PathBuf) -> Result<Self, KeyFault> {
+        let mut key =
+            stored(&path)?.ok_or_else(|| io_fault(&path, io::ErrorKind::NotFound.into()))?;
         key.file = Some(path);
         Ok(key)
+    }
+
+    /// The 32 bytes `message` derives under this key (keyed BLAKE3). Every caller
+    /// opens its message with a domain of its own, so no two uses share a value.
+    pub(crate) fn derive(&self, message: &[u8]) -> lgwks_std::hash::Digest {
+        lgwks_std::hash::keyed(&self.bytes, message)
     }
 
     /// Opens the journal at `path` under the key of the task it is named for.
@@ -225,8 +232,7 @@ impl HostKey {
             return Err(RuntimeError::JournalUnauthenticated { index: 0 });
         };
         let message = [TASK_DOMAIN, task.as_encoded_bytes()].concat();
-        let derived = lgwks_std::hash::keyed(&self.bytes, &message);
-        let key = JournalKey::new(*derived.as_bytes());
+        let key = JournalKey::new(*self.derive(&message).as_bytes());
         match self.adopting {
             Some(_) => Journal::adopt(path, capacity, &key),
             None => Journal::open(path, capacity, &key),
@@ -240,6 +246,28 @@ fn io_fault(path: &Path, cause: io::Error) -> KeyFault {
         path: path.to_path_buf(),
         cause,
     }
+}
+
+/// The key file `read` names, or the one under the home directory: absolute, without
+/// `..` and outside `state`.
+fn file_of(read: &dyn Fn(&str) -> Option<String>, state: &Path) -> Result<PathBuf, KeyFault> {
+    let set = |name: &str| read(name).filter(|value| !value.is_empty());
+    let path = match set(KEY_FILE_VARIABLE) {
+        Some(named) => PathBuf::from(named),
+        None => match set("HOME") {
+            Some(home) => PathBuf::from(home),
+            None => std::env::home_dir().ok_or(KeyFault::NoHome)?,
+        }
+        .join(DEFAULT_KEY_FILE),
+    };
+    let climbs = path.components().any(|part| part == Component::ParentDir);
+    if !path.is_absolute() || climbs {
+        return Err(KeyFault::NotAbsolute { path });
+    }
+    if resolves_into(&path, state).map_err(|cause| io_fault(&path, cause))? {
+        return Err(KeyFault::InsideState { path });
+    }
+    Ok(path)
 }
 
 /// Whether `path` lands inside `state` once the part of it that exists is
