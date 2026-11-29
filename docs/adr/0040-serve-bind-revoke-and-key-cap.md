@@ -13,7 +13,8 @@ sources: [larry#210, larry#200, logicalworks-crates#1042, docs/adr/0021-serve-ho
 
 # 0040: serve refuses plaintext binds, revokes keys on SIGHUP and caps the key store
 
-Status: accepted, 2026-11-14 (larry#210)
+Status: accepted, 2026-11-14 (larry#210). The bind opt-in is superseded by ADR 0188, 2026-11-28 (larry#728):
+`larry serve` binds loopback only and reads no plaintext variable.
 
 ## Context
 

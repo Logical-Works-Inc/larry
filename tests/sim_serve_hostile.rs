@@ -118,24 +118,33 @@ fn outside_loopback(rng: &mut Seeded) -> Result<String, Box<dyn Error>> {
     Ok(format!("{first}.{second}.{third}.{fourth}:0"))
 }
 
-/// One bind pass: each drawn non-loopback address is refused naming itself and the
-/// opt-in, before anything binds. Returns the trace hash of the refusals.
+/// What an operator may still have set for the removed opt-in; `None` sets nothing.
+const OLD_FLAGS: [Option<&str>; 5] = [None, Some("1"), Some("true"), Some("0"), Some("")];
+
+/// One bind pass: each drawn non-loopback address is refused naming itself, before
+/// anything binds, whatever the removed opt-in variable holds. Returns the trace
+/// hash of the refusals.
 fn bind_pass(seed: u64) -> Result<String, Box<dyn Error>> {
     let mut rng = Seeded::from_seed(seed);
     let mut trace = Hasher::new();
     for index in 0..BIND_CASES {
         let addr = outside_loopback(&mut rng)?;
-        let message = match Serving::start(&[("LARRY_SERVE_ADDR", addr.as_str())]) {
+        let flag = *OLD_FLAGS
+            .get(rng.index(OLD_FLAGS.len())?)
+            .ok_or("no flags to draw")?;
+        let mut env = vec![("LARRY_SERVE_ADDR", addr.as_str())];
+        env.extend(flag.map(|value| ("LARRY_SERVE_PLAINTEXT", value)));
+        let message = match Serving::start(&env) {
             Ok(_) => return Err(format!("seed {seed:#x} case {index}: {addr} was served").into()),
             Err(error) => error.to_string(),
         };
         assert!(
             message.contains("exit status: 1")
-                && message.contains(&addr)
-                && message.contains("LARRY_SERVE_PLAINTEXT=1"),
-            "seed {seed:#x} case {index}: {addr} is refused naming itself: {message}"
+                && message.contains(&format!("{addr} is not loopback")),
+            "seed {seed:#x} case {index}: {addr} with {flag:?} is refused: {message}"
         );
         trace.write_framed(addr.as_bytes());
+        trace.write_framed(format!("{flag:?}").as_bytes());
     }
     Ok(hex(&trace))
 }
