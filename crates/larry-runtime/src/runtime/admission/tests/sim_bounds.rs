@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use larry_contracts::authority::{BudgetUnit, Scope};
 use larry_contracts::binding::BindingError;
-use larry_contracts::command::{Command, CommandContent, CommandKind};
+use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
 use larry_contracts::error::IdError;
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
@@ -16,7 +16,7 @@ use lgwks_bot::kernel::broker::Authority;
 use lgwks_bot::kernel::cap::Cap;
 
 use super::{
-    Ack, JOURNAL_KEY, Outcome, Rt, START_SECS, clock, command, ids, memory, seeded_submit,
+    Ack, JOURNAL_KEY, Outcome, Rt, START_SECS, clock, command, ids, memory, offer, seeded_submit,
     settings, work_body,
 };
 use crate::MAX_READY_WORK;
@@ -26,6 +26,7 @@ use crate::fence::{FenceRefusal, effect_key};
 use crate::journal::Journal;
 use crate::owner::fixture::ScriptedOwner;
 use crate::projection::FoldProjection;
+use crate::protocol::ProtocolError;
 use crate::runtime::{Runtime, TickItem, TickReport, restore};
 
 // Source: Cell 05 (one global bound beside the tenant shares) and CWE-400.
@@ -71,6 +72,45 @@ fn sim_global_pending_set_refuses_past_its_bound() -> Outcome {
         before,
         "the refusal writes nothing"
     );
+    Ok(())
+}
+
+// Source: E28 (a retry of an acknowledged command is a replay) and larry#491.
+// A full set refuses a new command at the ingress; the retry of a held one,
+// which takes no place, is answered.
+#[test]
+fn sim_a_full_set_answers_a_used_identity_at_the_ingress() -> Outcome {
+    let steer = |index: u64| -> Result<Command, Box<dyn std::error::Error>> {
+        let body = work_body(
+            admitted(RunId::from_bytes, ids(2, index)),
+            admitted(TenantId::from_bytes, ids(1, index)),
+            admitted(OperationId::from_bytes, ids(3, index)),
+        );
+        command(
+            admitted(CommandId::from_bytes, ids(4, index)),
+            CommandKind::Steer,
+            &body,
+        )
+    };
+    for seed in 0..8_u64 {
+        let mut runtime = memory(ScriptedOwner::new())?;
+        for index in 0..256_u64 {
+            let next = steer(index)?;
+            runtime.submit_protocol(&offer(next.tenant()), next, None)?;
+        }
+        let held = steer(seed.wrapping_mul(31))?;
+        let (retried, _) = runtime.submit_protocol(&offer(held.tenant()), held, None)?;
+        assert_eq!(retried, CommandAcceptance::DuplicateReplay, "seed {seed}");
+        let new = steer(seed.wrapping_add(256))?;
+        let refused = runtime.submit_protocol(&offer(new.tenant()), new, None);
+        assert!(
+            matches!(
+                refused,
+                Err(RuntimeError::Protocol(ProtocolError::Overloaded { .. }))
+            ),
+            "seed {seed}: a new command needs room: {refused:?}"
+        );
+    }
     Ok(())
 }
 
