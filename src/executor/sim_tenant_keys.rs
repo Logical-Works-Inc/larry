@@ -35,6 +35,10 @@ fn environment(
     })
 }
 
+/// The tenant on every row an upgrade or a run writes.
+#[path = "sim_tenant_rename.rs"]
+mod rename;
+
 /// Two tenants hold disjoint keys, rotate without crossing, and history answers
 /// only its own ids.
 fn tenant_round(seed: u64) -> Result<(), SimError> {

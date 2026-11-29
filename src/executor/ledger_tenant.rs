@@ -3,14 +3,13 @@
 //!
 //! The store keeps one `dir_tenant` row: the default tenant, drawn once from OS
 //! entropy and never derived from a path, so moving the directory keeps every
-//! tenant id. A directory that already filed rows under its legacy path-derived
-//! tenant pins that tenant at migration, so in-flight keyed runs keep their
-//! ids; a fresh directory draws random. `LARRY_TENANT` selects a named tenant,
-//! derived from the name alone, so two tenants share one state directory and
-//! each seals under its own key.
+//! tenant id. What an old binary filed under its path-derived tenant is renamed
+//! onto the drawn one. `LARRY_TENANT` selects a named tenant, derived from the
+//! name alone, so two tenants share one state directory and each seals under
+//! its own key.
 
 use larry_contracts::ids::TenantId;
-use lgwks_deps::storefront::rusqlite::{self, OptionalExtension};
+use lgwks_deps::storefront::rusqlite::{self, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::Ledger;
 use crate::executor::ExecError;
@@ -34,17 +33,34 @@ pub(super) const STEP_TEN: &str = "CREATE TABLE IF NOT EXISTS dir_tenant(id INTE
 /// The empty tenant placeholder step 8 files old rows under before the rename.
 const UNCLAIMED: &str = "";
 
+/// The families an old binary filed under its path-derived tenant: the table that says
+/// whether a tenant holds one, and the table whose rows move beside it.
+const FILED_BY_PATH: [(&str, Option<&str>); 3] = [
+    ("tenant_policies", None),
+    ("tenant_repo_roots", None),
+    ("routes", Some("route_prompts")),
+];
+
+/// Whether `tenant` has a row in `table`.
+fn holds(store: &rusqlite::Connection, table: &str, tenant: &str) -> Result<bool, ExecError> {
+    store
+        .query_row(
+            &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE tenant = ?1)"),
+            rusqlite::params![tenant],
+            |row| row.get(0),
+        )
+        .map_err(ExecError::Sql)
+}
+
 impl Ledger {
     /// The store's default tenant: the stored row, drawn once from OS entropy
     /// by the first opener and never derived from a path, so one directory is
     /// one tenant whatever the spelling and a move keeps its id (larry#211).
     /// Executors racing on a fresh store each draw, and `INSERT OR IGNORE`
-    /// keeps the first; every racer then reads that row back. Part B draws
-    /// without renaming legacy rows; their rename lands in part C with the
-    /// report and group columns. Rows an old binary filed under its
-    /// path-derived tenant are renamed onto the stored one, so surviving
-    /// config keeps working; keyed run ids minted before the migration map
-    /// anew, so one in-flight retry may run again.
+    /// keeps the first; every racer then reads that row back. Rows an old
+    /// binary filed under its path-derived tenant are renamed onto the stored
+    /// one, so surviving config keeps working; keyed run ids minted before the
+    /// migration map anew, so one in-flight retry may run again.
     pub(crate) fn dir_tenant(&self, state: &std::path::Path) -> Result<TenantId, ExecError> {
         if self.stored_dir_tenant()?.is_none() {
             let drawn = lgwks_std::random::bytes::<16>().map_err(ExecError::Entropy)?;
@@ -61,19 +77,32 @@ impl Ledger {
         Ok(pinned)
     }
 
-    /// Renames rows an old binary filed under its path-derived tenant onto the
-    /// stored one: policies, roots and routes keep working after the move.
-    /// Idempotent: only rows under the legacy spelling move, and a replay
-    /// moves nothing. Part C extends this to reports and live groups.
+    /// Renames what an old binary filed under its path-derived tenant onto the
+    /// stored one, each family whole in one immediate transaction, and only onto
+    /// a tenant that holds no row of it: a row filed under the stored tenant
+    /// since is the newer answer, so the old rows stay, read by nobody. An open
+    /// with nothing to move writes nothing (larry#805).
     fn rekey_legacy(&self, state: &std::path::Path, pinned: &str) -> Result<(), ExecError> {
         let legacy = lgwks_std::hex::encode(legacy_tenant_of(state)?.as_bytes());
-        for table in ["tenant_policies", "tenant_repo_roots", "routes"] {
-            self.conn
-                .execute(
-                    &format!("UPDATE {table} SET tenant = ?1 WHERE tenant = ?2"),
-                    rusqlite::params![pinned, legacy],
-                )
+        for (table, beside) in FILED_BY_PATH {
+            if !holds(&self.conn, table, &legacy)? {
+                continue;
+            }
+            let moving = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
                 .map_err(ExecError::Sql)?;
+            // Judged inside the transaction: another open may have just moved them.
+            if holds(&moving, table, pinned)? {
+                continue;
+            }
+            for moved in std::iter::once(table).chain(beside) {
+                moving
+                    .execute(
+                        &format!("UPDATE {moved} SET tenant = ?1 WHERE tenant = ?2"),
+                        rusqlite::params![pinned, legacy],
+                    )
+                    .map_err(ExecError::Sql)?;
+            }
+            moving.commit().map_err(ExecError::Sql)?;
         }
         Ok(())
     }
