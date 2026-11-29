@@ -224,6 +224,11 @@ fn sim_exchanges_print_no_route_key() -> Sim {
             let printed = format!("{exchanges:?}");
             assert_eq!(printed, "Exchanges { .. }", "seed {seed}");
             assert!(!printed.contains(&key), "seed {seed}: {printed}");
+            assert_eq!(
+                format!("{exchanges:#?}"),
+                printed,
+                "seed {seed}: the pretty form says no more"
+            );
         }
         server
             .join()
