@@ -8,7 +8,7 @@ use lgwks_std::json::{Value, json};
 use lgwks_std::seeded::Seeded;
 
 use super::{ADAPTER_MAX_TOKENS, parse_completion, request_body, structured_content};
-use crate::model::{Kind, Message, ModelError, Role, Usage};
+use crate::model::{Kind, Message, ModelError, Role, ToolCall, Usage};
 
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -25,7 +25,15 @@ fn sim_the_results_of_one_reply_ride_in_one_turn() -> TestResult {
         let mut rng = Seeded::from_seed(seed);
         let size = usize::try_from(rng.below(16)?)?.saturating_add(1);
         let ids: Vec<String> = (0..size).map(|at| format!("call-{seed}-{at}")).collect();
-        let mut turns = vec![Message::new(Role::User, "do it")];
+        let calls: Vec<ToolCall> = ids
+            .iter()
+            .map(|id| ToolCall {
+                id: id.clone(),
+                name: String::from("shell"),
+                arguments: String::from("{}"),
+            })
+            .collect();
+        let mut turns = vec![Message::new(Role::User, "do it"), Message::called(calls)];
         turns.extend(ids.iter().map(|id| Message::answered(id, id.as_str())));
         turns.push(Message::new(Role::Assistant, "done"));
         turns.push(Message::new(Role::User, "next"));
@@ -36,10 +44,15 @@ fn sim_the_results_of_one_reply_ride_in_one_turn() -> TestResult {
             .iter()
             .map(|id| json!({"type": "tool_result", "tool_use_id": id, "content": id}))
             .collect();
+        let uses: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({"type": "tool_use", "id": id, "name": "shell", "input": {}}))
+            .collect();
         assert_eq!(
             sent.get("messages"),
             Some(&json!([
                 {"role": "user", "content": "do it"},
+                {"role": "assistant", "content": uses},
                 {"role": "user", "content": results},
                 {"role": "assistant", "content": "done"},
                 {"role": "user", "content": "next"},
@@ -53,7 +66,16 @@ fn sim_the_results_of_one_reply_ride_in_one_turn() -> TestResult {
             .get("messages")
             .and_then(Value::as_array)
             .ok_or("a messages list")?;
-        assert_eq!(chat.len(), size.saturating_add(3), "seed {seed}: one each");
+        assert_eq!(chat.len(), size.saturating_add(4), "seed {seed}: one each");
+        let made: Vec<&str> = chat
+            .get(1)
+            .and_then(|turn| turn.get("tool_calls"))
+            .and_then(Value::as_array)
+            .ok_or("one turn of calls")?
+            .iter()
+            .filter_map(|call| call.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(made, ids, "seed {seed}: every call in order");
     }
     Ok(())
 }
