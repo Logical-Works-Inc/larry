@@ -36,7 +36,7 @@ mod style;
 mod worker;
 
 use std::io::{self, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -390,7 +390,14 @@ fn drive(
                     break;
                 }
                 Effect::Start(instruction) => {
-                    *worker = start(app, settings, instruction, cwd);
+                    let (dir, always) = (cwd.to_path_buf(), app.always());
+                    *worker = start(app, settings, |settings| {
+                        Worker::spawn(instruction, dir, settings, Isolation::workspace(), always)
+                    });
+                }
+                Effect::Init => {
+                    let dir = cwd.to_path_buf();
+                    *worker = start(app, settings, |settings| Worker::init(dir, settings));
                 }
                 Effect::Decide(decision) => {
                     if let Some(running) = worker.as_ref() {
@@ -415,22 +422,17 @@ fn drive(
     }
 }
 
-/// Starts a session, or tells the frame why it cannot.
+/// Starts the task `spawn` runs, or tells the frame why it cannot.
 fn start(
     app: &mut App,
     settings: &Result<Settings, ExecError>,
-    instruction: String,
-    cwd: &Path,
+    spawn: impl FnOnce(Settings) -> io::Result<Worker>,
 ) -> Option<Worker> {
     let failed = match *settings {
-        Ok(ref settings) => {
-            let dir: PathBuf = cwd.to_path_buf();
-            let isolation = Isolation::workspace();
-            match Worker::spawn(instruction, dir, settings.clone(), isolation, app.always()) {
-                Ok(running) => return Some(running),
-                Err(cause) => format!("Larry could not start the session: {cause}"),
-            }
-        }
+        Ok(ref settings) => match spawn(settings.clone()) {
+            Ok(running) => return Some(running),
+            Err(cause) => format!("Larry could not start the session: {cause}"),
+        },
         Err(ref cause) => cause.to_string(),
     };
     app.handle(Input::Worker(Event::Ended(Ended::Failed(failed))));
