@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0218: a closed effect keeps no live entry"
+title: "ADR 0221: a closed effect keeps no live entry"
 description: Why an effect closed as succeeded, failed or compensated leaves the live table, and who then refuses its reused id.
-resource: /docs/adr/0218-a-closed-effect-keeps-no-live-entry.md
+resource: /docs/adr/0221-a-closed-effect-keeps-no-live-entry.md
 tags: [larry, adr, runtime, restore, tick]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: the sim red on the source of main then green; the runtime tests, clippy and the open-work bench on the build box, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#809, larry#490, larry#200]
 ---
 
-# 0218: a closed effect keeps no live entry
+# 0221: a closed effect keeps no live entry
 
 Status: accepted, 2026-11-29 (larry#809, part of larry#490).
 

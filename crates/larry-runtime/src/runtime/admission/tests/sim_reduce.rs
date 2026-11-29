@@ -105,10 +105,40 @@ fn mix(seed: u64) -> Result<Mix, Box<dyn std::error::Error>> {
     Ok(mixed)
 }
 
+/// Submits every closed operation id again, on new runs of one new tenant, and
+/// checks that each is refused by name. `base` keeps two rounds' ids apart.
+fn reuse_is_refused(runtime: &mut Rt, seed: u64, base: u8, closed: &[OperationId]) -> Outcome {
+    let tenant = admitted(TenantId::from_bytes, ids(base, seed));
+    let mut again = Vec::new();
+    for (step, used) in (1_u8..).zip(closed.iter().copied()) {
+        let at = base.saturating_add(step);
+        let run = admitted(RunId::from_bytes, ids(at, seed));
+        let id = admitted(CommandId::from_bytes, ids(at.saturating_add(8), seed));
+        let body = work_body(run, tenant, used);
+        runtime.ack(command(id, CommandKind::Submit, &body)?)?;
+        again.push((id, used));
+    }
+    let report = runtime.tick()?;
+    for (id, used) in again {
+        assert!(
+            report.refused().iter().any(|entry| {
+                entry.0 == TickItem::Command(id)
+                    && matches!(
+                        entry.1,
+                        RuntimeError::DuplicateOperation { operation } if operation == used
+                    )
+            }),
+            "seed {seed}: a closed effect's id is not free: {report:?}"
+        );
+    }
+    Ok(())
+}
+
 /// larry#809: an effect keeps a live entry only until it closes as succeeded or
 /// failed. A permanent unknown and an effect still asked about stay, a restore
-/// builds the same table, and a closed effect's operation id is still refused,
-/// so a tick and a restore cost the open effects and not the history.
+/// builds the same table, and every closed effect's operation id is still
+/// refused, live and restored, so a tick and a restore cost the open effects and
+/// not the history.
 #[test]
 fn sim_a_closed_effect_keeps_no_live_entry() -> Outcome {
     for seed in 0..32_u64 {
@@ -119,30 +149,15 @@ fn sim_a_closed_effect_keeps_no_live_entry() -> Outcome {
         }
         runtime.tick()?;
         assert_eq!(live_of(&runtime), mixed.open, "seed {seed}: live");
+        assert_eq!(mixed.closed.len(), 4, "seed {seed}: closed");
+        let sent = runtime.owner().dispatched().len();
+        reuse_is_refused(&mut runtime, seed, 0x90, &mixed.closed)?;
+        assert_eq!(runtime.owner().dispatched().len(), sent, "seed {seed}");
 
         let journal = runtime.into_journal();
         let mut restored: Rt = restore(settings()?, ScriptedOwner::new(), clock(), journal)?;
         assert_eq!(live_of(&restored), mixed.open, "seed {seed}: restored");
-
-        let used = *mixed.closed.first().ok_or("nothing closed")?;
-        let body = work_body(
-            admitted(RunId::from_bytes, ids(0x90, seed)),
-            admitted(TenantId::from_bytes, ids(0x91, seed)),
-            used,
-        );
-        let again = admitted(CommandId::from_bytes, ids(0x92, seed));
-        restored.ack(command(again, CommandKind::Submit, &body)?)?;
-        let report = restored.tick()?;
-        assert!(
-            report.refused().iter().any(|entry| {
-                entry.0 == TickItem::Command(again)
-                    && matches!(
-                        entry.1,
-                        RuntimeError::DuplicateOperation { operation } if operation == used
-                    )
-            }),
-            "seed {seed}: a closed effect's id is not free: {report:?}"
-        );
+        reuse_is_refused(&mut restored, seed, 0xB0, &mixed.closed)?;
         assert!(restored.owner().dispatched().is_empty(), "seed {seed}");
         assert_eq!(live_of(&restored), mixed.open, "seed {seed}: unchanged");
     }
