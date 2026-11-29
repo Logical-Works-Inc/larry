@@ -136,6 +136,24 @@ fn revoke_after_the_last_command_spawns_no_proof_command() -> TestResult {
     Ok(())
 }
 
+/// Each journey is its own effect, counted on from the acceptance commands (larry#770): a
+/// withdrawal after the first journey refuses the second, and the report holds no proof.
+#[test]
+fn a_withdrawal_between_two_journeys_is_refused() -> TestResult {
+    let members = r#"[["true"]],"proof":{"journeys":[["true"],["true"]]}"#;
+    let output = run_commands(members, "revoke-after:2")?;
+    let report = report_of(&output)?;
+    assert_eq!(output.status.code(), Some(2), "{report}");
+    assert!(report.get("proof").is_none(), "{report}");
+    assert!(
+        denial_lines(&report)?
+            .iter()
+            .any(|line| line.contains("revoked by name")),
+        "{report}"
+    );
+    Ok(())
+}
+
 /// Each "before" measure is its own effect (larry#770): a withdrawal of the first runs no
 /// measure and no command, and the rejected report names the withdrawal and holds no proof.
 #[test]
