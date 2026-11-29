@@ -598,7 +598,7 @@ fn authorized_pinned(
             SystemTime::UNIX_EPOCH
                 .checked_add(Duration::from_secs(START_SECS))
                 .ok_or("fixture time overflow")?,
-        ),
+        )?,
         PolicySnapshot::new(1, [Scope::FileRead].into_iter().collect()),
         BudgetSnapshot::new(100, BudgetUnit::Requests),
         CapabilitySnapshot::new([Scope::FileRead].into_iter().collect()),

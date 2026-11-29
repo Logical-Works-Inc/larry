@@ -70,7 +70,7 @@ fn sim_a_mutated_pinned_input_diverges_with_its_exact_reason() -> Outcome {
                 cost,
                 BudgetUnit::Tokens,
                 observed,
-            ),
+            )?,
             policy,
             BudgetSnapshot::new(remaining, BudgetUnit::Tokens),
             CapabilitySnapshot::new(scopes.clone()),

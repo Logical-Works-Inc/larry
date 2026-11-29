@@ -346,6 +346,67 @@ fn larry_keeps_no_coverage_rule_of_its_own() {
     );
 }
 
+/// Source: CWE-636 (failing open). A deficit naming a capability no required scope maps
+/// to still refuses (larry#476). The seed is the required set, so every non-empty set of
+/// three scopes is judged, each against refusals lgwks_bot's own gate returns.
+#[test]
+fn sim_unmapped_deficit_denies() -> Result<(), Box<dyn std::error::Error>> {
+    let deficit_of = |cap: Cap| GrantSet::empty().admit(&[cap]).err();
+    let unmapped =
+        deficit_of(Cap::new("larry.unmapped")).ok_or("an empty grant set refuses a capability")?;
+    let drawn = [Scope::FileWrite, Scope::NetworkEgress, Scope::ModelInvoke];
+    for seed in 1_u8..8 {
+        let required: BTreeSet<Scope> = drawn
+            .into_iter()
+            .zip(0_u8..)
+            .filter(|&(_, bit)| (seed >> bit) & 1 == 1)
+            .map(|(scope, _)| scope)
+            .collect();
+        assert_eq!(
+            refused_scope(&required, &unmapped),
+            required.first().copied(),
+            "seed {seed}: an unmapped deficit refuses the first required scope"
+        );
+        let last = *required.last().ok_or("a seed names at least one scope")?;
+        let mapped = deficit_of(capability(last)).ok_or("an empty grant set refuses a scope")?;
+        assert_eq!(
+            refused_scope(&required, &mapped),
+            Some(last),
+            "seed {seed}: a mapped deficit names its own scope"
+        );
+    }
+    Ok(())
+}
+
+/// Source: CWE-862 (missing authorization). Neither the constructor nor a decode yields an
+/// effect that names no scope (larry#476).
+#[test]
+fn an_effect_with_no_scope_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let built = EffectRequest::new(op(1), BTreeSet::new(), 0, BudgetUnit::Tokens, instant(500));
+    assert_eq!(built, Err(AuthorityError::NoScope));
+    #[cfg(feature = "serde")]
+    {
+        let whole = lgwks_std::json::to_string(&allowed_request(1))?;
+        assert_eq!(
+            lgwks_std::json::from_str::<EffectRequest>(&whole)?,
+            allowed_request(1)
+        );
+        let bare = EffectRequest {
+            required_scopes: BTreeSet::new(),
+            ..allowed_request(1)
+        };
+        let encoded = lgwks_std::json::to_string(&bare)?;
+        let refused = lgwks_std::json::from_str::<EffectRequest>(&encoded)
+            .err()
+            .ok_or("a record naming no scope does not decode")?;
+        assert!(
+            refused.to_string().contains("effect names no scope"),
+            "the decode names the rule: {refused}"
+        );
+    }
+    Ok(())
+}
+
 #[cfg(feature = "serde")]
 #[test]
 fn decisions_roundtrip_through_json() {

@@ -189,6 +189,10 @@ pub enum AuthorityError {
         "attenuation refused: no requested scope survives the parent grant and resource policy intersection"
     )]
     EmptyAttenuation,
+    /// An effect named no scope. Coverage is judged scope by scope, so an
+    /// effect with none would pass every check (larry#476).
+    #[error("effect names no scope")]
+    NoScope,
     /// A required scope is granted but the current resource policy no
     /// longer allows it at the effect boundary.
     #[error("scope {scope:?} is granted but outside the current resource policy")]

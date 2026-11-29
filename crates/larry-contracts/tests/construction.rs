@@ -106,14 +106,15 @@ fn intent_construction_preserves_scope_and_receipt_identity() {
 }
 
 #[test]
-fn constructed_snapshots_still_deny_expired_authority_and_replay_divergence() {
+fn constructed_snapshots_still_deny_expired_authority_and_replay_divergence()
+-> Result<(), Box<dyn std::error::Error>> {
     let request = EffectRequest::new(
         admitted(OperationId::from_bytes, [3; 16]),
         BTreeSet::from([Scope::FileRead]),
         1,
         BudgetUnit::Requests,
         SystemTime::UNIX_EPOCH,
-    );
+    )?;
     let pinned = PinnedInputs::new(
         request,
         PolicySnapshot::new(7, BTreeSet::from([Scope::FileRead])),
@@ -135,6 +136,7 @@ fn constructed_snapshots_still_deny_expired_authority_and_replay_divergence() {
         !report.is_bit_identical(),
         "an authorized recording must diverge from expired authority"
     );
+    Ok(())
 }
 
 #[cfg(feature = "serde")]

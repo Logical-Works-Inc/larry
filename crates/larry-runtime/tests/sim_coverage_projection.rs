@@ -93,7 +93,7 @@ fn intent(
 /// Pinned inputs that authorize one unit of `FileRead` work.
 fn pinned(operation: OperationId) -> Result<PinnedInputs, Box<dyn std::error::Error>> {
     Ok(PinnedInputs::new(
-        EffectRequest::new(operation, one_scope(), 1, BudgetUnit::Requests, epoch()?),
+        EffectRequest::new(operation, one_scope(), 1, BudgetUnit::Requests, epoch()?)?,
         PolicySnapshot::new(1, one_scope()),
         BudgetSnapshot::new(100, BudgetUnit::Requests),
         CapabilitySnapshot::new(one_scope()),

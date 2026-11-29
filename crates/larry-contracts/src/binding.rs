@@ -57,6 +57,14 @@ pub enum BindingError {
         /// Oversized field.
         field: BindingField,
     },
+    /// The owner could not resolve a name to the identity it would bind, so nothing was bound.
+    #[error("display field {field:?} could not be resolved ({kind}); nothing was bound")]
+    Unresolved {
+        /// The identity that has no value.
+        field: BindingField,
+        /// What refused the lookup; no path is carried.
+        kind: std::io::ErrorKind,
+    },
     /// No immutable display was supplied for an external effect.
     #[error("effect has no display binding; display it before submitting")]
     MissingDisplay,
@@ -122,14 +130,8 @@ impl EffectTarget {
 
     /// Fixed canonical field order, independent of enum layout.
     const fn names() -> [BindingField; 6] {
-        [
-            BindingField::Resource,
-            BindingField::Symlink,
-            BindingField::Recipient,
-            BindingField::Account,
-            BindingField::Payload,
-            BindingField::Adapter,
-        ]
+        use BindingField::{Account, Adapter, Payload, Recipient, Resource, Symlink};
+        [Resource, Symlink, Recipient, Account, Payload, Adapter]
     }
 
     /// Returns immutable per-field identities in specification order.
