@@ -18,6 +18,7 @@ mod island;
 mod journal_key;
 mod keys;
 mod ledger;
+pub mod mcp_servers;
 mod patch;
 mod prepared;
 mod proof;

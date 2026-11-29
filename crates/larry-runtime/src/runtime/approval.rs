@@ -301,6 +301,19 @@ impl Asked {
             None => QuestionStatus::Pending,
         }
     }
+
+    /// Refuses an approval of a scope the question did not offer.
+    fn offers(&self, answer: &Answer) -> Result<(), QuestionError> {
+        if let Decision::Approve(ref scopes) = answer.decision
+            && let Some(&scope) = scopes.difference(&self.question.scopes).next()
+        {
+            return Err(QuestionError::ScopeOutsideQuestion {
+                question: answer.question,
+                scope,
+            });
+        }
+        Ok(())
+    }
 }
 
 /// Every question the journal holds, by its `Ask` command's identity.
@@ -315,51 +328,70 @@ pub(super) struct Book {
 }
 
 impl Book {
-    /// The book `journal`'s commands fold to, in journal order.
-    pub(super) fn rebuild(journal: &Journal) -> Self {
+    /// The book `journal`'s commands fold to, in journal order, each answer
+    /// judged against the principal the journal recorded for it.
+    ///
+    /// # Errors
+    ///
+    /// Same conditions as [`Book::fold`].
+    pub(super) fn rebuild(journal: &Journal) -> Result<Self, RuntimeError> {
         let mut book = Self::default();
         for entry in journal.entries() {
             if let JournalEntry::Command(ref command) = *entry {
-                book.fold(command);
+                book.fold(command, journal.principal(command.id()))?;
             }
         }
-        book
+        Ok(book)
     }
 
-    /// Folds one admitted command. Admission checked it before the journal
-    /// took it, so a body that does not decode was never acknowledged here,
-    /// and the consumer's digests expose an altered file (E35).
-    pub(super) fn fold(&mut self, command: &Command) {
+    /// Folds one admitted command, `principal` being who the host authenticated
+    /// when it was admitted.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::Codec`] for a question or answer that does not decode,
+    /// [`RuntimeError::ForgedRecord`] for a second question about one effect,
+    /// which would displace the verdict already given, and
+    /// [`RuntimeError::ForgedAnswer`] for an answer admission would not have
+    /// taken as the question stood: nothing was written that way, so a restore
+    /// refuses it (larry#486). Expiry and cancellation are not re-judged: the
+    /// admission instant is not a journaled fact.
+    pub(super) fn fold(
+        &mut self,
+        command: &Command,
+        principal: Option<WorkerId>,
+    ) -> Result<(), RuntimeError> {
         let payload = command.content().payload();
         match command.content().kind() {
             CommandKind::Ask => {
-                if let Ok(question) = lgwks_std::json::from_slice::<Question>(payload) {
-                    let key = QuestionKey::new(command.tenant(), question.subject);
-                    self.asked.insert(
-                        command.id(),
-                        Asked {
-                            tenant: command.tenant(),
-                            question,
-                            decision: None,
-                        },
-                    );
-                    self.by_subject.insert(key, command.id());
-                    self.pending.insert(key, command.id());
+                let question: Question = lgwks_std::json::from_slice(payload)?;
+                let key = QuestionKey::new(command.tenant(), question.subject);
+                if self.by_subject.contains_key(&key) {
+                    return Err(RuntimeError::ForgedRecord {
+                        run: key.run,
+                        claim: "a second question for one effect",
+                    });
                 }
+                self.asked.insert(
+                    command.id(),
+                    Asked {
+                        tenant: command.tenant(),
+                        question,
+                        decision: None,
+                    },
+                );
+                self.by_subject.insert(key, command.id());
+                self.pending.insert(key, command.id());
             }
             CommandKind::Answer => {
-                // The journal's answer counts only under the same binding the
-                // admission enforced: the respondent is the question's
-                // respondent and not its requester, and the effect is the
-                // question's. A restore therefore re-derives the verdict from
-                // the record alone (E30, larry#331).
-                if let Ok(answer) = lgwks_std::json::from_slice::<Answer>(payload)
-                    && let Some(asked) = self.asked.get_mut(&answer.question)
-                    && asked.decision.is_none()
-                    && answer.respondent == asked.question.respondent
-                    && answer.respondent != asked.question.requester
-                    && answer.subject == asked.question.subject
-                {
+                let answer: Answer = lgwks_std::json::from_slice(payload)?;
+                self.answerable(command.tenant(), &answer, principal)
+                    .and_then(|asked| asked.offers(&answer))
+                    .map_err(|cause| RuntimeError::ForgedAnswer {
+                        command: command.id(),
+                        cause,
+                    })?;
+                if let Some(asked) = self.asked.get_mut(&answer.question) {
                     let key = QuestionKey::new(asked.tenant, answer.subject);
                     asked.decision = Some(answer.decision);
                     self.pending.remove(&key);
@@ -367,6 +399,41 @@ impl Book {
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    /// The question `answer` may decide: known, bound to this tenant, this
+    /// authenticated principal and this exact effect, asked by another worker,
+    /// and still undecided (E30, larry#331). Admission and the journal fold
+    /// both judge an answer here.
+    fn answerable(
+        &self,
+        tenant: TenantId,
+        answer: &Answer,
+        principal: Option<WorkerId>,
+    ) -> Result<&Asked, QuestionError> {
+        let question = answer.question;
+        let Some(principal) = principal else {
+            return Err(QuestionError::UnboundPrincipal { question });
+        };
+        let asked = self
+            .asked
+            .get(&question)
+            .ok_or(QuestionError::UnknownQuestion { question })?;
+        if asked.tenant != tenant
+            || asked.question.respondent != answer.respondent
+            || answer.respondent != principal
+            || asked.question.subject != answer.subject
+        {
+            return Err(QuestionError::BindingMismatch { question });
+        }
+        if asked.question.requester == principal {
+            return Err(QuestionError::RequesterIsRespondent);
+        }
+        if asked.decision.is_some() {
+            return Err(QuestionError::AlreadyAnswered { question });
+        }
+        Ok(asked)
     }
 
     /// The question bound to `tenant`'s effect `operation` on `run`.
@@ -479,7 +546,10 @@ where
         }
         if kind == CommandKind::Answer {
             let answer: Answer = lgwks_std::json::from_slice(payload)?;
-            return self.check_answer(command.tenant(), &answer, at, principal);
+            let asked = self
+                .questions
+                .answerable(command.tenant(), &answer, principal)?;
+            return self.check_open(asked, &answer, at);
         }
         // Every other kind carries no question; admission judges it on its own
         // terms and refuses a kind it does not support.
@@ -527,54 +597,23 @@ where
         Ok(())
     }
 
-    /// An `Answer` is its question's first, from the respondent the question
-    /// names and no other principal, never from the question's requester,
-    /// about the question's exact effect, before expiry on an open run, and
-    /// approves only offered scopes.
-    fn check_answer(
+    /// An `Answer` the book finds answerable also arrives on an open run,
+    /// before the question's expiry, and approves only offered scopes.
+    fn check_open(
         &self,
-        tenant: TenantId,
+        asked: &Asked,
         answer: &Answer,
         at: SystemTime,
-        principal: Option<WorkerId>,
     ) -> Result<(), RuntimeError> {
+        let run = answer.subject.run;
+        if self.run_closed(run) {
+            return Err(QuestionError::RunClosed { run }.into());
+        }
         let question = answer.question;
-        let Some(principal) = principal else {
-            return Err(QuestionError::UnboundPrincipal { question }.into());
-        };
-        let asked = self
-            .questions
-            .asked
-            .get(&question)
-            .ok_or(QuestionError::UnknownQuestion { question })?;
-        if asked.tenant != tenant
-            || asked.question.respondent != answer.respondent
-            || answer.respondent != principal
-            || asked.question.subject != answer.subject
-        {
-            return Err(QuestionError::BindingMismatch { question }.into());
-        }
-        if asked.question.requester == principal {
-            return Err(QuestionError::RequesterIsRespondent.into());
-        }
-        if asked.decision.is_some() {
-            return Err(QuestionError::AlreadyAnswered { question }.into());
-        }
-        if self.run_closed(answer.subject.run) {
-            return Err(QuestionError::RunClosed {
-                run: answer.subject.run,
-            }
-            .into());
-        }
         if at >= asked.question.expires_at {
             return Err(QuestionError::Expired { question }.into());
         }
-        if let Decision::Approve(ref scopes) = answer.decision
-            && let Some(&scope) = scopes.difference(&asked.question.scopes).next()
-        {
-            return Err(QuestionError::ScopeOutsideQuestion { question, scope }.into());
-        }
-        Ok(())
+        Ok(asked.offers(answer)?)
     }
 
     /// Whether `command` is a `Submit` whose effect's question is pending.
