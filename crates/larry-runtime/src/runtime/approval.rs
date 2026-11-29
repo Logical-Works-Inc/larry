@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::SystemTime;
 
 use larry_contracts::authority::Scope;
-use larry_contracts::command::{Command, CommandKind};
+use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::ids::{CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId};
 use larry_contracts::replay::DenialReason;
 use larry_contracts::state::RunState;
@@ -597,7 +597,7 @@ where
         &self,
         tenant: TenantId,
         proposal: &WorkProposal,
-        content: ContentDigest,
+        content: &CommandContent,
         at: SystemTime,
     ) -> Result<(), DenialReason> {
         let Some(asked) = self
@@ -608,7 +608,7 @@ where
         };
         match asked.status(at, self.run_closed(proposal.run())) {
             QuestionStatus::Approved(ref scopes)
-                if asked.question.subject.effect == content
+                if content.has_digest(asked.question.subject.effect)
                     && proposal.required_scopes().is_subset(scopes) =>
             {
                 Ok(())
@@ -644,7 +644,6 @@ where
                 .push((proposal.operation(), DenialReason::NotApproved));
             return Ok(());
         }
-        let content = command.content().digest();
-        self.admit_work(command, &proposal, content, display, at, report)
+        self.admit_work(command, &proposal, display, at, report)
     }
 }

@@ -177,51 +177,151 @@ impl EffectId {
     }
 }
 
+/// What marks a framed digest in text; a digest written before larry#479 has no mark.
+const FRAMED_MARK: &str = "v2:";
+
+/// What a digest is of. Each kind is its own domain, so one preimage read as two
+/// kinds gives two digests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DigestKind {
+    /// A caller's own parts ([`ContentDigest::over`]).
+    Parts,
+    /// A command's kind tag and payload.
+    CommandContent,
+    /// A command's scoped envelope.
+    CommandEnvelope,
+    /// An event's kind tag and payload.
+    EventPayload,
+    /// A terminal receipt's fields.
+    TerminalReceipt,
+    /// A consumer's empty history for one tenant.
+    ConsumerOrigin,
+    /// A consumer's chained history prefix.
+    ConsumerPrefix,
+    /// One journal entry as a consumer chains it.
+    ConsumerEntry,
+}
+
+impl DigestKind {
+    /// The domain string framed ahead of the parts. It stands in for a BLAKE3
+    /// `derive_key` context, which lgwks_std does not offer (logicalworks-crates#1176).
+    const fn domain(self) -> &'static str {
+        match self {
+            Self::Parts => "larry/digest/v2/parts",
+            Self::CommandContent => "larry/digest/v2/command-content",
+            Self::CommandEnvelope => "larry/digest/v2/command-envelope",
+            Self::EventPayload => "larry/digest/v2/event-payload",
+            Self::TerminalReceipt => "larry/digest/v2/terminal-receipt",
+            Self::ConsumerOrigin => "larry/digest/v2/consumer-origin",
+            Self::ConsumerPrefix => "larry/digest/v2/consumer-prefix",
+            Self::ConsumerEntry => "larry/digest/v2/consumer-entry",
+        }
+    }
+}
+
+/// How a digest was computed. It travels with the digest, so a stored record is
+/// checked by the rule that wrote it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum DigestFormat {
+    /// The parts concatenated, with no domain of their own: records written before
+    /// larry#479, and the e65 binding family, whose parts carry their own tag and
+    /// are fixed width.
+    Concatenated,
+    /// The domain and then each part, every one behind its length.
+    Framed,
+}
+
 /// A BLAKE3 content digest (32 bytes) over canonical contract content.
 ///
 /// Determinism is inherited from lgwks_std hashing (INV-HASH-DETERMINISTIC):
 /// identical parts always produce an identical digest, which is what makes
-/// dedup decisions and receipt identity replayable (E28, E55).
+/// dedup decisions and receipt identity replayable (E28, E55). A framed digest
+/// is written `v2:<hex>`; bare hex is a digest from before larry#479.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ContentDigest(hash::Digest);
+pub struct ContentDigest {
+    /// The 32 digest bytes.
+    hash: hash::Digest,
+    /// The rule that computed them.
+    format: DigestFormat,
+}
 
 impl ContentDigest {
-    /// Wraps an already-computed lgwks BLAKE3 digest (crate-internal
-    /// rehydration for constructors that stream their parts).
+    /// Hashes `parts` as `kind`: the kind's domain and then each part are length
+    /// framed, so neither a different split nor a different kind gives this digest.
     #[must_use]
-    pub(crate) const fn from_blake3(digest: hash::Digest) -> Self {
-        Self(digest)
+    pub fn of(kind: DigestKind, parts: &[&[u8]]) -> Self {
+        let mut hasher = hash::Hasher::new();
+        hasher.write_framed(kind.domain().as_bytes());
+        for part in parts {
+            hasher.write_framed(part);
+        }
+        Self {
+            hash: hasher.finalize(),
+            format: DigestFormat::Framed,
+        }
     }
 
-    /// Hashes the given byte parts, in order, with BLAKE3.
-    ///
-    /// Callers pass fixed-width parts (or a single trailing variable-width
-    /// part) so concatenation stays unambiguous.
+    /// Hashes a caller's own byte parts, in order, as [`DigestKind::Parts`].
     #[must_use]
     pub fn over(parts: &[&[u8]]) -> Self {
+        Self::of(DigestKind::Parts, parts)
+    }
+
+    /// Hashes the parts concatenated. Only for parts that are unambiguous by
+    /// themselves, and for checking a record written that way.
+    pub(crate) fn concatenated(parts: &[&[u8]]) -> Self {
         let mut hasher = hash::Hasher::new();
         for part in parts {
             hasher.update(part);
         }
-        Self(hasher.finalize())
+        Self {
+            hash: hasher.finalize(),
+            format: DigestFormat::Concatenated,
+        }
+    }
+
+    /// A digest a caller streamed itself over concatenated, self-tagged bytes
+    /// (the e65 payload identity), so it keeps the unmarked form.
+    pub(crate) const fn from_blake3(hash: hash::Digest) -> Self {
+        Self {
+            hash,
+            format: DigestFormat::Concatenated,
+        }
+    }
+
+    /// The digest of `parts` as `kind` under the rule `format` names.
+    pub(crate) fn derive(format: DigestFormat, kind: DigestKind, parts: &[&[u8]]) -> Self {
+        match format {
+            DigestFormat::Concatenated => Self::concatenated(parts),
+            DigestFormat::Framed => Self::of(kind, parts),
+        }
+    }
+
+    /// The rule that computed this digest.
+    pub(crate) const fn format(self) -> DigestFormat {
+        self.format
     }
 
     /// The raw 32 digest bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; 32] {
-        self.0.as_bytes()
+        self.hash.as_bytes()
     }
 
-    /// Lowercase hex form (64 characters).
+    /// Lowercase hex form of the bytes (64 characters).
     #[must_use]
     pub fn to_hex(&self) -> String {
-        self.0.to_hex()
+        self.hash.to_hex()
     }
 }
 
 impl fmt::Display for ContentDigest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0.to_hex())
+        if self.format == DigestFormat::Framed {
+            f.write_str(FRAMED_MARK)?;
+        }
+        f.write_str(&self.hash.to_hex())
     }
 }
 
@@ -231,7 +331,7 @@ impl Serialize for ContentDigest {
     where
         S: Serializer,
     {
-        serializer.collect_str(&self.0.to_hex())
+        serializer.collect_str(self)
     }
 }
 
@@ -242,8 +342,12 @@ impl<'de> Deserialize<'de> for ContentDigest {
         D: Deserializer<'de>,
     {
         let text = String::deserialize(deserializer)?;
-        hash::Digest::from_hex(&text)
-            .map(Self)
+        let (format, hex) = match text.strip_prefix(FRAMED_MARK) {
+            Some(hex) => (DigestFormat::Framed, hex),
+            None => (DigestFormat::Concatenated, text.as_str()),
+        };
+        hash::Digest::from_hex(hex)
+            .map(|hash| Self { hash, format })
             .map_err(lgwks_serde::de::Error::custom)
     }
 }
