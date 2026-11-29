@@ -7,10 +7,11 @@ use std::collections::BTreeMap;
 
 use lgwks_std::json::{self, Value, json};
 
-use super::super::{Called, Link, Message, Tool, ToolCall};
+use super::super::{Called, Link, MAX_CALLS, Message, Tool, ToolCall};
 
-/// Most calls one streamed reply assembles; any second one already refuses it.
-const MAX_STREAMED_CALLS: usize = 16;
+/// Most calls one streamed reply assembles: one past [`MAX_CALLS`], so a reply
+/// over the bound is seen to be.
+const MAX_STREAMED_CALLS: usize = MAX_CALLS + 1;
 
 /// One turn as the chat shape carries it.
 pub(super) fn chat_turn(turn: &Message) -> Value {
@@ -66,19 +67,30 @@ pub(super) fn called(choice: &Value) -> Called {
         Some(Some(calls)) => calls,
         Some(None) => return Called::Torn,
     };
-    match *calls {
-        [] => {
-            if text(choice, &["finish_reason"]) == Some("tool_calls") {
-                Called::Torn
-            } else {
-                Called::Nothing
-            }
-        }
-        [ref one] => match one_call(one) {
-            Some(call) => Called::One(call),
-            None => Called::Torn,
-        },
-        _ => Called::Several(calls.len()),
+    if calls.is_empty() && text(choice, &["finish_reason"]) == Some("tool_calls") {
+        return Called::Torn;
+    }
+    made(calls.iter(), one_call)
+}
+
+/// What the call members `calls` add up to, each read by `read`: one member a
+/// call cannot be read from tears the whole reply.
+fn made<'v>(
+    calls: impl ExactSizeIterator<Item = &'v Value>,
+    read: fn(&Value) -> Option<ToolCall>,
+) -> Called {
+    if calls.len() > MAX_CALLS {
+        return Called::TooMany;
+    }
+    let Some(mut calls) = calls.map(read).collect::<Option<Vec<ToolCall>>>() else {
+        return Called::Torn;
+    };
+    if calls.len() > 1 {
+        return Called::Several(calls);
+    }
+    match calls.pop() {
+        Some(call) => Called::One(call),
+        None => Called::Nothing,
     }
 }
 
@@ -156,15 +168,10 @@ pub(super) fn used(stop_reason: &str, blocks: &[Value]) -> Called {
         .iter()
         .filter(|block| text(block, &["type"]) == Some("tool_use"))
         .collect();
-    match *uses.as_slice() {
-        [] if stop_reason == "tool_use" => Called::Torn,
-        [] => Called::Nothing,
-        [one] => match one_use(one) {
-            Some(call) => Called::One(call),
-            None => Called::Torn,
-        },
-        _ => Called::Several(uses.len()),
+    if uses.is_empty() && stop_reason == "tool_use" {
+        return Called::Torn;
     }
+    made(uses.into_iter(), one_use)
 }
 
 /// One `tool_use` block with its id, name and input, or `None` when one is

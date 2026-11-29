@@ -114,12 +114,17 @@ struct Ran {
 
 /// A host session of `order` under the fence action `fence`, every step approved.
 fn session(order: [Kind; 4], fence: Option<String>) -> TestResult<Ran> {
+    session_of(replies(order), fence)
+}
+
+/// A host session of `asked` under the fence action `fence`, its four steps approved.
+fn session_of(asked: Vec<Reply>, fence: Option<String>) -> TestResult<Ran> {
     let (state, work) = (scratch("session-intent")?, scratch("session-intent")?);
     std::fs::write(work.join("seen.txt"), SEEN)?;
     let gateway = StubGateway::bind()?;
     let settings = fenced(&state, gateway.url(), fence)?;
     let mut observer = Scripted::new(vec![Approval::Run; 4]);
-    let (ended, requests) = gateway.serve_while(replies(order), || {
+    let (ended, requests) = gateway.serve_while(asked, || {
         Ok(run_session(
             "take four steps",
             &work,
@@ -205,6 +210,52 @@ fn sim_a_withdrawal_at_each_session_step_stops_the_next() -> TestResult {
             assert_eq!(ran.requests, at.saturating_add(1), "{context}");
             assert_withdrawn(&ran, &context)?;
         }
+    }
+    Ok(())
+}
+
+/// A reply that calls `shell` once for each of `commands`, in order.
+fn shells(commands: &[String]) -> Reply {
+    let calls: Vec<Value> = commands
+        .iter()
+        .enumerate()
+        .map(|(at, command)| {
+            let arguments = json!({"command": command}).to_string();
+            json!({"id": format!("call_{at}"), "type": "function",
+                   "function": {"name": "shell", "arguments": arguments}})
+        })
+        .collect();
+    Reply::Document(
+        json!({"choices": [{
+            "message": {"role": "assistant", "content": null, "tool_calls": calls},
+            "finish_reason": "tool_calls",
+        }]})
+        .to_string(),
+    )
+}
+
+/// Each call of one reply is its own effect: a withdrawal after some of them runs those and no
+/// later call of that reply, asks the model nothing more and names itself (larry#771,
+/// larry#715).
+#[test]
+fn sim_a_withdrawal_between_the_calls_of_one_reply_runs_no_later_call() -> TestResult {
+    let commands: Vec<String> = (0..SEEDS)
+        .map(|place| format!("touch made{place}"))
+        .collect();
+    for at in 0..commands.len() {
+        let asked = vec![shells(&commands), Reply::from("{\"done\":\"all four\"}")];
+        let ran = session_of(asked, Some(format!("revoke-after:{at}")))?;
+        for place in 0..commands.len() {
+            assert_eq!(
+                ran.work.join(format!("made{place}")).exists(),
+                place < at,
+                "call {at}: place {place}"
+            );
+        }
+        let context = format!("call {at}");
+        assert_eq!(recorded(&ran)?, at, "{context}");
+        assert_eq!(ran.requests, 1, "{context}");
+        assert_withdrawn(&ran, &context)?;
     }
     Ok(())
 }
