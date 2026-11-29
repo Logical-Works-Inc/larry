@@ -415,7 +415,15 @@ fn score_fails_when_an_arch_has_no_viable_mutant() -> Check {
     let max_shards = published(&settings, "MUTANTS_MAX_SHARDS")?;
     let caught: &[&str] = &["CaughtMutant", "CaughtMutant"];
     // Each case: x86_64's summaries, aarch64's, and the error line of each failing side.
-    let cases: [(&[&str], &[&str], &[&str]); 4] = [
+    let cases: [(&[&str], &[&str], &[&str]); 5] = [
+        (
+            &["Unviable", "Unviable"],
+            caught,
+            &[
+                "x86_64: no viable mutant: unviable 2, timeout 0",
+                "2 mutant(s) are judged apart by x86_64 and aarch64, listed above: an outcome depends on the machine",
+            ],
+        ),
         (
             &["Unviable", "Unviable"],
             &["Unviable", "Unviable"],
