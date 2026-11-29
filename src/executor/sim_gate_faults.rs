@@ -47,6 +47,7 @@ fn spelled(value: Option<&str>) -> String {
         Ok(None) => "none".to_owned(),
         Ok(Some(FenceControl::Revoke)) => "revoke".to_owned(),
         Ok(Some(FenceControl::RevokeAfter(commands))) => format!("revoke after {commands}"),
+        Ok(Some(FenceControl::RevokeModel(calls))) => format!("revoke model call {calls}"),
         Ok(Some(FenceControl::Advance)) => "advance".to_owned(),
         Ok(Some(FenceControl::Authenticate(epoch))) => format!("authenticate {}", epoch.value()),
         Err(ExecError::BadFenceControl { value, cause }) => format!("refused {value:?}: {cause}"),
@@ -58,9 +59,18 @@ fn spelled(value: Option<&str>) -> String {
 /// anything else fails closed naming the value and the cause (CWE-20, larry#215, ADR 0121).
 #[test]
 fn sim_every_spelling_of_the_fence_action_reads_or_fails_closed() {
-    const EXPECTED: &str =
-        "expected revoke, advance, revoke-after:<commands> or authenticate:<epoch>";
+    const EXPECTED: &str = "expected revoke, advance, revoke-after:<commands>, revoke-model:<calls> or authenticate:<epoch>";
     for (value, want) in [
+        ("revoke-model:0", "revoke model call 0".to_owned()),
+        ("revoke-model:63", "revoke model call 63".to_owned()),
+        (
+            "revoke-model:",
+            "refused \"revoke-model:\": cannot parse integer from empty string".to_owned(),
+        ),
+        (
+            "revoke-model",
+            format!("refused \"revoke-model\": {EXPECTED}"),
+        ),
         ("revoke-after:0", "revoke after 0".to_owned()),
         ("revoke-after:16", "revoke after 16".to_owned()),
         (

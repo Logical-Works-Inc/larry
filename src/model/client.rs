@@ -47,8 +47,7 @@ impl Request {
         self.body.len()
     }
 
-    /// The encoded body, for a simulation's trace hash.
-    #[cfg(test)]
+    /// The encoded body: the bytes the call's effect binds to (larry#769).
     pub(crate) fn body(&self) -> &[u8] {
         &self.body
     }
