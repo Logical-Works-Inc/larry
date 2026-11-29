@@ -57,7 +57,7 @@ printed `elapsed_seconds=124.94 peak_rss_kib=682440` on Toronto with the box cac
 | Prompt-injection screen (larry#37) | `lgwks_deps` `llm-guard` | a classifier of our own first |
 | Rerank port (larry#53) | `lgwks_deps` `ml-candle`, `ml-tokenizers` | Python reranker: banned |
 | Terminal UI (larry#239, ADR 0045) | Larry's own cell frame on `crossterm` =0.29.0 and `unicode-width` =0.2.3, gap crates#1067 | AppCUI: bold lost its colour, 82 crates; cursive, iocraft, ratatui: see ADR 0045 |
-| HTTP routes, body and tenant bounds (larry#88) | `lgwks_bot::app` (axum through `lgwks_deps`), ADR 0021 | Loco: +135 crates with every feature off (1.3.1), a second edge |
+| HTTP routes, body and tenant bounds (larry#88) | `lgwks_bot::app` (axum through `lgwks_deps`), ADR 0021; inbound TLS in front of it is `rustls` =0.23.46 (larry#505, ADR 0192, gap crates#1179 until `App` serves TLS, crates#1042), 174 crates before and after | Loco: +135 crates with every feature off (1.3.1), a second edge; a TLS reverse proxy: the bearer key leaves Larry in clear |
 | Human sign-in, password hashing, magic links | **planned (#89)**: Loco `auth` | estate owns none yet |
 | Approval mail, out-of-band checks (larry#41) | **planned (#91)**: Loco mailers (lettre) | estate owns none yet |
 | Side jobs (mail fan-out, digests) | **planned (#91)**: Loco workers | effects: never, they stay on the journal |

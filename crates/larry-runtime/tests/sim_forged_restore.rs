@@ -2,9 +2,11 @@
 //! refuses a forged from-state, outcome, receipt, question or answer.
 //!
 //! The forger is the one the issue names: a writer of the state directory, who rewrites
-//! the journal file and computes a valid chain over it again. Every case starts from a
-//! journal the shipped runtime wrote for three tenants, changes one claim, writes the
-//! file back through the same record store, and opens it as a restart does.
+//! the journal file and computes a valid chain over it again. The key of larry#487 shuts
+//! that out of a keyed file, so what is left is a file adopted from before the key, a
+//! writer that holds the key, and a runtime that writes a false record. Every case starts
+//! from a journal the shipped runtime wrote for three tenants, changes one claim, writes
+//! the file back through the same record store, and adopts it as a first start does.
 //! Sources: CWE-345 (insufficient verification of data authenticity), CWE-639.
 
 mod support;
@@ -25,7 +27,7 @@ use larry_contracts::event::EventKind;
 use larry_contracts::ids::{CommandId, ContentDigest, TenantId, WorkerId};
 use larry_contracts::state::{RunState, TransitionEvent};
 use larry_runtime::error::RuntimeError;
-use larry_runtime::journal::{Journal, JournalEntry};
+use larry_runtime::journal::{Journal, JournalEntry, JournalKey};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::{CommandRefusal, OutcomePayload, ReceiptPayload, TransitionPayload};
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
@@ -51,6 +53,9 @@ const WORLDS: u64 = 8;
 
 /// The journal ceiling every open uses.
 const CAPACITY: usize = 256;
+
+/// The host key every journal here is opened under.
+const KEY: JournalKey = JournalKey::new([0x48; 32]);
 
 /// The two tenants whose effect completed and the one whose effect is still open.
 const TENANTS: [u8; 3] = [1, 2, 3];
@@ -247,7 +252,7 @@ fn honest(path: &Path) -> Outcome<Vec<Value>> {
         succeeded(operation(2)),
         unknown(operation(OPEN)),
     ]);
-    let mut runtime = restarted(Journal::open(path, CAPACITY)?, owner)?;
+    let mut runtime = restarted(Journal::open(path, CAPACITY, &KEY)?, owner)?;
     for byte in TENANTS {
         let ask = question(byte, worker(0xA0))?;
         send(&mut runtime, byte, asked(byte), CommandKind::Ask, &ask)?;
@@ -272,6 +277,8 @@ fn honest(path: &Path) -> Outcome<Vec<Value>> {
         "one effect stays open"
     );
     drop(runtime);
+    // The file as the runtime keyed it restores before anyone touches it.
+    restarted(Journal::open(path, CAPACITY, &KEY)?, ScriptedOwner::new())?;
     records::read(path)
 }
 
@@ -567,7 +574,7 @@ fn sim_each_forged_record_class_is_refused_at_restore() -> Outcome {
             records::write(&path, &history)?;
             let written = std::fs::read(&path)?;
             for _attempt in 0..2 {
-                let journal = Journal::open(&path, CAPACITY)?;
+                let journal = Journal::adopt(&path, CAPACITY, &KEY)?;
                 assert_refused_fact_applies_nothing(&journal, seed);
                 match restarted(journal, ScriptedOwner::new()) {
                     Ok(_restored) => {
@@ -605,11 +612,11 @@ fn sim_an_honest_journal_restores_and_restores_again() -> Outcome {
             records::write(&path, &history)?;
             let written = std::fs::read(&path)?;
             let view = |runtime: &TestRuntime| format!("{:?}", runtime.projection());
-            let first = restarted(Journal::open(&path, CAPACITY)?, ScriptedOwner::new())?;
+            let first = restarted(Journal::adopt(&path, CAPACITY, &KEY)?, ScriptedOwner::new())?;
             let seen = view(&first);
             assert_eq!(first.projection().receipts().len(), 2, "world {world}");
             drop(first);
-            let again = restarted(Journal::open(&path, CAPACITY)?, ScriptedOwner::new())?;
+            let again = restarted(Journal::adopt(&path, CAPACITY, &KEY)?, ScriptedOwner::new())?;
             assert_eq!(view(&again), seen, "world {world}: the same view again");
             drop(again);
             assert_eq!(
@@ -621,7 +628,7 @@ fn sim_an_honest_journal_restores_and_restores_again() -> Outcome {
             let cut = usize::try_from(world)?.saturating_add(3);
             torn.extend_from_slice(written.get(..cut).ok_or("the file holds a frame")?);
             std::fs::write(&path, torn)?;
-            let repaired = restarted(Journal::open(&path, CAPACITY)?, ScriptedOwner::new())?;
+            let repaired = restarted(Journal::adopt(&path, CAPACITY, &KEY)?, ScriptedOwner::new())?;
             assert_eq!(
                 view(&repaired),
                 seen,
@@ -642,13 +649,13 @@ fn sim_an_owner_answer_for_another_operation_is_never_journaled() -> Outcome {
             let dir = TempDir::new()?;
             let path = dir.path().join("owner.journal");
             let owner = ScriptedOwner::scripted([succeeded(operation(2))]);
-            let mut runtime = restarted(Journal::open(&path, CAPACITY)?, owner)?;
+            let mut runtime = restarted(Journal::open(&path, CAPACITY, &KEY)?, owner)?;
             runtime.submit(work(1)?)?;
             let report = runtime.tick()?;
             assert_eq!(report.receipts(), &[], "seed {seed}: nothing closes");
             assert_eq!(report.refused().len(), 1, "seed {seed}: it is refused");
             drop(runtime);
-            let journal = Journal::open(&path, CAPACITY)?;
+            let journal = Journal::open(&path, CAPACITY, &KEY)?;
             let observed = journal.entries().iter().any(|entry| {
                 matches!(*entry, JournalEntry::Event(ref fact)
                     if fact.kind() == EventKind::EffectOutcomeRecorded)

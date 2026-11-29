@@ -38,9 +38,8 @@ Rejected: the environment variable alone. It is not tenant state.
 A tenant that sets a policy must declare matching residency on every route it
 uses, the `env` route included (`LARRY_MODEL_RESIDENCY`).
 
-Known limit: the stored policy is checked after the ranked choice. When the best
-ranked route is outside it, the task is refused and does not move to the next
-route. `LARRY_RESIDENCY` filters before ranking.
+The stored policy filters beside `LARRY_RESIDENCY` before the choice of an
+unnamed task (ADR 0186, larry#743).
 
 ## Proof
 

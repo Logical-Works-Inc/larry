@@ -13,18 +13,28 @@ use lgwks_std::json::serde::de::DeserializeOwned;
 
 use super::Outcome;
 
-/// Every record the file at `path` holds, in commit order.
+/// Bytes of the keyed tag the runtime closes each record with (larry#487).
+const TAG_BYTES: usize = 32;
+
+/// Every record the file at `path` holds, in commit order, without the version byte and
+/// tag a keyed record carries.
 pub(crate) fn read(path: &Path) -> Outcome<Vec<Value>> {
     let store = RecordJournal::<Vec<u8>>::open(path)?;
     let mut held = Vec::new();
     for item in store.replay()? {
-        held.push(lgwks_std::json::from_slice(item?.record())?);
+        let item = item?;
+        let body = match item.record().split_first() {
+            Some((&1, rest)) => rest.split_last_chunk::<TAG_BYTES>().ok_or("a tag")?.0,
+            _ => item.record().as_slice(),
+        };
+        held.push(lgwks_std::json::from_slice(body)?);
     }
     Ok(held)
 }
 
 /// Writes `records` to a fresh file at `path` through the record store, so the chain
-/// over them is valid.
+/// over them is valid. They carry no tag, as a file from before the key does, so only
+/// `Journal::adopt` reads them.
 pub(crate) fn write(path: &Path, records: &[Value]) -> Outcome {
     let bytes: Vec<Vec<u8>> = records
         .iter()

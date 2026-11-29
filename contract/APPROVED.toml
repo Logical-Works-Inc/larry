@@ -82,6 +82,21 @@ approved_by = "rust-guard GAP law (Director 2026-11-03): any reproducible, advis
 approved_on = "2026-11-21"
 review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1113"
 
+[[approved]]
+crate = "rustls"
+tier = "boundary"
+version = "=0.23.46"
+license = "Apache-2.0 OR ISC OR MIT"
+owner = "larry-demo"
+capability = "inbound-tls"
+source = "registry"
+allowed_consumers = "larry-demo"
+allowed_kinds = "normal"
+reason = "`larry serve` ends TLS itself, so a bearer key off loopback is encrypted (CWE-319, RFC 6750 section 5.3; larry#505, ADR 0192). lgwks_bot's app edge takes only a plain TcpListener, lgwks_std serves TLS only as a client, and lgwks_deps::tls re-exports no rustls item. rustls 0.23.46 with ring is already in the lock through lgwks_std's HTTP client, so this edge adds no crate. Estate gaps: Logical-Works-Inc/logicalworks-crates#1042 (TLS on the edge) and #1179 (rustls server types); retire this row when either closes the need."
+approved_by = "rust-guard GAP law (Director 2026-11-03): any reproducible, advisory-free OSS crate cited to an open gap issue"
+approved_on = "2026-11-28"
+review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1179"
+
 # ── bevy_ecs: SUPERSEDED, NOT AN EDGE ────────────────────────────────────────
 #
 # The Director's 2026-09-20 direction ("work on the lowest invariant, the

@@ -11,6 +11,14 @@
 //! refused. A record holds an entry's parts and never its digests: replay
 //! rebuilds each entry through `Command::new` and `Event::new`, so a digest
 //! written into the file is re-derived, never trusted (E55).
+//!
+//! The store's chain has no key, so a record is a version byte, its parts and a
+//! [`JournalKey`] tag over its position, the tag before it and those parts
+//! (larry#487). Replay checks the tag before it decodes a byte. A record with no
+//! version byte was written before the key: it is read only when the host adopts
+//! the file, and only ahead of every versioned record, whose first tag then
+//! binds it. A tail cut at a record boundary and a deleted file are not
+//! detected: nothing outside the file says how long it was.
 
 use std::path::Path;
 
@@ -18,10 +26,16 @@ use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::event::{CausalRef, Event, EventKind, EventSequence};
 use larry_contracts::ids::{CommandId, RunId, TenantId, WorkerId};
 use lgwks_bot::kernel::journal::{DurabilityPromise, RecordJournal};
+use lgwks_std::hash::Digest;
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
 use super::JournalEntry;
+use super::key::{JournalKey, TAG_BYTES};
 use crate::error::RuntimeError;
+
+/// The first byte of a keyed record. The records written before the key are
+/// JSON objects, so none of them starts with it.
+const KEYED: u8 = 1;
 
 /// An entry's parts as the file holds them, borrowed from the entry so an
 /// append copies nothing it does not encode.
@@ -163,29 +177,74 @@ pub(super) struct Backing {
     store: RecordJournal<Vec<u8>>,
     /// Records the index took that the file has not synced yet, in order.
     staged: Vec<Vec<u8>>,
+    /// The key every record of this file is tagged under.
+    key: JournalKey,
+    /// The tag of the last record replayed or staged; zeros before the first.
+    chain: Digest,
+    /// The position the next record takes.
+    next: u64,
 }
 
 impl Backing {
     /// Opens the file at `path` and returns it with every entry it holds, in
-    /// commit order, each rebuilt through its contract constructor.
+    /// commit order, each checked against `key` and then rebuilt through its
+    /// contract constructor. With `adopting`, records with no version byte
+    /// ahead of every keyed record are read too, and chained as if keyed.
     ///
     /// # Errors
     ///
     /// [`RuntimeError::Durable`] when the store refuses (held by another
     /// writer, committed bytes that break the chain, a ceiling, the device),
-    /// and [`RuntimeError::Codec`] or [`RuntimeError::Ordering`] for a record
-    /// that does not rebuild.
-    pub(super) fn open(path: &Path) -> Result<(Self, Vec<Presented>), RuntimeError> {
+    /// [`RuntimeError::JournalUnauthenticated`] for the first record that is
+    /// neither keyed under `key` at its position nor adopted, and
+    /// [`RuntimeError::Codec`] or [`RuntimeError::Ordering`] for a record that
+    /// does not rebuild.
+    pub(super) fn open(
+        path: &Path,
+        key: &JournalKey,
+        adopting: bool,
+    ) -> Result<(Self, Vec<Presented>), RuntimeError> {
         let store = RecordJournal::<Vec<u8>>::open(path)?;
         let mut entries = Vec::with_capacity(store.committed());
+        let mut chain = Digest::from_bytes([0; TAG_BYTES]);
+        let mut next = 0_u64;
+        let mut unkeyed_may_follow = adopting;
         for item in store.replay()? {
-            entries.push(decode(item?.record())?);
+            let item = item?;
+            let refused = RuntimeError::JournalUnauthenticated { index: next };
+            let (body, expected) = match item.record().split_first() {
+                Some((&KEYED, rest)) => {
+                    let Some((body, tag)) = rest.split_last_chunk::<TAG_BYTES>() else {
+                        return Err(refused);
+                    };
+                    let expected = key.tag(next, &chain, body);
+                    if Digest::from_bytes(*tag) != expected {
+                        return Err(refused);
+                    }
+                    unkeyed_may_follow = false;
+                    (body, expected)
+                }
+                _ if unkeyed_may_follow => {
+                    let body = item.record().as_slice();
+                    (body, key.tag(next, &chain, body))
+                }
+                _ => return Err(refused),
+            };
+            entries.push(decode(body)?);
+            chain = expected;
+            next = next.saturating_add(1);
         }
-        let staged = Vec::new();
-        Ok((Self { store, staged }, entries))
+        let backing = Self {
+            store,
+            staged: Vec::new(),
+            key: key.clone(),
+            chain,
+            next,
+        };
+        Ok((backing, entries))
     }
 
-    /// Encodes `entry` and stages it behind every record staged before it.
+    /// Encodes `entry`, tags it after the record before it and stages it.
     ///
     /// # Errors
     ///
@@ -196,7 +255,12 @@ impl Backing {
         entry: &JournalEntry,
         principal: Option<WorkerId>,
     ) -> Result<(), RuntimeError> {
-        self.staged.push(encode(entry, principal)?);
+        let body = encode(entry, principal)?;
+        let tag = self.key.tag(self.next, &self.chain, &body);
+        let record = [&[KEYED][..], &body, tag.as_bytes()].concat();
+        self.staged.push(record);
+        self.chain = tag;
+        self.next = self.next.saturating_add(1);
         Ok(())
     }
 
@@ -255,8 +319,8 @@ mod tests {
 
     use lgwks_bot::kernel::journal::{JournalError, RecordJournal};
 
-    use super::super::Journal;
-    use super::{JournalEntry, decode, encode};
+    use super::super::{Journal, JournalKey};
+    use super::{Backing, JournalEntry, decode, encode};
     use crate::admitted::admitted;
     use crate::error::RuntimeError;
     use larry_contracts::ids::WorkerId;
@@ -265,6 +329,9 @@ mod tests {
     type Outcome = Result<(), Box<dyn std::error::Error>>;
 
     use super::temp_dir::TempDir;
+
+    /// The key the tests of this module tag under.
+    const KEY: JournalKey = JournalKey::new([7; 32]);
 
     /// One command and one event over identities derived from `seed`.
     fn pair(seed: u8) -> Result<[JournalEntry; 2], RuntimeError> {
@@ -350,10 +417,58 @@ mod tests {
         Ok((guard, path))
     }
 
+    /// The whole two-entry file at `path` refuses its first record copied
+    /// without the key, the same command written again with it, and another
+    /// host's key.
+    fn repeats_are_refused(path: &std::path::Path, seed: u8) -> Outcome {
+        // A record copied by a writer that does not hold the key.
+        let kept_whole = std::fs::read(path)?;
+        let mut store = RecordJournal::<Vec<u8>>::open(path)?;
+        let first = store.replay()?.next().ok_or("the file holds a record")??;
+        let repeated = first.record().clone();
+        let tail = store.tail();
+        store.compare_and_append(tail, &repeated)?;
+        drop(store);
+        let copied = Journal::open(path, 8, &KEY);
+        assert!(
+            matches!(
+                copied,
+                Err(RuntimeError::JournalUnauthenticated { index: 2 })
+            ),
+            "seed {seed}: a copied record is not tagged for its place: {copied:?}"
+        );
+
+        // The same command repeated by a writer that does hold the key.
+        std::fs::write(path, &kept_whole)?;
+        let (mut backing, held) = Backing::open(path, &KEY, false)?;
+        let &(ref first_entry, presented) = held.first().ok_or("the file holds an entry")?;
+        backing.stage(first_entry, presented)?;
+        backing.sync()?;
+        drop(backing);
+        assert!(
+            matches!(
+                Journal::open(path, 8, &KEY),
+                Err(RuntimeError::DurableRepeat { index: 2 })
+            ),
+            "seed {seed}: a repeated command record is refused"
+        );
+
+        // A journal another host's key tagged.
+        let foreign = Journal::open(path, 8, &JournalKey::new([8; 32]));
+        assert!(
+            matches!(
+                foreign,
+                Err(RuntimeError::JournalUnauthenticated { index: 0 })
+            ),
+            "seed {seed}: a foreign key is refused: {foreign:?}"
+        );
+        Ok(())
+    }
+
     /// One seeded drive of the ceiling, staging and corruption rules.
     fn ceiling_drive(seed: u8) -> Result<(u64, usize), Box<dyn std::error::Error>> {
         let (_guard, path) = fresh("ceiling", seed)?;
-        let mut journal = Journal::open(&path, 1)?;
+        let mut journal = Journal::open(&path, 1, &KEY)?;
         assert!(journal.is_durable(), "open attaches the file");
         assert!(!journal.clone().is_durable(), "a clone is memory-only");
         journal.accept_command(command(seed, 28)?)?;
@@ -377,7 +492,7 @@ mod tests {
             "seed {seed}: a refused append writes nothing"
         );
         drop(journal);
-        let mut wide = Journal::open(&path, 3)?;
+        let mut wide = Journal::open(&path, 3, &KEY)?;
         assert!(
             !wide.torn_tail_repaired(),
             "a clean close leaves no torn tail"
@@ -390,13 +505,13 @@ mod tests {
         drop(wide);
         assert!(
             matches!(
-                Journal::open(&path, 1),
+                Journal::open(&path, 1, &KEY),
                 Err(RuntimeError::JournalFull { capacity: 1 })
             ),
             "seed {seed}: a file over the ceiling is refused"
         );
         assert_eq!(
-            Journal::open(&path, 2)?.len(),
+            Journal::open(&path, 2, &KEY)?.len(),
             2,
             "the refusal kept it whole"
         );
@@ -407,7 +522,7 @@ mod tests {
         let mut appended = whole.clone();
         appended.extend_from_slice(whole.get(..torn).ok_or("the file holds a frame")?);
         std::fs::write(&path, &appended)?;
-        let repaired = Journal::open(&path, 8)?;
+        let repaired = Journal::open(&path, 8, &KEY)?;
         assert!(
             repaired.torn_tail_repaired(),
             "seed {seed}: the torn tail is reported"
@@ -419,20 +534,7 @@ mod tests {
         );
         drop(repaired);
 
-        // A record repeated by another writer of the same format.
-        let mut store = RecordJournal::<Vec<u8>>::open(&path)?;
-        let first = store.replay()?.next().ok_or("the file holds a record")??;
-        let repeated = first.record().clone();
-        let tail = store.tail();
-        store.compare_and_append(tail, &repeated)?;
-        drop(store);
-        assert!(
-            matches!(
-                Journal::open(&path, 8),
-                Err(RuntimeError::DurableRepeat { index: 2 })
-            ),
-            "seed {seed}: a repeated command record is refused"
-        );
+        repeats_are_refused(&path, seed)?;
 
         // One flipped committed byte breaks the chain and is never trimmed.
         let mut damaged = std::fs::read(&path)?;
@@ -440,7 +542,7 @@ mod tests {
         let byte = damaged.get_mut(middle).ok_or("a byte to flip")?;
         *byte ^= 0x01;
         std::fs::write(&path, &damaged)?;
-        let refused = Journal::open(&path, 8);
+        let refused = Journal::open(&path, 8, &KEY);
         assert!(
             matches!(
                 refused,
