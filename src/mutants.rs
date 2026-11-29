@@ -4,9 +4,11 @@
 //! branch, so a pull request that edits `mutants.yml`, its jobs or its floor is still judged by
 //! main's code and main's settings. What the judged run produced is data ([`read`]), and
 //! anything missing, malformed, unexpected or not matching the plan is a typed refusal, never a
-//! pass. Source: GitHub Security Lab, "Keeping your GitHub Actions and workflows secure Part 1:
+//! pass. A download cut at one page of artifacts is completed first ([`fetch`], larry#463).
+//! Source: GitHub Security Lab, "Keeping your GitHub Actions and workflows secure Part 1:
 //! Preventing pwn requests" (2021); CWE-829.
 
+mod fetch;
 mod read;
 
 use std::collections::BTreeSet;
@@ -153,6 +155,15 @@ pub(crate) enum Fault {
         /// What is wrong with it.
         what: &'static str,
     },
+    /// `REPO` or `RUN_ID` is set to something that does not name a run.
+    Source,
+    /// An artifact the first page left out could not be fetched.
+    Fetch {
+        /// The artifact's name.
+        name: String,
+        /// Why not.
+        cause: io::Error,
+    },
     /// More artifacts than a plan at the caps uploads.
     TooManyArtifacts {
         /// The bound.
@@ -238,6 +249,14 @@ impl fmt::Display for Fault {
                 path.display()
             ),
             Self::Artifact { ref name, what } => write!(out, "the artifact {name} {what}"),
+            Self::Source => out.write_str("REPO or RUN_ID does not name a judged run"),
+            Self::Fetch {
+                ref name,
+                ref cause,
+            } => write!(
+                out,
+                "the artifact {name} is past the first page and could not be fetched: {cause}"
+            ),
             Self::TooManyArtifacts { limit } => {
                 write!(out, "the judged run uploaded more than {limit} artifacts")
             }
@@ -281,6 +300,7 @@ impl std::error::Error for Fault {
                 ..
             }
             | Self::Artifacts { cause: ref io, .. }
+            | Self::Fetch { cause: ref io, .. }
             | Self::Output(ref io) => Some(io),
             Self::Json { ref cause, .. } => Some(cause),
             Self::Number { ref cause, .. } => Some(cause),
@@ -290,6 +310,7 @@ impl std::error::Error for Fault {
             | Self::Setting { .. }
             | Self::Range
             | Self::Artifact { .. }
+            | Self::Source
             | Self::TooManyArtifacts { .. }
             | Self::PlanJob
             | Self::ShardJobs { .. }
@@ -376,7 +397,9 @@ fn judge(settings: &Path, root: &Path, jobs_path: &Path) -> Result<Judgement, Fa
         (Some(_) | None, _) => return Err(Fault::PlanJob),
     }
     let limit = settings.max_shards.saturating_mul(2).saturating_add(2);
-    let kinds = read::artifacts(root, limit)?;
+    // A download cut at one page is completed here, the plan first because it sizes the rest.
+    let held = read::artifacts(root, limit)?.len();
+    fetch::missing(root, held, &["mutants-plan".to_owned()])?;
     let planned = read::plan(root)?;
     let count = planned.len();
     if count > settings.capacity() {
@@ -387,7 +410,12 @@ fn judge(settings: &Path, root: &Path, jobs_path: &Path) -> Result<Judgement, Fa
     }
     let shards = settings.shards(count);
     check_shard_jobs(&jobs, shards)?;
-    let present: BTreeSet<(&str, usize)> = kinds
+    let names: Vec<String> = ARCHES
+        .iter()
+        .flat_map(|arch| (0..shards).map(move |shard| read::outcomes_artifact(arch, shard)))
+        .collect();
+    fetch::missing(root, held, &names)?;
+    let present: BTreeSet<(&str, usize)> = read::artifacts(root, limit)?
         .iter()
         .filter_map(|kind| match *kind {
             Kind::Outcomes { arch, shard } => Some((arch, shard)),
