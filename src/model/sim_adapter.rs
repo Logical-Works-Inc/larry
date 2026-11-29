@@ -227,6 +227,11 @@ fn sim_each_new_kind_refuses_an_unfinished_or_torn_reply() {
             Kind::OpenAiResponses,
             r#"{"status": "incomplete", "output": [], "usage": {"input_tokens": 3, "output_tokens": 0}}"#,
         ),
+        // A request that offered no tool is never finished by a tool use (larry#713).
+        (
+            Kind::AnthropicMessages,
+            r#"{"content": [{"type": "tool_use", "id": "x", "name": "y", "input": {}}], "stop_reason": "tool_use"}"#,
+        ),
     ] {
         assert!(
             matches!(

@@ -127,9 +127,8 @@ impl Agent {
             ))?,
             Answer::Cancelled => self.send(&reply(json!({"outcome":{"outcome":"cancelled"}})))?,
             Answer::CancelPrompt => {
-                let session = request.at("/params/sessionId")?.clone();
-                self.send(&json!({"jsonrpc":"2.0","method":"session/cancel",
-                    "params":{"sessionId":session}}))?;
+                let session = request.at("/params/sessionId")?.as_str();
+                self.send(&cancel(session.ok_or("the request names its session")?))?;
             }
             Answer::Broken(members) => {
                 let mut frame = json!({"jsonrpc":"2.0","id":id});
@@ -254,6 +253,11 @@ fn first_allow(request: &Value) -> TestResult<&'static str> {
 pub(crate) fn prompt(id: u64, session: &str, text: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":"session/prompt",
         "params":{"sessionId":session,"prompt":[{"type":"text","text":text}]}})
+}
+
+/// A `session/cancel` notification for `session`.
+pub(crate) fn cancel(session: &str) -> Value {
+    json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}})
 }
 
 /// The `sessionUpdate` kinds of `notes`, in order.

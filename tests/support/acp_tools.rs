@@ -17,9 +17,54 @@ const REPLIES: [&str; 4] = [
     "call:done {\"summary\":\"wrote hello.txt\"}",
 ];
 
+/// The same journey on an Anthropic Messages route (larry#713): the tools go
+/// with `input_schema`, a `tool_use` block runs, its `tool_result` answers it by
+/// id, and the report names the protocol.
+#[test]
+fn a_harbor_task_driven_by_tool_use_is_rewarded_and_names_its_protocol() -> TestResult {
+    harbor_runs("tool-use session", "anthropic-messages", &REPLIES, |run| {
+        assert_eq!(said(run.notes), Some("wrote hello.txt"), "the done call");
+        assert_eq!(run.asked, 3, "never the unknown tool");
+        assert_eq!(run.mock.served(), 4, "one model call per tool use");
+        let requests = run.mock.requests();
+        let first = json::from_slice::<Value>(requests.first().ok_or("a first request")?)?;
+        let names: Vec<&str> = first
+            .at("/tools")?
+            .as_array()
+            .ok_or("the offered tools")?
+            .iter()
+            .filter(|tool| tool.get("input_schema").is_some())
+            .filter_map(|tool| tool.get("name")?.as_str())
+            .collect();
+        assert_eq!(names, ["shell", "read", "edit", "apply_patch", "done"]);
+        assert_eq!(*first.at("/tool_choice/disable_parallel_tool_use")?, true);
+        let last = json::from_slice::<Value>(requests.get(3).ok_or("a last request")?)?;
+        assert_eq!(
+            *last.at("/messages/2/content")?,
+            "Your reply was refused: the tool is not shell, read, edit, apply_patch or done. \
+             Call exactly one tool."
+        );
+        for (asked, answered, name) in [(3, 4, "shell"), (5, 6, "read")] {
+            let used = last.at(&format!("/messages/{asked}/content/0"))?;
+            assert_eq!(*used.at("/name")?, name, "{last}");
+            let result = last.at(&format!("/messages/{answered}/content/0"))?;
+            assert_eq!(*result.at("/type")?, "tool_result", "{last}");
+            assert_eq!(
+                result.at("/tool_use_id")?,
+                used.at("/id")?,
+                "each result answers its use"
+            );
+        }
+        assert_eq!(*run.report.at("/session/protocol")?, "tools");
+        assert_eq!(*run.report.at("/session/commands")?, 1, "{}", run.report);
+        assert_eq!(*run.report.at("/results/0/exit_code")?, 0);
+        Ok(())
+    })
+}
+
 #[test]
 fn a_harbor_task_driven_by_tool_calls_is_rewarded_and_names_its_protocol() -> TestResult {
-    harbor_runs("tool-call session", &REPLIES, |run| {
+    harbor_runs("tool-call session", "openai-chat", &REPLIES, |run| {
         assert_eq!(said(run.notes), Some("wrote hello.txt"), "the done call");
         assert_eq!(
             run.asked, 3,
