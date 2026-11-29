@@ -1581,6 +1581,7 @@ dependencies = [
  "larry-contracts",
  "larry-runtime",
  "lgwks_bot",
+ "lgwks_deps",
  "lgwks_macros",
  "lgwks_std",
 ]

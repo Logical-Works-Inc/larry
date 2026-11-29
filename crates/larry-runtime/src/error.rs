@@ -57,6 +57,22 @@ pub enum RuntimeError {
         /// The retired run.
         run: RunId,
     },
+    /// The database of retired runs' answers refused (larry#786). Nothing is
+    /// answered as not retired while it cannot be read.
+    #[error("the store of retired runs refused: {cause}")]
+    RetiredStore {
+        /// What the database, the engine or the device said.
+        #[source]
+        cause: Box<dyn std::error::Error + Send + Sync>,
+    },
+    /// The database beside a journal file does not hold the answers the file
+    /// sealed: it is missing, or something without the journal key changed it
+    /// (larry#786).
+    #[error("the store of retired runs does not hold the {batch} batches the journal sealed")]
+    RetiredUnproven {
+        /// The last batch the journal file sealed.
+        batch: i64,
+    },
     /// The run table is at capacity.
     #[error("run table is at capacity {capacity}")]
     RunLimitReached {
@@ -322,6 +338,8 @@ impl RuntimeError {
             | Self::DurableRepeat { .. }
             | Self::JournalUnauthenticated { .. }
             | Self::DurabilityShort { .. }
+            | Self::RetiredStore { .. }
+            | Self::RetiredUnproven { .. }
             | Self::ClockOutOfRange { .. }
             | Self::ClockBeforeEpoch(_)
             | Self::BadSetting { .. }
@@ -393,6 +411,7 @@ impl RuntimeError {
                 | Self::ReceiptAlreadyPublished { .. }
                 | Self::DurableRepeat { .. }
                 | Self::JournalUnauthenticated { .. }
+                | Self::RetiredUnproven { .. }
                 | Self::RunTenantMismatch { .. }
                 | Self::EffectIdentity { .. }
         )
