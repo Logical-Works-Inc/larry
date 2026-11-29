@@ -4,6 +4,7 @@
 //! the wire half of a session — `super` runs the turn and seals the report,
 //! while this module decides what a reply says (larry#93).
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use lgwks_std::json::{self, Value, json};
@@ -11,10 +12,14 @@ use lgwks_std::json::{self, Value, json};
 use super::super::author::unfenced;
 use super::super::edit::Edit;
 use super::super::patch::Patch;
-use crate::model::{Called, Tool, ToolCall};
+use crate::model::{Called, MAX_CALLS, Tool, ToolCall};
 
 /// Longest call id a session echoes back to the gateway, in bytes.
 const MAX_CALL_ID_BYTES: usize = 128;
+
+/// Longest tool name a batch echoes back to the gateway, in bytes: the bound
+/// the Messages API puts on a `tool_use` name.
+const MAX_TOOL_NAME_BYTES: usize = 64;
 
 /// Each offered tool: its name, the reply key its call says, and the argument
 /// member that holds that key's value, `None` when the arguments are the value.
@@ -72,8 +77,11 @@ pub(crate) enum ReplyFault {
     EditShape,
     /// The patch is not an object of `text` and the `expect_digests` object.
     PatchShape,
-    /// The reply made more than one call.
+    /// The reply made more than [`MAX_CALLS`] calls.
     ManyCalls,
+    /// The calls of one reply do not each have an id of their own and a tool
+    /// name the history can carry.
+    CallIds,
     /// The call lacks an id, a name or its arguments text, or its id is over
     /// [`MAX_CALL_ID_BYTES`].
     TornCall,
@@ -111,7 +119,12 @@ impl fmt::Display for ReplyFault {
             Self::PatchShape => {
                 out.write_str("the patch must hold exactly text and the expect_digests object")
             }
-            Self::ManyCalls => out.write_str("the reply made more than one call; none ran"),
+            Self::ManyCalls => {
+                write!(out, "the reply made more than {MAX_CALLS} calls; none ran")
+            }
+            Self::CallIds => {
+                out.write_str("the calls of one reply need distinct ids and tool names; none ran")
+            }
             Self::TornCall => out.write_str("the call lacks an id, a name or its arguments text"),
             Self::UnknownTool => {
                 out.write_str("the tool is not shell, read, edit, apply_patch or done")
@@ -230,15 +243,66 @@ fn step_of(name: &str, field: &Value) -> Result<Reply, ReplyFault> {
     }
 }
 
-/// The step a completion says: the call it made, else the JSON object in its
+/// What one completion asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Heard {
+    /// One step, said in the reply's text or as its one call.
+    Step(Reply),
+    /// Several calls, in the reply's order.
+    Batch(Vec<Member>),
+}
+
+/// One call of a batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Member {
+    /// The call as the conversation keeps it: a refused one holds no arguments,
+    /// so the history never carries text the gateway cannot read back.
+    pub(crate) call: ToolCall,
+    /// The step it says, or why it is refused.
+    pub(crate) step: Result<Reply, ReplyFault>,
+}
+
+/// What a completion says: the calls it made, else the JSON object in its
 /// text, which a gateway that drops tools unread still answers with.
-pub(crate) fn parse_heard(content: &str, called: &Called) -> Result<Reply, ReplyFault> {
+pub(crate) fn parse_heard(content: &str, called: &Called) -> Result<Heard, ReplyFault> {
     match *called {
-        Called::One(ref call) => parse_call(call),
-        Called::Several(_) => Err(ReplyFault::ManyCalls),
+        Called::One(ref call) => parse_call(call).map(Heard::Step),
+        Called::Several(ref calls) => parse_batch(calls).map(Heard::Batch),
+        Called::TooMany => Err(ReplyFault::ManyCalls),
         Called::Torn => Err(ReplyFault::TornCall),
-        Called::Nothing => parse_reply(content),
+        Called::Nothing => parse_reply(content).map(Heard::Step),
     }
+}
+
+/// Parses each call of a batch on its own. A batch whose calls cannot each be
+/// echoed and answered under an id of their own is refused whole.
+fn parse_batch(calls: &[ToolCall]) -> Result<Vec<Member>, ReplyFault> {
+    let named = |name: &str| {
+        (1..=MAX_TOOL_NAME_BYTES).contains(&name.len())
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+    };
+    let mut ids = BTreeSet::new();
+    let fits = calls.iter().all(|call| {
+        (1..=MAX_CALL_ID_BYTES).contains(&call.id.len())
+            && named(&call.name)
+            && ids.insert(call.id.as_str())
+    });
+    if !fits {
+        return Err(ReplyFault::CallIds);
+    }
+    Ok(calls
+        .iter()
+        .map(|call| {
+            let step = parse_call(call);
+            let mut call = call.clone();
+            if step.is_err() {
+                call.arguments = String::from("{}");
+            }
+            Member { call, step }
+        })
+        .collect())
 }
 
 /// Parses one call into the step the JSON protocol would say, as [`CALLS`]
@@ -340,7 +404,7 @@ pub(crate) fn tools() -> Vec<Tool> {
 #[cfg(test)]
 mod tests {
     use super::super::{MAX_COMMAND_BYTES, MAX_PATCH_REPLY_BYTES, MAX_REPLY_BYTES};
-    use super::{Edit, Patch, Reply, ReplyFault, parse_heard, parse_reply};
+    use super::{Edit, Heard, Patch, Reply, ReplyFault, parse_heard, parse_reply};
     use crate::model::{Called, ToolCall};
 
     /// A `patch` object and `apply_patch` arguments of exactly `bytes` each.
@@ -400,7 +464,10 @@ mod tests {
         };
         assert_eq!(arguments.len(), MAX_PATCH_REPLY_BYTES, "exactly the bound");
         assert!(
-            matches!(called("apply_patch", arguments), Ok(Reply::Patch(_))),
+            matches!(
+                called("apply_patch", arguments),
+                Ok(Heard::Step(Reply::Patch(_)))
+            ),
             "a call at the bound"
         );
         assert_eq!(

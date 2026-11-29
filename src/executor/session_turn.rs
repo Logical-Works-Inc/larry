@@ -1,12 +1,13 @@
 //! A terminal session's turn loop (larry#93, larry#586, larry#606, larry#624):
 //! one model reply after another, each a command, a read, an edit, a patch or
 //! done, until the model says it is done. A route that takes function tools is
-//! offered the steps as tools (ADR 0185). Every step runs only after the person
-//! approves it. Every command runs in its own process group under the
-//! executor's timeout and is recorded in `results`, which the session's verdict
-//! reads; every read, edit and patch is recorded in `changes`. The loop stops at
-//! the model's `done`, at 256 steps, at three refused replies in a row, at a
-//! model refusal, or at a cancellation.
+//! offered the steps as tools (ADR 0185), and one reply may call several, which
+//! run in order (ADR 0203). Every step runs only after the person approves it.
+//! Every command runs in its own process group under the executor's timeout and
+//! is recorded in `results`, which the session's verdict reads; every read, edit
+//! and patch is recorded in `changes`. The loop stops at the model's `done`, at
+//! 256 steps, at three refused replies in a row, at a model refusal, or at a
+//! cancellation.
 
 use std::path::Path;
 
@@ -23,7 +24,7 @@ use super::rlimit::CommandLimits;
 use super::run::{
     CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip, run_command,
 };
-use super::session::reply::{Reply, ReplyFault, parse_heard, tools};
+use super::session::reply::{Heard, Member, Reply, ReplyFault, parse_heard, tools};
 use super::session::{
     Approval, MAX_PATCH_REPLY_BYTES, MAX_REPLY_BYTES, OBSERVED_BYTES, Observer, Stop,
 };
@@ -42,7 +43,12 @@ const MAX_REFUSED: usize = 3;
 pub(super) const SYSTEM: &str = "You are Larry, a terminal agent. You work in the directory named below. Reply with exactly one JSON object and nothing else: {\"command\": \"<one shell command>\"} runs it with sh -c in that directory and shows you its exit status and output; {\"read\": \"<repo-relative path>\"} shows you that file and its digest; {\"edit\": {\"path\": \"<repo-relative path>\", \"old\": \"<text in the file>\", \"new\": \"<its replacement>\", \"expect_digest\": \"<the digest your last read or edit of the file showed>\"}} replaces the one place old matches, and is refused when the digest is stale or the match is missing or ambiguous; {\"patch\": {\"text\": \"<a patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections>\", \"expect_digests\": {\"<path you update or delete>\": \"<its digest>\"}}} changes up to 16 files, all or none; {\"done\": \"<one-line summary>\"} ends the task. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves. Send one object per reply.";
 
 /// The standing instruction of a session that offers its steps as tools.
-pub(super) const SYSTEM_TOOLS: &str = "You are Larry, a terminal agent. You work in the directory named below. Call exactly one tool per reply: shell runs a command, read shows a file and its digest, edit and apply_patch change files, done ends the task. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves.";
+pub(super) const SYSTEM_TOOLS: &str = "You are Larry, a terminal agent. You work in the directory named below. Call a tool in every reply: shell runs a command, read shows a file and its digest, edit and apply_patch change files, done ends the task. One reply may call up to 16 tools; they run in order. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves.";
+
+/// What a `done` that follows a declined or refused call of its reply is
+/// answered, so the model reads that result before it ends the task.
+const HELD_DONE: &str =
+    "not run: an earlier call of this reply was declined or refused; read its result first";
 
 /// What the model is shown for a command the person declined.
 const DECLINED: &str = "not run: the person declined this command";
@@ -167,17 +173,18 @@ fn kept_reply(reply: &str, bound: usize) -> String {
     }
 }
 
-/// What a completion says: the reply as the conversation keeps it and the step
-/// it parses into. Only a call that parsed is kept as a call; any other is
-/// kept as text, so the next request never carries a call with no result.
-fn heard(completion: &Completion) -> (Said, Result<Reply, ReplyFault>) {
+/// What a completion says: the reply as the conversation keeps it and what it
+/// parses into. Only calls that will each be answered are kept as calls; any
+/// other reply is kept as text, so the next request never carries a call with
+/// no result.
+fn heard(completion: &Completion) -> (Said, Result<Heard, ReplyFault>) {
     let content = completion.content();
     let parsed = parse_heard(content, completion.called());
     let said = match *completion.called() {
         // A patch the session took is kept whole, so the model sees what it
         // changed (ADR 0219).
         Called::Nothing => {
-            let bound = if matches!(parsed, Ok(Reply::Patch(_))) {
+            let bound = if matches!(parsed, Ok(Heard::Step(Reply::Patch(_)))) {
                 MAX_PATCH_REPLY_BYTES
             } else {
                 MAX_REPLY_BYTES
@@ -189,10 +196,29 @@ fn heard(completion: &Completion) -> (Said, Result<Reply, ReplyFault>) {
             &format!("(called {} with {})", call.name, call.arguments),
             MAX_REPLY_BYTES,
         )),
-        Called::Several(count) => Said::Text(format!("({count} calls in one reply)")),
+        Called::Several(ref calls) => match parsed {
+            Ok(Heard::Batch(ref members)) => {
+                Said::Called(members.iter().map(|member| member.call.clone()).collect())
+            }
+            Ok(Heard::Step(_)) | Err(_) => {
+                Said::Text(format!("({} calls in one reply)", calls.len()))
+            }
+        },
+        Called::TooMany => Said::Text(String::from("(too many calls in one reply)")),
         Called::Torn => Said::Text(String::from("(an unreadable call)")),
     };
     (said, parsed)
+}
+
+/// What the model is shown for a call of a batch that ran nothing, as step
+/// `step`.
+fn unrun(step: usize, command: &str, status: String) -> Answer {
+    Answer::Observed {
+        step,
+        command: command.to_owned(),
+        status,
+        output: Some(String::new()),
+    }
 }
 
 /// What the person approves for an edit: the path first, so a frontend's title
@@ -284,10 +310,30 @@ impl Turn<'_> {
             // A reply past the bound is refused below; only its length enters the
             // conversation, so it cannot grow the next request.
             let (kept, parsed) = heard(&completion);
+            // A reply none of whose steps can be read counts toward the bound.
+            let unread = match parsed {
+                Err(ref fault) => Some(fault),
+                Ok(Heard::Batch(ref members))
+                    if members.iter().all(|member| member.step.is_err()) =>
+                {
+                    members.iter().find_map(|member| member.step.as_ref().err())
+                }
+                Ok(_) => None,
+            };
+            match unread {
+                Some(fault) => {
+                    refused = refused.saturating_add(1);
+                    if refused >= MAX_REFUSED {
+                        break self.refuse(format!(
+                            "model: {MAX_REFUSED} replies in a row refused: {fault}"
+                        ));
+                    }
+                }
+                None => refused = 0,
+            }
             match parsed {
-                Ok(parsed) => {
-                    refused = 0;
-                    let (answer, stop) = self.take_step(&mut tally, parsed)?;
+                Ok(Heard::Step(step)) => {
+                    let (answer, stop) = self.take_step(&mut tally, step)?;
                     if let Some(answer) = answer {
                         conversation.push(kept, answer);
                     }
@@ -295,13 +341,15 @@ impl Turn<'_> {
                         break stop;
                     }
                 }
-                Err(fault) => {
-                    refused = refused.saturating_add(1);
-                    if refused >= MAX_REFUSED {
-                        break self.refuse(format!(
-                            "model: {MAX_REFUSED} replies in a row refused: {fault}"
-                        ));
+                Ok(Heard::Batch(members)) => {
+                    let (answers, stop) = self.take_batch(&mut tally, members)?;
+                    // A batch that stopped the session is sent back to no one.
+                    match stop {
+                        Some(stop) => break stop,
+                        None => conversation.push_batch(kept, answers),
                     }
+                }
+                Err(fault) => {
                     let fault = fault.to_string();
                     conversation.push(kept, Answer::Refused { fault });
                 }
@@ -318,6 +366,49 @@ impl Turn<'_> {
                 "json"
             },
         })
+    }
+
+    /// Takes the calls of one reply in order, each through [`Turn::take_step`],
+    /// and answers each one. A refused call runs nothing; a `done` behind a
+    /// declined or refused call is not taken; a `done`, a cancel, a halt or the
+    /// step bound ends the batch there, and the calls behind it never run.
+    fn take_batch(
+        &mut self,
+        tally: &mut Tally,
+        members: Vec<Member>,
+    ) -> Result<(Vec<Answer>, Option<Stop>), ExecError> {
+        let mut answers = Vec::with_capacity(members.len());
+        let mut held = false;
+        for member in members {
+            if self.observer.cancelled() {
+                return Ok((answers, Some(Stop::Cancelled)));
+            }
+            if tally.step().saturating_add(tally.declined) >= MAX_STEPS {
+                return Ok((answers, Some(Stop::MaxTurnRequests)));
+            }
+            let step = tally.step();
+            let answer = match member.step {
+                Err(fault) => {
+                    held = true;
+                    unrun(step, &member.call.name, format!("refused: {fault}"))
+                }
+                Ok(Reply::Done(_)) if held => {
+                    unrun(step, &member.call.name, String::from(HELD_DONE))
+                }
+                Ok(reply) => {
+                    let declined = tally.declined;
+                    match self.take_step(tally, reply)? {
+                        (Some(answer), None) => {
+                            held = held || tally.declined > declined;
+                            answer
+                        }
+                        (_, stop) => return Ok((answers, stop)),
+                    }
+                }
+            };
+            answers.push(answer);
+        }
+        Ok((answers, None))
     }
 
     /// Takes one parsed reply: done ends the session; everything else is put to

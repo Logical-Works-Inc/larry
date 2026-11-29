@@ -239,7 +239,8 @@ pub struct Runtime<P, O> {
     run_counts: BTreeMap<TenantId, usize>,
     /// Runs that requested cancellation and still need a completion check.
     cancelling: BTreeSet<RunId>,
-    /// Bounded effect witnesses in operation identity order.
+    /// A witness for each effect not closed for good, in operation identity
+    /// order (larry#809).
     live: BTreeMap<OperationId, LiveEffect>,
     /// Monotonic logical tick number.
     tick_count: u64,
@@ -305,6 +306,23 @@ where
     #[must_use]
     pub const fn projection(&self) -> &P {
         &self.projection
+    }
+
+    /// Where `tenant`'s `run` stands: from the view while the runtime tracks
+    /// it, and from the retired store once it left (larry#786). `None` is a run
+    /// this runtime holds nothing of.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::RunTenantMismatch`] for another tenant's run, and
+    /// [`RuntimeError::RetiredStore`] when the store cannot be read, which is
+    /// never answered as an unknown run.
+    pub fn status(&self, tenant: TenantId, run: RunId) -> Result<Option<RunState>, RuntimeError> {
+        self.ensure_run_tenant(run, tenant)?;
+        Ok(match self.projection.run_state(run) {
+            Some(state) => Some(state),
+            None => self.journal.retired().run(run)?.map(|sealed| sealed.state),
+        })
     }
 
     /// The owner boundary, for assertions in tests.
@@ -553,6 +571,14 @@ fn recorded_unknowns(journal: &Journal) -> Result<BTreeMap<OperationId, u8>, Run
     Ok(unknowns)
 }
 
+/// Whether the fold records `operation` as closed for good.
+fn closed<P: ProjectionBackend>(projection: &P, operation: OperationId) -> bool {
+    matches!(
+        projection.effect_phase(operation),
+        Some(EffectPhase::Reconciled { disposition }) if live::closes(disposition)
+    )
+}
+
 /// The runtime indexes rebuilt from a journal's projection.
 type RestoredRunTables = (
     BTreeMap<RunId, RunLive>,
@@ -585,7 +611,8 @@ fn restored_run_tables<P: ProjectionBackend>(
 /// Restores a runtime from a recorded journal, consulting no live state.
 ///
 /// The projection is rebuilt by folding, and the live effect table is
-/// reconstructed from the recorded intents. Every effect the journal leaves in
+/// reconstructed from the recorded intents of the effects it does not record as
+/// closed for good. Every effect the journal leaves in
 /// [`EffectPhase::Reserved`] is restored with its bounded retry budget already
 /// spent: the journal proves the effect was reserved, and cannot prove it was
 /// never dispatched, so a crash consumes the budget rather than resetting it.
@@ -673,12 +700,19 @@ where
     let proofs: BTreeMap<OperationId, crate::gate::Proof> = projection
         .authorizations()
         .iter()
+        .filter(|record| !closed(&projection, record.pinned.request.operation()))
         .map(|record| {
             let proof = crate::gate::Proof::issue(&record.pinned, &clock);
             (record.pinned.request.operation(), proof)
         })
         .collect();
-    for intent in projection.intents() {
+    // An effect closed for good holds no live entry, so the table is the open
+    // effects and not the history (larry#809).
+    for intent in projection
+        .intents()
+        .iter()
+        .filter(|intent| !closed(&projection, intent.operation()))
+    {
         let (admitted_at, valid_until) = retry::leased(&leases, intent.operation());
         let proof = match proofs.get(&intent.operation()) {
             Some(proof) => proof.clone(),

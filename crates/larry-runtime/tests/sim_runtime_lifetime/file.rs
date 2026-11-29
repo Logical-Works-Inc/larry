@@ -12,7 +12,7 @@ fn holder(seed: u64, index: u64) -> TenantId {
 }
 
 /// Sixteen tenants, a table of `runs` runs and a journal of `quota` bytes.
-fn bounded(runs: usize, quota: usize) -> Sim<RuntimeSettings> {
+pub(super) fn bounded(runs: usize, quota: usize) -> Sim<RuntimeSettings> {
     let mut bounded = holding(runs)?;
     bounded.max_tenants = 16;
     bounded.journal_bytes = quota;
@@ -20,7 +20,11 @@ fn bounded(runs: usize, quota: usize) -> Sim<RuntimeSettings> {
 }
 
 /// The runtime restored from the journal file at `path`.
-fn over(path: &Path, settings: RuntimeSettings, owner: ScriptedOwner) -> Sim<TestRuntime> {
+pub(super) fn over(
+    path: &Path,
+    settings: RuntimeSettings,
+    owner: ScriptedOwner,
+) -> Sim<TestRuntime> {
     let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
     Ok(restore(settings, owner, clock()?, journal)?)
 }
@@ -32,19 +36,20 @@ fn rewrite_of(path: &Path) -> PathBuf {
     PathBuf::from(next)
 }
 
+/// The database of retired answers beside the journal at `path`.
+pub(super) fn rows_of(path: &Path) -> PathBuf {
+    let mut beside = path.as_os_str().to_os_string();
+    beside.push(".retired");
+    PathBuf::from(beside)
+}
+
 /// Every sealed answer and refusal of the retired `index`th run.
 fn answers(runtime: &mut TestRuntime, seed: u64, index: u64) -> Sim {
     let owner = holder(seed, index);
-    let projection = runtime.projection();
     assert_eq!(
-        projection.run_state(run_of(index)),
+        runtime.status(owner, run_of(index))?,
         Some(RunState::Completed),
         "seed {seed}: run {index}"
-    );
-    assert_eq!(
-        projection.run_tenant(run_of(index)),
-        Some(owner),
-        "run {index}"
     );
     let replay = runtime.submit(command(owner, index)?);
     assert!(
@@ -151,10 +156,14 @@ fn sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal() -> Sim {
         drop(runtime);
         let new = std::fs::read(&path)?;
         assert!(new.len() < old.len(), "seed {seed}: rewritten smaller");
+        // The rows are committed before the rewrite starts (larry#786), so
+        // every one of these crashes leaves them.
+        let rows = std::fs::read(rows_of(&path))?;
 
         for cut in 0..=16_usize {
             let reach = new.len().saturating_mul(cut).div_euclid(16);
             let partial = new.get(..reach).ok_or("a prefix of the rewrite")?;
+            std::fs::write(rows_of(&path), &rows)?;
             std::fs::write(&path, &old)?;
             std::fs::write(rewrite_of(&path), partial)?;
             let restored = over(&path, settings()?, ScriptedOwner::new())?;
@@ -164,6 +173,7 @@ fn sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal() -> Sim {
         }
 
         // Killed after the rename: the new file is the journal.
+        std::fs::write(rows_of(&path), &rows)?;
         std::fs::write(&path, &new)?;
         let mut renamed = over(&path, settings()?, ScriptedOwner::new())?;
         assert!(!holds(&renamed, 1), "seed {seed}");
@@ -262,26 +272,30 @@ fn sim_a_hundred_thousand_runs_on_one_journal_file_stay_flat() -> Sim {
             }
         }
     }
+    let mut log = rows_of(&path).into_os_string();
+    log.push("-wal");
     writeln!(
         std::io::stdout().lock(),
         "journal file: {runs} runs; rss peak {early} KiB at a tenth and {peak} KiB at the end; \
-         largest file {largest} bytes; {} entries held",
-        runtime.journal().len()
+         largest file {largest} bytes; {} entries held; retired rows {} bytes and a log of {} bytes",
+        runtime.journal().len(),
+        std::fs::metadata(rows_of(&path))?.len(),
+        std::fs::metadata(log)?.len()
     )?;
     assert_eq!(runtime.owner().dispatched().len(), 1_600);
     assert!(!holds(&runtime, 2), "a refused run left the file");
     assert_eq!(
-        runtime.projection().run_state(run_of(2)),
+        runtime.status(holder(seed, 2), run_of(2))?,
         Some(RunState::Draft)
     );
     assert!(runtime.journal().len() <= 16_384, "history is bounded");
     assert!(largest <= 64 << 20, "{largest} bytes");
     assert!(
-        peak.saturating_sub(early) <= 131_072,
+        peak.saturating_sub(early) <= FLAT_KIB,
         "rss grew from {early} KiB to {peak} KiB"
     );
     assert_eq!(
-        runtime.projection().run_state(run_of(1)),
+        runtime.status(holder(seed, 1), run_of(1))?,
         Some(RunState::Completed),
         "the first run still answers"
     );
