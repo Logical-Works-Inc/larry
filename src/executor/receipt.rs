@@ -109,7 +109,8 @@ pub enum ReceiptError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Verdict {
-    /// Whether the run was accepted: no denial, a diff, every command passed.
+    /// Whether the run was accepted: no denial, a diff, every command passed, the repo's
+    /// proof floor met.
     accepted: bool,
     /// The run's task id.
     task_id: String,
@@ -138,7 +139,8 @@ impl Verdict {
 }
 
 /// Whether a report body is an accepted run: no denial, a diff that is the whole change, at
-/// least one command, every command exited 0 inside its timeout, and no spent deadline.
+/// least one command, every command exited 0 inside its timeout, no spent deadline, and a
+/// proof at least its repo's floor (larry#711).
 /// Anything missing or mistyped is not, a report that ran no command checked nothing
 /// (larry#395), and a report whose deadline spent is never accepted even when every result it
 /// kept passed, because the verdict watched only part of the run (larry#439).
@@ -155,7 +157,7 @@ fn acceptance(body: &Value) -> bool {
         .get("results")
         .and_then(Value::as_array)
         .is_some_and(|results| !results.is_empty() && results.iter().all(passed));
-    none_denied && has_diff && whole_diff && no_deadline && all_passed
+    none_denied && has_diff && whole_diff && no_deadline && all_passed && proof::met(body)
 }
 
 /// Whether the sealed diff is not the whole change (larry#206). A report that carries

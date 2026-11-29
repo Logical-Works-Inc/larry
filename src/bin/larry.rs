@@ -28,6 +28,16 @@ use governance_cli::{governance_once, tracker_once};
 mod eval_cli;
 use eval_cli::eval_once;
 
+/// `larry floor`, split out by responsibility (larry#711, ADR 0215).
+#[path = "larry/floor_cli.rs"]
+mod floor_cli;
+use floor_cli::floor_run;
+
+/// `larry serve`, split out by responsibility with its keys and roots (ADR 0054).
+#[path = "larry/serve_cli.rs"]
+mod serve_cli;
+use serve_cli::run_serve;
+
 /// Arguments read from the command line; `larry route add` takes the most: a
 /// subcommand, an id and eight flags with their values.
 const MAX_ARGUMENTS: usize = 32;
@@ -110,7 +120,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 15] = [
+static COMMANDS: [Subcommand; 16] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -206,6 +216,12 @@ static COMMANDS: [Subcommand; 15] = [
                 .map(verdict_status)
                 .map_err(failed(""))
         },
+    },
+    Subcommand {
+        name: "floor",
+        summary: "`floor <repo> [<mutants per 100 lines> <killed %> <journeys>]` shows or sets the proof floor",
+        env: "LARRY_STATE_DIR, LARRY_TENANT",
+        run: floor_run,
     },
     Subcommand {
         name: "serve",
@@ -443,60 +459,6 @@ fn limits_run(rest: &[OsString]) -> Result<ExitCode, Refusal> {
     ran("", listed)
 }
 
-/// `larry serve`: bind `LARRY_SERVE_ADDR` (loopback by default), TLS with `LARRY_SERVE_TLS_CERT`
-/// and `_KEY`, print one JSON line naming the origin, liveness path, tenant probe and how many
-/// tenants hold a key in `LARRY_STATE_DIR`, then serve until SIGTERM or SIGINT and exit 0.
-fn serve_once() -> Result<(), Failed<larry_demo::serve::ServeError>> {
-    let read = process_env().map_err(Failed::Env)?;
-    let settings = larry_demo::serve::Settings::from_env(read).map_err(Failed::Run)?;
-    larry_demo::serve::run(settings, |origin, keyed| {
-        let path = larry_demo::serve::HEALTH_PATH;
-        let line = lgwks_std::json::json!({
-            "serving": origin,
-            "health": format!("{origin}{path}"),
-            "probe": format!("{origin}/t/{{tenant}}{path}"),
-            "keyed_tenants": keyed,
-        });
-        write_line(&line)
-    })
-    .map_err(Failed::Run)
-}
-
-/// `larry serve key <tenant>`: issue (or rotate) the tenant's bearer key and print it once,
-/// as JSON; only its digest is kept in `LARRY_STATE_DIR`.
-fn serve_key_once(tenant: &str) -> Result<(), Failed<larry_demo::serve::ServeError>> {
-    let read = process_env().map_err(Failed::Env)?;
-    let key = larry_demo::serve::issue_key(read, tenant).map_err(Failed::Run)?;
-    let line = lgwks_std::json::json!({
-        "tenant": tenant,
-        "key": key,
-        "shown": "once: only its digest is stored; issuing again rotates it",
-    });
-    write_line(&line).map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
-}
-
-/// `larry serve revoke <tenant>`: delete the tenant's key digest from `LARRY_STATE_DIR`, so a
-/// running serve refuses it from its next SIGHUP and a stopped one at its next start.
-fn serve_revoke_once(tenant: &str) -> Result<(), Failed<larry_demo::serve::ServeError>> {
-    let read = process_env().map_err(Failed::Env)?;
-    larry_demo::serve::revoke_key(read, tenant).map_err(Failed::Run)?;
-    let line = lgwks_std::json::json!({
-        "tenant": tenant,
-        "revoked": true,
-        "takes_effect": "a running serve on SIGHUP; a stopped one at its next start",
-    });
-    write_line(&line).map_err(|cause| Failed::Run(larry_demo::serve::ServeError::Announce(cause)))
-}
-
-/// `larry serve provision <root>`: persist the current operator policy and one
-/// repository root in the executor's tenant ledger for remote doors.
-fn serve_provision_once(root: &str) -> Result<(), ExecError> {
-    let read = process_env()?;
-    let policy = read("LARRY_POLICY").ok_or(ExecError::PolicyUnset)?;
-    larry_demo::executor::provision_tenant(read, &policy, &[std::path::Path::new(root)])?;
-    print_line(&format!("provisioned executor tenant root {root}"))
-}
-
 /// The exit status of a sealed verdict.
 fn verdict_status(accepted: bool) -> ExitCode {
     if accepted {
@@ -575,23 +537,6 @@ fn bare(rest: &[OsString]) -> Result<(), Refusal> {
     } else {
         Err(Refusal::Unknown)
     }
-}
-
-/// `larry serve`, `larry serve key <tenant>`, `larry serve revoke <tenant>` and
-/// `larry serve provision <root>`; any other shape is refused before anything binds or writes.
-fn run_serve(rest: &[OsString]) -> Result<ExitCode, Refusal> {
-    if let [ref sub, ref root] = *rest
-        && sub == "provision"
-    {
-        return ran("", serve_provision_once(&root.to_string_lossy()));
-    }
-    let outcome = match *rest {
-        [] => serve_once(),
-        [ref sub, ref tenant] if sub == "key" => serve_key_once(&tenant.to_string_lossy()),
-        [ref sub, ref tenant] if sub == "revoke" => serve_revoke_once(&tenant.to_string_lossy()),
-        _ => return Err(Refusal::Unknown),
-    };
-    ran("", outcome)
 }
 
 /// The row `word` selects: a table name, or `--help` and `-h` for help's row. A word

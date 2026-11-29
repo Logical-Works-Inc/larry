@@ -4,20 +4,63 @@
 //! answers for it and refuses a replay: its tenant and the state it ended in,
 //! its command identities and its operations. It also holds what each tenant's
 //! retired runs spent, so a fold gives no budget back, and how many of each
-//! tenant's facts left, so a consumer cursor never skips one.
+//! tenant's facts left, so a consumer cursor never skips one. A journal file
+//! holds all of it in the `Kept` records its rewrite starts with (larry#792).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use larry_contracts::state::RunState;
+use lgwks_std::json::serde::{Deserialize, Serialize};
 
 use super::{Journal, JournalEntry};
 use crate::consumer::{ConsumerIndex, decoded_size, entry_tenant};
+use crate::error::RuntimeError;
+
+/// The most answers one record of a rewritten file holds, so a record stays well
+/// inside the store's frame ceiling.
+const PER_RECORD: usize = 256;
+
+/// What a rewritten journal file keeps of the history it dropped, one bounded
+/// record at a time (larry#792).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "lgwks_std::json::serde")]
+pub(super) enum Kept {
+    /// Retired runs: whose each was and the state it ended in.
+    Runs(Vec<(RunId, TenantId, RunState)>),
+    /// The command identities of retired runs.
+    Commands(Vec<(CommandId, RunId)>),
+    /// The operations of retired runs.
+    Operations(Vec<OperationId>),
+    /// What each tenant's retired runs spent.
+    Spent(Vec<(TenantId, u64)>),
+    /// How many facts left each tenant's history.
+    Shed(Vec<(TenantId, usize)>),
+    /// The last sequence given out before the entry that follows.
+    Issued(usize),
+}
+
+/// `answers` cut into records of at most [`PER_RECORD`].
+fn records<T>(answers: impl Iterator<Item = T>, record: fn(Vec<T>) -> Kept) -> Vec<Kept> {
+    let mut answers = answers.peekable();
+    let mut cut = Vec::new();
+    while answers.peek().is_some() {
+        cut.push(record(answers.by_ref().take(PER_RECORD).collect()));
+    }
+    cut
+}
 
 impl Journal {
     /// Drops the entries of every run in `leaving`, keeps their tombstones and
-    /// counts the facts that left.
-    pub(crate) fn retire(&mut self, leaving: Vec<(RunId, Tombstone)>) {
+    /// counts the facts that left. A journal file is then rewritten to hold the
+    /// answers and what is left (larry#792).
+    ///
+    /// # Errors
+    ///
+    /// The refusal of an earlier sync, and the rewrite's, which latches the
+    /// journal as a refused sync does.
+    pub(crate) fn retire(&mut self, leaving: Vec<(RunId, Tombstone)>) -> Result<(), RuntimeError> {
+        self.refuse_if_refused()?;
         let runs: BTreeSet<RunId> = leaving.iter().map(|&(run, _)| run).collect();
         let commands: BTreeSet<CommandId> = leaving
             .iter()
@@ -60,6 +103,23 @@ impl Journal {
         self.consumer_index = ConsumerIndex::default();
         for (run, kept) in leaving {
             self.retired.insert(run, kept);
+        }
+        self.rewrite()
+    }
+
+    /// Takes back one record of a rewritten file.
+    pub(super) fn take_back(&mut self, kept: Kept) {
+        match kept {
+            Kept::Issued(sequence) => self.issued = sequence,
+            Kept::Runs(runs) => {
+                for (run, tenant, state) in runs {
+                    self.retired.runs.insert(run, Sealed { tenant, state });
+                }
+            }
+            Kept::Commands(commands) => self.retired.commands.extend(commands),
+            Kept::Operations(operations) => self.retired.operations.extend(operations),
+            Kept::Spent(spent) => self.retired.spent.extend(spent),
+            Kept::Shed(shed) => self.retired.shed.extend(shed),
         }
     }
 
@@ -166,6 +226,23 @@ impl Retired {
     pub(crate) const fn spent(&self) -> &BTreeMap<TenantId, u64> {
         &self.spent
     }
+
+    /// Every answer, as the records a rewritten file holds it in.
+    pub(super) fn kept(&self) -> Vec<Kept> {
+        let runs = self
+            .runs
+            .iter()
+            .map(|(&run, sealed)| (run, sealed.tenant, sealed.state));
+        let commands = self.commands.iter().map(|(&command, &run)| (command, run));
+        let mut kept = records(runs, Kept::Runs);
+        kept.extend(records(commands, Kept::Commands));
+        kept.extend(records(self.operations.iter().copied(), Kept::Operations));
+        let spent = self.spent.iter().map(|(&tenant, &units)| (tenant, units));
+        kept.extend(records(spent, Kept::Spent));
+        let shed = self.shed.iter().map(|(&tenant, &facts)| (tenant, facts));
+        kept.extend(records(shed, Kept::Shed));
+        kept
+    }
 }
 
 #[cfg(test)]
@@ -221,7 +298,7 @@ mod tests {
             assert!(!entries.is_pressed(), "seed {seed}: seven of ten");
             entries.record(fact(first.saturating_add(7), 1)?)?;
             assert!(entries.is_pressed(), "seed {seed}: eight of ten");
-            entries.retire(leaving());
+            entries.retire(leaving())?;
             assert!(!entries.is_pressed(), "seed {seed}: released");
 
             let mut sized = Journal::new(64)?;
@@ -240,7 +317,7 @@ mod tests {
             );
             assert_eq!(held.len(), 7, "seed {seed}: nothing written");
             assert!(held.is_pressed(), "seed {seed}: refused for room");
-            held.retire(leaving());
+            held.retire(leaving())?;
             assert!(!held.is_pressed(), "seed {seed}: released");
             assert_eq!(held.bytes, 0, "seed {seed}: its bytes left");
 
@@ -286,7 +363,7 @@ mod tests {
                 operations: Vec::new(),
                 spent: u64::from(seed),
             };
-            journal.retire(vec![(run, kept)]);
+            journal.retire(vec![(run, kept)])?;
             assert!(journal.is_empty(), "seed {seed}: every entry left");
             assert!(!journal.is_fresh(), "seed {seed}");
             assert_eq!(
@@ -324,7 +401,7 @@ mod tests {
                 operations: Vec::new(),
                 spent: 0,
             };
-            journal.retire(vec![(run, kept)]);
+            journal.retire(vec![(run, kept)])?;
             assert_eq!(journal.principal(gone), None, "seed {seed}");
             assert_eq!(journal.principal(stays), Some(who), "seed {seed}");
         }

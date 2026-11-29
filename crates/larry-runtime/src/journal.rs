@@ -27,9 +27,11 @@
 //! Every record in the file is tagged under the host's [`JournalKey`], so a
 //! file rewritten by something without the key does not open (larry#487).
 //!
-//! A memory journal does not hold its whole history for life (larry#489). A
-//! retired run's entries leave, and `retired::Retired` keeps what still
-//! refuses a replay of them.
+//! A journal does not hold its whole history for life (larry#489). A retired
+//! run's entries leave, and `retired::Retired` keeps what still refuses a replay
+//! of them. A journal file is then rewritten beside itself and renamed over, so
+//! a crash leaves one whole file (larry#792), and an entry the store's own
+//! ceilings cannot take is refused before the index takes it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -195,24 +197,52 @@ impl Journal {
     ) -> Result<Self, RuntimeError> {
         let mut journal = Self::new(capacity)?;
         let (backing, entries) = durable::Backing::open(path, key, adopting)?;
-        for (index, (entry, principal)) in entries.into_iter().enumerate() {
-            match entry {
-                JournalEntry::Command(command) => {
+        for (index, held) in entries.into_iter().enumerate() {
+            match held {
+                durable::Held::Entry(JournalEntry::Command(command), principal) => {
                     if journal.accept_presented(command, principal)? != CommandAcceptance::Initial {
                         return Err(RuntimeError::DurableRepeat { index });
                     }
                 }
-                JournalEntry::Event(event) => journal.record(event)?,
+                durable::Held::Entry(JournalEntry::Event(event), _) => journal.record(event)?,
+                durable::Held::Kept(kept) => journal.take_back(kept),
             }
         }
         journal.durable = Some(backing);
         Ok(journal)
     }
 
-    /// Whether this journal is backed by a file, which keeps its history.
+    /// Whether this journal is backed by a file.
+    #[cfg(test)]
     #[must_use]
     pub(crate) const fn is_durable(&self) -> bool {
         self.durable.is_some()
+    }
+
+    /// Writes a journal file anew with the retired answers and the entries left,
+    /// each at its own sequence. A memory journal has nothing to write.
+    ///
+    /// # Errors
+    ///
+    /// The rewrite's refusal, which latches the journal: the old file is whole
+    /// and only a restore over it writes again.
+    fn rewrite(&mut self) -> Result<(), RuntimeError> {
+        let Some(backing) = self.durable.as_mut() else {
+            return Ok(());
+        };
+        let kept = self.retired.kept();
+        let entries = self.entries.iter().zip(&self.sequences);
+        let principals = &self.principals;
+        let held = entries.map(|(entry, &sequence)| {
+            let principal = match *entry {
+                JournalEntry::Command(ref command) => principals.get(&command.id()).copied(),
+                JournalEntry::Event(_) => None,
+            };
+            (entry, principal, sequence)
+        });
+        let written = backing.rewrite(&kept, held, self.issued);
+        self.refused = written.is_err();
+        written
     }
 
     /// How many entries the index holds that the file has not synced yet;
@@ -390,13 +420,23 @@ impl Journal {
         Ok(self)
     }
 
-    /// Whether finished runs should leave now: the journal is past four fifths
-    /// of either ceiling, where Cell 05 warns, or refused an append for room
-    /// since its last retirement.
+    /// Whether finished runs should leave now: the journal, or its file, is past
+    /// four fifths of a ceiling, where Cell 05 warns, or refused an append for
+    /// room since its last retirement.
     pub(crate) fn is_pressed(&self) -> bool {
         self.starved
             || self.entries.len() >= all_but(self.capacity, WARNED)
             || self.bytes >= all_but(self.quota, WARNED)
+            || self.file_room(WARNED).is_err()
+    }
+
+    /// Refused when a journal file holds all but one `part`th of its store's
+    /// ceilings; a memory journal has none.
+    fn file_room(&self, part: usize) -> Result<(), RuntimeError> {
+        match self.durable.as_ref() {
+            Some(backing) => backing.room(part),
+            None => Ok(()),
+        }
     }
 
     /// Takes `command` as new work only while a fifth of each ceiling stays free
@@ -441,7 +481,7 @@ impl Journal {
         if needed > limit {
             return Err(RuntimeError::JournalBytesFull { limit, needed });
         }
-        Ok(())
+        self.file_room(part)
     }
 
     /// The number of recorded entries.
