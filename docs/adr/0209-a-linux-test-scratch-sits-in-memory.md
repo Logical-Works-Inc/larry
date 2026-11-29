@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0206: Larry's Linux test scratch sits in memory"
+title: "ADR 0209: Larry's Linux test scratch sits in memory"
 description: Why the one scratch rule takes /dev/shm for the default temp dir, instead of a TMPDIR setting or fewer seeds.
-resource: /docs/adr/0206-a-linux-test-scratch-sits-in-memory.md
+resource: /docs/adr/0209-a-linux-test-scratch-sits-in-memory.md
 tags: [larry, adr, tests, speed]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: full suite on the oracle box with the scratch on disk and on tmpfs, and 200 synchronous writes on each, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#789, larry#415, "shm_overview(7)", "tmpfs(5)", "proc(5)", FHS 3.0]
 ---
 
-# 0206: A Linux test scratch sits in memory
+# 0209: A Linux test scratch sits in memory
 
 ## Status
 
