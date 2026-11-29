@@ -20,6 +20,7 @@ mod prepared;
 mod receipt;
 mod recovery;
 mod redact;
+mod repo_identity;
 mod route_select;
 pub mod routes;
 mod run;
@@ -32,6 +33,8 @@ mod sim_destination;
 mod sim_env;
 #[cfg(test)]
 pub(crate) mod sim_gateway;
+#[cfg(test)]
+mod sim_repo_identity;
 #[cfg(test)]
 mod sim_secondary;
 #[cfg(test)]

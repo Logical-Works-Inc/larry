@@ -163,14 +163,26 @@ fn the_connection_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
-/// The `/init` decision is ticked with its own pull request (larry#704): the number is written
-/// only once the pull request exists.
+/// The no-scope decision is ticked with its own pull request (larry#476): its number was
+/// taken only after `main` and every open pull request were read.
+#[test]
+fn the_no_scope_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0175): PR #702,"),
+        "the ADR 0175 entry names PR #702"
+    );
+    Ok(())
+}
+
+/// The `/init` decision is ticked with its own pull request (larry#704): its first number
+/// went to another change that merged before it, and two decisions never share a number.
 #[test]
 fn the_init_line_names_the_pull_request_that_shipped_it() -> TestResult {
     let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
     assert!(
-        checklist.contains("(ADR 0175): PR #707,"),
-        "the ADR 0175 entry names PR #707"
+        checklist.contains("(ADR 0180): PR #707,"),
+        "the ADR 0180 entry names PR #707"
     );
     Ok(())
 }

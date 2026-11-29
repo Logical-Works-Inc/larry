@@ -21,6 +21,7 @@ use larry_contracts::command::CommandKind;
 use larry_contracts::effect::{
     EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalReceipt,
 };
+use larry_contracts::error::AuthorityError;
 use larry_contracts::ids::{CommandId, EffectId, OperationId, RunId, TenantId, WorkerId};
 use larry_contracts::replay::ReplayRecord;
 use larry_contracts::state::{RunState, TransitionEvent};
@@ -91,6 +92,15 @@ impl WorkProposal {
     #[must_use]
     pub fn required_scopes(&self) -> &BTreeSet<Scope> {
         &self.required_scopes
+    }
+
+    /// Refuses work that names no scope before anything moves for it: the gate
+    /// would refuse to build its effect (larry#476).
+    pub(crate) fn ensure_scoped(&self) -> Result<(), AuthorityError> {
+        if self.required_scopes.is_empty() {
+            return Err(AuthorityError::NoScope);
+        }
+        Ok(())
     }
 
     /// The run the work belongs to.
@@ -279,6 +289,9 @@ pub enum CommandRefusal {
     /// The proposal named an operation id this runtime already holds for some
     /// effect, of any tenant, so its run never moved (larry#198).
     DuplicateOperation,
+    /// The proposal named no scope, so there was nothing to authorize it
+    /// against and its run never moved (larry#476).
+    NoScope,
 }
 
 /// The body of a [`EventKind::CommandRefused`](larry_contracts::event::EventKind::CommandRefused)
