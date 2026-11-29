@@ -230,7 +230,7 @@ fn authored_usage(usage: &[Option<Usage>]) -> Vec<Value> {
 }
 
 /// The one denial line of a report the gate sealed without running anything.
-fn denial(report: &Report) -> String {
+pub(super) fn denial(report: &Report) -> String {
     let first = report
         .json()
         .get("denied")
