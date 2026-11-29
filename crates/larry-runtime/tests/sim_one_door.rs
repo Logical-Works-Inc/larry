@@ -16,21 +16,19 @@ use larry_contracts::ids::{CommandId, ContentDigest, TenantId};
 use larry_runtime::MAX_READY_WORK;
 use larry_runtime::error::RuntimeError;
 use larry_runtime::owner::fixture::ScriptedOwner;
-use larry_runtime::runtime::Runtime;
+use larry_runtime::protocol::ProtocolError;
+use larry_runtime::runtime::{Runtime, restore};
 
 use sim_kit::{Sim, replay, trace, work};
 use support::admitted::admitted;
 use support::{
-    Client, TestRuntime, clock, command_id, operation, proposal, run, settings, submit, tenant,
+    Client, TestRuntime, clock, command_id, operation, proposal, run, settings, submit, succeeded,
+    tenant,
 };
 
-/// A correction of `who`'s run `target`, numbered `index` under `tag`: no
-/// effect, so it only takes a place in the pending set.
-fn correction(who: TenantId, target: u8, index: usize, tag: u8) -> Sim<Command> {
-    let mut id = [tag; 16];
-    for (slot, byte) in id.iter_mut().zip(u32::try_from(index)?.to_be_bytes()) {
-        *slot = byte;
-    }
+/// A `Steer` of `who`'s run `target` under `id`: no effect, so it only takes a
+/// place in the pending set.
+fn steer(id: CommandId, who: TenantId, target: u8) -> Sim<Command> {
     let body = proposal(
         run(target),
         who,
@@ -39,15 +37,18 @@ fn correction(who: TenantId, target: u8, index: usize, tag: u8) -> Sim<Command> 
         0,
         ReconciliationStrategy::RequiresHuman,
     );
-    Ok(Command::new(
-        admitted(CommandId::from_bytes, id),
-        who,
-        Vec::new(),
-        CommandContent::new(
-            CommandKind::Steer,
-            lgwks_std::json::to_vec(&body)?.into_boxed_slice(),
-        ),
-    )?)
+    let payload = lgwks_std::json::to_vec(&body)?.into_boxed_slice();
+    let content = CommandContent::new(CommandKind::Steer, payload);
+    Ok(Command::new(id, who, Vec::new(), content)?)
+}
+
+/// A correction of `who`'s run `target`, numbered `index` under `tag`.
+fn correction(who: TenantId, target: u8, index: usize, tag: u8) -> Sim<Command> {
+    let mut id = [tag; 16];
+    for (slot, byte) in id.iter_mut().zip(u32::try_from(index)?.to_be_bytes()) {
+        *slot = byte;
+    }
+    steer(admitted(CommandId::from_bytes, id), who, target)
 }
 
 /// A payload one byte past the ceiling is refused at the door: nothing is
@@ -87,6 +88,155 @@ fn an_oversized_payload_through_submit_is_refused() -> Sim<()> {
     assert_eq!(exact.journal().len(), journaled, "a retry journals nothing");
     assert_eq!(exact.tick()?.admitted(), &[command_id(1)]);
     Ok(())
+}
+
+/// Each of `tenants` offers corrections until the door refuses it. Returns what
+/// was taken, in order.
+fn fill(runtime: &mut TestRuntime, tenants: u8, offered: &mut usize) -> Sim<Vec<Command>> {
+    let mut taken = Vec::new();
+    for who in 1..=tenants {
+        for _ in 0..=MAX_READY_WORK {
+            *offered = offered.saturating_add(1);
+            let command = correction(tenant(who), who, *offered, 0x43)?;
+            match runtime.submit(command.clone()) {
+                Ok(_) => taken.push(command),
+                Err(RuntimeError::ReadyWorkFull { .. } | RuntimeError::Protocol(_)) => break,
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    Ok(taken)
+}
+
+/// A full pending set, and one command of each kind of used identity.
+struct Full {
+    /// The runtime holding the full set.
+    runtime: TestRuntime,
+    /// The command of a run that finished and retired.
+    retired: Command,
+    /// A command still in the pending set.
+    waiting: Command,
+    /// A command a tick has accepted.
+    accepted: Command,
+    /// How many commands that tick accepted.
+    reduced: usize,
+}
+
+/// One run finishes and retires. Then up to sixteen tenants fill the pending
+/// set, one tick accepts some, and the tenants fill it again.
+fn full_set(seed: u64) -> Sim<Full> {
+    let tenants = u8::try_from(2_u64 << (seed % 4))?;
+    let mut shared = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
+    shared.max_tenants = usize::from(tenants);
+    let mut single = shared.clone();
+    single.run_capacity = 1;
+    let owner = ScriptedOwner::scripted([succeeded(operation(201))]);
+    let mut first_life: TestRuntime = Runtime::new(single, owner, clock()?)?;
+    let body = work(201, 1, 201, 1, ReconciliationStrategy::Queryable);
+    let retired = submit(command_id(201), &body)?;
+    first_life.submit(retired.clone())?;
+    let sealed = first_life.tick()?.receipts().len();
+    // The next tick finds the run table full, so the sealed run retires. A
+    // restore with the default table keeps what the retired run answers.
+    first_life.tick()?;
+    let journal = first_life.into_journal();
+    let mut runtime: TestRuntime = restore(shared, ScriptedOwner::new(), clock()?, journal)?;
+
+    let mut offered = 0_usize;
+    let first = fill(&mut runtime, tenants, &mut offered)?;
+    let reduced = runtime.tick()?.admitted().to_vec();
+    let held = fill(&mut runtime, tenants, &mut offered)?;
+    assert_eq!(
+        (sealed, first.len(), held.len()),
+        (1, MAX_READY_WORK, reduced.len()),
+        "seed {seed}: one run sealed, the set full, then full again"
+    );
+    let index = usize::try_from(seed)?
+        .checked_rem(held.len())
+        .ok_or("the tick accepted nothing")?;
+    let waiting = held.get(index).ok_or("past the fill")?.clone();
+    let accepted = first
+        .into_iter()
+        .find(|command| reduced.first() == Some(&command.id()))
+        .ok_or("the tick accepted no command of the first fill")?;
+    Ok(Full {
+        runtime,
+        retired,
+        waiting,
+        accepted,
+        reduced: reduced.len(),
+    })
+}
+
+/// For 256 seeds, a full pending set of up to sixteen tenants answers every used
+/// identity before any tick: a held and an accepted command replay, a retired
+/// one and its reuse are named retired, a changed or stolen one is a conflict.
+/// Nothing is written and only a new command is refused as overload (larry#491).
+#[test]
+fn sim_a_duplicate_behind_a_full_pending_set_is_answered_this_tick() -> Sim<()> {
+    replay(0..256, |seed| -> Sim<(usize, usize, ContentDigest)> {
+        let mut full = full_set(seed)?;
+        let journaled = full.runtime.journal().len();
+
+        for command in [full.waiting.clone(), full.accepted.clone()] {
+            let retried = full.runtime.submit(command);
+            assert!(
+                matches!(retried, Ok(CommandAcceptance::DuplicateReplay)),
+                "seed {seed}: a retry: {retried:?}"
+            );
+        }
+        let other_work = work(30, 1, 30, 1, ReconciliationStrategy::Queryable);
+        for command in [
+            full.retired.clone(),
+            submit(full.retired.id(), &other_work)?,
+        ] {
+            let answered = full.runtime.submit(command);
+            assert!(
+                matches!(answered, Err(RuntimeError::RunRetired { run: gone }) if gone == run(201)),
+                "seed {seed}: a retired identity: {answered:?}"
+            );
+        }
+        let (id, holder) = (full.waiting.id(), full.waiting.tenant());
+        let stranger = if holder == tenant(1) {
+            tenant(2)
+        } else {
+            tenant(1)
+        };
+        for command in [steer(id, holder, 100)?, steer(id, stranger, 100)?] {
+            let answered = full.runtime.submit(command);
+            assert!(
+                matches!(answered, Err(RuntimeError::Command(_))),
+                "seed {seed}: a changed or stolen identity: {answered:?}"
+            );
+        }
+        let new = full.runtime.submit(correction(holder, 100, 0, 0x99)?);
+        assert!(
+            matches!(
+                new,
+                Err(RuntimeError::Protocol(ProtocolError::Overloaded { .. }))
+            ),
+            "seed {seed}: a new command needs room: {new:?}"
+        );
+        assert_eq!(
+            full.runtime.journal().len(),
+            journaled,
+            "seed {seed}: no answer above writes anything"
+        );
+
+        let mut drained = 0_usize;
+        for _ in 0..MAX_READY_WORK {
+            let tick = full.runtime.tick()?;
+            if tick.admitted().is_empty() {
+                break;
+            }
+            drained = drained.saturating_add(tick.admitted().len());
+        }
+        assert_eq!(
+            drained, MAX_READY_WORK,
+            "seed {seed}: each held command is reduced once"
+        );
+        Ok((journaled, full.reduced, trace(full.runtime.journal())))
+    })
 }
 
 /// For 1,000 seeds, tenant A offers more than the whole pending set and is held
