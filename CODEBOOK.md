@@ -20,7 +20,7 @@ Each organ's rows are in one part under `docs/codebook/`, read with this index a
 part, linked here.
 
 - [contracts](/docs/codebook/contracts.md)
-- [runtime](/docs/codebook/runtime.md)
+- [runtime](/docs/codebook/runtime.md): the tick, the journal, its file and the rewrite of that file
 - [executor](/docs/codebook/executor.md)
 - [model](/docs/codebook/model.md)
 - [tui](/docs/codebook/tui.md)

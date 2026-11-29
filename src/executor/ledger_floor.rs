@@ -1,4 +1,4 @@
-//! The proof floor of each tenant's repository roots (larry#711, ADR 0210): the policy row a
+//! The proof floor of each tenant's repository roots (larry#711, ADR 0215): the policy row a
 //! delegated run is sealed against.
 
 use std::fs;

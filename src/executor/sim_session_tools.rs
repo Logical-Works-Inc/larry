@@ -12,10 +12,13 @@ use lgwks_std::json::{Value, json};
 use lgwks_std::seeded::Seeded;
 
 use super::super::super::session_turn::{SYSTEM, SYSTEM_TOOLS};
-use super::super::super::sim_gateway::{Reply, Scripted, StubGateway, TestResult};
-use super::super::super::sim_tree::scratch;
-use super::super::{Approval, Isolation, SessionDoor, Stop, run_session};
-use super::{HOST_POLICY, Ran, member, session, session_in};
+use super::super::super::sim_gateway::{Reply, Scripted, TestResult};
+use super::super::{Approval, Stop};
+use super::{HOST_POLICY, Ran, member, session, session_in, session_of};
+
+/// The same sessions on an Anthropic Messages route (ADR 0196).
+#[path = "sim_session_tool_use.rs"]
+mod messages;
 
 /// One step of a session, as the JSON protocol says it and as a tool call does.
 struct Step {
@@ -547,52 +550,31 @@ fn sim_a_streamed_tool_call_is_gathered_and_bounded() -> TestResult {
 /// and names it in the report.
 #[test]
 fn sim_a_route_without_native_tools_keeps_the_json_protocol() -> TestResult {
-    let state = scratch("sim-native-messages")?;
-    let work = scratch("sim-native-messages")?;
-    let gateway = StubGateway::bind()?;
-    let state_text = state
-        .to_str()
-        .ok_or("the state directory is not text")?
-        .to_owned();
-    let url = gateway.url().to_owned();
-    let settings = super::super::super::Settings::from_env(move |name| match name {
-        "LARRY_STATE_DIR" => Some(state_text.clone()),
-        "PATH" => Some(String::from("/usr/bin:/bin")),
-        "LARRY_POLICY" => Some(String::from(HOST_POLICY)),
-        "LARRY_MODEL_URL" => Some(url.clone()),
-        "LARRY_MODEL" => Some(String::from("sim-messages")),
-        "LARRY_MODEL_KEY" => Some(String::from("sim-messages-key")),
-        "LARRY_MODEL_KIND" => Some(String::from("anthropic-messages")),
-        "LARRY_MODEL_ATTEMPTS" => Some(String::from("1")),
-        _ => None,
-    })?;
     let said = Reply::Document(
-        json!({"content": [{"type": "text", "text": "{\"done\":\"ok\"}"}],
-               "stop_reason": "end_turn"})
+        json!({"status": "completed", "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": "{\"done\":\"ok\"}"},
+        ]}]})
         .to_string(),
     );
-    let mut observer = Scripted::new(Vec::new());
-    let (ended, requests) = gateway.serve_while(vec![said], || {
-        Ok(run_session(
-            "say done",
-            &work,
-            &settings,
-            Isolation::Host,
-            &mut observer,
-            SessionDoor::Tenant,
-        )?)
-    })?;
-    assert!(matches!(ended.stop, Stop::EndTurn), "{:?}", ended.stop);
-    let request = requests.first().ok_or("one request")?;
-    assert!(request.get("tools").is_none(), "{request}");
-    assert_eq!(request.get("system"), Some(&json!(SYSTEM)));
-    assert_eq!(
-        ended
-            .report
-            .json()
-            .get("session")
-            .and_then(|session| session.get("protocol")),
-        Some(&json!("json"))
+    let ran = session_of(
+        "openai-responses",
+        "sim-native-responses",
+        vec![said],
+        Scripted::new(Vec::new()),
+        HOST_POLICY,
+        |_| Ok(()),
+    )?;
+    assert!(
+        matches!(ran.ended.stop, Stop::EndTurn),
+        "{:?}",
+        ran.ended.stop
     );
+    let request = ran.requests.first().ok_or("one request")?;
+    assert!(request.get("tools").is_none(), "{request}");
+    assert_eq!(
+        request.get("input").and_then(|input| input.get(0)),
+        Some(&json!({"role": "system", "content": SYSTEM}))
+    );
+    assert_eq!(member(&ran, "/session/protocol")?, &json!("json"));
     Ok(())
 }

@@ -150,9 +150,12 @@ fn streams(result: &CommandResult) -> String {
 
 /// The model reply as the conversation keeps it: the reply itself, or only its
 /// length when it is past the bound, so an oversized reply cannot grow the
-/// next request.
+/// next request. A blank reply is named, because the Messages API refuses an
+/// empty turn.
 fn kept_reply(reply: &str) -> String {
-    if reply.len() > MAX_REPLY_BYTES {
+    if reply.trim().is_empty() {
+        String::from("(an empty reply)")
+    } else if reply.len() > MAX_REPLY_BYTES {
         format!(
             "(a reply of {} bytes, over the bound, was dropped)",
             reply.len()

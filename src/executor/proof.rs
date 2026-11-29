@@ -1,5 +1,5 @@
 //! How strongly a receipt's run was proven (larry#701, larry#710, ADR 0179), and the floor a
-//! repo sets for it (larry#711, ADR 0210).
+//! repo sets for it (larry#711, ADR 0215).
 //!
 //! The report seals the evidence (the diff, each mutant's outcome, each journey's result, each
 //! number measured before and after) and the strength derived from it. [`derive`] is the one
