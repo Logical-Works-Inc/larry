@@ -295,10 +295,10 @@ where
     fn settled(&self, run: RunId) -> bool {
         self.live
             .values()
-            .filter(|live| live.intent.run == run)
+            .filter(|live| live.intent.run() == run)
             .all(|live| {
                 matches!(
-                    self.projection.effect_phase(live.intent.operation),
+                    self.projection.effect_phase(live.intent.operation()),
                     Some(EffectPhase::Reconciled {
                         disposition: TerminalDisposition::Succeeded
                             | TerminalDisposition::Failed
@@ -603,9 +603,9 @@ where
             .entry(tenant)
             .or_insert(self.settings.initial_budget);
         *remaining = remaining.saturating_sub(proposal.cost());
-        report.authorized.push(intent.operation);
+        report.authorized.push(intent.operation());
         self.live.insert(
-            intent.operation,
+            intent.operation(),
             LiveEffect {
                 intent,
                 proof,

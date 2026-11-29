@@ -282,13 +282,13 @@ where
         disposition: TerminalDisposition,
         report: &mut TickReport,
     ) -> Result<(), RuntimeError> {
-        if self.projection.has_receipt(intent.operation) {
+        if self.projection.has_receipt(intent.operation()) {
             return Err(RuntimeError::ReceiptAlreadyPublished {
-                operation: intent.operation,
+                operation: intent.operation(),
             });
         }
         let receipt =
-            TerminalReceipt::publish(intent.operation, run, self.tenant_of(run)?, disposition);
+            TerminalReceipt::publish(intent.operation(), run, self.tenant_of(run)?, disposition);
         let payload = ReceiptPayload::new(receipt);
         let bytes = lgwks_std::json::to_vec(&payload)?;
         self.record_event(

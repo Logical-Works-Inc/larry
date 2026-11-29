@@ -198,7 +198,7 @@ fn reaches_without_an_environment(seed: u64) -> Outcome<Vec<String>> {
             _ => ("count", fence.spend(warrant, intent)),
         };
         assert_eq!(answer, refused, "seed {seed} step {step}: {call}");
-        trace.push(format!("{call} {}: {answer:?}", intent.tenant));
+        trace.push(format!("{call} {}: {answer:?}", intent.tenant()));
     }
     assert_eq!(
         minting.offline_spent()?,
@@ -447,7 +447,7 @@ fn saturated(seed: u64) -> Outcome<Vec<String>> {
             Err(FenceRefusal::Closed),
             "seed {seed}: and counts nothing"
         );
-        trace.push(format!("refused {}", intent.tenant));
+        trace.push(format!("refused {}", intent.tenant()));
     }
     assert_eq!(
         fence.authenticate(SecurityEpoch::new(LAST_EPOCH)),

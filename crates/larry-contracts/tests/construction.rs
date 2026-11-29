@@ -118,12 +118,12 @@ fn intent_construction_preserves_scope_and_receipt_identity() {
         ReconciliationStrategy::Queryable,
         epoch,
     );
-    assert_eq!(intent.id, identity);
-    assert_eq!(intent.operation, operation);
-    assert_eq!(intent.run, run);
-    assert_eq!(intent.tenant, tenant);
-    assert_eq!(intent.strategy, ReconciliationStrategy::Queryable);
-    assert_eq!(intent.admission_epoch, epoch);
+    assert_eq!(intent.id(), identity);
+    assert_eq!(intent.operation(), operation);
+    assert_eq!(intent.run(), run);
+    assert_eq!(intent.tenant(), tenant);
+    assert_eq!(intent.strategy(), ReconciliationStrategy::Queryable);
+    assert_eq!(intent.admission_epoch(), epoch);
     for (disposition, tag) in [
         (TerminalDisposition::Succeeded, 0u8),
         (TerminalDisposition::Failed, 1),

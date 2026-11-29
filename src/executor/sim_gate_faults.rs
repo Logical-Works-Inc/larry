@@ -188,7 +188,7 @@ impl EffectOwner for Unseen {
 
     fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
         EffectOutcome::Unknown {
-            operation: intent.operation,
+            operation: intent.operation(),
         }
     }
 }
@@ -298,7 +298,7 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
             slot: Rc::clone(&slot),
         };
         let asked = intent(4, tenant);
-        let operation = asked.operation;
+        let operation = asked.operation();
         let unknown = EffectOutcome::Unknown { operation };
         assert_eq!(
             owner.dispatch_bound(

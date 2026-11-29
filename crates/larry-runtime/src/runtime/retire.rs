@@ -47,7 +47,8 @@ where
         let gone: BTreeSet<RunId> = leaving.keys().copied().collect();
         self.journal.retire(leaving.into_iter().collect());
         self.projection.rebuild(&self.journal)?;
-        self.live.retain(|_, live| !gone.contains(&live.intent.run));
+        self.live
+            .retain(|_, live| !gone.contains(&live.intent.run()));
         for run in &gone {
             if let Some(held) = self.runs.remove(run)
                 && let Some(count) = self.run_counts.get_mut(&held.tenant)
@@ -92,13 +93,13 @@ where
             .zip(self.projection.authorizations());
         for (intent, authorization) in reservations {
             let reconciled = matches!(
-                self.projection.effect_phase(intent.operation),
+                self.projection.effect_phase(intent.operation()),
                 Some(EffectPhase::Reconciled { .. })
             );
             if !reconciled {
-                leaving.remove(&intent.run);
-            } else if let Some(kept) = leaving.get_mut(&intent.run) {
-                kept.operations.push(intent.operation);
+                leaving.remove(&intent.run());
+            } else if let Some(kept) = leaving.get_mut(&intent.run()) {
+                kept.operations.push(intent.operation());
                 let cost = authorization.pinned.request.cost();
                 kept.spent = kept.spent.saturating_add(cost);
             }

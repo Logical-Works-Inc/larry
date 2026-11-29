@@ -328,7 +328,7 @@ impl FoldProjection {
     fn fold_intent(&mut self, event: &Event) -> Result<(), RuntimeError> {
         let record: JournaledIntent = lgwks_std::json::from_slice(event.payload())?;
         let payload = record.body;
-        let operation = payload.intent.operation;
+        let operation = payload.intent.operation();
         if self.operation_runs.contains_key(&operation) {
             return Err(RuntimeError::DuplicateOperation { operation });
         }
@@ -562,8 +562,8 @@ pub fn resolve(
     intent: &EffectIntent,
     outcome: EffectOutcome,
 ) -> Result<TerminalDisposition, RuntimeError> {
-    terminal_disposition(outcome, intent.strategy).ok_or(RuntimeError::UnresolvableOutcome {
-        operation: intent.operation,
+    terminal_disposition(outcome, intent.strategy()).ok_or(RuntimeError::UnresolvableOutcome {
+        operation: intent.operation(),
     })
 }
 

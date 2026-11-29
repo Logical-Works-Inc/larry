@@ -441,7 +441,7 @@ where
         // The dispatch count the reach leaves in the live table is recorded with
         // the outcome, so the budget a restart spends is a fold over the journal
         // rather than live state (larry#182).
-        let dispatches = match self.live.get(&intent.operation) {
+        let dispatches = match self.live.get(&intent.operation()) {
             Some(live) => live.dispatches,
             None => 0,
         };
@@ -648,12 +648,12 @@ where
         })
         .collect();
     for intent in projection.intents() {
-        let (admitted_at, valid_until) = retry::leased(&leases, intent.operation);
-        let proof = match proofs.get(&intent.operation) {
+        let (admitted_at, valid_until) = retry::leased(&leases, intent.operation());
+        let proof = match proofs.get(&intent.operation()) {
             Some(proof) => proof.clone(),
             None => crate::gate::Proof::lapsed(),
         };
-        let phase = projection.effect_phase(intent.operation);
+        let phase = projection.effect_phase(intent.operation());
         // The dispatch budget is a fold over the journal (larry#182): a
         // recorded outcome carries the attempt number it was observed at, so a
         // restart continues the count instead of recharging it. An effect the
@@ -663,12 +663,12 @@ where
         // with the whole budget spent, because nothing proves a lower count.
         let dispatches = match phase {
             Some(EffectPhase::Observed { outcome }) => {
-                let recorded = projection.dispatches(intent.operation);
+                let recorded = projection.dispatches(intent.operation());
                 // A retry may have reached the owner after the journal's last
                 // outcome and before the crash that cut the process off. The
                 // record cannot prove it did not, so an unresolved retry-safe
                 // effect restores one attempt further along (larry#332).
-                if intent.strategy == ReconciliationStrategy::IdempotentRetrySafe
+                if intent.strategy() == ReconciliationStrategy::IdempotentRetrySafe
                     && crate::projection::resolve(intent, outcome).is_err()
                 {
                     recorded.saturating_add(1).min(settings.max_effect_attempts)
@@ -676,23 +676,23 @@ where
                     recorded
                 }
             }
-            Some(EffectPhase::Reconciled { .. }) => projection.dispatches(intent.operation),
+            Some(EffectPhase::Reconciled { .. }) => projection.dispatches(intent.operation()),
             Some(EffectPhase::Reserved) | None => settings.max_effect_attempts,
         };
-        let reconciliations = match unknowns.get(&intent.operation) {
+        let reconciliations = match unknowns.get(&intent.operation()) {
             Some(&spent) => spent,
             None => 0,
         };
         live.insert(
-            intent.operation,
+            intent.operation(),
             LiveEffect {
                 intent: *intent,
                 proof,
-                boundary: projection
-                    .presented(intent.operation)
-                    .map(|(grant, holder, request)| {
+                boundary: projection.presented(intent.operation()).map(
+                    |(grant, holder, request)| {
                         boundary::Boundary::new(grant.clone(), holder, request.clone())
-                    }),
+                    },
+                ),
                 // The journal proves the effect was reserved and cannot prove
                 // it was never sent, so every restored effect counts as
                 // possibly-sent — including one that merely read as `Reserved`

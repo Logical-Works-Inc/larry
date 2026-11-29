@@ -86,7 +86,7 @@ where
         _at: SystemTime,
     ) -> Result<EffectOutcome, BindingError> {
         validate_proof(proof, required)?;
-        if intent.tenant != self.tenant {
+        if intent.tenant() != self.tenant {
             return Err(BindingError::Changed {
                 field: larry_contracts::binding::BindingField::Command,
             });
@@ -94,21 +94,21 @@ where
         if self.slot.borrow().is_some() {
             // The body ran once; a second reach never re-runs it.
             return Ok(EffectOutcome::Unknown {
-                operation: intent.operation,
+                operation: intent.operation(),
             });
         }
         let Some(run) = self.run.take() else {
             return Ok(EffectOutcome::Unknown {
-                operation: intent.operation,
+                operation: intent.operation(),
             });
         };
         let finished = run();
         let outcome = match finished.is_ok() {
             true => EffectOutcome::Succeeded {
-                operation: intent.operation,
+                operation: intent.operation(),
             },
             false => EffectOutcome::Failed {
-                operation: intent.operation,
+                operation: intent.operation(),
             },
         };
         *self.slot.borrow_mut() = Some(finished);
@@ -117,7 +117,7 @@ where
 
     fn reconcile(&mut self, intent: &EffectIntent, _at: SystemTime) -> EffectOutcome {
         EffectOutcome::Unknown {
-            operation: intent.operation,
+            operation: intent.operation(),
         }
     }
 }
