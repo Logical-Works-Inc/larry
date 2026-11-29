@@ -246,6 +246,17 @@ fn the_init_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The `/init` manifest commands are ticked with their own pull request (larry#705).
+#[test]
+fn the_init_commands_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(larry#705, ADR 0180): PR #717,"),
+        "the larry#705 entry names PR #717"
+    );
+    Ok(())
+}
+
 /// The TLS decision is ticked with its own pull request (larry#505).
 #[test]
 fn the_tls_line_names_the_pull_request_that_shipped_it() -> TestResult {
