@@ -109,7 +109,10 @@ fn sealed_report() -> Result<Report, Box<dyn std::error::Error>> {
         &key,
         1,
     );
-    Ok(Report::parse(sealed.to_string().as_bytes(), &key)?)
+    Ok(Report::parse(
+        sealed.to_string().as_bytes(),
+        &key.public_key(),
+    )?)
 }
 
 /// Asserts a refused reach left no trace: the body never ran and no result
