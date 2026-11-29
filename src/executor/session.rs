@@ -353,6 +353,8 @@ fn run_session_prepared(
         tenant: prepared.tenant,
         seal: prepared.seal(),
         clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+        // A session is stopped by its own person, so none outside it withdraws it.
+        withdrawal: None,
     };
     // The session's first effect: opened inside the gate, so a denied session copies nothing.
     let (opened, run_id) = (&island, task_id.as_str());

@@ -39,6 +39,7 @@ use super::Report;
 use super::Settings;
 use super::Task;
 use super::identity;
+use super::ledger::runs::Withdrawal;
 use super::private_tree;
 use super::recovery::{JOURNALS_DIR, RunLock, journal_path, recovered_evidence};
 use crate::faults::{Fault, Faults};
@@ -370,6 +371,8 @@ pub(super) fn admit_and_run(
         tenant,
         seal,
         clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+        // A session is stopped by its own person, so none outside it withdraws it.
+        withdrawal: None,
     };
     admit_then(subject, gate, run, |report, _| Ok(report))
 }
@@ -388,6 +391,8 @@ pub(super) struct Gate<'a> {
     pub(super) seal: super::Seal<'a>,
     /// The clock every lease and tick of this run reads.
     pub(super) clock: Clock,
+    /// The row a person withdraws this run by, `None` for a run nobody outside may.
+    pub(super) withdrawal: Option<Withdrawal<'a>>,
 }
 
 /// Admits `subject`, runs `run` as the run's first effect, then hands what it
@@ -428,6 +433,7 @@ fn admit<'env, T: 'env>(
         tenant,
         seal,
         clock,
+        withdrawal,
     } = gate;
     if let Some(line) = recovered_evidence(&settings.state_dir, task_id)? {
         // This request was already dispatched once and its executor died inside
@@ -469,6 +475,12 @@ fn admit<'env, T: 'env>(
     // is gone, so no other executor's recovery opens this run's journal (larry#456). `None` is a
     // live run with this id; its journal's own lock then refuses this open, as before.
     let lock = RunLock::take(&settings.state_dir, task_id)?;
+    // Listed only while this run holds its lock, so a listed task is a live one, and a retry
+    // beside a live run never touches that run's row (larry#772).
+    let withdrawal = withdrawal.filter(|_| lock.is_some());
+    if let Some(row) = withdrawal {
+        row.begin()?;
+    }
     // The executor is this runtime's authentication layer: it takes the one principal issuer
     // as soon as the runtime exists and proves the worker it holds (larry#488).
     let opened = settings
@@ -490,6 +502,7 @@ fn admit<'env, T: 'env>(
                 policy,
                 fence_control: settings.fence_control,
                 faults: settings.faults(),
+                withdrawal,
             };
             let spec = steps::Spec::task(task_id, subject.required, subject.bytes.to_vec());
             commands.effect(spec, run).and_then(|reach| match reach {

@@ -219,7 +219,7 @@ fn heard(completion: &Completion) -> (Said, Result<Reply, ReplyFault>) {
     let parsed = parse_heard(content, completion.called());
     let said = match *completion.called() {
         Called::Nothing => Said::Text(kept_reply(content)),
-        Called::One(ref call) if parsed.is_ok() => Said::Called(call.clone()),
+        Called::One(ref call) if parsed.is_ok() => Said::Called(vec![call.clone()]),
         Called::One(ref call) => Said::Text(kept_reply(&format!(
             "(called {} with {})",
             call.name, call.arguments

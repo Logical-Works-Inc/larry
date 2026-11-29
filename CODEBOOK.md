@@ -17,13 +17,13 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 
 Each organ's rows are in one part under `docs/codebook/`, read with this index as one document
 (larry#763, ADR 0205). A new row or module-map bullet goes into its organ's part; a new organ is a new
-part, linked here.
+part, linked here. A seeded sim file is named in the row of the module it drives.
 
 - [contracts](/docs/codebook/contracts.md)
 - [runtime](/docs/codebook/runtime.md): the tick, the journal, its file and the rewrite of that file
-- [executor](/docs/codebook/executor.md): `larry exec` and terminal sessions, each effect gated (ADR 0201)
+- [executor](/docs/codebook/executor.md): `larry exec` and terminal sessions, each effect gated (ADR 0201), the sealed report and a person's withdrawal of a run
 - [model](/docs/codebook/model.md)
-- [tui](/docs/codebook/tui.md)
+- [tui](/docs/codebook/tui.md): the terminal, its frame, the composer and its cursor, and sessions
 - [mcp and acp](/docs/codebook/mcp-acp.md)
 - [serve](/docs/codebook/serve.md)
 - [eval](/docs/codebook/eval.md)
