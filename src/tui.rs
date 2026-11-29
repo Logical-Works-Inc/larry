@@ -428,6 +428,7 @@ fn drive(
                 }
                 Effect::Session(command) => store.command(app, command),
                 Effect::Export(target) => store.export(app, &target),
+                Effect::Skills(words) => store.skills(app, &words),
                 // A listing under way answers this ask too.
                 Effect::Mcp if listing.is_none() => match mcp::Listing::start() {
                     Ok(started) => *listing = Some(started),

@@ -143,6 +143,17 @@ fn sim_tui_up_and_down_walk_history_through_slash_entries() -> Result<(), SimErr
     Ok(())
 }
 
+/// first-timer: a prefix typed in an empty box selects `/skills` (larry#795) and `/mcp`
+/// (larry#685), which landed beside each other. Catches a merge that keeps one side's table.
+#[test]
+fn popup_offers_skills_and_mcp() {
+    for (prefix, name) in [("/sk", "/skills"), ("/mc", "/mcp")] {
+        let mut composer = Composer::default();
+        composer.insert(prefix);
+        assert_eq!(composer.selected(), Some(name), "{prefix}");
+    }
+}
+
 /// What a draft is joined from: text, spaces, a newline, wide characters and slash words.
 const DRAFTS: [&str; 8] = [
     "",
