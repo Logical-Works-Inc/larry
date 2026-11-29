@@ -295,6 +295,12 @@ pub enum ExecError {
     /// nothing is sealed (larry#506).
     #[error("exec: the task was cancelled, so nothing was sealed")]
     Cancelled,
+    /// A retry of an idempotency key whose first run is still running: nothing ran a
+    /// second time, and the same retry later reads that run's report (larry#834).
+    #[error(
+        "exec the run of this idempotency_key is still running, so nothing ran; retry it later"
+    )]
+    StillRunning,
     /// The admission gate refused to run the task.
     #[error("exec gate: {0}")]
     Gate(#[from] RuntimeError),
