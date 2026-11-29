@@ -30,6 +30,20 @@ ids verify, new seals use the active id. `larry key` reads, `rotate` appends.
 Reports and live groups keep their shape here; their tenant columns, quota and
 the 0700 tree land in part C.
 
+## Amendment, 2026-11-29 (larry#805): the rename is whole
+
+The first rename left `route_prompts` behind, and a row already filed under the
+drawn tenant, written through another spelling, failed every later open on the
+primary key. Each family (policy, roots, routes with their prompts) now moves
+whole in one transaction, only onto a tenant that holds no row of it. Old rows
+that meet a newer family stay, and nothing reads them.
+
+Rejected: `UPDATE OR IGNORE` per row. It adds stale roots to a newer allowlist
+and can leave two default routes. A route key variable bound to the path tenant
+stays refused at resolve (ADR 0085): `larry route add` replaces the row.
+
+Reverse it if a person needs both sets of rows merged.
+
 ## Consequences
 
 Two tenants on one directory seal under disjoint keys and verify only their

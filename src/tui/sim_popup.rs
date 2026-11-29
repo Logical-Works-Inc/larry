@@ -1,4 +1,4 @@
-//! Seeded simulations of the slash popup and the history walk (larry#784; larry#810, ADR 0218).
+//! Seeded simulations of the slash popup and the history walk (larry#784; larry#810, ADR 0222).
 //!
 //! Source: GNU Readline 8.2, "Commands For Manipulating The History" (`previous-history` and
 //! `next-history` walk every entered line, and the line being typed is the newest of them) and

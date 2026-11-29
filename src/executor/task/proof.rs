@@ -49,13 +49,6 @@ pub(in crate::executor) struct ProofPlan {
     pub(in crate::executor) claims: Vec<&'static str>,
 }
 
-impl ProofPlan {
-    /// Whether proving this plan starts any command after the acceptance commands.
-    pub(in crate::executor) fn runs_commands(&self) -> bool {
-        self.mutants.is_some() || !self.journeys.is_empty() || !self.numbers.is_empty()
-    }
-}
-
 /// The refusal naming the member at fault.
 const fn bad(member: &'static str) -> TaskError {
     TaskError::BadProof { member }

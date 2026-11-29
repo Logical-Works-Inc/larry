@@ -303,34 +303,57 @@ impl Composer {
     /// The composer's rows at `width` cells, `› ` before the first and two
     /// spaces before the rest, at most [`MAX_ROWS`] with the cursor's row in
     /// view, and the cursor's column and row among them.
+    ///
+    /// The cursor is on the cell of the character it precedes, as in GNU Readline
+    /// (larry#799): a character that wraps takes it to the next row, a newline
+    /// under it takes a cell as the end of the text does, a combining mark keeps
+    /// it on the cell the mark is drawn in, and it never passes the last column.
     pub(crate) fn render(&self, width: usize, placeholder: &str) -> (Vec<Line>, (usize, usize)) {
         let room = width.saturating_sub(2).max(1);
-        let mut rows: Vec<String> = vec![String::new()];
+        // The finished rows, then the one being filled.
+        let mut rows: Vec<String> = Vec::new();
+        let mut row = String::new();
         let mut used = 0_usize;
-        let mut cursor = (2_usize, 0_usize);
+        // The column of the row's last character that has a cell.
+        let mut base = 0_usize;
+        let mut cursor = (0_usize, 0_usize);
         for (at, character) in self.text.char_indices() {
-            if at == self.cursor {
-                cursor = (used.saturating_add(2), rows.len().saturating_sub(1));
-            }
-            let cells = char_width(character);
-            if character == '\n' || used.saturating_add(cells) > room {
-                rows.push(String::new());
+            let newline = character == '\n';
+            let under = at == self.cursor;
+            let cells = if newline {
+                usize::from(under)
+            } else {
+                char_width(character)
+            };
+            if cells > 0 && used.saturating_add(cells) > room {
+                rows.push(std::mem::take(&mut row));
                 used = 0;
+                base = 0;
             }
-            if character != '\n' {
-                if let Some(row) = rows.last_mut() {
-                    row.push(character);
+            if under {
+                cursor = (if cells == 0 { base } else { used }, rows.len());
+            }
+            if newline {
+                rows.push(std::mem::take(&mut row));
+                used = 0;
+                base = 0;
+            } else {
+                if cells > 0 {
+                    base = used;
                 }
+                row.push(character);
                 used = used.saturating_add(cells);
             }
         }
         if self.cursor >= self.text.len() {
             if used >= room {
-                rows.push(String::new());
+                rows.push(std::mem::take(&mut row));
                 used = 0;
             }
-            cursor = (used.saturating_add(2), rows.len().saturating_sub(1));
+            cursor = (used, rows.len());
         }
+        rows.push(row);
+        let column = cursor.0.saturating_add(2).min(width.saturating_sub(1));
         let skip = cursor.1.saturating_add(1).saturating_sub(MAX_ROWS);
         let lines = rows
             .iter()
@@ -350,6 +373,6 @@ impl Composer {
                 }
             })
             .collect();
-        (lines, (cursor.0, cursor.1.saturating_sub(skip)))
+        (lines, (column, cursor.1.saturating_sub(skip)))
     }
 }

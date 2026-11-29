@@ -2,7 +2,7 @@
 type: ADR
 title: The history gives the draft back
 description: The composer keeps the typed draft while the history is walked and Down past the newest entry returns it.
-resource: /docs/adr/0218-the-history-gives-the-draft-back.md
+resource: /docs/adr/0222-the-history-gives-the-draft-back.md
 tags: [larry, adr, tui, composer]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: the sim and the terminal journey run without and with the fix, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-02-01
 sources: [src/tui/composer.rs, src/tui/sim_popup.rs, tests/support/tui_queue.rs]
 ---
 
-# ADR 0218: Down past the newest history entry gives the typed draft back
+# ADR 0222: Down past the newest history entry gives the typed draft back
 
 ## Status
 
