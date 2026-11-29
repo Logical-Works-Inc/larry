@@ -21,7 +21,8 @@ use lgwks_bot::kernel::clock::Clock;
 use lgwks_bot::kernel::gate::GrantSet;
 
 use super::super::{Report, receipt};
-use super::{ExecError, owner::TaskOwner};
+use super::ExecError;
+use super::owner::{Finished, Step, TaskOwner};
 use crate::admitted::admitted;
 
 /// Builds a leaseless proof that covers the first capability but not the
@@ -51,7 +52,25 @@ fn intent(seed: u8, tenant: TenantId) -> EffectIntent {
 type BodyOutcome = Result<super::Report, ExecError>;
 
 /// The slot that stays empty unless the body runs.
-type BodySlot = Rc<RefCell<Option<BodyOutcome>>>;
+type BodySlot = Finished<Report>;
+
+/// An owner whose one step runs `work` for the operation `seed` names.
+fn owner_of(
+    tenant: TenantId,
+    epoch: SecurityEpoch,
+    seed: u8,
+    work: impl FnOnce() -> BodyOutcome + 'static,
+) -> (TaskOwner<'static>, BodySlot) {
+    let operation = admitted(OperationId::from_bytes, [seed; 16]);
+    let (step, slot) = Step::new(operation, b"larry.executor/v1", b"task".to_vec(), work);
+    let owner = TaskOwner {
+        repo: Path::new("/"),
+        tenant,
+        epoch,
+        next: Rc::new(RefCell::new(Some(step))),
+    };
+    (owner, slot)
+}
 
 /// A task body that must never run: it marks `ran` and fails, so any reach
 /// that executes it is observed, and the failure is the body's own.
@@ -69,21 +88,10 @@ fn unrun_body(ran: Rc<Cell<bool>>) -> impl FnOnce() -> BodyOutcome {
 fn owner_with_unrun_body(
     tenant: TenantId,
     epoch: SecurityEpoch,
-) -> (
-    TaskOwner<'static, impl FnOnce() -> BodyOutcome>,
-    Rc<Cell<bool>>,
-    BodySlot,
-) {
+    seed: u8,
+) -> (TaskOwner<'static>, Rc<Cell<bool>>, BodySlot) {
     let ran = Rc::new(Cell::new(false));
-    let slot = Rc::new(RefCell::new(None));
-    let owner = TaskOwner {
-        repo: Path::new("/"),
-        tenant,
-        epoch,
-        task_bytes: b"task",
-        run: Some(unrun_body(Rc::clone(&ran))),
-        slot: Rc::clone(&slot),
-    };
+    let (owner, slot) = owner_of(tenant, epoch, seed, unrun_body(Rc::clone(&ran)));
     (owner, ran, slot)
 }
 
@@ -101,7 +109,10 @@ fn sealed_report() -> Result<Report, Box<dyn std::error::Error>> {
         &key,
         1,
     );
-    Ok(Report::parse(sealed.to_string().as_bytes(), &key)?)
+    Ok(Report::parse(
+        sealed.to_string().as_bytes(),
+        &key.public_key(),
+    )?)
 }
 
 /// Asserts a refused reach left no trace: the body never ran and no result
@@ -128,15 +139,7 @@ fn a_run_body_records_its_own_success_or_failure() -> Result<(), Box<dyn std::er
         .issue(&[first.clone(), second.clone()])?;
     let required = [first, second];
     let report = sealed_report()?;
-    let slot = Rc::new(RefCell::new(None));
-    let mut owner = TaskOwner {
-        repo: Path::new("/"),
-        tenant,
-        epoch: SecurityEpoch::INITIAL,
-        task_bytes: b"task",
-        run: Some(move || Ok(report)),
-        slot: Rc::clone(&slot),
-    };
+    let (mut owner, slot) = owner_of(tenant, SecurityEpoch::INITIAL, 5, move || Ok(report));
     assert_eq!(
         owner.dispatch_bound(
             &intent(5, tenant),
@@ -153,19 +156,11 @@ fn a_run_body_records_its_own_success_or_failure() -> Result<(), Box<dyn std::er
             .is_some_and(|outcome| outcome.is_ok()),
         "a body that succeeds is kept as success"
     );
-    let slot = Rc::new(RefCell::new(None));
-    let mut owner = TaskOwner {
-        repo: Path::new("/"),
-        tenant,
-        epoch: SecurityEpoch::INITIAL,
-        task_bytes: b"task",
-        run: Some(|| {
-            Err(ExecError::Gate(RuntimeError::ClockOutOfRange {
-                elapsed: Duration::ZERO,
-            }))
-        }),
-        slot: Rc::clone(&slot),
-    };
+    let (mut owner, slot) = owner_of(tenant, SecurityEpoch::INITIAL, 5, || {
+        Err(ExecError::Gate(RuntimeError::ClockOutOfRange {
+            elapsed: Duration::ZERO,
+        }))
+    });
     assert_eq!(
         owner.dispatch_bound(
             &intent(5, tenant),
@@ -191,7 +186,7 @@ fn sim_task_owner_refuses_a_missing_required_capability() -> Result<(), Box<dyn 
     for seed in 0_u8..32 {
         let (proof, required) = proof_and_required(seed)?;
         let tenant = admitted(TenantId::from_bytes, [seed; 16]);
-        let (mut owner, ran, slot) = owner_with_unrun_body(tenant, SecurityEpoch::INITIAL);
+        let (mut owner, ran, slot) = owner_with_unrun_body(tenant, SecurityEpoch::INITIAL, seed);
         assert_eq!(
             owner.dispatch_bound(
                 &intent(seed, tenant),
@@ -213,7 +208,7 @@ fn an_unbound_task_owner_dispatch_is_typed_and_never_runs_the_body()
     let (proof, [granted, _missing]) = proof_and_required(91)?;
     let required = [granted];
     let tenant = admitted(TenantId::from_bytes, [91; 16]);
-    let (mut owner, ran, slot) = owner_with_unrun_body(tenant, SecurityEpoch::INITIAL);
+    let (mut owner, ran, slot) = owner_with_unrun_body(tenant, SecurityEpoch::INITIAL, 91);
     assert_eq!(
         owner.dispatch(
             &intent(91, tenant),
@@ -234,7 +229,7 @@ fn task_owner_refuses_a_foreign_intent_tenant_before_body() -> Result<(), Box<dy
     let required = [granted];
     let owner_tenant = admitted(TenantId::from_bytes, [92; 16]);
     let foreign_tenant = admitted(TenantId::from_bytes, [93; 16]);
-    let (mut owner, ran, slot) = owner_with_unrun_body(owner_tenant, SecurityEpoch::INITIAL);
+    let (mut owner, ran, slot) = owner_with_unrun_body(owner_tenant, SecurityEpoch::INITIAL, 92);
     assert_eq!(
         owner.dispatch_bound(
             &intent(92, foreign_tenant),
@@ -247,6 +242,35 @@ fn task_owner_refuses_a_foreign_intent_tenant_before_body() -> Result<(), Box<dy
         })
     );
     assert_body_never_ran(&ran, &slot);
+    Ok(())
+}
+
+/// A reach for any other operation than the one the step was set for runs nothing and leaves
+/// the step for its own, and an owner with no step set binds nothing (larry#768).
+#[test]
+fn a_reach_for_another_operation_runs_nothing() -> Result<(), Box<dyn std::error::Error>> {
+    let (proof, [granted, _missing]) = proof_and_required(94)?;
+    let required = [granted];
+    let tenant = admitted(TenantId::from_bytes, [94; 16]);
+    let (mut owner, ran, slot) = owner_with_unrun_body(tenant, SecurityEpoch::INITIAL, 94);
+    let other = intent(95, tenant);
+    assert_eq!(
+        owner.dispatch_bound(&other, &proof, &required, SystemTime::UNIX_EPOCH),
+        Ok(EffectOutcome::Unknown {
+            operation: other.operation
+        })
+    );
+    assert_body_never_ran(&ran, &slot);
+    let own = intent(94, tenant);
+    assert_eq!(
+        owner.dispatch_bound(&own, &proof, &required, SystemTime::UNIX_EPOCH),
+        Ok(EffectOutcome::Failed {
+            operation: own.operation
+        })
+    );
+    assert!(ran.get(), "its own operation still runs it");
+    owner.next.borrow_mut().take();
+    assert_eq!(owner.resolve(&own), Ok(None), "no step binds nothing");
     Ok(())
 }
 
@@ -297,7 +321,7 @@ fn foreign_tenant_refused_once(seed: u8) -> Result<(), Box<dyn std::error::Error
     );
     let owner_epoch = settings.security_epoch;
     let clock = Clock::virtual_at(epoch.duration_since(SystemTime::UNIX_EPOCH)?);
-    let (owner, ran, slot) = owner_with_unrun_body(owner_tenant, owner_epoch);
+    let (owner, ran, slot) = owner_with_unrun_body(owner_tenant, owner_epoch, owner_byte);
     let mut runtime: Runtime<FoldProjection, _> = Runtime::new(settings, owner, clock)?;
     let operation = admitted(OperationId::from_bytes, [owner_byte; 16]);
     let proposal = WorkProposal::new(
