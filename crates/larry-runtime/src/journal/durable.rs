@@ -24,7 +24,7 @@ use std::path::Path;
 
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::event::{CausalRef, Event, EventKind, EventSequence};
-use larry_contracts::ids::{CommandId, RunId, TenantId};
+use larry_contracts::ids::{CommandId, RunId, TenantId, WorkerId};
 use lgwks_bot::kernel::journal::{DurabilityPromise, RecordJournal};
 use lgwks_std::hash::Digest;
 use lgwks_std::json::serde::{Deserialize, Serialize};
@@ -54,6 +54,9 @@ enum Written<'a> {
         kind: CommandKind,
         /// The command's payload bytes.
         payload: &'a [u8],
+        /// Who the host authenticated for it (larry#486).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        principal: Option<WorkerId>,
     },
     /// A recorded event, without its payload digest.
     Event {
@@ -89,6 +92,9 @@ enum Stored {
         kind: CommandKind,
         /// The command's payload bytes.
         payload: Vec<u8>,
+        /// Who the host authenticated for it; absent on a command without one.
+        #[serde(default)]
+        principal: Option<WorkerId>,
     },
     /// A recorded event.
     Event {
@@ -107,8 +113,11 @@ enum Stored {
     },
 }
 
-/// The encoded record for `entry`.
-fn encode(entry: &JournalEntry) -> Result<Vec<u8>, RuntimeError> {
+/// An entry as the file holds it: with the principal recorded beside a command.
+type Presented = (JournalEntry, Option<WorkerId>);
+
+/// The encoded record for `entry`, a command's record naming `principal`.
+fn encode(entry: &JournalEntry, principal: Option<WorkerId>) -> Result<Vec<u8>, RuntimeError> {
     let written = match *entry {
         JournalEntry::Command(ref command) => Written::Command {
             id: command.id(),
@@ -116,6 +125,7 @@ fn encode(entry: &JournalEntry) -> Result<Vec<u8>, RuntimeError> {
             parents: command.causal_parents(),
             kind: command.content().kind(),
             payload: command.content().payload(),
+            principal,
         },
         JournalEntry::Event(ref event) => Written::Event {
             tenant: event.tenant(),
@@ -130,7 +140,7 @@ fn encode(entry: &JournalEntry) -> Result<Vec<u8>, RuntimeError> {
 }
 
 /// The entry `bytes` hold, rebuilt through the contract constructors.
-fn decode(bytes: &[u8]) -> Result<JournalEntry, RuntimeError> {
+fn decode(bytes: &[u8]) -> Result<Presented, RuntimeError> {
     let stored: Stored = lgwks_std::json::from_slice(bytes)?;
     Ok(match stored {
         Stored::Command {
@@ -139,12 +149,12 @@ fn decode(bytes: &[u8]) -> Result<JournalEntry, RuntimeError> {
             parents,
             kind,
             payload,
-        } => JournalEntry::Command(Command::new(
-            id,
-            tenant,
-            parents,
-            CommandContent::new(kind, payload.into_boxed_slice()),
-        )?),
+            principal,
+        } => {
+            let content = CommandContent::new(kind, payload.into_boxed_slice());
+            let command = Command::new(id, tenant, parents, content)?;
+            (JournalEntry::Command(command), principal)
+        }
         Stored::Event {
             tenant,
             run,
@@ -152,14 +162,11 @@ fn decode(bytes: &[u8]) -> Result<JournalEntry, RuntimeError> {
             parents,
             kind,
             payload,
-        } => JournalEntry::Event(Event::new(
-            tenant,
-            run,
-            sequence,
-            parents,
-            kind,
-            payload.into_boxed_slice(),
-        )?),
+        } => {
+            let body = payload.into_boxed_slice();
+            let event = Event::new(tenant, run, sequence, parents, kind, body)?;
+            (JournalEntry::Event(event), None)
+        }
     })
 }
 
@@ -196,7 +203,7 @@ impl Backing {
         path: &Path,
         key: &JournalKey,
         adopting: bool,
-    ) -> Result<(Self, Vec<JournalEntry>), RuntimeError> {
+    ) -> Result<(Self, Vec<Presented>), RuntimeError> {
         let store = RecordJournal::<Vec<u8>>::open(path)?;
         let mut entries = Vec::with_capacity(store.committed());
         let mut chain = Digest::from_bytes([0; TAG_BYTES]);
@@ -243,8 +250,12 @@ impl Backing {
     ///
     /// [`RuntimeError::Codec`] when the entry does not encode; nothing is
     /// staged and the index has not taken the entry.
-    pub(super) fn stage(&mut self, entry: &JournalEntry) -> Result<(), RuntimeError> {
-        let body = encode(entry)?;
+    pub(super) fn stage(
+        &mut self,
+        entry: &JournalEntry,
+        principal: Option<WorkerId>,
+    ) -> Result<(), RuntimeError> {
+        let body = encode(entry, principal)?;
         let tag = self.key.tag(self.next, &self.chain, &body);
         let record = [&[KEYED][..], &body, tag.as_bytes()].concat();
         self.staged.push(record);
@@ -312,6 +323,7 @@ mod tests {
     use super::{Backing, JournalEntry, decode, encode};
     use crate::admitted::admitted;
     use crate::error::RuntimeError;
+    use larry_contracts::ids::WorkerId;
 
     /// Fallible test outcome.
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -345,8 +357,14 @@ mod tests {
     fn sim_every_entry_round_trips_through_its_record_for_every_seed() -> Outcome {
         for seed in 0_u8..64 {
             for entry in pair(seed)? {
-                let back = decode(&encode(&entry)?)?;
-                assert_eq!(back, entry, "seed {seed}: the record rebuilds the entry");
+                let principal = matches!(entry, JournalEntry::Command(_) if seed % 2 == 1)
+                    .then(|| admitted(WorkerId::from_bytes, [seed; 16]));
+                let back = decode(&encode(&entry, principal)?)?;
+                assert_eq!(
+                    back,
+                    (entry, principal),
+                    "seed {seed}: the record rebuilds the entry"
+                );
             }
         }
         Ok(())
@@ -356,16 +374,16 @@ mod tests {
     fn a_record_carries_no_digest_and_a_tampered_part_rederives_another() -> Outcome {
         let [command, event] = pair(9)?;
         for entry in [&command, &event] {
-            let text = String::from_utf8(encode(entry)?)?;
+            let text = String::from_utf8(encode(entry, None)?)?;
             assert!(!text.contains("digest"), "no digest is written: {text}");
         }
-        let text = String::from_utf8(encode(&command)?)?;
+        let text = String::from_utf8(encode(&command, None)?)?;
         let tampered = text.replacen("[9,9,9]", "[9,9,8]", 1);
         assert_ne!(tampered, text, "the payload is in the record");
         let JournalEntry::Command(ref original) = command else {
             return Err("pair builds a command first".into());
         };
-        let JournalEntry::Command(back) = decode(tampered.as_bytes())? else {
+        let (JournalEntry::Command(back), None) = decode(tampered.as_bytes())? else {
             return Err("a command record rebuilds a command".into());
         };
         assert_ne!(
@@ -423,7 +441,8 @@ mod tests {
         // The same command repeated by a writer that does hold the key.
         std::fs::write(path, &kept_whole)?;
         let (mut backing, held) = Backing::open(path, &KEY, false)?;
-        backing.stage(held.first().ok_or("the file holds an entry")?)?;
+        let &(ref first_entry, presented) = held.first().ok_or("the file holds an entry")?;
+        backing.stage(first_entry, presented)?;
         backing.sync()?;
         drop(backing);
         assert!(

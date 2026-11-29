@@ -81,11 +81,12 @@ impl Ledger {
         // session table appends as 12 (larry#256), the model budgets as 13
         // (larry#672), the patch undo records as 14 (larry#640), the command
         // limits as 15 (larry#499), the receipt signer rows as 16 (larry#501)
-        // and the tenant columns of reports and live groups with the report
-        // quota entries as 17 (larry#781).
+        // and the added MCP servers as 17 (larry#685). The tenant columns of
+        // reports and live groups and the report quota entries append as 18
+        // (larry#781).
         lgwks_deps::sqlite::migrate(
             &conn,
-            17,
+            18,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -103,6 +104,7 @@ impl Ledger {
                 patches::PATCH_SCHEMA,
                 limits::LIMITS_SCHEMA,
                 receipts::SIGNERS_SCHEMA,
+                mcp::MCP_SCHEMA,
                 reports::OWNED_SCHEMA,
             ],
         )
@@ -344,6 +346,10 @@ pub(crate) mod sessions;
 /// The undo records of the patches sessions are writing (larry#640).
 #[path = "ledger_patches.rs"]
 mod patches;
+
+/// The MCP servers a tenant added (larry#685).
+#[path = "ledger_mcp.rs"]
+pub(super) mod mcp;
 
 /// The route table's reads and writes (larry#201), a child module so the
 /// connection stays private to the ledger.

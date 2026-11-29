@@ -1,5 +1,5 @@
-//! The admission gate (larry#164): a task's body runs only inside the
-//! runtime's owner call, after the gate authorized it.
+//! The admission gate (larry#164): a run's effects happen only inside the
+//! runtime's owner call, after the gate authorized each (larry#768).
 //!
 //! Source: OWASP ASVS 4.0.3 chapter V4 (access control) — §4.1.1 rejects a
 //! request whose privilege level is insufficient at the server, §4.1.3 denies
@@ -8,9 +8,9 @@
 //! `LARRY_POLICY` is the operator's policy, each task declares the scopes it
 //! needs (repository read and process spawn always; file write and model
 //! invoke when it carries a brief), and `larry-runtime` gates the declared
-//! work before the body is dispatched exactly once inside the bound owner
-//! reach. A denial runs nothing — no clone, no command, no model call — and
-//! the sealed report says so.
+//! work before each effect is dispatched exactly once inside the bound owner
+//! reach (`steps`). A denial runs nothing past the effect it names, and the
+//! sealed report says so.
 //!
 //! Each task's runtime journal is durable (larry#75, ADR 0023): the file
 //! `journals/<task>.journal` under the state directory takes every entry
@@ -25,21 +25,12 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use larry_contracts::authority::{
-    AttenuationRequest, Budget, BudgetUnit, Grant, ResourcePolicy, Scope, attenuate,
-};
-use larry_contracts::binding::BindingError;
-use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_contracts::effect::ReconciliationStrategy;
-use larry_contracts::error::AuthorityError;
-use larry_contracts::ids::{OperationId, RunId, TenantId, WorkerId};
+use larry_contracts::authority::{BudgetUnit, Scope};
+use larry_contracts::ids::TenantId;
 use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
 use larry_runtime::error::RuntimeError;
-use larry_runtime::owner::EffectOwner;
-use larry_runtime::payload::WorkProposal;
-use larry_runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer};
-use larry_runtime::runtime::{Runtime, RuntimeSettings, restore};
+use larry_runtime::projection::FoldProjection;
+use larry_runtime::runtime::{RuntimeSettings, restore};
 use lgwks_bot::kernel::clock::Clock;
 
 use super::ExecError;
@@ -50,18 +41,26 @@ use super::identity;
 use super::recovery::{JOURNALS_DIR, RunLock, journal_path, recovered_evidence};
 use crate::faults::{Fault, Faults};
 
-/// The owner boundary: the task body as the runtime's one external effect.
-/// `super` admits the run and seals the report; this module is the owner the
-/// bound reach calls (larry#545).
+/// The owner boundary: one step of a run as one external effect. `super` admits
+/// the run and seals the report; this module is the owner the bound reach calls
+/// (larry#545).
 #[path = "gate_owner.rs"]
 pub(super) mod owner;
+
+/// The effects of one run, each admitted and reached on its own (larry#768).
+#[path = "gate_steps.rs"]
+pub(super) mod steps;
 
 /// The prefix every policy revision digest carries, so a revision computed here
 /// can never collide with a digest computed for another purpose.
 const POLICY_REVISION_TAG: &[u8] = b"larry/executor/policy-revision/v1\0";
 
-/// The request each task costs against its one-run budget.
+/// The request each effect costs against its run's budget.
 const TASK_COST: u64 = 1;
+
+/// The most effects one run submits: the task's own, one for each of the 16
+/// acceptance commands a document may carry, and one for the proof commands.
+const MAX_EFFECTS: u64 = 18;
 
 /// The scopes the executor is capable of. The capability snapshot pins them,
 /// so the policy alone decides what a task may do.
@@ -118,8 +117,8 @@ const CAPABILITY_PREFIX: &str = "larry.";
 const SERVED_TENANTS: usize = 1;
 
 /// The runtime settings one task runs under: the revision of the policy record
-/// it runs under, the executor's capabilities, one request, and the runtime's
-/// own default lease.
+/// it runs under, the executor's capabilities, one request for each effect, and
+/// the runtime's own default lease.
 ///
 /// The revision is derived from the record itself, so the same `LARRY_POLICY`
 /// always names the same revision and a changed policy names a different one,
@@ -130,7 +129,7 @@ pub(super) fn task_settings(policy: &BTreeSet<Scope>) -> RuntimeSettings {
         CapabilitySnapshot::new(EXECUTOR_CAPABILITIES.iter().copied().collect()),
         ValiditySnapshot::new(SystemTime::UNIX_EPOCH),
         BudgetUnit::Requests,
-        TASK_COST,
+        MAX_EFFECTS,
     );
     settings.max_tenants = SERVED_TENANTS;
     settings
@@ -318,10 +317,10 @@ pub(super) struct Subject<'a> {
     pub(super) bytes: &'a [u8],
 }
 
-/// Admits `subject` to the runtime and runs its body only inside the authorized
-/// owner call. A denied run returns a sealed report naming the refusal and
-/// runs nothing; a runtime failure is a typed error; an admitted run's report
-/// (or its own typed failure) is the body's outcome.
+/// Admits `subject` to the runtime and runs its body, one effect, only inside
+/// the authorized owner call. A denied run returns a sealed report naming the
+/// refusal and runs nothing; a runtime failure is a typed error; an admitted
+/// run's report (or its own typed failure) is the body's outcome.
 pub(super) fn admit_and_run(
     subject: Subject<'_>,
     settings: &Settings,
@@ -331,6 +330,50 @@ pub(super) fn admit_and_run(
     seal: super::Seal<'_>,
     run: impl FnOnce() -> Result<Report, ExecError>,
 ) -> Result<Report, ExecError> {
+    let gate = Gate {
+        settings,
+        task_id,
+        task_digest,
+        tenant,
+        seal,
+        clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+    };
+    admit_then(subject, gate, run, |report, _| Ok(report))
+}
+
+/// What one run is admitted under.
+pub(super) struct Gate<'a> {
+    /// The executor's settings: the policy, the state directory, the fence action.
+    pub(super) settings: &'a Settings,
+    /// The run's identity.
+    pub(super) task_id: &'a str,
+    /// The task document's digest.
+    pub(super) task_digest: &'a str,
+    /// The state directory's tenant.
+    pub(super) tenant: TenantId,
+    /// What a denial is sealed under: the tenant's active key id and secret.
+    pub(super) seal: super::Seal<'a>,
+    /// The clock every lease and tick of this run reads.
+    pub(super) clock: Clock,
+}
+
+/// Admits `subject`, runs `run` as the run's first effect, then hands what it
+/// made to `then`, which submits each later effect through the same runtime and
+/// journal and returns the report (larry#768).
+pub(super) fn admit_then<'env, T: 'env>(
+    subject: Subject<'env>,
+    gate: Gate<'_>,
+    run: impl FnOnce() -> Result<T, ExecError> + 'env,
+    then: impl FnOnce(T, &mut steps::Commands<'env, '_>) -> Result<Report, ExecError>,
+) -> Result<Report, ExecError> {
+    let Gate {
+        settings,
+        task_id,
+        task_digest,
+        tenant,
+        seal,
+        clock,
+    } = gate;
     if let Some(line) = recovered_evidence(&settings.state_dir, task_id)? {
         // This request was already dispatched once and its executor died inside
         // it. The journal it left is the evidence, recovered or refused; the retry
@@ -339,14 +382,8 @@ pub(super) fn admit_and_run(
         return Ok(denied_report(task_id, task_digest, line, seal));
     }
     let policy = &settings.policy;
-    let required = subject.required;
-    let capabilities = EXECUTOR_CAPABILITIES
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
     // The one clock of this run, built once: the lease starts at its reading and the runtime
     // ticks on the same clock, so the expiry and the tick share one timeline (larry#436).
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
     let now = lease_start(&clock).map_err(ExecError::Gate)?;
     // One settings record decides the policy revision, the admission lease and
     // the security generation the fence starts at, so the executor keeps no
@@ -360,50 +397,13 @@ pub(super) fn admit_and_run(
         }
         bounded
     };
-    let expiry = run_settings.validity.valid_until;
     let holder = identity::worker_of(&tenant)?;
-    let (run_id, operation, command_id) = identity::ids_of(task_id)?;
-
-    let proposal = WorkProposal::new(
-        run_id,
-        tenant,
-        operation,
-        required.clone(),
-        TASK_COST,
-        BudgetUnit::Requests,
-        ReconciliationStrategy::RequiresHuman,
-    );
-    let payload = lgwks_std::json::to_vec(&proposal).map_err(RuntimeError::from)?;
-    let command = Command::new(
-        command_id,
-        tenant,
-        Vec::new(),
-        CommandContent::new(CommandKind::Submit, payload.into_boxed_slice()),
-    )
-    .map_err(RuntimeError::from)?;
-    // The executor holds what it is capable of, and the task's worker gets
-    // that attenuated by the current policy (Cell 04's authority equation,
-    // larry#477): one grant that stands alone for the display's cover check.
-    let budget = Budget::new(TASK_COST, BudgetUnit::Requests);
-    let held = Grant::new(tenant, holder, capabilities.clone(), budget, expiry, 0)
-        .map_err(RuntimeError::from)?;
-    let request = AttenuationRequest::new(holder, capabilities, budget, expiry);
-    // A policy that admits nothing the executor can do leaves no grant, and
-    // the display below refuses the task as covered by none.
-    let grant = match attenuate(&held, &ResourcePolicy::new(policy.clone()), &request) {
-        Ok(child) => Some(child),
-        Err(AuthorityError::EmptyAttenuation) => None,
-        Err(refused) => return Err(ExecError::Gate(refused.into())),
-    };
-
-    let slot: Rc<RefCell<Option<Result<Report, ExecError>>>> = Rc::new(RefCell::new(None));
+    let next: owner::Next<'env> = Rc::new(RefCell::new(None));
     let owner = owner::TaskOwner {
         repo: subject.path,
         tenant,
         epoch: run_settings.security_epoch,
-        task_bytes: subject.bytes,
-        run: Some(run),
-        slot: Rc::clone(&slot),
+        next: Rc::clone(&next),
     };
     std::fs::create_dir_all(settings.state_dir.join(JOURNALS_DIR)).map_err(ExecError::Journals)?;
     let path = journal_path(&settings.state_dir, task_id);
@@ -420,21 +420,22 @@ pub(super) fn admit_and_run(
         .and_then(|journal| restore::<FoldProjection, _>(run_settings, owner, clock, journal));
     let outcome = match opened {
         Ok(mut runtime) => {
-            let admission = Admission {
-                command,
-                holder,
-                grant,
+            let mut commands = steps::Commands {
+                runtime: &mut runtime,
+                next,
                 tenant,
-                required: &required,
-                task_id,
-                run_id,
-                operation,
-                task_digest,
-                seal,
+                holder,
+                policy,
                 fence_control: settings.fence_control,
                 faults: settings.faults(),
             };
-            drive(&mut runtime, admission, policy, &slot)
+            let spec = steps::Spec::task(task_id, subject.required, subject.bytes.to_vec());
+            commands.effect(spec, run).and_then(|reach| match reach {
+                steps::Reach::Ran(value) => then(value, &mut commands),
+                // The gate refused the task's own effect: nothing ran, and the sealed
+                // report names the refusal.
+                steps::Reach::Refused(line) => Ok(denied_report(task_id, task_digest, &line, seal)),
+            })
         }
         Err(error) => Err(ExecError::Gate(error)),
     };
@@ -451,34 +452,6 @@ pub(super) fn admit_and_run(
         }
         (_, finished) => finished,
     }
-}
-
-/// What one task presents to its runtime once the journal is open.
-struct Admission<'a> {
-    /// The task's `Submit` command.
-    command: Command,
-    /// The worker the grant is held by.
-    holder: WorkerId,
-    /// The one grant the policy and capabilities allow, if they allow any.
-    grant: Option<Grant>,
-    /// The state directory's tenant.
-    tenant: TenantId,
-    /// The scopes the task needs.
-    required: &'a BTreeSet<Scope>,
-    /// The run's identity.
-    task_id: &'a str,
-    /// The run id that identity names: what the journal records this request as.
-    run_id: RunId,
-    /// The operation the fence withdraws when the host action names one.
-    operation: OperationId,
-    /// The task document's digest.
-    task_digest: &'a str,
-    /// What a denial is sealed under: the tenant's active key id and secret.
-    seal: super::Seal<'a>,
-    /// The operator's one host fence action, applied after durable admission.
-    fence_control: Option<super::fence_control::FenceControl>,
-    /// Where a fault beside the run's outcome goes.
-    faults: &'a Faults,
 }
 
 /// Removes a returned task's journal: its record is now the sealed report the
@@ -522,136 +495,6 @@ pub(super) fn finish(
     }
 }
 
-/// Displays, negotiates and ticks one admitted task on its runtime, and
-/// returns the body's outcome or the sealed refusal.
-fn drive<O: EffectOwner>(
-    runtime: &mut Runtime<FoldProjection, O>,
-    admission: Admission<'_>,
-    policy: &BTreeSet<Scope>,
-    slot: &RefCell<Option<Result<Report, ExecError>>>,
-) -> Result<Report, ExecError> {
-    let Admission {
-        command,
-        holder,
-        grant,
-        tenant,
-        required,
-        task_id,
-        run_id,
-        operation,
-        task_digest,
-        seal,
-        fence_control,
-        faults,
-    } = admission;
-    let shown = match runtime.display(&command, holder, grant.as_slice()) {
-        Ok(shown) => shown,
-        Err(RuntimeError::Binding(BindingError::NoCoveringGrant)) => {
-            // The policy does not admit what the task needs (the executor is
-            // capable of every required scope, so the refusal is the policy's).
-            // Nothing is cloned, written, spawned or invoked: the refusal comes
-            // before any tick, and the owner is never reached.
-            let line = match first_missing(required, policy) {
-                Some(scope) => format!("gate: policy_refuses: {}", scope_name(scope)),
-                None => String::from("gate: no covering grant"),
-            };
-            return Ok(denied_report(task_id, task_digest, &line, seal));
-        }
-        Err(other) => return Err(ExecError::Gate(other)),
-    };
-    // The ingress negotiates before the command is queued (E47): the
-    // executor offers the runtime's own configured version range and the
-    // SubmitCommand capability only, and it is headless — a task's question can
-    // wait for no human here. It binds the worker it holds as the offer's
-    // principal, the same host-authenticated identity the display carries.
-    let offered = BTreeSet::from([ProtocolCapability::SubmitCommand]);
-    let offer = ProtocolOffer::new(
-        tenant,
-        runtime.settings().protocol_range(),
-        offered,
-        true,
-        false,
-    )
-    .authenticated(holder);
-    let submitted = runtime.submit_protocol(&offer, command, Some(shown));
-    let acceptance = match submitted {
-        Ok((acceptance, _version)) => acceptance,
-        Err(error) => {
-            // A protocol refusal is a sealed denial exactly like a policy
-            // refusal: nothing reached the queue, so nothing ran.
-            return match error {
-                RuntimeError::Protocol(refusal) => Ok(denied_report(
-                    task_id,
-                    task_digest,
-                    &format!("gate: protocol: {refusal}"),
-                    seal,
-                )),
-                other => Err(ExecError::Gate(other)),
-            };
-        }
-    };
-    if let Some(control) = fence_control {
-        super::fence_control::apply(runtime, control, operation)?;
-    }
-    // A duplicate is this request already recorded under this one run id (E28,
-    // larry#182 defect 3). The body must not run again, so the caller is answered
-    // from the journal's own evidence: a settled run keeps its sealed report in
-    // the ledger, and one whose executor died mid-task settles as unknown here.
-    if acceptance == CommandAcceptance::DuplicateReplay {
-        let line = settled_line(runtime, run_id);
-        return Ok(denied_report(task_id, task_digest, &line, seal));
-    }
-    let tick = match runtime.tick() {
-        Ok(tick) => tick,
-        Err(error) => {
-            // The body may already have run and its report be sealed. A tick
-            // whose sync refuses would otherwise throw that report away, so the
-            // caller is told the run finished and its record could not be made
-            // durable (larry#182). A body that failed keeps its own failure,
-            // which is the more specific one, and the refused record is an event
-            // beside it (larry#515).
-            if let Some(finished) = slot.borrow_mut().take() {
-                return match finished {
-                    Ok(_) => Err(ExecError::Unsealed(error)),
-                    Err(failure) => {
-                        faults.emit(Fault::RecordUnsealed {
-                            refused: error.to_string(),
-                        });
-                        Err(failure)
-                    }
-                };
-            }
-            return Err(ExecError::Gate(error));
-        }
-    };
-
-    // The body ran inside the bound reach; its outcome is the run's outcome.
-    if let Some(finished) = slot.borrow_mut().take() {
-        return finished;
-    }
-    // The gate refused at admission: the sealed report names the first reason.
-    let line = super::fence_control::report_line(&tick);
-    Ok(denied_report(task_id, task_digest, &line, seal))
-}
-
-/// The one denial line a duplicate answers with, from the journal's own evidence:
-/// what the run this request names settled as. A run nobody here can observe any
-/// more reports `recovered`, so the caller can tell an earlier run's evidence from
-/// work this call refused (larry#182 defect 3).
-fn settled_line<P, O>(runtime: &Runtime<P, O>, run: RunId) -> String
-where
-    P: ProjectionBackend + Default,
-    O: EffectOwner,
-{
-    match runtime.projection().run_state(run) {
-        Some(larry_contracts::state::RunState::OutcomeUnknown) => {
-            String::from("gate: the run was recovered from its journal as unknown")
-        }
-        Some(state) => format!("gate: the run is already recorded as {state:?}"),
-        None => String::from("gate: the request is already recorded under this run id"),
-    }
-}
-
 /// Seeded simulations of the admission lease on an injected clock (larry#436).
 #[cfg(test)]
 #[path = "sim_gate_clock.rs"]
@@ -660,6 +503,11 @@ mod sim_clock;
 #[cfg(test)]
 #[path = "gate_owner_tests.rs"]
 mod owner_tests;
+
+/// Seeded simulations of the effects one run submits (larry#768).
+#[cfg(test)]
+#[path = "sim_gate_steps.rs"]
+mod sim_steps;
 
 #[cfg(test)]
 mod tests {

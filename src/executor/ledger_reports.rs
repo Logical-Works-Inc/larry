@@ -25,7 +25,7 @@ use crate::executor::{ExecError, ReceiptError, Report};
 pub(super) const REPORT_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS reports(task_id TEXT PRIMARY KEY, \
     task_digest TEXT NOT NULL, report BLOB NOT NULL);";
 
-/// Schema step 17 (larry#781): the tenant of each report and live group, what a report
+/// Schema step 18 (larry#781): the tenant of each report and live group, what a report
 /// counts against a quota and since when, and the three quota entries of the limits row.
 /// A row from before has no tenant: it counts against nobody, answers the retry whose id
 /// derives it, and expires after the shipped window from this step. `report_usage` holds

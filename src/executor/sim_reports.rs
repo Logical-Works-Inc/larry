@@ -524,7 +524,7 @@ fn sim_a_store_from_before_the_tenant_column_keeps_its_reports() -> TestResult {
     let state = scratch("larry-reports-upgrade")?;
     drop(Ledger::open(&state)?);
     let store = Connection::open(state.join("executor.db"))?;
-    // The store as step 16 left it, holding one report.
+    // The store as step 17 left it, holding one report.
     store.execute_batch(
         "DROP INDEX reports_tenant; DROP TABLE report_usage; DROP TRIGGER report_added; \
          DROP TRIGGER report_filled; DROP TRIGGER report_removed; \
@@ -536,7 +536,7 @@ fn sim_a_store_from_before_the_tenant_column_keeps_its_reports() -> TestResult {
          ALTER TABLE tenant_command_limits DROP COLUMN report_days; \
          INSERT INTO tenant_command_limits VALUES ('alpha', 64, 1, 1, 16, 1, 16, 4); \
          INSERT INTO reports (task_id, task_digest, report) VALUES ('before', 'd', X'6F6C64'); \
-         PRAGMA user_version = 16;",
+         PRAGMA user_version = 17;",
     )?;
     let ledger = Ledger::open(&state)?;
     let limits = ledger.command_limits("alpha")?;
