@@ -2,22 +2,28 @@
 //!
 //! A retired run's commands and events are gone, so [`Retired`] is what still
 //! answers for it and refuses a replay: its tenant and the state it ended in,
-//! its command identities and its operations. It also holds what each tenant's
-//! retired runs spent, so a fold gives no budget back, and how many of each
-//! tenant's facts left, so a consumer cursor never skips one. A journal file
-//! holds all of it in the `Kept` records its rewrite starts with (larry#792).
+//! its command identities and its operations. Those are rows of a database
+//! (`store`, larry#786), so memory does not grow with history. It also holds
+//! what each tenant's retired runs spent, so a fold gives no budget back, and
+//! how many of each tenant's facts left, so a consumer cursor never skips one:
+//! both grow with tenants alone. A journal file holds them, and the seal of its
+//! database, in the `Kept` records its rewrite starts with (larry#792).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use larry_contracts::state::RunState;
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
+mod store;
+
+use self::store::{Answer, COMMAND, OPERATION, RUN, Seal, Store, refused};
 use super::{Journal, JournalEntry};
 use crate::consumer::{ConsumerIndex, decoded_size, entry_tenant};
 use crate::error::RuntimeError;
 
-/// The most answers one record of a rewritten file holds, so a record stays well
+/// The most totals one record of a rewritten file holds, so a record stays well
 /// inside the store's frame ceiling.
 const PER_RECORD: usize = 256;
 
@@ -26,12 +32,8 @@ const PER_RECORD: usize = 256;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(crate = "lgwks_std::json::serde")]
 pub(super) enum Kept {
-    /// Retired runs: whose each was and the state it ended in.
-    Runs(Vec<(RunId, TenantId, RunState)>),
-    /// The command identities of retired runs.
-    Commands(Vec<(CommandId, RunId)>),
-    /// The operations of retired runs.
-    Operations(Vec<OperationId>),
+    /// The batches of the database beside this file that hold the answers.
+    Answers(Seal),
     /// What each tenant's retired runs spent.
     Spent(Vec<(TenantId, u64)>),
     /// How many facts left each tenant's history.
@@ -51,16 +53,21 @@ fn records<T>(answers: impl Iterator<Item = T>, record: fn(Vec<T>) -> Kept) -> V
 }
 
 impl Journal {
-    /// Drops the entries of every run in `leaving`, keeps their tombstones and
-    /// counts the facts that left. A journal file is then rewritten to hold the
-    /// answers and what is left (larry#792).
+    /// Writes the answers of every run in `leaving` to the database, then drops
+    /// their entries and counts the facts that left. A journal file is then
+    /// rewritten to seal the answers and hold what is left (larry#792).
     ///
     /// # Errors
     ///
-    /// The refusal of an earlier sync, and the rewrite's, which latches the
-    /// journal as a refused sync does.
-    pub(crate) fn retire(&mut self, leaving: Vec<(RunId, Tombstone)>) -> Result<(), RuntimeError> {
+    /// The refusal of an earlier sync; the database's, which moves nothing; and
+    /// the rewrite's, which latches the journal as a refused sync does.
+    pub(crate) fn retire(&mut self, leaving: &[(RunId, Tombstone)]) -> Result<(), RuntimeError> {
         self.refuse_if_refused()?;
+        let beside = self
+            .durable
+            .as_ref()
+            .map(super::durable::Backing::retired_path);
+        self.retired.record(leaving, beside.as_deref())?;
         let runs: BTreeSet<RunId> = leaving.iter().map(|&(run, _)| run).collect();
         let commands: BTreeSet<CommandId> = leaving
             .iter()
@@ -101,9 +108,6 @@ impl Journal {
             .retain(|id, _| self.command_index.contains_key(id));
         // Rebuilt by the next read: a retirement pays for no hash.
         self.consumer_index = ConsumerIndex::default();
-        for (run, kept) in leaving {
-            self.retired.insert(run, kept);
-        }
         self.rewrite()
     }
 
@@ -111,16 +115,21 @@ impl Journal {
     pub(super) fn take_back(&mut self, kept: Kept) {
         match kept {
             Kept::Issued(sequence) => self.issued = sequence,
-            Kept::Runs(runs) => {
-                for (run, tenant, state) in runs {
-                    self.retired.runs.insert(run, Sealed { tenant, state });
-                }
-            }
-            Kept::Commands(commands) => self.retired.commands.extend(commands),
-            Kept::Operations(operations) => self.retired.operations.extend(operations),
+            Kept::Answers(seal) => self.retired.claimed = seal,
             Kept::Spent(spent) => self.retired.spent.extend(spent),
             Kept::Shed(shed) => self.retired.shed.extend(shed),
         }
+    }
+
+    /// Opens the database beside the file at `path` against what the file's
+    /// records sealed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::reopen`].
+    pub(super) fn reopen_retired(&mut self, path: &Path) -> Result<(), RuntimeError> {
+        self.retired.rows = Store::reopen(path, self.retired.claimed)?;
+        Ok(())
     }
 
     /// What still refuses the runs whose entries left.
@@ -159,12 +168,10 @@ pub(crate) struct Tombstone {
 /// The retired runs a journal still answers for.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Retired {
-    /// What each retired run still answers.
-    runs: BTreeMap<RunId, Sealed>,
-    /// The retired run each command identity belonged to.
-    commands: BTreeMap<CommandId, RunId>,
-    /// The operations of the retired runs.
-    operations: BTreeSet<OperationId>,
+    /// The answers on disk; none until a run retires.
+    rows: Option<Store>,
+    /// What a replayed file's records say the database holds.
+    claimed: Seal,
     /// What each tenant's retired runs spent from its budget.
     spent: BTreeMap<TenantId, u64>,
     /// How many facts left each tenant's history. A consumer's cursor chain
@@ -176,18 +183,63 @@ pub(crate) struct Retired {
 impl Retired {
     /// Whether no run was ever retired here.
     fn is_empty(&self) -> bool {
-        self.runs.is_empty()
+        self.seal() == Seal::default()
     }
 
-    /// Holds `tombstone` for `run` and adds its spend.
-    fn insert(&mut self, run: RunId, tombstone: Tombstone) {
-        let spent = self.spent.entry(tombstone.sealed.tenant).or_insert(0);
-        *spent = spent.saturating_add(tombstone.spent);
-        for command in tombstone.commands {
-            self.commands.insert(command, run);
+    /// The batches of the database this journal reads.
+    fn seal(&self) -> Seal {
+        match self.rows {
+            Some(ref rows) => rows.seal(),
+            None => Seal::default(),
         }
-        self.operations.extend(tombstone.operations);
-        self.runs.insert(run, tombstone.sealed);
+    }
+
+    /// Writes the answers of `leaving` as one batch and then adds their spend,
+    /// into the database beside `file`, or a temporary one for a memory journal.
+    /// A refusal moves nothing.
+    fn record(
+        &mut self,
+        leaving: &[(RunId, Tombstone)],
+        file: Option<&Path>,
+    ) -> Result<(), RuntimeError> {
+        let mut answers = Vec::new();
+        for &(run, ref kept) in leaving {
+            let tenant = *kept.sealed.tenant.as_bytes();
+            let run = *run.as_bytes();
+            let row = |kind: i64, id: [u8; 16], state: Vec<u8>| Answer {
+                kind,
+                id,
+                tenant,
+                run,
+                state,
+            };
+            let state = lgwks_std::json::to_vec(&kept.sealed.state)?;
+            answers.push(row(RUN, run, state));
+            for command in &kept.commands {
+                answers.push(row(COMMAND, *command.as_bytes(), Vec::new()));
+            }
+            for operation in &kept.operations {
+                answers.push(row(OPERATION, *operation.as_bytes(), Vec::new()));
+            }
+        }
+        match self.rows {
+            Some(ref mut rows) if rows.is_writer() => rows.record(answers)?,
+            Some(_) | None => {
+                let mut own = match (self.rows.as_ref(), file) {
+                    (Some(shared), _) => shared.fork()?,
+                    (None, Some(path)) => Store::at(path)?,
+                    (None, None) => Store::temporary()?,
+                };
+                own.record(answers)?;
+                self.rows = Some(own);
+            }
+        }
+        for retiring in leaving {
+            let kept = &retiring.1;
+            let spent = self.spent.entry(kept.sealed.tenant).or_insert(0);
+            *spent = spent.saturating_add(kept.spent);
+        }
+        Ok(())
     }
 
     /// Notes that one more of `tenant`'s facts left the history.
@@ -201,25 +253,46 @@ impl Retired {
         &self.shed
     }
 
-    /// What each retired run still answers, for the projection to hold.
-    pub(crate) const fn runs(&self) -> &BTreeMap<RunId, Sealed> {
-        &self.runs
+    /// The row of `kind` found by `id`, if a run that retired here left one.
+    fn find(&self, kind: i64, id: [u8; 16]) -> Result<Option<Answer>, RuntimeError> {
+        match self.rows.as_ref() {
+            Some(rows) => rows.find(kind, id),
+            None => Ok(None),
+        }
+    }
+
+    /// What a retired run still answers.
+    pub(crate) fn run(&self, run: RunId) -> Result<Option<Sealed>, RuntimeError> {
+        let Some(answer) = self.find(RUN, *run.as_bytes())? else {
+            return Ok(None);
+        };
+        Ok(Some(Sealed {
+            tenant: TenantId::from_bytes(answer.tenant).map_err(refused)?,
+            state: lgwks_std::json::from_slice(&answer.state)?,
+        }))
     }
 
     /// The tenant of a retired run.
-    pub(crate) fn owner(&self, run: RunId) -> Option<TenantId> {
-        self.runs.get(&run).map(|sealed| sealed.tenant)
+    pub(crate) fn owner(&self, run: RunId) -> Result<Option<TenantId>, RuntimeError> {
+        Ok(self.run(run)?.map(|sealed| sealed.tenant))
     }
 
     /// The retired run that accepted `command`, and its tenant.
-    pub(crate) fn command(&self, command: CommandId) -> Option<(RunId, TenantId)> {
-        let run = *self.commands.get(&command)?;
-        Some((run, self.owner(run)?))
+    pub(crate) fn command(
+        &self,
+        command: CommandId,
+    ) -> Result<Option<(RunId, TenantId)>, RuntimeError> {
+        let Some(answer) = self.find(COMMAND, *command.as_bytes())? else {
+            return Ok(None);
+        };
+        let run = RunId::from_bytes(answer.run).map_err(refused)?;
+        let tenant = TenantId::from_bytes(answer.tenant).map_err(refused)?;
+        Ok(Some((run, tenant)))
     }
 
     /// Whether a retired run reserved `operation`.
-    pub(crate) fn reserved(&self, operation: OperationId) -> bool {
-        self.operations.contains(&operation)
+    pub(crate) fn reserved(&self, operation: OperationId) -> Result<bool, RuntimeError> {
+        Ok(self.find(OPERATION, *operation.as_bytes())?.is_some())
     }
 
     /// What each tenant's retired runs spent.
@@ -227,16 +300,10 @@ impl Retired {
         &self.spent
     }
 
-    /// Every answer, as the records a rewritten file holds it in.
+    /// What a rewritten file keeps: the database's seal and each tenant's
+    /// totals, as records.
     pub(super) fn kept(&self) -> Vec<Kept> {
-        let runs = self
-            .runs
-            .iter()
-            .map(|(&run, sealed)| (run, sealed.tenant, sealed.state));
-        let commands = self.commands.iter().map(|(&command, &run)| (command, run));
-        let mut kept = records(runs, Kept::Runs);
-        kept.extend(records(commands, Kept::Commands));
-        kept.extend(records(self.operations.iter().copied(), Kept::Operations));
+        let mut kept = vec![Kept::Answers(self.seal())];
         let spent = self.spent.iter().map(|(&tenant, &units)| (tenant, units));
         kept.extend(records(spent, Kept::Spent));
         let shed = self.shed.iter().map(|(&tenant, &facts)| (tenant, facts));
@@ -298,7 +365,7 @@ mod tests {
             assert!(!entries.is_pressed(), "seed {seed}: seven of ten");
             entries.record(fact(first.saturating_add(7), 1)?)?;
             assert!(entries.is_pressed(), "seed {seed}: eight of ten");
-            entries.retire(leaving())?;
+            entries.retire(&leaving())?;
             assert!(!entries.is_pressed(), "seed {seed}: released");
 
             let mut sized = Journal::new(64)?;
@@ -317,7 +384,7 @@ mod tests {
             );
             assert_eq!(held.len(), 7, "seed {seed}: nothing written");
             assert!(held.is_pressed(), "seed {seed}: refused for room");
-            held.retire(leaving())?;
+            held.retire(&leaving())?;
             assert!(!held.is_pressed(), "seed {seed}: released");
             assert_eq!(held.bytes, 0, "seed {seed}: its bytes left");
 
@@ -363,7 +430,7 @@ mod tests {
                 operations: Vec::new(),
                 spent: u64::from(seed),
             };
-            journal.retire(vec![(run, kept)])?;
+            journal.retire(&[(run, kept)])?;
             assert!(journal.is_empty(), "seed {seed}: every entry left");
             assert!(!journal.is_fresh(), "seed {seed}");
             assert_eq!(
@@ -401,7 +468,7 @@ mod tests {
                 operations: Vec::new(),
                 spent: 0,
             };
-            journal.retire(vec![(run, kept)])?;
+            journal.retire(&[(run, kept)])?;
             assert_eq!(journal.principal(gone), None, "seed {seed}");
             assert_eq!(journal.principal(stays), Some(who), "seed {seed}");
         }

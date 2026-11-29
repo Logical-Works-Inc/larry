@@ -70,7 +70,7 @@ printed `elapsed_seconds=124.94 peak_rss_kib=682440` on Toronto with the box cac
 | Terminal commands, interim kernel confinement (larry#243, ADR 0046) | host `sandbox-exec` (macOS), `setpriv --landlock` (Linux), gap crates#1075 | host-wide `model.command`: refused |
 | Executor process groups, orphan reaping (larry#85) | `lgwks_std::process` | processkit: kill-on-drop dies with its owner under kill -9 |
 | Workspace directory mode reset before removal (larry#334, #366) | `lgwks_std::fs::capability::Dir` holds the walk; `rustix` =1.1.6 `openat`/`chmodat` until the estate adds a mode-reset call, gap crates#1113 | `std::fs::set_permissions` by path: follows a link swapped in after the check (CWE-367, CWE-59) |
-| Executor ledger of live groups (larry#85) | `lgwks_deps` `sqlite` | a pid file: no start instant, so a reused pid reads as live |
+| Executor ledger of live groups (larry#85); answers of retired runs in `larry-runtime` (larry#786, ADR 0217: that crate goes from 41 to 47 crates, cold build 289.8 s to 303.7 s, median of 3, Oracle, load 9 to 14) | `lgwks_deps` `sqlite` | a pid file: no start instant, so a reused pid reads as live; answers in memory: grow with every run; `RecordJournal::continue_with`: keeps every superseded file (crates#1180) |
 | Typed errors | the estate's `lgwks_macros::Error` derive (`Display`, `Error`, `From`; a `#[from]` or `#[source]` field is the source, lgwks_ast 6.1.1 `error_derive/parse.rs`), on every error type since larry#435; `RouteError`, `RerankError` (an `Option` source) and `mutants::Fault` (a source inside a non-`Error` field) keep hand-written impls | `thiserror` (removed larry#339: its gap #842 closed) |
 | Memory, durable product state | Logical-DB | any substitute store: refused |
 

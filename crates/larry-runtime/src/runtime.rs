@@ -307,6 +307,23 @@ where
         &self.projection
     }
 
+    /// Where `tenant`'s `run` stands: from the view while the runtime tracks
+    /// it, and from the retired store once it left (larry#786). `None` is a run
+    /// this runtime holds nothing of.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::RunTenantMismatch`] for another tenant's run, and
+    /// [`RuntimeError::RetiredStore`] when the store cannot be read, which is
+    /// never answered as an unknown run.
+    pub fn status(&self, tenant: TenantId, run: RunId) -> Result<Option<RunState>, RuntimeError> {
+        self.ensure_run_tenant(run, tenant)?;
+        Ok(match self.projection.run_state(run) {
+            Some(state) => Some(state),
+            None => self.journal.retired().run(run)?.map(|sealed| sealed.state),
+        })
+    }
+
     /// The owner boundary, for assertions in tests.
     #[must_use]
     pub const fn owner(&self) -> &O {
