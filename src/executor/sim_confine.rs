@@ -1,9 +1,10 @@
-//! Seeded simulations of the kernel confinement of a command (larry#243, ADR 0046). The
-//! argv of each platform is judged against a reference spelling written here from the
-//! platform's own documentation (Seatbelt profile language, setpriv(1) and Landlock), the
-//! estate's validation is asked about hostile names, and the kernel itself is the oracle for
-//! "a write beside the tree is refused": the simulations run real commands and read the
-//! folder they must not have changed. Sources: sandbox-exec(1), setpriv(1), landlock(7).
+//! Seeded simulations of the kernel confinement of a command (larry#243, ADR 0046;
+//! larry#498). The argv of each platform is judged against a reference spelling written here from
+//! the platform's own documentation (Seatbelt profile language, setpriv(1), Landlock,
+//! seccomp(2)), the estate's validation is asked about hostile names, and the kernel itself is
+//! the oracle for "a read or a write outside is refused": the simulations run real commands and
+//! read the folder they must not have seen or changed. Sources: sandbox-exec(1), setpriv(1),
+//! landlock(7).
 
 use std::error::Error;
 use std::io::Write as _;
@@ -14,13 +15,13 @@ use std::time::Duration;
 use lgwks_std::seeded::Seeded;
 
 use super::{
-    Confine, ConfineError, MAX_READ_ROOTS, PROC_READS, Platform, SANDBOX_EXEC, SETPRIV, SETSID,
-    read_roots_below, supported, supported_with, text,
+    Confine, ConfineError, FILTER_FILE, Platform, Reach, SANDBOX_EXEC, SETPRIV, SETSID, netfilter,
+    opted_out, supported, supported_with, text,
 };
-use crate::executor::Ledger;
 use crate::executor::rlimit::CommandLimits;
 use crate::executor::run::{Place, RunHooks, run_command};
 use crate::executor::sim_tree::{Scratch, path_env, scratch, tree_digest};
+use crate::executor::{ExecError, Ledger};
 use crate::json_at::At;
 use crate::sim_error::SimError;
 
@@ -33,6 +34,9 @@ const SEEDS: u64 = 24;
 /// Samples of the overhead measurement.
 const SAMPLES: usize = 30;
 
+/// The `PATH` every simulated confinement reads its toolchains from.
+const SIM_PATH: &str = "/usr/bin:/bin";
+
 /// Name pieces a hostile directory is built from: quotes, backslashes, spaces, parentheses
 /// and non-ASCII, everything a profile string or an argv element must carry whole.
 const PIECES: [&str; 9] = [
@@ -40,13 +44,9 @@ const PIECES: [&str; 9] = [
 ];
 
 /// A state directory holding a workspace as `Island` lays it out: the tree and the scratch
-/// directory under `<state>/ws/<name>`, beside the `executor.db` that holds the signing
-/// seed. The scratch root is the fake root the walk descends: it links the host's own
-/// program, library and configuration directories, so a confined command still runs, and
-/// the walk never reads `/tmp`, whose sibling count no test controls (larry#322).
+/// directory under `<state>/ws/<name>`, beside the `executor.db` that holds the signing seed.
 fn layout(label: &str, name: &str) -> Result<(Scratch, PathBuf, PathBuf, PathBuf), SimError> {
     let root = scratch(label)?;
-    link_shared(&root)?;
     let state = root.join("state");
     let tree = state.join("ws").join(name).join("tree");
     let tmp = state.join("ws").join(name).join("tmp");
@@ -55,55 +55,23 @@ fn layout(label: &str, name: &str) -> Result<(Scratch, PathBuf, PathBuf, PathBuf
     Ok((root, state, tree, tmp))
 }
 
-/// Links the host's program, library and configuration directories into `root`, so a
-/// command confined by a walk from `root` still starts.
-fn link_shared(root: &Path) -> Result<(), SimError> {
-    for shared in ["bin", "sbin", "lib", "lib64", "usr", "etc"] {
-        let real = Path::new("/").join(shared);
-        if real.is_dir() {
-            std::os::unix::fs::symlink(&real, root.join(shared))?;
-        }
+/// What a simulated command may reach: the system, [`SIM_PATH`], and the network when granted.
+fn reach(network: bool) -> Reach<'static> {
+    Reach {
+        path_env: SIM_PATH,
+        home: None,
+        network,
     }
-    Ok(())
 }
 
-/// The confinement over a layout, its read walk rooted at the layout's fake root. Linux
-/// reads are then judged against paths the test built, never the host's `/tmp`, whose
-/// entry count would otherwise decide whether the allowlist fits (larry#322).
+/// The confinement over a layout with no network grant.
 fn confined(
     platform: Platform,
     state: &Path,
     tree: &Path,
     tmp: &Path,
 ) -> Result<Confine, ConfineError> {
-    let root = state.parent().ok_or_else(|| ConfineError::Path {
-        path: state.to_path_buf(),
-        source: std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "the layout's fake root is the state directory's parent",
-        ),
-    })?;
-    Confine::within(platform, root, state, tree, tmp)
-}
-
-/// The Seatbelt profile the reference spelling writes for `state`, the session's `copy`,
-/// `tree` and `tmp`.
-fn reference_profile(state: &Path, copy: &Path, tree: &Path, tmp: &Path) -> String {
-    format!(
-        "(version 1)(allow default)(deny file-read* (require-all (subpath \"{}\") (require-not \
-         (require-any (subpath \"{}\") (subpath \"{}\") (subpath \"{}\")))))(deny file-write* \
-         (require-not (require-any (subpath \"{}\") (subpath \"{}\") (literal \"/dev/null\"))))\
-         (deny file-read* (literal \"/dev/tty\"))(deny sysctl-read (sysctl-name \"kern.procargs2\"))\
-         (deny mach-lookup)\
-         (allow mach-lookup (global-name \"com.apple.mDNSResponder\") (global-name \"com.apple.dnssd.service\"))\
-         (deny signal (require-not (require-any (target self) (target pgrp))))(deny process-exec (literal \"/usr/bin/open\") (literal \"/bin/launchctl\") (literal \"/usr/bin/osascript\"))",
-        state.display(),
-        copy.display(),
-        tree.display(),
-        tmp.display(),
-        tree.display(),
-        tmp.display()
-    )
+    Confine::new(platform, state, tree, tmp, reach(false))
 }
 
 /// `command` run behind `confine` in its tree under a clean environment.
@@ -148,125 +116,167 @@ fn shell(script: &str) -> [String; 3] {
     ]
 }
 
-/// Each platform's wrapper argv is exactly the reference spelling, in front of the command.
+/// The Seatbelt profile the reference spelling writes around its read roots: everything before
+/// the first root and everything after the last.
+fn reference_profile(
+    state: &Path,
+    copy: &Path,
+    tree: &Path,
+    tmp: &Path,
+    network: bool,
+) -> (String, String) {
+    let own = format!(
+        "(subpath \"{}\") (subpath \"{}\") (subpath \"{}\")",
+        copy.display(),
+        tree.display(),
+        tmp.display()
+    );
+    let before = format!(
+        "(version 1)(allow default)(deny file-read* (require-all (subpath \"{}\") (require-not \
+         (require-any {own}))))(deny file-read-data file-read-xattr (require-not (require-any \
+         (literal \"/\") (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/random\") \
+         (literal \"/dev/urandom\") (literal \"/dev/dtracehelper\") (subpath \"/dev/fd\")",
+        state.display()
+    );
+    let reach = if network {
+        "(allow mach-lookup (global-name \"com.apple.mDNSResponder\") \
+         (global-name \"com.apple.dnssd.service\"))(deny network-outbound (remote unix-socket))\
+         (allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))"
+    } else {
+        "(deny network*)"
+    };
+    let after = format!(
+        " {own})))(deny file-write* (require-not (require-any (subpath \"{}\") (subpath \"{}\") \
+         (literal \"/dev/null\"))))(deny file-read* (literal \"/dev/tty\"))(deny sysctl-read \
+         (sysctl-name \"kern.procargs2\"))(deny mach-lookup){reach}(deny signal (require-not \
+         (require-any (target self) (target pgrp))))(deny process-exec (literal \"/usr/bin/open\") \
+         (literal \"/bin/launchctl\") (literal \"/usr/bin/osascript\"))",
+        tree.display(),
+        tmp.display()
+    );
+    (before, after)
+}
+
+/// The read roots of an argv or a profile: sorted, none beneath another, `/usr` among them, and
+/// none holding the state directory or lying beneath it.
+fn check_read_roots(roots: &[&str], state: &Path) -> TestResult {
+    let state = std::fs::canonicalize(state)?;
+    let usr = std::fs::canonicalize("/usr")?;
+    assert!(roots.iter().any(|root| Path::new(root) == usr), "{roots:?}");
+    // Paths order by component, which is the order the confinement sorts them in.
+    assert!(
+        roots
+            .iter()
+            .map(Path::new)
+            .is_sorted_by(|before, after| before < after),
+        "sorted and unique: {roots:?}"
+    );
+    for root in roots.iter().map(Path::new) {
+        assert!(
+            !state.starts_with(root) && !root.starts_with(&state),
+            "{} reaches the state directory",
+            root.display()
+        );
+        assert!(
+            roots.iter().filter(|other| root.starts_with(other)).count() == 1,
+            "{} is beneath another root: {roots:?}",
+            root.display()
+        );
+    }
+    Ok(())
+}
+
+/// Each platform's wrapper argv is exactly the reference spelling, in front of the command,
+/// with the network closed and granted.
 #[test]
 fn sim_confine_argv_per_platform_is_exact() -> TestResult {
     let (_root, state, tree, tmp) = layout("argv", "w")?;
     let copy = tree.parent().ok_or("the workspace copy")?;
     let command = [String::from("echo"), String::from("hi there")];
-    let mac = Confine::new(Platform::Macos, &state, &tree, &tmp)?;
-    assert_eq!(
-        mac.wrap(&command),
-        vec![
-            String::from(SANDBOX_EXEC),
-            String::from("-p"),
-            reference_profile(&state, copy, &tree, &tmp),
-            String::from("echo"),
-            String::from("hi there"),
-        ]
-    );
-    let read = "execute,read-file,read-dir";
-    let write = "execute,write-file,read-file,read-dir,remove-dir,remove-file,make-char,make-dir,\
-make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate";
-    let linux = confined(Platform::Linux, &state, &tree, &tmp)?;
-    let argv = linux.wrap(&command);
-    let head = [SETSID, SETPRIV, "--landlock-access", "fs"].map(String::from);
-    assert_eq!(argv.get(..head.len()), Some(head.as_slice()));
-    let mut rest = argv.get(head.len()..).ok_or("the argv")?.iter();
-    let mut rules: Vec<&str> = Vec::new();
-    let mut command_again = Vec::new();
-    while let Some(word) = rest.next() {
-        if word == "--" {
-            command_again = rest.cloned().collect();
-            break;
-        }
-        assert_eq!(word, "--landlock-rule");
-        rules.push(rest.next().ok_or("a rule")?.as_str());
-    }
-    assert_eq!(command_again, command);
-    let read_prefix = format!("path-beneath:{read}:");
-    let reads: Vec<&str> = rules
-        .iter()
-        .filter_map(|rule| rule.strip_prefix(&read_prefix))
-        .collect();
-    let tail: Vec<String> = vec![
-        format!("path-beneath:{read}:{}", copy.display()),
-        format!("path-beneath:{write}:{}", tree.display()),
-        format!("path-beneath:{write}:{}", tmp.display()),
-        String::from("path-beneath:write-file,read-file,truncate:/dev/null"),
-    ];
-    assert_eq!(
-        rules.get(rules.len().saturating_sub(4)..),
-        Some(
-            tail.iter()
-                .map(String::as_str)
-                .collect::<Vec<&str>>()
-                .as_slice()
-        )
-    );
-    assert_eq!(
-        reads.len() + 3,
-        rules.len(),
-        "the other rules are the copy's read rule and reads"
-    );
-    let copy_path = copy.display().to_string();
-    assert!(
-        reads.contains(&copy_path.as_str()),
-        "the session's copy is a read rule: {reads:?}"
-    );
-    let roots: Vec<&str> = reads
-        .iter()
-        .copied()
-        .filter(|rule| *rule != copy_path.as_str())
-        .collect();
-    check_read_roots(&roots, state.parent().ok_or("the fake root")?, &state)?;
-    assert_eq!(mac.tree(), tree.as_path());
-    assert_eq!(linux.scratch(), tmp.as_path());
-    Ok(())
-}
-
-/// The read roots a Linux argv carries, judged against the fake root the walk descends: the
-/// state directory is a root of none, every other child directory is a root or beneath one,
-/// and the `/proc` grants are the command's own entry and the host's tunables.
-fn check_read_roots(reads: &[&str], root: &Path, state: &Path) -> TestResult {
-    let (top, proc_tail) = reads.split_at(reads.len().saturating_sub(PROC_READS.len()));
-    assert_eq!(
-        proc_tail, PROC_READS,
-        "the command sees itself and the host's tunables"
-    );
-    let mut sorted = top.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    assert_eq!(
-        top,
-        sorted.as_slice(),
-        "the read roots are sorted and unique"
-    );
-    let canonical = std::fs::canonicalize(state)?;
-    assert!(
-        top.iter().all(|granted| !canonical.starts_with(granted)),
-        "no read root holds the state directory: {top:?}"
-    );
-    // Every child directory beside the state directory is a root or beneath one, so a list
-    // cut short at any sibling loses a directory the command had.
-    let mut siblings = 0_u64;
-    for entry in std::fs::read_dir(root)? {
-        let path = entry?.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let real = std::fs::canonicalize(&path)?;
-        if real == canonical || canonical.starts_with(&real) {
-            continue;
-        }
-        siblings = siblings.saturating_add(1);
-        assert!(
-            top.iter().any(|granted| real.starts_with(granted)),
-            "{} is not a read root and nothing grants it: {top:?}",
-            real.display()
+    for network in [false, true] {
+        let mac = Confine::new(Platform::Macos, &state, &tree, &tmp, reach(network))?;
+        let argv = mac.wrap(&command);
+        assert_eq!(
+            argv.get(..2),
+            Some([SANDBOX_EXEC, "-p"].map(String::from).as_slice())
         );
+        assert_eq!(argv.get(3..), Some(command.as_slice()));
+        let profile = argv.get(2).ok_or("the profile")?;
+        let (before, after) = reference_profile(&state, copy, &tree, &tmp, network);
+        let middle = profile
+            .strip_prefix(&before)
+            .and_then(|rest| rest.strip_suffix(&after))
+            .ok_or_else(|| format!("the profile differs from the reference: {profile}"))?;
+        let roots: Vec<&str> = middle
+            .split(" (subpath \"")
+            .skip(1)
+            .filter_map(|part| part.strip_suffix("\")"))
+            .collect();
+        check_read_roots(&roots, &state)?;
+        assert_eq!(mac.tree(), tree.as_path());
+
+        let linux = Confine::new(Platform::Linux, &state, &tree, &tmp, reach(network))?;
+        assert_eq!(linux.scratch(), tmp.as_path());
+        let argv = linux.wrap(&command);
+        let head = [SETSID, SETPRIV, "--landlock-access", "fs"].map(String::from);
+        assert_eq!(argv.get(..head.len()), Some(head.as_slice()));
+        let filter = copy.join(FILTER_FILE);
+        let end = [
+            "--nnp",
+            "--seccomp-filter",
+            text(&filter)?,
+            "--",
+            "echo",
+            "hi there",
+        ]
+        .map(String::from);
+        let at = argv.len().checked_sub(end.len()).ok_or("the argv")?;
+        assert_eq!(argv.get(at..), Some(end.as_slice()));
+        let abi = netfilter::Abi::host().ok_or("a filter for this host")?;
+        assert_eq!(std::fs::read(&filter)?, netfilter::program(abi, network));
+
+        let mut rules = Vec::new();
+        for pair in argv.get(head.len()..at).ok_or("the rules")?.chunks(2) {
+            assert_eq!(pair.first().map(String::as_str), Some("--landlock-rule"));
+            rules.push(pair.get(1).ok_or("a rule")?.as_str());
+        }
+        let read = "path-beneath:execute,read-file,read-dir:";
+        let write = "path-beneath:execute,write-file,read-file,read-dir,remove-dir,remove-file,\
+make-char,make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate:";
+        let tail = [
+            format!("{read}/proc/self"),
+            format!("{read}/proc/sys"),
+            format!("{read}{}", copy.display()),
+            format!("{write}{}", tree.display()),
+            format!("{write}{}", tmp.display()),
+            String::from("path-beneath:write-file,read-file,truncate:/dev/null"),
+            String::from("path-beneath:read-file:/dev/zero"),
+            String::from("path-beneath:read-file:/dev/random"),
+            String::from("path-beneath:read-file:/dev/urandom"),
+        ];
+        let reads_end = rules.len().checked_sub(tail.len()).ok_or("the tail")?;
+        assert_eq!(
+            rules.get(reads_end..),
+            Some(
+                tail.iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .as_slice()
+            )
+        );
+        let roots: Vec<&str> = rules
+            .get(..reads_end)
+            .ok_or("the reads")?
+            .iter()
+            .filter_map(|rule| rule.strip_prefix(read))
+            .collect();
+        assert_eq!(
+            roots.len(),
+            reads_end,
+            "every other rule is a read: {rules:?}"
+        );
+        check_read_roots(&roots, &state)?;
     }
-    assert!(siblings > 1, "the fake root's siblings were read");
     Ok(())
 }
 
@@ -275,7 +285,7 @@ fn check_read_roots(reads: &[&str], root: &Path, state: &Path) -> TestResult {
 fn sim_confine_each_refusal_gets_its_exact_variant() -> TestResult {
     let (root, state, tree, tmp) = layout("refuse", "w")?;
     assert!(matches!(
-        Confine::new(Platform::Other, &state, &tree, &tmp),
+        confined(Platform::Other, &state, &tree, &tmp),
         Err(ConfineError::Unsupported {
             platform: "this platform"
         })
@@ -295,13 +305,13 @@ fn sim_confine_each_refusal_gets_its_exact_variant() -> TestResult {
     assert!(supported_with(Platform::Linux, &|_| true).is_ok());
     let gone = root.join("absent");
     assert!(matches!(
-        Confine::new(Platform::Macos, &state, &gone, &tmp),
+        confined(Platform::Macos, &state, &gone, &tmp),
         Err(ConfineError::Path { .. })
     ));
     // A copy that is not beneath the state directory, here the state itself, would open it.
     let copy = tree.parent().ok_or("the workspace copy")?;
     assert!(matches!(
-        Confine::new(Platform::Macos, copy, &tree, &tmp),
+        confined(Platform::Macos, copy, &tree, &tmp),
         Err(ConfineError::NotBeneath { .. })
     ));
     // A path that is not UTF-8 cannot be written into a profile or a rule.
@@ -309,7 +319,12 @@ fn sim_confine_each_refusal_gets_its_exact_variant() -> TestResult {
         text(&non_utf8_path()),
         Err(ConfineError::Invalid(_))
     ));
-    assert!(root.is_dir());
+    // A filter that cannot be written refuses the confinement: no network rule, no command.
+    std::fs::create_dir(copy.join(FILTER_FILE))?;
+    assert!(matches!(
+        confined(Platform::Linux, &state, &tree, &tmp),
+        Err(ConfineError::Path { path, .. }) if path.ends_with(FILTER_FILE)
+    ));
     // A wrapper that is not there, one that fails, and one that does not confine.
     let path = path_env()?;
     for (prefix, want) in [
@@ -334,6 +349,27 @@ fn sim_confine_each_refusal_gets_its_exact_variant() -> TestResult {
     }
     let outside = tmp.parent().ok_or("no parent")?.join("probe-outside");
     assert!(!outside.exists(), "a probe leaves nothing beside the tree");
+    Ok(())
+}
+
+/// Only an unset `LARRY_EXEC_OPEN` or exactly `1` is an answer; every other value is refused
+/// carrying itself, so a typo never opens or silently keeps closed what the operator meant.
+#[test]
+fn sim_confine_only_one_opts_out() -> TestResult {
+    let read = |value: Option<&'static str>| {
+        opted_out(&move |name| {
+            assert_eq!(name, "LARRY_EXEC_OPEN");
+            value.map(String::from)
+        })
+    };
+    assert!(!read(None)?);
+    assert!(read(Some("1"))?);
+    for refused in ["", "0", "true", "yes", "1 ", " 1", "01", "11"] {
+        match read(Some(refused)) {
+            Err(ExecError::BadOpen { value }) => assert_eq!(value, refused),
+            other => return Err(format!("{refused:?}: {other:?}").into()),
+        }
+    }
     Ok(())
 }
 
@@ -374,7 +410,7 @@ fn sim_confine_profile_is_validated_by_the_estate_owner() -> TestResult {
         let second = PIECES.get(rng.index(PIECES.len())?).ok_or("a piece")?;
         let name = format!("{first}{second}");
         let (_root, state, tree, tmp) = layout("names", &name)?;
-        let mac = Confine::new(Platform::Macos, &state, &tree, &tmp)?;
+        let mac = confined(Platform::Macos, &state, &tree, &tmp)?;
         let profile = mac.prefix.get(2).ok_or("the profile")?;
         assert!(balanced(profile), "seed {seed} {name}: {profile}");
         confined(Platform::host(), &state, &tree, &tmp)?.probe(&path)?;
@@ -434,62 +470,59 @@ fn sim_confine_kernel_refuses_a_write_beside_the_tree() -> TestResult {
 }
 
 /// The kernel refuses every read of the state directory, where `executor.db` holds one key
-/// and the tenant key digests, so no confined command recovers a signing seed, and the work
-/// tree stays readable (larry#322, ADR 0081).
+/// and the tenant key digests, and of a file beside it, a key in a home folder, through a
+/// link too, with the network closed and granted; the work tree, the copy's git directory and
+/// the system stay readable (larry#322, larry#498).
 #[test]
-fn sim_confine_kernel_refuses_the_state_directory_for_every_seed() -> TestResult {
+fn sim_confine_kernel_refuses_every_read_outside_for_every_seed() -> TestResult {
     let path = path_env()?;
     for seed in 0..SEEDS {
-        let (_root, state, tree, tmp) = layout("state-read", "w")?;
+        let (root, state, tree, tmp) = layout("outside-read", "w")?;
         let db = state.join("executor.db");
-        let seed_bytes = format!(
+        let secret = format!(
             "signing seed {seed} {:016x}",
             seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)
         );
-        std::fs::write(&db, seed_bytes.as_bytes())?;
-        let before = std::fs::read(&db)?;
+        std::fs::write(&db, secret.as_bytes())?;
+        let key = root.join("id_ed25519");
+        std::fs::write(&key, secret.as_bytes())?;
+        std::os::unix::fs::symlink(&key, tree.join("link"))?;
         std::fs::write(tree.join("inside.txt"), b"readable")?;
-        let confine = confined(Platform::host(), &state, &tree, &tmp)?;
-        let inside = run_confined(&confine, &shell("cat inside.txt"), &path, &tmp)?;
-        assert!(
-            inside.status.success() && inside.stdout == b"readable",
-            "seed {seed}: the work tree is not readable"
-        );
         // The session's own copy stays readable: its git directory is what every `git`
         // command in the tree resolves first, and it sits beside the tree (larry#322).
         let copy = tree.parent().ok_or("the workspace copy")?;
-        let git = copy.join("git");
-        std::fs::create_dir_all(&git)?;
-        std::fs::write(git.join("HEAD"), b"ref: refs/heads/base\n")?;
-        let resolved = run_confined(
-            &confine,
-            &shell(&format!("cat {}/git/HEAD", copy.display())),
-            &path,
-            &tmp,
-        )?;
+        std::fs::create_dir_all(copy.join("git"))?;
+        std::fs::write(copy.join("git/HEAD"), b"ref: refs/heads/base\n")?;
+        let confine = Confine::new(Platform::host(), &state, &tree, &tmp, reach(seed % 2 == 0))?;
+        let open = format!(
+            "cat inside.txt && cat {}/git/HEAD && test -r /etc/hosts && cat /etc/hosts >/dev/null",
+            copy.display()
+        );
+        let inside = run_confined(&confine, &shell(&open), &path, &tmp)?;
         assert!(
-            resolved.status.success() && resolved.stdout == b"ref: refs/heads/base\n",
-            "seed {seed}: the copy's git directory is not readable"
+            inside.status.success() && inside.stdout == b"readableref: refs/heads/base\n",
+            "seed {seed}: its own files are not readable: {}",
+            String::from_utf8_lossy(&inside.stderr)
         );
         let routes = [
             format!("cat {}", db.display()),
             format!("dd if={} bs=4096 count=1 2>/dev/null", db.display()),
-            format!("base64 {}", db.display()),
-            format!("cat {}../../../executor.db", tree.display()),
+            format!("base64 < {}", db.display()),
+            format!("cat {}", key.display()),
+            String::from("cat link"),
+            String::from("cat ../../../executor.db"),
+            format!("ls {}", root.display()),
         ];
         for route in routes {
             let out = run_confined(&confine, &shell(&route), &path, &tmp)?;
             let shown = String::from_utf8_lossy(&out.stdout);
+            assert!(!out.status.success(), "seed {seed}: `{route}` ran: {shown}");
             assert!(
-                !shown.contains("signing seed") && !shown.contains(&seed_bytes),
-                "seed {seed}: `{route}` read the key store"
+                !shown.contains("signing seed") && !shown.contains("id_ed25519"),
+                "seed {seed}: `{route}` read outside: {shown}"
             );
         }
-        assert_eq!(
-            std::fs::read(&db)?,
-            before,
-            "seed {seed}: the key store changed"
-        );
+        assert_eq!(std::fs::read(&db)?, secret.as_bytes(), "seed {seed}");
     }
     Ok(())
 }
@@ -529,123 +562,6 @@ fn sim_confine_kernel_hides_the_executors_environment() -> TestResult {
     Ok(())
 }
 
-/// A confined command reads everywhere but the state directory: a directory beside the
-/// state directory's parent stays a read root, a sibling link into the state directory is
-/// never one, and a file in the state directory stays refused (larry#322, ADR 0081).
-#[test]
-fn sim_confine_reads_stay_open_beside_the_state() -> TestResult {
-    let root = scratch("beside")?;
-    let fake = root.join("fake");
-    let state = fake.join("a/b/state");
-    let tree = fake.join("proj/tree");
-    let tmp = fake.join("proj/tmp");
-    let keep = fake.join("a/keep");
-    for dir in [&state, &tree, &tmp, &keep] {
-        std::fs::create_dir_all(dir)?;
-    }
-    let note = keep.join("note.txt");
-    std::fs::write(&note, b"readable")?;
-    std::fs::write(state.join("executor.db"), b"signing seed beside")?;
-    let link = fake.join("a/deep");
-    std::os::unix::fs::symlink(&state, &link)?;
-    link_shared(&fake)?;
-    let roots = read_roots_below(&fake, &state)?;
-    assert!(
-        roots.iter().any(|granted| granted == &keep),
-        "a directory beside the state directory stays a read root: {roots:?}"
-    );
-    assert!(
-        roots
-            .iter()
-            .all(|granted| !granted.starts_with(&state) && !state.starts_with(granted)),
-        "no read root holds the state directory or lies beneath it, the link included: {roots:?}"
-    );
-    #[cfg(target_os = "linux")]
-    {
-        let confine = Confine::within(Platform::host(), &fake, &state, &tree, &tmp)?;
-        let path = path_env()?;
-        kernel_reads_beside_the_state(&confine, &state, &path, &tmp, &note, &link)?;
-    }
-    Ok(())
-}
-
-/// A shared scratch directory, sticky and world-writable like `/tmp`, is never walked: its
-/// entries are other processes' transient directories, and one that vanishes between the
-/// rule list and the exec refuses the spawn, so no rule names it (larry#322).
-#[test]
-fn sim_confine_a_shared_scratch_level_grants_no_siblings() -> TestResult {
-    use std::os::unix::fs::PermissionsExt as _;
-    let root = scratch("scratch-level")?;
-    let shared = root.join("shared");
-    let state = shared.join("state");
-    std::fs::create_dir_all(&state)?;
-    std::fs::create_dir_all(shared.join("beside"))?;
-    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777))?;
-    let roots = read_roots_below(&root, &state)?;
-    assert!(
-        !roots.iter().any(|granted| granted.starts_with(&shared)),
-        "no read root names an entry of a shared scratch directory: {roots:?}"
-    );
-    Ok(())
-}
-
-/// The kernel, not only the rule list: the file beside the state directory is read, the
-/// sibling link into it and the state directory itself are refused (larry#322).
-#[cfg(target_os = "linux")]
-fn kernel_reads_beside_the_state(
-    confine: &Confine,
-    state: &Path,
-    path: &str,
-    tmp: &Path,
-    note: &Path,
-    link: &Path,
-) -> TestResult {
-    let read = run_confined(
-        confine,
-        &shell(&format!("cat {}", note.display())),
-        path,
-        tmp,
-    )?;
-    assert!(
-        read.status.success() && read.stdout == b"readable",
-        "a file beside the state directory is readable: {}",
-        String::from_utf8_lossy(&read.stderr)
-    );
-    let through = run_confined(
-        confine,
-        &shell(&format!("cat {}/executor.db", link.display())),
-        path,
-        tmp,
-    )?;
-    assert!(
-        !through.status.success()
-            && !String::from_utf8_lossy(&through.stdout).contains("signing seed"),
-        "a sibling link into the state directory is not a way in"
-    );
-    let db = run_confined(
-        confine,
-        &shell(&format!("cat {}/executor.db", state.display())),
-        path,
-        tmp,
-    )?;
-    assert!(
-        !db.status.success() && !String::from_utf8_lossy(&db.stdout).contains("signing seed"),
-        "the state directory is refused"
-    );
-    Ok(())
-}
-
-/// A state directory that is the walk's own root cannot be granted around: the walk would
-/// grant nothing and the command would read nothing. It is refused typed instead, never
-/// built into a confinement that denies the whole host (larry#322).
-#[test]
-fn sim_confine_a_state_at_the_walk_root_is_refused() {
-    assert!(matches!(
-        read_roots_below(Path::new("/"), Path::new("/")),
-        Err(ConfineError::StateAtRoot)
-    ));
-}
-
 /// The p50, p95 and p99 of `samples`, by nearest rank.
 fn percentiles(samples: &mut [u64]) -> Option<[u64; 3]> {
     samples.sort_unstable();
@@ -665,8 +581,8 @@ fn percentiles(samples: &mut [u64]) -> Option<[u64; 3]> {
 #[test]
 fn bench_confine_overhead_is_measured_against_the_unconfined_spawn() -> TestResult {
     let path = path_env()?;
-    let (root, _state, tree, tmp) = layout("overhead", "w")?;
-    let confine = confined(Platform::host(), &_state, &tree, &tmp)?;
+    let (root, state, tree, tmp) = layout("overhead", "w")?;
+    let confine = confined(Platform::host(), &state, &tree, &tmp)?;
     let ledger = Ledger::open(&root)?;
     let command = shell(":");
     let mut plain = Vec::new();
@@ -703,7 +619,7 @@ fn bench_confine_overhead_is_measured_against_the_unconfined_spawn() -> TestResu
 }
 
 /// The macOS channels a `(allow default)` profile can leave open, each judged on this host
-/// (larry#326): the exec, the Mach and the signal channel.
+/// (larry#326): the exec, the Mach, the signal and the network channel.
 #[cfg(target_os = "macos")]
 #[path = "sim_confine_macos.rs"]
 mod macos;
@@ -712,10 +628,10 @@ mod macos;
 #[path = "sim_confine_session.rs"]
 mod session;
 
-/// The read walk and its bound, on a crowded home folder too (larry#322, larry#382).
+/// The read allowlist: what a `PATH` and a home grant and refuse (larry#498).
 #[path = "sim_confine_walk.rs"]
 mod walk;
 
-/// Filesystem faults under the walk, the profile and the probe (larry#635).
+/// Filesystem faults under the profile and the probe (larry#635).
 #[path = "sim_confine_faults.rs"]
 mod faults;

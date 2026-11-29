@@ -9,6 +9,9 @@ mod simulation;
 #[path = "support/atomic.rs"]
 mod atomic;
 
+/// The client of the runtime's one ingress.
+mod support;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
@@ -17,7 +20,7 @@ use larry_contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch
 use larry_contracts::binding::{
     BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, ResolvedEffect,
 };
-use larry_contracts::command::{Command, CommandContent, CommandKind};
+use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
 use larry_contracts::ids::{CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId};
 use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
@@ -26,9 +29,11 @@ use larry_runtime::journal::{Journal, JournalEntry};
 use larry_runtime::owner::{EffectOwner, validate_proof};
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::{FoldProjection, ProjectionBackend, replay_authorizations};
+use larry_runtime::protocol::ProtocolError;
 use larry_runtime::runtime::{Runtime, RuntimeSettings, restore};
 use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::clock::Clock;
+use support::Client;
 
 /// Each simulation family exhausts this deterministic seed interval.
 const SEEDS: u64 = 1_024;
@@ -163,7 +168,7 @@ fn e65_a_held_submit_refuses_a_revocation_since_its_display() -> Result {
     // correction for that run holds the second submission behind it.
     let first = work_on(1, 1, 1)?;
     let shown = runtime.display(&first, holder(), &[grant(1, &[Scope::FileRead], 5, seed)?])?;
-    runtime.submit_displayed(first, shown)?;
+    runtime.submit_shown(first, Some(shown))?;
     assert!(
         runtime.tick()?.receipts().is_empty(),
         "the first effect stays unknown"
@@ -173,7 +178,7 @@ fn e65_a_held_submit_refuses_a_revocation_since_its_display() -> Result {
     let second = work_on(1, 2, 1)?;
     let second_id = second.id();
     let shown = runtime.display(&second, holder(), &[grant(1, &[Scope::FileRead], 5, seed)?])?;
-    runtime.submit_displayed(second, shown)?;
+    runtime.submit_shown(second, Some(shown))?;
     let held = runtime.tick()?;
     assert!(
         held.authorized().is_empty(),
@@ -191,11 +196,11 @@ fn e65_a_held_submit_refuses_a_revocation_since_its_display() -> Result {
         SecurityEpoch::new(1),
         "the fence moved past the display"
     );
-    // A second tenant's effect is shown and queued at the new generation: the
+    // A second tenant's effect is shown and admitted at the new generation: the
     // held submission's denial must not stop it (larry#329).
     let other = work_on(2, 4, 2)?;
     let shown = runtime.display(&other, holder(), &[grant(2, &[Scope::FileRead], 5, seed)?])?;
-    runtime.submit_displayed(other, shown)?;
+    runtime.submit_shown(other, Some(shown))?;
     let report = runtime.tick()?;
     assert!(
         report.refused().iter().any(|entry| {
@@ -279,6 +284,20 @@ fn trace(journal: &Journal) -> ContentDigest {
     digest
 }
 
+/// The door refused, naming the changed `field`.
+fn assert_refused_at_the_door(
+    result: &std::result::Result<CommandAcceptance, RuntimeError>,
+    field: BindingField,
+) {
+    assert!(
+        matches!(
+            result,
+            Err(RuntimeError::Binding(BindingError::Changed { field: got })) if *got == field
+        ),
+        "expected the door to refuse a changed {field:?}, got {result:?}"
+    );
+}
+
 /// A fault at each observation boundary must preserve the declared evidence.
 fn swap_journey(seed: u64, change_on: u64) -> Result<ContentDigest> {
     let mut runtime = runtime(seed, change_on)?;
@@ -294,8 +313,18 @@ fn swap_journey(seed: u64, change_on: u64) -> Result<ContentDigest> {
         &[grant(1, &[Scope::FileRead], 5, seed)?],
     )?;
     let shown = *display.binding();
-    runtime.submit_displayed(command, display)?;
-    assert_refused(&runtime.tick(), swapped_field(seed));
+    // The second resolve is the door's, the later ones the tick's reach.
+    let admitted = runtime.submit_shown(command, Some(display));
+    if change_on == 2 {
+        assert_refused_at_the_door(&admitted, swapped_field(seed));
+        assert!(
+            runtime.tick()?.is_idle(),
+            "nothing was admitted, seed {seed}"
+        );
+    } else {
+        admitted?;
+        assert_refused(&runtime.tick(), swapped_field(seed));
+    }
     assert!(
         runtime.owner().executed().is_empty(),
         "swap must execute nothing, seed {seed}"
@@ -360,7 +389,7 @@ fn success_journey(seed: u64) -> Result<ContentDigest> {
             &[grant(tenant, &[Scope::FileRead], 5, seed)?],
         )?;
         displayed.push(display.binding().digest());
-        runtime.submit_displayed(command, display)?;
+        runtime.submit_shown(command, Some(display))?;
     }
     let [ref first, ref second] = *displayed.as_slice() else {
         return Err(format!("two displays, got {}", displayed.len()).into());
@@ -424,42 +453,34 @@ fn success_journey(seed: u64) -> Result<ContentDigest> {
 fn e65_missing_and_cross_command_display_refuse() -> Result {
     let mut runtime = runtime(9, 0)?;
     let first = command(1, 1, &[Scope::FileRead], ReconciliationStrategy::Queryable)?;
-    runtime.submit(first.clone())?;
-    let report = runtime.tick()?;
+    let unshown = runtime.submit(first.clone());
     assert!(
-        report.refused().iter().any(|entry| {
-            entry.0 == larry_runtime::runtime::TickItem::Command(first.id())
-                && matches!(
-                    &entry.1,
-                    RuntimeError::Binding(BindingError::MissingDisplay)
-                )
-        }),
-        "display cannot be omitted: {report:?}"
+        matches!(
+            unshown,
+            Err(RuntimeError::Binding(BindingError::MissingDisplay))
+        ),
+        "display cannot be omitted: {unshown:?}"
     );
     assert!(runtime.journal().is_empty(), "missing display cannot admit");
     let display = runtime.display(&first, holder(), &[grant(1, &[Scope::FileRead], 5, 9)?])?;
     let foreign = command(1, 2, &[Scope::FileRead], ReconciliationStrategy::Queryable)?;
-    assert!(
-        matches!(
-            runtime.submit_displayed(foreign, display.clone()),
-            Err(RuntimeError::Binding(BindingError::Changed {
-                field: BindingField::Command
-            }))
-        ),
-        "display cannot move tenants"
+    // A display cannot move tenants.
+    assert_refused_at_the_door(
+        &runtime.submit_shown(foreign, Some(display.clone())),
+        BindingField::Command,
     );
-    runtime.submit_displayed(first.clone(), display)?;
+    runtime.submit_shown(first.clone(), Some(display))?;
     assert_eq!(
         runtime.tick()?.receipts().len(),
         1,
         "corrected command succeeds"
     );
-    runtime.submit(first)?;
     assert_eq!(
-        runtime.tick()?.duplicates().len(),
-        1,
+        runtime.submit(first)?,
+        CommandAcceptance::DuplicateReplay,
         "exact accepted retry needs no new display"
     );
+    runtime.tick()?;
     assert_eq!(
         runtime.owner().executed().len(),
         1,
@@ -468,7 +489,7 @@ fn e65_missing_and_cross_command_display_refuse() -> Result {
     Ok(())
 }
 
-/// Queue saturation refuses without losing the caller's approval or prior work.
+/// A full pending set refuses without losing the caller's approval or prior work.
 #[test]
 fn e65_queue_saturation_and_recovery() -> Result {
     let mut runtime = runtime(0, 0)?;
@@ -481,7 +502,7 @@ fn e65_queue_saturation_and_recovery() -> Result {
             ReconciliationStrategy::Queryable,
         )?;
         let display = runtime.display(&command, holder(), std::slice::from_ref(&grant))?;
-        runtime.submit_displayed(command, display)?;
+        runtime.submit_shown(command, Some(display))?;
     }
     let overflow = command(
         256,
@@ -490,19 +511,23 @@ fn e65_queue_saturation_and_recovery() -> Result {
         ReconciliationStrategy::Queryable,
     )?;
     let display = runtime.display(&overflow, holder(), &[grant])?;
+    let full = runtime.submit_shown(overflow.clone(), Some(display.clone()));
     assert!(
         matches!(
-            runtime.submit_displayed(overflow.clone(), display.clone()),
-            Err(RuntimeError::ReadyWorkFull { capacity: 256 })
+            full,
+            Err(RuntimeError::Protocol(ProtocolError::Overloaded {
+                capacity: 256,
+                ..
+            }))
         ),
-        "queue must backpressure"
+        "the full pending set must backpressure: {full:?}"
     );
     assert_eq!(
         runtime.tick()?.receipts().len(),
         64,
         "bounded tick drains one batch"
     );
-    runtime.submit_displayed(overflow, display)?;
+    runtime.submit_shown(overflow, Some(display))?;
     for _ in 0..4 {
         assert_eq!(
             runtime.fence_mut().authenticate(SecurityEpoch::INITIAL)?,
@@ -556,13 +581,15 @@ fn e65_bounds_epochs_and_integrity() -> Result {
         "digest",
         lgwks_std::json::to_value(&ContentDigest::over(&[b"forged"]))?,
     );
-    let corrupt: larry_contracts::binding::EffectBinding = lgwks_std::json::from_value(wire)?;
-    assert_eq!(
-        corrupt.verify_runtime(17, instant(0)?),
-        Err(BindingError::Changed {
-            field: BindingField::DisplayDigest
-        }),
-        "corrupt record must refuse"
+    // The forged record never becomes a binding to verify (larry#478).
+    let corrupt = lgwks_std::json::from_value::<larry_contracts::binding::EffectBinding>(wire)
+        .err()
+        .map(|error| error.to_string());
+    assert!(
+        corrupt
+            .as_deref()
+            .is_some_and(|told| told.contains("stored effect binding digest")),
+        "corrupt record must refuse: {corrupt:?}"
     );
     assert_eq!(
         display.binding().verify_runtime(18, instant(0)?),
@@ -576,13 +603,15 @@ fn e65_bounds_epochs_and_integrity() -> Result {
         Err(BindingError::Expired),
         "expiry is exclusive"
     );
-    runtime.submit_displayed(command, display)?;
     assert_eq!(
         runtime.fence_mut().advance_epoch()?,
         SecurityEpoch::new(1),
         "host moves epoch"
     );
-    assert_refused(&runtime.tick(), BindingField::SecurityEpoch);
+    assert_refused_at_the_door(
+        &runtime.submit_shown(command, Some(display)),
+        BindingField::SecurityEpoch,
+    );
     assert!(
         runtime.journal().is_empty(),
         "stale display is refused before admission"
@@ -691,7 +720,7 @@ fn e65_unsupported_owner_and_malformed_display_refuse() -> Result {
         "rendered identity is the retained identity"
     );
     let command_id = command.id();
-    runtime.submit_displayed(command, display)?;
+    runtime.submit_shown(command, Some(display))?;
     let refused = runtime.tick()?;
     assert!(
         refused.refused().iter().any(|entry| {

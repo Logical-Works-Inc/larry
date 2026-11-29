@@ -186,7 +186,6 @@ fn e47_refusals_are_actionable_scoped_and_non_mutating() -> Result<(), Box<dyn s
     assert_eq!(rt.tick_count(), 0);
     let accepted = rt.tick()?;
     assert_eq!(accepted.admitted(), &[command_id(1)]);
-    assert!(accepted.duplicates().is_empty());
     assert!(!rt.journal().is_empty());
     assert_state(rt.projection(), run(1), RunState::Completed)?;
     Ok(())
@@ -443,7 +442,6 @@ fn e47_a_displayed_command_through_protocol_ingress_dispatches_its_bound_effect(
     // Exactly one command was queued across the whole journey: the refused
     // offer contributed nothing.
     assert_eq!(accepted.admitted(), &[command_id(1)]);
-    assert!(accepted.duplicates().is_empty());
     // The bound effect dispatched once and the run completed on its outcome.
     assert_eq!(rt.owner().executed().len(), 1);
     assert_eq!(

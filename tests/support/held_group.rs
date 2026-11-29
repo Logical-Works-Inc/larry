@@ -10,8 +10,9 @@ use std::path::Path;
 use lgwks_deps::storefront::rusqlite::{Connection, OpenFlags};
 
 use crate::exec_cli::deadline::await_fifo_writer;
-use crate::exec_cli::{live_group_pid, make_fifo, spawn_exec, task_json};
+use crate::exec_cli::{live_group_pid, make_fifo, spawn_exec_in, task_json};
 use crate::larry_guard::Larry;
+use crate::read_grant::path_with;
 
 /// Starts `larry exec` on a task whose one acceptance command holds its process group open on
 /// a fifo under `scratch`, and returns the executor, that group's pid, and the fifo's write
@@ -30,7 +31,8 @@ pub(crate) fn spawn_held_command(
     make_fifo(&hold)?;
     let acceptance = format!(r#"[["sh","-c","cat < {}"]]"#, hold.display());
     let task = task_json(origin, "HEAD", &acceptance);
-    let child = spawn_exec(Some(state), None, &task)?;
+    let path = path_with(scratch)?;
+    let child = spawn_exec_in(Some(state), None, &task, &[("PATH", &path)])?;
     let writer = await_fifo_writer(&hold)?;
     let pid = live_group_pid(&state.join("executor.db"))?;
     Ok((child, pid, writer))

@@ -1,18 +1,7 @@
-//! The terminal frontend (larry#239), `larry mcp`, the MCP stdio server (larry#84), `larry acp`,
-//! the Agent Client Protocol agent Harbor runs Terminal-Bench through (larry#93),
-//! `larry model`, one completion through the configured gateway (larry#83),
-//! `larry exec`, the task-document executor (larry#85), and `larry verify` and
-//! `larry key`, the receipt check and the key it trusts (larry#86), and
-//! `larry route`, the tenant's model routes in the state directory (larry#201), and
-//! `larry eval`, one priced arm over the matched task set (larry#87), and
-//! `larry governance` and `larry tracker`, the document gate (larry#53, ADR 0010), and
-//! `larry mascot`, the pixel raccoon's SVG, preview and pet package (larry#152, ADR 0014), and
-//! `larry mutants verdict`, the mutation lane's verdict from main's build (larry#387, ADR 0098), and
-//! `larry serve`, the HTTP host on lgwks_bot's app edge (larry#88, ADR 0021), and
-//! `larry help`, `--help` and `-h`, the one table every subcommand and the
-//! `LARRY_*` variables it reads are printed from (larry#228, ADR 0054).
-//! The frontend runs real terminal sessions and asks before every command; it
-//! exits 0 when the person quits.
+//! The `larry` launcher. With no word it is the terminal frontend (larry#239), which runs
+//! real terminal sessions, asks before every command and exits 0 when the person quits.
+//! With a word it runs that row of the one `COMMANDS` table, which `larry help`, `--help`
+//! and `-h` print with the `LARRY_*` variables each command reads (larry#228, ADR 0054).
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -93,7 +82,18 @@ struct Subcommand {
 
 /// The variables a command reads that runs a task through the executor: the
 /// state directory, the tenant, the policy, the command timeout, the fence control and the model settings.
-const EXECUTOR_ENV: &str = "LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*";
+macro_rules! executor_env {
+    () => {
+        "LARRY_STATE_DIR, LARRY_TENANT, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_FENCE_CONTROL, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_*, LARRY_KEY_*"
+    };
+}
+
+/// What the doors with no operator beside them read: `larry mcp`.
+const EXECUTOR_ENV: &str = executor_env!();
+
+/// What `larry exec` reads: the executor's variables and the operator's confinement opt-out
+/// (larry#498).
+const EXEC_ENV: &str = concat!(executor_env!(), ", LARRY_EXEC_OPEN");
 
 /// What `larry acp` reads: the executor's variables and how long it waits for
 /// the client's permission answer (larry#507).
@@ -149,7 +149,7 @@ static COMMANDS: [Subcommand; 15] = [
     Subcommand {
         name: "exec",
         summary: "run a task document from stdin",
-        env: EXECUTOR_ENV,
+        env: EXEC_ENV,
         run: |rest| bare(rest).and_then(|()| judged(exec_once())),
     },
     Subcommand {
@@ -179,7 +179,7 @@ static COMMANDS: [Subcommand; 15] = [
     Subcommand {
         name: "eval",
         summary: "run a matched task set as one priced arm",
-        env: "LARRY_STATE_DIR, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
+        env: "LARRY_STATE_DIR, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_EXEC_OPEN, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
         run: |rest| bare(rest).and_then(|()| ran("", eval_once())),
     },
     Subcommand {
@@ -369,6 +369,7 @@ fn verify_once() -> Result<bool, ExecError> {
         "verified": true,
         "accepted": verdict.accepted(),
         "task_id": verdict.task_id(),
+        "proof": verdict.proof(),
     }))?;
     Ok(verdict.accepted())
 }

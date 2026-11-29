@@ -72,6 +72,13 @@ pub enum ExecError {
     /// bounds. Nothing was written and nothing ran (larry#499).
     #[error("exec {0}")]
     Limit(#[source] LimitError),
+    /// `LARRY_EXEC_OPEN` is set to something other than `1`, so it decides nothing
+    /// (larry#498).
+    #[error("exec LARRY_EXEC_OPEN must be unset or exactly 1: {value}")]
+    BadOpen {
+        /// The value that was refused.
+        value: String,
+    },
     /// `LARRY_POLICY` names a scope the executor does not know.
     #[error("exec LARRY_POLICY is not a scope name: {value}")]
     BadPolicy {

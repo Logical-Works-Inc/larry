@@ -82,7 +82,7 @@ fn drive_with(
         task_id: "sim-turn",
         place: Place::Open(&work),
         redactor: settings.redactor(&ledger)?,
-        system: String::from(super::SYSTEM),
+        template: None,
         observer: &mut observer,
     };
     let (steps, requests) = gateway.serve_while(replies, || Ok(turn.run("a simulated task")))?;
@@ -364,9 +364,7 @@ fn sim_a_refused_reply_tells_the_model_its_exact_fault() -> TestResult<()> {
         );
         assert_eq!(
             message(&driven.requests, 1, 3)?,
-            format!(
-                "Your reply was refused: {fault}. Reply with exactly one JSON object: {{\"command\": \"...\"}} or {{\"done\": \"...\"}}."
-            ),
+            format!("Your reply was refused: {fault}. Call exactly one tool."),
             "the model is told why"
         );
     }

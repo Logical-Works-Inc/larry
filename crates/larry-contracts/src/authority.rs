@@ -245,15 +245,12 @@ impl ResourcePolicy {
     }
 }
 
-/// A standing authority grant held by a worker (D07).
-///
-/// All fields are private; grants are created by [`Grant::new`] and by
-/// [`attenuate`], and every consumer reads them through accessors. A grant
-/// is immutable once constructed.
+/// What a [`Grant`] holds: the one list of its members, in memory and on the wire. Only
+/// [`Grant::new`] wraps it, a decode included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
-pub struct Grant {
+struct GrantFields {
     /// Tenant inherited by every attenuated child.
     tenant: TenantId,
     /// Worker entitled to exercise this grant.
@@ -266,6 +263,34 @@ pub struct Grant {
     budget: Budget,
     /// Exclusive end of authority validity.
     expiry: SystemTime,
+}
+
+/// A standing authority grant held by a worker (D07).
+///
+/// All fields are private; grants are created by [`Grant::new`] and by
+/// [`attenuate`], and every consumer reads them through accessors. A grant
+/// is immutable once constructed. A decoded grant is one [`Grant::new`] accepted
+/// (larry#478).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
+#[cfg_attr(feature = "serde", serde(try_from = "GrantFields"))]
+pub struct Grant(GrantFields);
+
+#[cfg(feature = "serde")]
+impl TryFrom<GrantFields> for Grant {
+    type Error = AuthorityError;
+
+    fn try_from(stored: GrantFields) -> Result<Self, Self::Error> {
+        Self::new(
+            stored.tenant,
+            stored.holder,
+            stored.scopes,
+            stored.budget,
+            stored.expiry,
+            stored.delegation_depth,
+        )
+    }
 }
 
 impl Grant {
@@ -289,50 +314,50 @@ impl Grant {
                 max: MAX_DELEGATION_DEPTH,
             });
         }
-        Ok(Self {
+        Ok(Self(GrantFields {
             tenant,
             holder,
             scopes,
             budget,
             expiry,
             delegation_depth,
-        })
+        }))
     }
 
     /// The tenant the grant is scoped to.
     #[must_use]
     pub const fn tenant(&self) -> TenantId {
-        self.tenant
+        self.0.tenant
     }
 
     /// The worker holding the grant.
     #[must_use]
     pub const fn holder(&self) -> WorkerId {
-        self.holder
+        self.0.holder
     }
 
     /// The granted scopes.
     #[must_use]
     pub fn scopes(&self) -> &BTreeSet<Scope> {
-        &self.scopes
+        &self.0.scopes
     }
 
     /// The spend ceiling.
     #[must_use]
     pub const fn budget(&self) -> Budget {
-        self.budget
+        self.0.budget
     }
 
     /// The instant validity ends.
     #[must_use]
     pub const fn expiry(&self) -> SystemTime {
-        self.expiry
+        self.0.expiry
     }
 
     /// The delegation depth this grant sits at (0 for a root grant).
     #[must_use]
     pub const fn delegation_depth(&self) -> u8 {
-        self.delegation_depth
+        self.0.delegation_depth
     }
 
     /// Whether this grant alone covers `claim` at the authority-supplied time
@@ -348,39 +373,40 @@ impl Grant {
     /// [`AuthorityError::BudgetUnitMismatch`] or
     /// [`AuthorityError::BudgetExhausted`].
     pub fn covers(&self, claim: &EffectClaim<'_>, now: SystemTime) -> Result<(), AuthorityError> {
-        if claim.tenant != self.tenant {
+        let held = &self.0;
+        if claim.tenant != held.tenant {
             return Err(AuthorityError::ForeignTenant {
-                grant: self.tenant,
+                grant: held.tenant,
                 effect: claim.tenant,
             });
         }
-        if claim.holder != self.holder {
+        if claim.holder != held.holder {
             return Err(AuthorityError::ForeignHolder {
-                holder: self.holder,
+                holder: held.holder,
                 presenter: claim.holder,
             });
         }
-        if now >= self.expiry {
+        if now >= held.expiry {
             return Err(AuthorityError::GrantExpired {
-                expiry: self.expiry,
+                expiry: held.expiry,
                 now,
             });
         }
-        if let Some(&scope) = claim.scopes.difference(&self.scopes).next() {
+        if let Some(&scope) = claim.scopes.difference(&held.scopes).next() {
             return Err(AuthorityError::ScopeNotGranted { scope });
         }
         // Units are never coerced: a token cost is not a currency cost.
-        if claim.cost.unit != self.budget.unit {
+        if claim.cost.unit != held.budget.unit {
             return Err(AuthorityError::BudgetUnitMismatch {
-                parent: self.budget.unit,
+                parent: held.budget.unit,
                 requested: claim.cost.unit,
             });
         }
-        if claim.cost.limit > self.budget.limit {
+        if claim.cost.limit > held.budget.limit {
             return Err(AuthorityError::BudgetExhausted {
                 required: claim.cost.limit,
-                available: self.budget.limit,
-                unit: self.budget.unit,
+                available: held.budget.limit,
+                unit: held.budget.unit,
             });
         }
         Ok(())
@@ -498,7 +524,8 @@ pub fn attenuate(
     policy: &ResourcePolicy,
     request: &AttenuationRequest,
 ) -> Result<Grant, AuthorityError> {
-    let child_depth = parent.delegation_depth.saturating_add(1);
+    let held = &parent.0;
+    let child_depth = held.delegation_depth.saturating_add(1);
     if child_depth > MAX_DELEGATION_DEPTH {
         return Err(AuthorityError::DelegationDepthExceeded {
             depth: child_depth,
@@ -507,21 +534,21 @@ pub fn attenuate(
     }
     let surviving: BTreeSet<Scope> = request
         .scopes()
-        .intersection(&parent.scopes)
+        .intersection(&held.scopes)
         .copied()
         .filter(|scope| policy.allows(*scope))
         .collect();
     if surviving.is_empty() {
         return Err(AuthorityError::EmptyAttenuation);
     }
-    let budget = request.budget().cap_to(parent.budget)?;
-    let expiry = if parent.expiry <= request.expiry() {
-        parent.expiry
+    let budget = request.budget().cap_to(held.budget)?;
+    let expiry = if held.expiry <= request.expiry() {
+        held.expiry
     } else {
         request.expiry()
     };
     Grant::new(
-        parent.tenant,
+        held.tenant,
         request.holder(),
         surviving,
         budget,

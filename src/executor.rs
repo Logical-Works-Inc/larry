@@ -2,6 +2,7 @@
 //! and the model step that writes a brief's files before acceptance (larry#123).
 
 mod author;
+mod body;
 mod ceiling;
 mod cgroup;
 mod compact;
@@ -17,6 +18,8 @@ mod keys;
 mod ledger;
 mod patch;
 mod prepared;
+mod proof;
+mod proof_run;
 mod receipt;
 mod recovery;
 mod redact;
@@ -52,6 +55,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) use author::is_writable_path;
+use body::run_task;
 use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
 pub(crate) use ledger::Ledger;
@@ -60,8 +64,7 @@ pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
 pub use rlimit::LimitError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
-use seal::{SealedRun, seal_run};
-use workspace::{Workspace, sweep};
+use workspace::sweep;
 pub(crate) use workspace::{hold_origin, origin_lock_path};
 
 use crate::faults::{Event as FaultEvent, Faults};
@@ -255,6 +258,11 @@ pub struct Settings {
     /// provisioned root row it allows any absolute path outside the state
     /// directory, while a remote door denies. Set once in `from_env_mode`.
     local: bool,
+    /// Whether the operator set `LARRY_EXEC_OPEN=1` on a local door, so a task with no brief
+    /// runs its commands unconfined (larry#498).
+    open: bool,
+    /// The person's home, which no confined command's read root may be or hold.
+    home: Option<String>,
     /// Where a task's route reads its key and the `LARRY_MODEL_*` knobs from.
     read: EnvReader,
     /// The model budget every door of this state directory spends from (larry#672).
@@ -320,7 +328,12 @@ impl Settings {
             store.tenant_policy(&tenant_text)?
         };
         let fence_control = fence_control::read(&read)?;
+        // A remote door has no operator beside it, so it never reads the opt-out.
+        let open = local && confine::opted_out(&read)?;
+        let home = read("HOME");
         Ok(Settings {
+            open,
+            home,
             faults: Faults::operator(Some(&state_dir)),
             #[cfg(test)]
             journal_capacity: None,
@@ -550,118 +563,6 @@ fn execute_prepared(
     Ok(report)
 }
 
-/// The task body the gate authorizes: clones the repository at the base, has
-/// the model write the brief's files when the task carries one, runs each
-/// acceptance command in order, and returns the report with the staged diff,
-/// sealed under the tenant's key. It runs at most once, inside the
-/// gate's bound owner reach. A deadline spent before the clone refuses typed;
-/// after it seals a rejected report keeping every result, the cut command's
-/// with `timed_out: true`, and the spent deadline beside the results (larry#439).
-fn run_task(
-    task: &Task,
-    repository: &std::path::Path,
-    settings: &Settings,
-    task_id: &str,
-    limits: ceiling::Limits,
-    prepared: &Prepared,
-    watch: Watch<'_>,
-) -> Result<Report, ExecError> {
-    let ledger = &prepared.ledger;
-    let tenant_seal = prepared.seal();
-    // The digest names the same bytes admission checked, recomputed where the report seals them.
-    let task_digest = digest_hex(task.bytes());
-    // The one clock the deadline reads, anchored like every executor clock (larry#268).
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
-    let deadline = ceiling::Deadline::start(&clock, limits);
-    // A brief lets the model write the tree, so the command that runs next is model-chosen
-    // code; it runs confined to the workspace. `larry_submit_task` confines too, because a
-    // remote peer drives the run and no person watches a command (larry#324, ADR 0088).
-    let confined = task.confines_acceptance();
-    // A host that cannot confine refuses the task here, before the route, the clone or a
-    // command, with the typed refusal a terminal session already uses (larry#243).
-    if confined {
-        confine::supported(confine::Platform::host()).map_err(ExecError::Confine)?;
-    }
-    let step = author::model_step(task, settings, ledger, task_id)?;
-    deadline.cap(limits.timeout)?;
-    let mut workspace = Workspace::create(
-        &settings.state_dir,
-        repository,
-        task.base(),
-        task_id,
-        &settings.path,
-    )?;
-    workspace.faults = settings.faults().clone();
-    // The tenant's digest, the same text a route row is keyed by, names the
-    // cache partition so no two tenants share a prompt prefix (larry#230).
-    let partition = digest_hex(prepared.tenant_text.as_bytes());
-    let redactor = settings.redactor(ledger)?;
-    // A clone in progress finishes first; a cancel then stops the run before the model.
-    watch.check()?;
-    let mut authored = step
-        .map(|step| step.write(workspace.path(), &partition, &redactor, watch))
-        .transpose()?;
-    let confine = confined
-        .then(|| island::confine_over(confine::Platform::host(), settings, &workspace))
-        .transpose()?;
-    let mut seal = |results: Vec<lgwks_std::json::Value>, deadline_ms: Option<u64>| {
-        seal_run(
-            SealedRun {
-                task_id,
-                task_digest: &task_digest,
-                results,
-                authored: authored.take(),
-                workspace: &workspace,
-                base: task.base(),
-                deadline_ms,
-            },
-            tenant_seal.id,
-            tenant_seal.key,
-        )
-    };
-    let mut results = Vec::with_capacity(task.acceptance().len());
-    for argv in task.acceptance() {
-        // A command ends at its timeout, at the task's deadline, or when the run's owner
-        // cancels (larry#242, larry#439, larry#506).
-        watch.check()?;
-        let place = match confine {
-            Some(ref confine) => Place::Confined(confine),
-            None => Place::Open(workspace.path()),
-        };
-        // A deadline spent before the next command starts seals what the run leaves: nothing
-        // later starts, and the report keeps every result so far.
-        let (timeout, capped) = match deadline.cap(limits.timeout) {
-            Ok(next) => next,
-            Err(ExecError::DeadlinePassed { .. }) => {
-                return seal(results, Some(limits.deadline_ms));
-            }
-            Err(other) => return Err(other),
-        };
-        let result = run_command(
-            &task.argv_for(argv),
-            place,
-            &settings.path,
-            timeout,
-            ledger,
-            task_id,
-            RunHooks::new(watch.cancelled, None, prepared.limits),
-        )?;
-        // A cancelled command's group is already reaped; a run cut short is never sealed.
-        if result.interrupted() {
-            return Err(ExecError::Cancelled);
-        }
-        // The group the deadline killed is already reaped: its result stays, the task ends
-        // sealed, and no later command starts.
-        let cut = deadline.after(capped, result.timed_out()).is_err();
-        results.push(result.into_json());
-        (watch.ran)(results.len(), task.acceptance().len());
-        if cut {
-            return seal(results, Some(limits.deadline_ms));
-        }
-    }
-    seal(results, None)
-}
-
 /// The BLAKE3 digest of `bytes`, as 64 hex characters.
 fn digest_hex(bytes: &[u8]) -> String {
     let mut hasher = lgwks_std::hash::Hasher::new();
@@ -669,110 +570,6 @@ fn digest_hex(bytes: &[u8]) -> String {
     hasher.finalize().to_hex()
 }
 
+/// Which repository a door may clone, and the tenant's root bound (larry#207).
 #[cfg(test)]
-mod issue207_tests {
-    use std::collections::BTreeSet;
-    use std::path::Path;
-
-    use larry_contracts::authority::Scope;
-    use lgwks_std::json::json;
-
-    use super::sim_tree::{Origin, Shape, origin, scratch, settings};
-    use super::{Ledger, Settings, Task, execute};
-
-    fn task(repo: &Path) -> Result<Task, Box<dyn std::error::Error>> {
-        let document = json!({
-            "repo": repo.to_string_lossy(),
-            "base": "HEAD",
-            "acceptance": [["true"]]
-        });
-        Ok(Task::parse(document.to_string().as_bytes())?)
-    }
-
-    fn remote_settings(state: &Path) -> Result<Settings, Box<dyn std::error::Error>> {
-        let state = state.to_string_lossy().into_owned();
-        let path = std::env::var("PATH")?;
-        Ok(Settings::remote_from_env(move |name| match name {
-            "LARRY_STATE_DIR" => Some(state.clone()),
-            "PATH" => Some(path.clone()),
-            _ => None,
-        })?)
-    }
-
-    /// The real executor rejects the outside and state paths before workspace creation.
-    #[test]
-    fn sim_executor_authorizes_canonical_repositories_before_clone()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let state = scratch("issue207-state")?;
-        let root = scratch("issue207-root")?;
-        let local = settings(&state, Some("file.read,process.spawn"))?;
-        let Origin {
-            dir: repository, ..
-        } = origin(&local, &root, 1, Shape::Git)?;
-        let outside = scratch("issue207-outside")?;
-        let valid = task(&repository)?;
-        assert!(execute(&valid, &local)?.accepted());
-        let outside_task = task(&outside)?;
-        assert!(matches!(
-            execute(&outside_task, &local),
-            Err(super::ExecError::RepoNotAllowed { .. })
-        ));
-        std::fs::create_dir_all(state.join("ws"))?;
-        let state_task = task(&state.join("ws"))?;
-        assert!(matches!(
-            execute(&state_task, &local),
-            Err(super::ExecError::RepoInsideState { .. })
-        ));
-        assert!(state.join("ws").read_dir()?.next().is_none());
-        Ok(())
-    }
-
-    /// Remote settings read each tenant's durable policy, so equal tasks do not share authority.
-    #[test]
-    fn sim_remote_tenant_policies_do_not_cross() -> Result<(), Box<dyn std::error::Error>> {
-        let state_a = scratch("issue207-a")?;
-        let state_b = scratch("issue207-b")?;
-        let root = scratch("issue207-shared")?;
-        let local = settings(&state_a, Some("file.read,process.spawn"))?;
-        let Origin {
-            dir: repository, ..
-        } = origin(&local, &root, 2, Shape::Git)?;
-        let allowed = [Scope::FileRead, Scope::ProcessSpawn]
-            .into_iter()
-            .collect::<BTreeSet<_>>();
-        let ledger_a = Ledger::open(&state_a)?;
-        ledger_a.set_tenant_policy(local.tenant_text(), &allowed)?;
-        let remote_b = remote_settings(&state_b)?;
-        let ledger_b = Ledger::open(&state_b)?;
-        ledger_b.set_tenant_repo_root(remote_b.tenant_text(), &root)?;
-        ledger_b.set_tenant_policy(remote_b.tenant_text(), &BTreeSet::new())?;
-        let same = task(&repository)?;
-        let first = execute(&same, &remote_settings(&state_a)?)?;
-        let second = execute(&same, &remote_b)?;
-        assert!(first.accepted(), "the allowed tenant runs the task");
-        assert!(!second.accepted(), "the denied tenant runs nothing");
-        Ok(())
-    }
-
-    /// The repository-root bound is inclusive at its last valid row and refuses the next
-    /// distinct canonical root without writing it.
-    #[test]
-    fn a_tenant_repository_root_cap_refuses_the_next_root() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let state = scratch("issue207-cap-state")?;
-        let roots = scratch("issue207-cap-roots")?;
-        let ledger = Ledger::open(&state)?;
-        for index in 0..64_usize {
-            let root = roots.join(format!("root-{index}"));
-            std::fs::create_dir_all(&root)?;
-            ledger.set_tenant_repo_root("tenant", &root)?;
-        }
-        let extra = roots.join("root-extra");
-        std::fs::create_dir_all(&extra)?;
-        assert!(matches!(
-            ledger.set_tenant_repo_root("tenant", &extra),
-            Err(super::ExecError::RepoRootLimit { limit: 64 })
-        ));
-        Ok(())
-    }
-}
+mod sim_repository_authority;

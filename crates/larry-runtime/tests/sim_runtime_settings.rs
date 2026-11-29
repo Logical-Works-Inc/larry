@@ -32,7 +32,7 @@ use larry_runtime::protocol::{
 };
 use larry_runtime::runtime::{Runtime, RuntimeSettings, restore};
 
-use support::{TestRuntime, clock, proposal, settings, submit, tenant};
+use support::{Client, TestRuntime, clock, proposal, settings, submit, tenant};
 
 /// The declared maxima the settings must respect, retyped here deliberately: a
 /// change to one is a change to what this test holds the runtime to.

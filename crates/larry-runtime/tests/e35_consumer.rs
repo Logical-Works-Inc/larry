@@ -5,6 +5,9 @@
 #[path = "sim/e35.rs"]
 mod sim_e35;
 
+/// The client of the runtime's one ingress.
+mod support;
+
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
@@ -21,6 +24,7 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::FoldProjection;
 use larry_runtime::runtime::{Runtime, RuntimeSettings, restore};
+use support::Client;
 
 /// Concrete runtime, driven exclusively through public entrypoints.
 type Subject = Runtime<FoldProjection, ScriptedOwner>;
@@ -333,10 +337,10 @@ fn e35_stale_cross_tenant_and_corrupt_cursors() -> TestResult {
     Ok(())
 }
 
-/// Recorded bytes changed under an unchanged envelope digest refuse restore:
-/// an accepted command whose payload no longer decodes is corrupt accepted
-/// history, never a skippable command, so no consumer ever reads past it
-/// (larry#215, ADR 0121).
+/// Changed recorded bytes never restore. Under the old digest the record does not
+/// decode at all (larry#478). Under a digest that matches them, an accepted command
+/// whose payload no longer decodes is corrupt accepted history, never a skippable
+/// command, so no consumer ever reads past it (larry#215, ADR 0121).
 #[test]
 fn e35_changed_recorded_bytes_refuse_restore() -> TestResult {
     let original = command(91, tenant(1), 0)?;
@@ -352,7 +356,23 @@ fn e35_changed_recorded_bytes_refuse_restore() -> TestResult {
         .and_then(lgwks_std::json::Value::as_array_mut)
         .ok_or("encoded command payload absent")?;
     *payload.first_mut().ok_or("payload empty")? = 33_u8.into();
-    let corrupted: Command = lgwks_std::json::from_value(wire)?;
+    let stale = lgwks_std::json::from_value::<Command>(wire)
+        .err()
+        .map(|error| error.to_string());
+    assert!(
+        stale
+            .as_deref()
+            .is_some_and(|told| told.contains("stored command content digest")),
+        "changed bytes under the old digest do not decode: {stale:?}"
+    );
+    let mut bytes = original.content().payload().to_vec();
+    *bytes.first_mut().ok_or("payload empty")? = 33_u8;
+    let corrupted = Command::new(
+        original.id(),
+        original.tenant(),
+        original.causal_parents().to_vec(),
+        CommandContent::new(original.content().kind(), bytes.into_boxed_slice()),
+    )?;
     let mut journal = Journal::new(2)?;
     journal.accept_command(corrupted)?;
     let refused = subject(Some(journal));

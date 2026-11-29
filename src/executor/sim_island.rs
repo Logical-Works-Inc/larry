@@ -93,7 +93,7 @@ fn sim_a_copy_is_confined_with_its_scratch_beside_the_tree() -> TestResult {
             &format!("confine-over-{seed}"),
             &rig.settings.path,
         )?;
-        let confine = confine_over(Platform::host(), &rig.settings, &workspace)?;
+        let confine = confine_over(Platform::host(), &rig.settings, &workspace, false)?;
         assert!(confine.scratch().is_dir(), "seed {seed}: made before a run");
         assert!(
             !confine.scratch().starts_with(workspace.path()),

@@ -10,8 +10,10 @@ mod check;
 mod confine;
 mod limits;
 mod planned;
+mod proof;
 
 pub(crate) use self::planned::Knobs;
+pub(super) use self::proof::{Mutation, Number, ProofPlan};
 
 use self::check::{check_acceptance, check_repo_and_base, owned_argvs};
 pub(super) use self::check::{is_base, is_shell};
@@ -41,11 +43,12 @@ const MAX_REPO_BYTES: usize = 4096;
 const MAX_KEY_BYTES: usize = 256;
 
 /// Every key a task document may carry.
-const KEYS: [&str; 11] = [
+const KEYS: [&str; 13] = [
     "repo",
     "base",
     "acceptance",
     "model_commands",
+    "network",
     "goal",
     "files",
     "idempotency_key",
@@ -53,6 +56,7 @@ const KEYS: [&str; 11] = [
     "shell",
     "timeout_ms",
     "deadline_ms",
+    "proof",
 ];
 
 /// One parsed `larry exec` task document.
@@ -75,8 +79,10 @@ pub struct Task {
     /// The id of the route the model step uses, when the document names one
     /// (larry#201); otherwise the tenant's default, else the environment's.
     route: Option<String>,
-    /// Acceptance commands run confined even without a brief (larry#324).
+    /// Acceptance commands stay confined under the operator's opt-out (larry#324).
     confine_acceptance: bool,
+    /// Whether the document asks for network access for its commands (larry#498).
+    network: bool,
     /// The shell each command runs under as `<shell> -c <argv...>`, when the document names
     /// one; otherwise each argv runs as it is (larry#439).
     shell: Option<String>,
@@ -84,6 +90,8 @@ pub struct Task {
     timeout_ms: Option<u64>,
     /// The longest the whole task may run, in milliseconds, when the document names it.
     deadline_ms: Option<u64>,
+    /// What the receipt is asked to prove (larry#701).
+    proof: ProofPlan,
     /// The document bytes it was parsed from, kept to name the run.
     bytes: Vec<u8>,
 }
@@ -184,12 +192,12 @@ impl Task {
             None => None,
             Some(entry) => Some(bounded_key(entry)?),
         };
-        let model_commands = match object.get("model_commands") {
-            None => false,
-            Some(entry) => entry.as_bool().ok_or(TaskError::WrongType {
-                key: "model_commands",
-            })?,
+        let flag = |key: &'static str| match object.get(key) {
+            None => Ok(false),
+            Some(entry) => entry.as_bool().ok_or(TaskError::WrongType { key }),
         };
+        let model_commands = flag("model_commands")?;
+        let network = flag("network")?;
         let route = match object.get("route") {
             None => None,
             Some(entry) => Some(route_id(entry)?),
@@ -203,9 +211,11 @@ impl Task {
             idempotency_key,
             route,
             confine_acceptance: false,
+            network,
             shell: limits::shell_of(object)?,
             timeout_ms: limits::millis_of(object, "timeout_ms")?,
             deadline_ms: limits::millis_of(object, "deadline_ms")?,
+            proof: self::proof::plan_of(object.get("proof"))?,
             bytes: bytes.to_vec(),
         })
     }
@@ -353,6 +363,21 @@ pub enum TaskError {
     /// The shell was empty, over 256 bytes, option-like, or held whitespace or a control byte.
     #[error("task document shell is not a program: 1 to 256 bytes, no whitespace, no leading -")]
     BadShell,
+    /// A member of `proof` was not the shape or size the proof allows (larry#701).
+    #[error("task document proof is invalid at {member}")]
+    BadProof {
+        /// The member at fault.
+        member: &'static str,
+    },
+    /// A command of `proof` was outside the acceptance command bounds.
+    #[error("task document proof {member} command is invalid: {source}")]
+    BadProofCommand {
+        /// The member holding the command.
+        member: &'static str,
+        /// The bound it passed.
+        #[source]
+        source: Box<TaskError>,
+    },
     /// A timeout or deadline was not a whole number of milliseconds in 1..=86400000.
     #[error("task document {key} is not milliseconds in 1..={}", MAX_TIMEOUT_MS)]
     BadMillis {

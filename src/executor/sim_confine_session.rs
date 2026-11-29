@@ -1,8 +1,8 @@
-//! The Linux session of a confined command (larry#386, ADR 0091). Landlock leaves `/dev`
-//! readable, because it is a sibling on the walk to the state directory, so a command that
-//! kept the person's controlling terminal could open `/dev/tty` and read their keys. A command
-//! in a session of its own has no controlling terminal: setsid(2), setsid(1) and the POSIX
-//! definition of a controlling terminal (IEEE Std 1003.1, 11.1.3).
+//! The Linux session of a confined command (larry#386, ADR 0091). Landlock grants no
+//! `/dev/tty`, but a command that kept the person's controlling terminal still holds it
+//! through anything it inherits. A command in a session of its own has no controlling
+//! terminal: setsid(2), setsid(1) and the POSIX definition of a controlling terminal
+//! (IEEE Std 1003.1, 11.1.3).
 //!
 //! A wrapper also answers for the program behind it, so the program is looked up before the
 //! wrapper (larry#598): execvp(3) and the PATH rules of IEEE Std 1003.1, 8.3.

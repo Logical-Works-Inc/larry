@@ -98,6 +98,15 @@ impl Host {
     /// Runs `larry exec` over the acceptance `commands`, inside a delegated scope where the
     /// host grants one, and returns the sealed report.
     fn exec(&self, commands: &[&[&str]]) -> Result<Value, Box<dyn Error>> {
+        let acceptance = json::to_string(&commands)?;
+        self.submit(&task_json(self.origin.path(), "HEAD", &acceptance), true)
+    }
+
+    /// Runs `larry exec` over the task document `task` and returns the sealed report. `open`
+    /// is the operator's opt out of confinement (larry#498): the hostile journeys take it,
+    /// because they write beside the tree and read the `larry` that runs them, so that the
+    /// limits alone stand between the command and the host.
+    fn submit(&self, task: &str, open: bool) -> Result<Value, Box<dyn Error>> {
         let mut command = match self.delegated {
             Some(ref runtime) => {
                 let mut scoped = Command::new("systemd-run");
@@ -119,13 +128,15 @@ impl Host {
             .env("PATH", std::env::var("PATH")?)
             .env("LARRY_STATE_DIR", self.state.path())
             .env("LARRY_EXEC_TIMEOUT_MS", "60000");
+        if open {
+            command.env("LARRY_EXEC_OPEN", "1");
+        }
         crate::coverage::forward(&mut command);
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = Larry::spawn(&mut command)?;
-        let task = task_json(self.origin.path(), "HEAD", &json::to_string(&commands)?);
         child
             .stdin
             .take()
@@ -148,6 +159,7 @@ impl Host {
             Some(peak) => peak,
             None => larry.trim(),
         };
+        assert!(!resident.is_empty(), "{name}: larry's memory was read");
         let limits = refused.get("limits").ok_or("the result names its limits")?;
         let shown = json::to_string(limits)?;
         writeln!(
@@ -246,6 +258,47 @@ fn a_ten_gib_allocation_ends_under_the_memory_limit() -> TestResult {
         // The shipped 8 GiB address space refuses the allocation itself.
         host.named(&report, &[])?;
     }
+    Ok(())
+}
+
+/// An acceptance command and a proof command, confined as every command is by default, run
+/// under the tenant's row and name the limit they passed (larry#499, larry#498, larry#701;
+/// setrlimit(2) `RLIMIT_FSIZE`, CWE-770). Each writes in its own tree, the one place a
+/// confined command may.
+#[test]
+fn a_proof_command_runs_under_the_tenant_limits() -> TestResult {
+    let host = Host::new()?;
+    host.limits(&["file_size_mib=1"])?;
+    let write = ["dd", "if=/dev/zero", "of=big", "bs=1048576", "count=2"];
+    let task = json!({
+        "repo": host.origin.path().display().to_string(),
+        "base": "HEAD",
+        "acceptance": [["dd", "if=/dev/zero", "of=held", "bs=1048576", "count=2"]],
+        "proof": {"journeys": [write, ["wc", "-c", "big"]]},
+    });
+    let report = host.submit(&json::to_string(&task)?, false)?;
+    let accepted = result_at(&report, 0)?
+        .get("limits")
+        .and_then(|limits| limits.get("exceeded"));
+    assert_eq!(accepted, Some(&json!(["file_size_mib"])), "{report:?}");
+    let journeys = report
+        .get("proof")
+        .and_then(|proof| proof.get("journeys"))
+        .and_then(Value::as_array)
+        .ok_or("the report keeps the journeys' results")?;
+    let [ref wrote, ref counted] = *journeys.as_slice() else {
+        return Err(format!("two journeys ran: {journeys:?}").into());
+    };
+    let passed = wrote
+        .get("limits")
+        .and_then(|limits| limits.get("exceeded"));
+    assert_eq!(passed, Some(&json!(["file_size_mib"])), "{wrote:?}");
+    let size = text_of(counted, "stdout")?;
+    assert_eq!(
+        size.split_whitespace().next(),
+        Some("1048576"),
+        "not one byte past: {size}"
+    );
     Ok(())
 }
 
