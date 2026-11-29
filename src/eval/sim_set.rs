@@ -299,6 +299,130 @@ fn sim_eval_fat_finger_sets_get_their_exact_error() -> TestResult {
     Ok(())
 }
 
+/// One of `values`, drawn by the seed.
+fn draw(rng: &mut Seeded, values: &[Value]) -> Result<Value, SimError> {
+    values
+        .get(rng.index(values.len())?)
+        .cloned()
+        .ok_or(SimError::Missing("values"))
+}
+
+/// larry#731: a missing key or a value of the wrong JSON type, in any task of a seeded set and
+/// at any place in a list, is refused naming that task and that key, and a refusal of the set
+/// itself names the set. Catches a number read as a command, a list read as a file table and a
+/// refusal that points an author at the wrong task.
+#[test]
+fn sim_a_wrong_shape_in_any_task_is_refused_naming_it() -> TestResult {
+    let not_array = [json!(null), json!(true), json!(3), json!("x"), json!({})];
+    let not_object = [json!(null), json!(true), json!(3), json!("x"), json!([])];
+    let not_text = [json!(null), json!(true), json!(3), json!([]), json!({})];
+    for seed in 0..256 {
+        let mut rng = Seeded::from_seed(seed);
+        let count = rng.index(4)?.saturating_add(1);
+        let mut set = valid_set(&mut rng, count)?;
+        let index = rng.index(count)?;
+        let task = task_mut(&mut set, index).ok_or("a task")?;
+        let key = *["files", "write", "acceptance", "path"]
+            .get(rng.index(4)?)
+            .ok_or("a key")?;
+        let mistake = rng.index(3)?;
+        match (key, mistake) {
+            ("path", _) => put(task, key, draw(&mut rng, &not_text)?),
+            (_, 0) => {
+                task.remove(key);
+            }
+            ("files", _) => put(task, key, draw(&mut rng, &not_object)?),
+            (_, 1) => put(task, key, draw(&mut rng, &not_array)?),
+            _ => {
+                let mut items = vec![json!("true"); rng.index(4)?];
+                let position = rng.index(items.len().saturating_add(1))?;
+                items.insert(position, draw(&mut rng, &not_text)?);
+                put(task, key, Value::Array(items));
+            }
+        }
+        let error = refusal(set.to_string().as_bytes()).ok_or("accepted")?;
+        assert!(
+            matches!(
+                error,
+                SetError::WrongType { index: Some(at), key: named } if at == index && named == key
+            ),
+            "seed {seed}: {key} {mistake}: {error}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("task {index} key {key} is missing or has the wrong type"),
+            "seed {seed}"
+        );
+    }
+    let told: [(&[u8], &str); 4] = [
+        (
+            br#"{"name":7}"#,
+            "the set key name is missing or has the wrong type",
+        ),
+        (b"[1]", "the set is not a JSON object"),
+        (
+            br#"{"name":"s","tasks":[],"extra":1}"#,
+            "the set has unknown key extra",
+        ),
+        (
+            br#"{"name":"s","tasks":[7]}"#,
+            "task 0 is not a JSON object",
+        ),
+    ];
+    for (bytes, message) in told {
+        assert_eq!(refusal(bytes).ok_or("accepted")?.to_string(), message);
+    }
+    Ok(())
+}
+
+/// larry#731: a task that names no path or `command` runs the command path, `session` the
+/// session path, and each reads back as the name its scorecard row records; a name that only
+/// looks like one is refused by what it was given.
+#[test]
+fn sim_a_task_path_reads_back_as_the_name_its_card_records() -> TestResult {
+    let near = ["Command", "SESSION", "session ", " command", "", "terminal"];
+    for seed in 0..64 {
+        let mut rng = Seeded::from_seed(seed);
+        let count = rng.index(6)?.saturating_add(1);
+        let mut set = valid_set(&mut rng, count)?;
+        let mut expected = Vec::with_capacity(count);
+        for index in 0..count {
+            let task = task_mut(&mut set, index).ok_or("a task")?;
+            expected.push(match rng.index(3)? {
+                0 => "command",
+                1 => {
+                    put(task, "path", json!("command"));
+                    "command"
+                }
+                _ => {
+                    put(task, "path", json!("session"));
+                    "session"
+                }
+            });
+        }
+        let read = TaskSet::parse(set.to_string().as_bytes())?;
+        let names: Vec<&str> = read.tasks.iter().map(|task| task.path.name()).collect();
+        assert_eq!(names, expected, "seed {seed}");
+
+        let index = rng.index(count)?;
+        let given = *near.get(rng.index(near.len())?).ok_or("a name")?;
+        put(
+            task_mut(&mut set, index).ok_or("a task")?,
+            "path",
+            json!(given),
+        );
+        let error = refusal(set.to_string().as_bytes()).ok_or("accepted")?;
+        assert!(
+            matches!(
+                error,
+                SetError::UnknownPath { index: at, ref path } if at == index && path == given
+            ),
+            "seed {seed}: {given:?}: {error}"
+        );
+    }
+    Ok(())
+}
+
 /// monkey: seeded valid sets of 1 to 12 tasks with unicode, right-to-left and
 /// empty origin files read back exactly, task by task, in order, and each task
 /// builds the executor document naming its files. Catches a reordered or dropped

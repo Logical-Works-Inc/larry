@@ -1,4 +1,4 @@
-//! The MCP servers a person added (larry#685, larry#726, ADR 0194). `larry mcp add|list|remove`
+//! The MCP servers a person added (larry#685, larry#726, ADR 0200). `larry mcp add|list|remove`
 //! keep the command that starts each in `executor.db`, per tenant.
 //!
 //! Only a command the person wrote is kept, and by its full path or a bare name looked up on

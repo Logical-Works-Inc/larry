@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0194: a listing runs only what the person added"
+title: "ADR 0200: a listing runs only what the person added"
 description: The MCP servers Larry may start are only the commands larry mcp add stored, per tenant, judged before the write.
-resource: /docs/adr/0194-a-listing-runs-only-what-the-person-added.md
+resource: /docs/adr/0200-a-listing-runs-only-what-the-person-added.md
 tags: [larry, adr, mcp, executor]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -10,11 +10,11 @@ status: accepted
 stale_after: 2027-05-28
 sources: [larry#685, larry#726]
 ---
-# ADR 0194: a listing runs only what the person added
+# ADR 0200: a listing runs only what the person added
 
 ## Status
 
-Accepted. Main took 0183 for another decision, so this one holds 0194.
+Accepted. Other work holds 0183 to 0199, so this one holds 0200.
 
 ## Context
 

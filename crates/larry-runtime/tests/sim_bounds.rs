@@ -173,20 +173,21 @@ fn sim_bounds_retained_entries_never_exceed_ceiling() -> Outcome {
     })
 }
 
-/// Cell 05: the run table refuses entries past its ceiling.
+/// Cell 05: the run table refuses entries past its ceiling. Only open work
+/// holds it: a sealed run retires to make room (larry#489).
 #[test]
 fn sim_bounds_run_table_refuses_past_ceiling() -> Outcome {
     replay(8_u64..12, |_| -> Sim<(usize, usize)> {
         let mut capped = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         capped.run_capacity = 1;
-        let mut runtime: TestRuntime = larry_runtime::runtime::Runtime::new(
-            capped,
-            ScriptedOwner::scripted([succeeded(operation(3))]),
-            support::clock()?,
-        )?;
+        let mut runtime: TestRuntime =
+            larry_runtime::runtime::Runtime::new(capped, ScriptedOwner::new(), support::clock()?)?;
         let first = read_work(3, 1, ReconciliationStrategy::IdempotentRetrySafe);
         runtime.offer(3, &first)?;
-        assert_eq!(runtime.tick()?.receipts().len(), 1, "first run receipts");
+        assert!(
+            runtime.tick()?.receipts().is_empty(),
+            "first run stays open"
+        );
         let second = read_work(4, 1, ReconciliationStrategy::IdempotentRetrySafe);
         runtime.offer(4, &second)?;
         let report = runtime.tick()?;
@@ -200,7 +201,7 @@ fn sim_bounds_run_table_refuses_past_ceiling() -> Outcome {
         assert_state(
             runtime.projection(),
             run(3),
-            larry_contracts::state::RunState::Completed,
+            larry_contracts::state::RunState::Reconciling,
         )?;
         Ok(bound_counts(&runtime))
     })
