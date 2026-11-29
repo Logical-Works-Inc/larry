@@ -216,8 +216,20 @@ fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
 fn the_floor_line_names_the_pull_request_that_shipped_it() -> TestResult {
     let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
     assert!(
-        checklist.contains("(ADR 0194): PR #725,"),
-        "the ADR 0194 entry names PR #725"
+        checklist.contains("(ADR 0199): PR #725,"),
+        "the ADR 0199 entry names PR #725"
+    );
+    Ok(())
+}
+
+/// The `/init` decision is ticked with its own pull request (larry#704): its first number
+/// went to another change that merged before it, and two decisions never share a number.
+#[test]
+fn the_init_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0180): PR #707,"),
+        "the ADR 0180 entry names PR #707"
     );
     Ok(())
 }

@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0194: a repository sets a proof floor, and a run under it is rejected"
+title: "ADR 0199: a repository sets a proof floor, and a run under it is rejected"
 description: The floor is a policy row per tenant and repository root, judged by the one derivation the seal and larry verify share.
-resource: /docs/adr/0194-a-repo-sets-a-proof-floor.md
+resource: /docs/adr/0199-a-repo-sets-a-proof-floor.md
 tags: [larry, adr, executor, receipt, mutation-testing, policy]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -10,7 +10,7 @@ status: accepted
 stale_after: 2027-05-28
 sources: [larry#711, larry#301]
 ---
-# ADR 0194: a repository sets a proof floor
+# ADR 0199: a repository sets a proof floor
 
 ## Status
 
