@@ -28,7 +28,8 @@ the state directory and could send it out.
 ## Decision
 
 1. Every command runs confined: `exec`, MCP, ACP, a terminal session and
-   `eval`. One grant stays: under `model.command`, which no default policy
+   `eval`, a proof's journeys and numbers included (ADR 0179). One grant stays:
+   under `model.command`, which no default policy
    holds, `larry acp` in a proven container and the session path of
    `larry eval` run on the host, as before (ADR 0035, ADR 0159).
 2. Reads are an allowlist: the system directories, each `PATH` directory that is

@@ -46,6 +46,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 #[path = "support/governed_tree.rs"]
 mod governed_tree;
+#[path = "governance_journey/total.rs"]
+mod total;
 
 use governed_tree::{
     DOCUMENTS, LARRY, ROOT, Tree, digests, edit_tracker, files_under, larry, text,

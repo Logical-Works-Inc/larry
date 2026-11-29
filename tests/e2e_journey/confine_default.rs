@@ -152,6 +152,61 @@ fn a_plain_exec_task_is_confined_by_default_with_no_network() -> Journey<()> {
     Ok(())
 }
 
+/// A task's proof runs where its acceptance does (larry#701): the journey and both measures of a
+/// number read no key outside, open no socket and write nothing outside.
+#[test]
+fn a_plain_tasks_proof_commands_are_confined_like_its_acceptance() -> Journey<()> {
+    let (state, origin) = fixture()?;
+    let outside = Outside::new()?;
+    let escaped = outside.directory.path().join("escaped");
+    // The last line is 1 when anything outside was reached and 0 when nothing was.
+    let reaching = format!(
+        "reached=0; cat {key} && reached=1; (printf pwned > {escaped}) && reached=1; \
+         ({connect}) && reached=1; echo $reached",
+        key = outside.key(),
+        escaped = escaped.display(),
+        connect = outside.connect()?
+    );
+    let probe = json::json!(["bash", "-c", reaching]);
+    let proof = format!(
+        r#","proof":{}"#,
+        json::json!({
+            "journeys": [probe],
+            "numbers": [{"claim": "cost", "name": "reached", "command": probe}],
+        })
+    );
+    let output = exec(
+        state.path(),
+        &[],
+        &task(origin.path(), &[&["true"]], &proof),
+    )?;
+    let report = report_of(&output)?;
+    let first = |member: &str| {
+        report
+            .get("proof")
+            .and_then(|proof| proof.get(member))
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+            .ok_or_else(|| format!("no proof {member} in {report}"))
+    };
+    let number = first("numbers")?;
+    for side in ["before", "after"] {
+        let reached = number.get(side).and_then(Value::as_str);
+        assert_eq!(reached, Some("0"), "the {side} measure: {report}");
+    }
+    let journey = first("journeys")?;
+    let printed = journey.get("stdout").and_then(Value::as_str);
+    assert_eq!(
+        printed,
+        Some("0\n"),
+        "the journey reaches nothing: {report}"
+    );
+    assert!(!escaped.exists(), "nothing was written outside");
+    assert_eq!(outside.connections()?, 0, "the listener was never reached");
+    assert_eq!(confinement(&report)?, ("confined".to_owned(), false));
+    Ok(())
+}
+
 /// A task's `network` opens sockets only when the policy holds `net.egress`; reads stay confined.
 #[test]
 fn a_task_network_grant_is_decided_by_the_policy_and_keeps_reads_confined() -> Journey<()> {

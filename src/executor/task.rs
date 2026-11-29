@@ -10,8 +10,10 @@ mod check;
 mod confine;
 mod limits;
 mod planned;
+mod proof;
 
 pub(crate) use self::planned::Knobs;
+pub(super) use self::proof::{Number, ProofPlan};
 
 use self::check::{check_acceptance, check_repo_and_base, owned_argvs};
 pub(super) use self::check::{is_base, is_shell};
@@ -41,7 +43,7 @@ const MAX_REPO_BYTES: usize = 4096;
 const MAX_KEY_BYTES: usize = 256;
 
 /// Every key a task document may carry.
-const KEYS: [&str; 12] = [
+const KEYS: [&str; 13] = [
     "repo",
     "base",
     "acceptance",
@@ -54,6 +56,7 @@ const KEYS: [&str; 12] = [
     "shell",
     "timeout_ms",
     "deadline_ms",
+    "proof",
 ];
 
 /// One parsed `larry exec` task document.
@@ -87,6 +90,8 @@ pub struct Task {
     timeout_ms: Option<u64>,
     /// The longest the whole task may run, in milliseconds, when the document names it.
     deadline_ms: Option<u64>,
+    /// What the receipt is asked to prove (larry#701).
+    proof: ProofPlan,
     /// The document bytes it was parsed from, kept to name the run.
     bytes: Vec<u8>,
 }
@@ -210,6 +215,7 @@ impl Task {
             shell: limits::shell_of(object)?,
             timeout_ms: limits::millis_of(object, "timeout_ms")?,
             deadline_ms: limits::millis_of(object, "deadline_ms")?,
+            proof: self::proof::plan_of(object.get("proof"))?,
             bytes: bytes.to_vec(),
         })
     }
@@ -357,6 +363,21 @@ pub enum TaskError {
     /// The shell was empty, over 256 bytes, option-like, or held whitespace or a control byte.
     #[error("task document shell is not a program: 1 to 256 bytes, no whitespace, no leading -")]
     BadShell,
+    /// A member of `proof` was not the shape or size the proof allows (larry#701).
+    #[error("task document proof is invalid at {member}")]
+    BadProof {
+        /// The member at fault.
+        member: &'static str,
+    },
+    /// A command of `proof` was outside the acceptance command bounds.
+    #[error("task document proof {member} command is invalid: {source}")]
+    BadProofCommand {
+        /// The member holding the command.
+        member: &'static str,
+        /// The bound it passed.
+        #[source]
+        source: Box<TaskError>,
+    },
     /// A timeout or deadline was not a whole number of milliseconds in 1..=86400000.
     #[error("task document {key} is not milliseconds in 1..={}", MAX_TIMEOUT_MS)]
     BadMillis {

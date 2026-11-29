@@ -1,11 +1,13 @@
-//! What one finished run seals: its results, the diff as it stands and, when the whole-task
-//! deadline spent it, the spent deadline beside the results (larry#439).
+//! What one finished run seals: its results, its diff, its proof and, when the whole-task
+//! deadline spent it, the spent deadline beside the results (larry#439, larry#701).
 
-use super::workspace::{Workspace, report_members};
-use super::{ExecError, Report};
+use super::Report;
+use super::proof::PROOF;
+use super::workspace::{Diff, report_members};
 
-/// What one finished run seals: its identity, every result it kept, the workspace its diff is
-/// taken from, the brief's records when it has them, and the spent deadline when one ended it.
+/// What one finished run seals: its identity, every result it kept, the change it made, the
+/// proof it measured, the brief's records when it has them, and the spent deadline when one
+/// ended it.
 pub(super) struct SealedRun<'a> {
     /// The run's identity and digest.
     pub(super) task_id: &'a str,
@@ -16,10 +18,10 @@ pub(super) struct SealedRun<'a> {
     pub(super) results: Vec<lgwks_std::json::Value>,
     /// What the model wrote, when the task carried a brief.
     pub(super) authored: Option<Vec<lgwks_std::json::Value>>,
-    /// The workspace the diff is taken from as it stands.
-    pub(super) workspace: &'a Workspace,
-    /// The base the diff is taken against.
-    pub(super) base: &'a str,
+    /// The change as it stood after the acceptance commands, or `None` when the tree is gone.
+    pub(super) diff: Option<Diff>,
+    /// What the proof commands did; the seal derives the strength from it.
+    pub(super) proof: lgwks_std::json::Value,
     /// The spent whole-task deadline, when one ended the run.
     pub(super) deadline_ms: Option<u64>,
     /// Whether the commands ran confined.
@@ -28,17 +30,12 @@ pub(super) struct SealedRun<'a> {
     pub(super) network: bool,
 }
 
-/// Seals `seal` under the tenant's key: the results, the diff as it stands and, when the deadline spent the
-/// run, the spent deadline beside the results, so a run that already wrote is accounted for
-/// (larry#439). `accepted` derives false whenever the deadline member is present, and `larry
-/// verify` re-derives it. The receipt names the key id that sealed it, so a rotated key
-/// verifies old receipts by id (larry#211).
-pub(super) fn seal_run(
-    seal: SealedRun<'_>,
-    id: i64,
-    key: &lgwks_std::sign::SecretKey,
-) -> Result<Report, ExecError> {
-    let diff = seal.workspace.diff(seal.base)?;
+/// Seals `seal` under the tenant's key: the results, the diff, the proof and, when the
+/// deadline spent the run, the spent deadline beside the results, so a run that already wrote
+/// is accounted for (larry#439). `accepted` derives false whenever the deadline member is
+/// present, and `larry verify` re-derives it and the proof's strength. The receipt names the
+/// key id that sealed it, so a rotated key verifies old receipts by id (larry#211).
+pub(super) fn seal_run(seal: SealedRun<'_>, id: i64, key: &lgwks_std::sign::SecretKey) -> Report {
     let mut body = lgwks_std::json::json!({
         "task_id": seal.task_id,
         "task_digest": seal.task_digest,
@@ -51,6 +48,9 @@ pub(super) fn seal_run(
             "network": seal.network,
         },
     });
+    if let Some(object) = body.as_object_mut() {
+        object.insert(String::from(PROOF), seal.proof);
+    }
     if let Some(deadline_ms) = seal.deadline_ms
         && let Some(object) = body.as_object_mut()
     {
@@ -61,7 +61,7 @@ pub(super) fn seal_run(
     }
     // The diff members name whether the diff is the whole change (larry#206).
     if let Some(object) = body.as_object_mut() {
-        for (name, member) in report_members(diff) {
+        for (name, member) in report_members(seal.diff) {
             object.insert(name.to_owned(), member);
         }
     }
@@ -74,5 +74,5 @@ pub(super) fn seal_run(
             lgwks_std::json::Value::Array(records),
         );
     }
-    Ok(Report::sealed(body, key, id))
+    Report::sealed(body, key, id)
 }

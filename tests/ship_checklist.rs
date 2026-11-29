@@ -163,6 +163,18 @@ fn the_connection_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The load-total decision is ticked with its own pull request (larry#527): its first number
+/// went to another change that merged before it, and two decisions never share a number.
+#[test]
+fn the_load_total_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0178): PR #693,"),
+        "the ADR 0178 entry names PR #693"
+    );
+    Ok(())
+}
+
 /// The no-scope decision is ticked with its own pull request (larry#476): its number was
 /// taken only after `main` and every open pull request were read.
 #[test]
@@ -183,6 +195,17 @@ fn the_confinement_default_line_names_the_pull_request_that_shipped_it() -> Test
     assert!(
         checklist.contains("(ADR 0182): PR #723,"),
         "the ADR 0182 entry names PR #723"
+    );
+    Ok(())
+}
+
+/// The decode decision is ticked with its own pull request (larry#478).
+#[test]
+fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0177): PR #718,"),
+        "the ADR 0177 entry names PR #718"
     );
     Ok(())
 }
