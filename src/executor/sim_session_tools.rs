@@ -20,7 +20,7 @@ use super::{HOST_POLICY, Ran, member, session, session_in, session_of};
 #[path = "sim_session_tool_use.rs"]
 mod messages;
 
-/// Several calls in one reply (ADR 0200).
+/// Several calls in one reply (ADR 0203).
 #[path = "sim_session_batch.rs"]
 mod batch;
 

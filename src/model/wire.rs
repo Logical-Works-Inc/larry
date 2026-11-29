@@ -63,7 +63,7 @@ fn openai_members(model: &str, temperature: Option<f64>, messages: &[Message]) -
 }
 
 /// A request of `kind` that offers `offered` as tools, a reply free to call
-/// several (ADR 0200). The Responses shape has no tool members yet (larry#714),
+/// several (ADR 0203). The Responses shape has no tool members yet (larry#714),
 /// so it keeps its plain body.
 pub(super) fn tool_request_body(
     kind: Kind,

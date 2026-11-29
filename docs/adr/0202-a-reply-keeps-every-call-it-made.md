@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0198: a reply keeps every call it made"
+title: "ADR 0202: a reply keeps every call it made"
 description: "The session conversation holds a reply with all its calls and one answer for each, the Messages request groups the results into one user turn and compaction bounds turns."
-resource: /docs/adr/0198-a-reply-keeps-every-call-it-made.md
+resource: /docs/adr/0202-a-reply-keeps-every-call-it-made.md
 tags: [larry, adr, executor, model, tools]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-28}
@@ -11,7 +11,7 @@ stale_after: 2027-05-28
 sources: [larry#753, larry#511, "https://platform.openai.com/docs/guides/function-calling", "https://docs.anthropic.com/en/api/messages", CWE-770, ADR 0044, ADR 0196]
 ---
 
-# ADR 0198: a reply keeps every call it made
+# ADR 0202: a reply keeps every call it made
 
 ## Status
 

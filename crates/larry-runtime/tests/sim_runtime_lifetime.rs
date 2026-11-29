@@ -1,0 +1,561 @@
+//! larry#489: a runtime's run table is not filled for life by finished runs.
+//!
+//! A run that can never act again is retired from a memory journal: its entries
+//! leave the journal, its view leaves the projection, and what still answers for
+//! it and refuses a replay of it is kept. Every drive is a seeded simulation over
+//! a virtual clock.
+
+mod support;
+
+#[path = "../../../tests/support/ps.rs"]
+mod ps;
+
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::time::Duration;
+
+use larry_contracts::authority::{Scope, SecurityEpoch};
+use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use larry_contracts::effect::ReconciliationStrategy;
+use larry_contracts::ids::{CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId};
+use larry_contracts::state::RunState;
+use larry_runtime::consumer::{ConsumerCursor, ConsumerLimits, CursorError};
+use larry_runtime::error::RuntimeError;
+use larry_runtime::journal::{Journal, JournalEntry, JournalKey};
+use larry_runtime::owner::fixture::ScriptedOwner;
+use larry_runtime::projection::ProjectionBackend;
+use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersionRange};
+use larry_runtime::runtime::{Question, Runtime, RuntimeSettings, Subject, TickReport, restore};
+use support::admitted::admitted;
+use support::temp_dir::TempDir;
+use support::{Client, TestRuntime, clock, epoch, proposal, settings, submit, succeeded, tenant};
+
+/// A fallible simulation.
+type Sim<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Sixteen bytes that order by `index`, as a time-ordered id does.
+fn ordered(index: u64, tag: u8) -> [u8; 16] {
+    let mut bytes = [tag; 16];
+    for (slot, byte) in bytes.iter_mut().zip(index.to_be_bytes()) {
+        *slot = byte;
+    }
+    bytes
+}
+
+/// The `index`th run.
+fn run_of(index: u64) -> RunId {
+    admitted(RunId::from_bytes, ordered(index, 1))
+}
+
+/// The `index`th operation.
+fn operation_of(index: u64) -> OperationId {
+    admitted(OperationId::from_bytes, ordered(index, 2))
+}
+
+/// The `index`th command identity.
+fn command_of(index: u64) -> CommandId {
+    admitted(CommandId::from_bytes, ordered(index, 3))
+}
+
+/// One command under `holder` naming a run, an operation and an identity.
+fn work(holder: TenantId, id: u64, run: u64, operation: u64) -> Sim<Command> {
+    let body = proposal(
+        run_of(run),
+        holder,
+        operation_of(operation),
+        &[Scope::FileRead],
+        1,
+        ReconciliationStrategy::Queryable,
+    );
+    submit(command_of(id), &body)
+}
+
+/// The `index`th command: one run of its own.
+fn command(holder: TenantId, index: u64) -> Sim<Command> {
+    work(holder, index, index, index)
+}
+
+/// A run that stays open when its owner has nothing scripted: every retry of
+/// its safe-to-repeat effect reports unknown until the attempts run out.
+fn open_run(holder: TenantId, index: u64) -> Sim<Command> {
+    let body = proposal(
+        run_of(index),
+        holder,
+        operation_of(index),
+        &[Scope::FileRead],
+        1,
+        ReconciliationStrategy::IdempotentRetrySafe,
+    );
+    submit(command_of(index), &body)
+}
+
+/// Settings for a runtime holding `runs` runs.
+fn holding(runs: usize) -> Sim<RuntimeSettings> {
+    let mut settings = settings(&[Scope::FileRead], &[Scope::FileRead], 10_000_000)?;
+    settings.run_capacity = runs;
+    settings.offline_dispatch_bound = u32::MAX;
+    Ok(settings)
+}
+
+/// An owner that reports success for each of `operations`, in that order.
+fn succeeding(operations: impl Iterator<Item = u64>) -> ScriptedOwner {
+    ScriptedOwner::scripted(operations.map(|index| succeeded(operation_of(index))))
+}
+
+/// Submits `command` and ticks once.
+fn one(runtime: &mut TestRuntime, command: Command) -> Sim<TickReport> {
+    runtime.submit(command)?;
+    Ok(runtime.tick()?)
+}
+
+/// Runs the `index`th command to its sealed receipt.
+fn complete(runtime: &mut TestRuntime, holder: TenantId, index: u64) -> Sim {
+    let report = one(runtime, command(holder, index)?)?;
+    assert!(report.refused().is_empty(), "run {index}: {report:?}");
+    assert_eq!(report.receipts().len(), 1, "run {index} is sealed");
+    Ok(())
+}
+
+/// Whether the journal still holds a fact of the `index`th run.
+fn holds(runtime: &TestRuntime, index: u64) -> bool {
+    runtime
+        .journal()
+        .entries()
+        .iter()
+        .any(|entry| matches!(entry, JournalEntry::Event(event) if event.run() == run_of(index)))
+}
+
+/// The tenant, from sixteen, the seed gives the `index`th run (splitmix64).
+fn drawn(seed: u64, index: u64) -> u8 {
+    let mut mixed = seed.wrapping_add(index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    let [first, ..] = (mixed ^ (mixed >> 31)).to_be_bytes();
+    (first % 16).saturating_add(1)
+}
+
+/// This process's resident set in KiB.
+fn resident() -> Sim<u64> {
+    let (_, rss) = ps::sample(&std::process::id().to_string()).ok_or("ps reported no rss")?;
+    Ok(rss)
+}
+
+/// A hundred thousand runs of sixteen tenants, one after another, on one
+/// runtime: none is refused, the journal stays within a few run tables of
+/// history, memory stays flat past the first ten thousand, no budget returns and
+/// a retired run still answers whose it was and how it ended.
+#[test]
+fn sim_a_hundred_thousand_sequential_runs_on_one_runtime() -> Sim {
+    let seed = 0x0489_u64;
+    let mut shared = holding(64)?;
+    shared.max_tenants = 16;
+    let mut runtime: TestRuntime = Runtime::new(shared, succeeding(1..=100_000), clock()?)?;
+    let mut longest = 0_usize;
+    let mut spent: BTreeMap<u8, u64> = BTreeMap::new();
+    let (mut early, mut peak) = (0_u64, 0_u64);
+    for index in 1..=100_000_u64 {
+        let byte = drawn(seed, index);
+        complete(&mut runtime, tenant(byte), index)?;
+        let runs = spent.entry(byte).or_insert(0);
+        *runs = runs.saturating_add(1);
+        longest = longest.max(runtime.journal().len());
+        assert!(runtime.projection().run_count() <= 64, "run {index}");
+        if index % 1_000 == 0 {
+            peak = peak.max(resident()?);
+            if index == 10_000 {
+                early = peak;
+            }
+        }
+    }
+    writeln!(
+        std::io::stdout().lock(),
+        "longest journal {longest} entries; rss peak {early} KiB at 10,000 runs and {peak} KiB \
+         at 100,000"
+    )?;
+    assert!(longest <= 1_024, "the journal held {longest} entries");
+    assert!(
+        peak.saturating_sub(early) <= 65_536,
+        "rss grew from {early} KiB to {peak} KiB over 90,000 runs"
+    );
+    assert_eq!(spent.len(), 16, "every tenant ran");
+    for (byte, runs) in spent {
+        assert_eq!(
+            runtime.remaining_budget(tenant(byte)),
+            10_000_000_u64.saturating_sub(runs),
+            "retiring a run refunds nothing"
+        );
+    }
+    assert_eq!(runtime.owner().dispatched().len(), 100_000);
+    assert!(!holds(&runtime, 1), "the first run retired");
+    let projection = runtime.projection();
+    assert_eq!(projection.run_state(run_of(1)), Some(RunState::Completed));
+    assert_eq!(
+        projection.run_tenant(run_of(1)),
+        Some(tenant(drawn(seed, 1)))
+    );
+    Ok(())
+}
+
+/// A memory journal taken right after a retiring tick, the process gone, restores
+/// every sealed answer and every refusal, gives no budget back, runs nothing
+/// again and stays fenced until the authority source is reached.
+#[test]
+fn sim_a_restore_after_a_retirement_keeps_what_retired_runs_answer() -> Sim {
+    for seed in 0..8_u64 {
+        let holder = tenant(1);
+        let base = seed.saturating_mul(100).saturating_add(10);
+        let next = base.saturating_add(1);
+        let after = next.saturating_add(1);
+        let mut runtime: TestRuntime =
+            Runtime::new(holding(1)?, succeeding(base..=base), clock()?)?;
+        complete(&mut runtime, holder, base)?;
+        let left = runtime.remaining_budget(holder);
+        runtime.tick()?;
+        assert!(runtime.journal().is_empty(), "seed {seed}: all retired");
+
+        let journal = runtime.into_journal();
+        let mut restored: TestRuntime =
+            restore(holding(2)?, succeeding(after..=after), clock()?, journal)?;
+        assert_eq!(restored.remaining_budget(holder), left, "seed {seed}");
+        let projection = restored.projection();
+        assert_eq!(
+            projection.run_state(run_of(base)),
+            Some(RunState::Completed)
+        );
+        assert_eq!(projection.run_tenant(run_of(base)), Some(holder));
+        let replay = restored.submit(command(holder, base)?);
+        assert!(
+            matches!(replay, Err(RuntimeError::RunRetired { .. })),
+            "seed {seed}: {replay:?}"
+        );
+        let trespass = restored.submit(work(tenant(2), 900, base, 900)?);
+        assert!(
+            matches!(trespass, Err(RuntimeError::RunTenantMismatch { .. })),
+            "seed {seed}: {trespass:?}"
+        );
+        let fenced = one(&mut restored, command(holder, next)?)?;
+        assert_eq!(fenced.fenced().len(), 1, "seed {seed}: {fenced:?}");
+        assert!(restored.owner().dispatched().is_empty(), "seed {seed}");
+        restored.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
+        one(&mut restored, command(holder, after)?)?;
+        assert_eq!(restored.owner().dispatched(), [operation_of(after)]);
+    }
+    Ok(())
+}
+
+/// A run that stayed in `Draft` with nothing to wait for retires like a finished
+/// one and still answers `Draft`.
+#[test]
+fn sim_an_unasked_draft_run_retires_and_answers_draft() -> Sim {
+    for seed in 0..8_u64 {
+        let holder = tenant(1);
+        let done = seed.saturating_mul(10).saturating_add(1);
+        let refused = done.saturating_add(1);
+        let mut runtime: TestRuntime =
+            Runtime::new(holding(2)?, succeeding(done..=done), clock()?)?;
+        complete(&mut runtime, holder, done)?;
+        // The operation is taken, so this run is accepted and never started.
+        one(&mut runtime, work(holder, refused, refused, done)?)?;
+        assert!(holds(&runtime, refused), "seed {seed}");
+        runtime.tick()?;
+        assert!(!holds(&runtime, refused), "seed {seed}: retired");
+        assert_eq!(
+            runtime.projection().run_state(run_of(refused)),
+            Some(RunState::Draft)
+        );
+    }
+    Ok(())
+}
+
+/// A retired run still refuses its replayed command, a foreign tenant, a reuse
+/// of its command id and of its operation id.
+#[test]
+fn sim_a_retired_run_still_refuses_a_replay_and_a_reuse() -> Sim {
+    for seed in 0..8_u64 {
+        let holder = tenant(1);
+        let other = tenant(2);
+        let base = seed.saturating_mul(100).saturating_add(10);
+        let mut runtime: TestRuntime =
+            Runtime::new(holding(2)?, succeeding(base..base + 3), clock()?)?;
+        for index in base..base + 3 {
+            complete(&mut runtime, holder, index)?;
+        }
+        assert!(!holds(&runtime, base), "retired");
+        let kept = runtime.submit(command(holder, base + 2)?)?;
+        assert_eq!(kept, CommandAcceptance::DuplicateReplay, "a retained run");
+
+        let replay = runtime.submit(command(holder, base)?);
+        assert!(
+            matches!(replay, Err(RuntimeError::RunRetired { run }) if run == run_of(base)),
+            "{replay:?}"
+        );
+        // The same command identity naming other work, from its tenant and
+        // from another.
+        let reused = runtime.submit(work(holder, base, 901, 901)?);
+        assert!(
+            matches!(reused, Err(RuntimeError::RunRetired { .. })),
+            "{reused:?}"
+        );
+        let stolen = runtime.submit(work(other, base, 904, 904)?);
+        assert!(
+            matches!(stolen, Err(RuntimeError::Command(_))),
+            "{stolen:?}"
+        );
+        let trespass = runtime.submit(work(other, 900, base, 900)?);
+        assert!(
+            matches!(trespass, Err(RuntimeError::RunTenantMismatch { .. })),
+            "{trespass:?}"
+        );
+        let more = runtime.submit(work(holder, 905, base, 905)?);
+        assert!(
+            matches!(more, Err(RuntimeError::RunRetired { .. })),
+            "a new command for a retired run: {more:?}"
+        );
+        let doubled = one(&mut runtime, work(holder, 902, base + 50, base)?)?;
+        assert!(
+            matches!(
+                doubled.refused(),
+                [(_, RuntimeError::DuplicateOperation { .. })]
+            ),
+            "{doubled:?}"
+        );
+        assert_eq!(runtime.owner().dispatched().len(), 3, "nothing ran again");
+    }
+    Ok(())
+}
+
+/// Nothing leaves while the table has room: a finished run keeps its view.
+#[test]
+fn sim_a_finished_run_stays_while_the_table_has_room() -> Sim {
+    for seed in 0..8_u64 {
+        let holder = tenant(1);
+        let first = seed.saturating_mul(10).saturating_add(1);
+        let mut runtime: TestRuntime =
+            Runtime::new(holding(2)?, succeeding(first..=first), clock()?)?;
+        complete(&mut runtime, holder, first)?;
+        runtime.tick()?;
+        assert_eq!(
+            runtime.projection().run_state(run_of(first)),
+            Some(RunState::Completed),
+            "seed {seed}"
+        );
+    }
+    Ok(())
+}
+
+/// Retiring a finished run leaves the open run beside it running: its safe
+/// retry still reaches the owner.
+#[test]
+fn sim_a_retirement_leaves_open_work_retrying() -> Sim {
+    for seed in 0..8_u64 {
+        let holder = tenant(1);
+        let done = seed.saturating_mul(10).saturating_add(1);
+        let open = done.saturating_add(1);
+        let mut bounded = holding(2)?;
+        bounded.max_effect_attempts = 8;
+        let mut runtime: TestRuntime = Runtime::new(bounded, succeeding(done..=done), clock()?)?;
+        complete(&mut runtime, holder, done)?;
+        one(&mut runtime, open_run(holder, open)?)?;
+        let reaches = |runtime: &TestRuntime| {
+            runtime
+                .owner()
+                .dispatched()
+                .iter()
+                .filter(|operation| **operation == operation_of(open))
+                .count()
+        };
+        let before = reaches(&runtime);
+        for _ in 0..3 {
+            runtime.tick()?;
+        }
+        assert!(!holds(&runtime, done), "seed {seed}: retired");
+        assert!(reaches(&runtime) > before, "seed {seed}: {before}");
+    }
+    Ok(())
+}
+
+/// An `Ask` about the `index`th run's work, and the client with a human at it.
+fn question(holder: TenantId, index: u64) -> Sim<(ProtocolOffer, Command)> {
+    let subject = Subject::new(
+        run_of(index),
+        operation_of(index),
+        command(holder, index)?.content().digest(),
+        ContentDigest::over(&[b"larry/question"]),
+    );
+    let respondent = admitted(WorkerId::from_bytes, [1; 16]);
+    let expires = epoch()?
+        .checked_add(Duration::from_secs(600))
+        .ok_or("fixture expiry overflow")?;
+    let body = Question::new(
+        subject,
+        admitted(WorkerId::from_bytes, [2; 16]),
+        respondent,
+        expires,
+        [Scope::FileRead].into_iter().collect(),
+    );
+    let human = ProtocolOffer::new(
+        holder,
+        ProtocolVersionRange::new(1, 1),
+        [
+            ProtocolCapability::SubmitCommand,
+            ProtocolCapability::HumanQuestion,
+        ]
+        .into_iter()
+        .collect(),
+        false,
+        false,
+    )
+    .authenticated(respondent);
+    let content = CommandContent::new(
+        CommandKind::Ask,
+        lgwks_std::json::to_vec(&body)?.into_boxed_slice(),
+    );
+    let id = command_of(index.saturating_add(500));
+    let asked = Command::new(id, holder, Vec::new(), content)?;
+    Ok((human, asked))
+}
+
+/// A run a pending question tracks in `Draft` is not sealed: it stays when the
+/// table fills, and the finished run beside it retires.
+#[test]
+fn sim_a_run_with_a_pending_question_is_never_retired() -> Sim {
+    for seed in 0..8_u64 {
+        let holder = tenant(1);
+        let asked = seed.saturating_mul(10).saturating_add(1);
+        let done = asked.saturating_add(1);
+        let mut runtime: TestRuntime =
+            Runtime::new(holding(2)?, succeeding(done..=done), clock()?)?;
+        let (human, ask) = question(holder, asked)?;
+        runtime.submit_protocol(&human, ask, None)?;
+        runtime.tick()?;
+        complete(&mut runtime, holder, done)?;
+        runtime.tick()?;
+        let projection = runtime.projection();
+        assert_eq!(projection.run_state(run_of(asked)), Some(RunState::Draft));
+        assert!(holds(&runtime, asked), "seed {seed}: the question waits");
+        assert!(!holds(&runtime, done), "seed {seed}: retired");
+    }
+    Ok(())
+}
+
+/// A finished run with a command still pending is not retired from under it:
+/// the command is judged against the finished run and nothing runs again.
+#[test]
+fn sim_a_finished_run_with_a_pending_command_is_never_retired() -> Sim {
+    for seed in 0..8_u64 {
+        let holder = tenant(1);
+        let first = seed.saturating_mul(10).saturating_add(1);
+        let second = first.saturating_add(1);
+        let mut runtime: TestRuntime =
+            Runtime::new(holding(1)?, succeeding(first..=second), clock()?)?;
+        complete(&mut runtime, holder, first)?;
+        runtime.submit(work(holder, second, first, second)?)?;
+        let report = runtime.tick()?;
+        assert_eq!(report.refused().len(), 1, "{report:?}");
+        assert_eq!(runtime.owner().dispatched().len(), 1, "nothing ran again");
+        assert_eq!(
+            runtime.projection().run_state(run_of(first)),
+            Some(RunState::Completed)
+        );
+    }
+    Ok(())
+}
+
+/// Every fact `holder` can read from `cursor`, by journal sequence, and the
+/// cursor after the last one.
+fn read_from(
+    runtime: &mut TestRuntime,
+    holder: TenantId,
+    cursor: Option<ConsumerCursor>,
+) -> Sim<(BTreeMap<usize, JournalEntry>, ConsumerCursor)> {
+    let mut consumer = runtime.subscribe(holder, cursor, ConsumerLimits::default())?;
+    let mut seen = BTreeMap::new();
+    loop {
+        let page = runtime.consumer_page(holder, &mut consumer)?;
+        for record in page.records() {
+            seen.insert(record.sequence(), record.entry().clone());
+        }
+        if page.caught_up() {
+            return Ok((seen, consumer.cursor()));
+        }
+    }
+}
+
+/// A retirement takes facts a consumer has not read: its cursor is refused
+/// rather than skipping them, no sequence is ever given to a second fact, and a
+/// cursor taken afterwards resumes (E35).
+#[test]
+fn sim_a_retirement_never_skips_or_renumbers_a_consumers_facts() -> Sim {
+    let holder = tenant(1);
+    // One attempt: the open run reaches its owner once and never again.
+    let mut once = holding(4)?;
+    once.max_effect_attempts = 1;
+    let mut script = vec![support::unknown(operation_of(1))];
+    script.extend((2..=4).map(|index| succeeded(operation_of(index))));
+    let mut runtime: TestRuntime = Runtime::new(once, ScriptedOwner::scripted(script), clock()?)?;
+    one(&mut runtime, open_run(holder, 1)?)?;
+    let (first, cursor) = read_from(&mut runtime, holder, None)?;
+    for index in 2..=4_u64 {
+        complete(&mut runtime, holder, index)?;
+    }
+    let unread = read_from(&mut runtime, holder, None)?.0;
+    runtime.tick()?;
+    assert_eq!(runtime.projection().run_count(), 1, "three runs left");
+    let stale = runtime
+        .subscribe(holder, Some(cursor), ConsumerLimits::default())
+        .map(|_| ());
+    assert_eq!(stale, Err(CursorError::StaleCursor), "unread facts left");
+
+    let (kept, after) = read_from(&mut runtime, holder, None)?;
+    assert!(kept.len() < unread.len());
+    for (sequence, entry) in &kept {
+        for earlier in [&first, &unread] {
+            if let Some(known) = earlier.get(sequence) {
+                assert_eq!(known, entry, "sequence {sequence} names one fact");
+            }
+        }
+    }
+    let resumed = read_from(&mut runtime, holder, Some(after))?.0;
+    assert!(
+        resumed.is_empty(),
+        "a cursor taken after resumes: {resumed:?}"
+    );
+    Ok(())
+}
+
+/// The key the journal files here are tagged under.
+const JOURNAL_KEY: JournalKey = JournalKey::new([55; 32]);
+
+/// A journal file keeps its history: nothing leaves it in memory that a restart
+/// would bring back, so a full table still refuses the next run, and a process
+/// gone at that full table restores every run.
+#[test]
+fn sim_a_durable_journal_keeps_its_history() -> Sim {
+    for seed in 0..4_u64 {
+        let guard = TempDir::new()?;
+        let path = guard.path().join("kept.journal");
+        let holder = tenant(1);
+        let first = seed.saturating_mul(10).saturating_add(1);
+        let journal = Journal::open(&path, holding(2)?.journal_capacity, &JOURNAL_KEY)?;
+        let mut runtime: TestRuntime =
+            restore(holding(2)?, succeeding(first..first + 2), clock()?, journal)?;
+        for index in first..first + 2 {
+            complete(&mut runtime, holder, index)?;
+        }
+        let held = runtime.journal().len();
+        runtime.tick()?;
+        assert_eq!(runtime.journal().len(), held, "seed {seed}");
+        let next = one(&mut runtime, command(holder, first + 2)?)?;
+        assert!(
+            matches!(next.refused(), [(_, RuntimeError::RunLimitReached { .. })]),
+            "seed {seed}: {next:?}"
+        );
+        drop(runtime);
+        let journal = Journal::open(&path, holding(2)?.journal_capacity, &JOURNAL_KEY)?;
+        let restored: TestRuntime = restore(holding(2)?, ScriptedOwner::new(), clock()?, journal)?;
+        for index in first..first + 2 {
+            assert!(holds(&restored, index), "seed {seed}: run {index} is whole");
+        }
+    }
+    Ok(())
+}

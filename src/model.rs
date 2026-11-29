@@ -492,7 +492,7 @@ pub(crate) struct ToolCall {
     pub(crate) arguments: String,
 }
 
-/// Most calls one reply may make (ADR 0200).
+/// Most calls one reply may make (ADR 0203).
 pub(crate) const MAX_CALLS: usize = 16;
 
 /// What one reply called.

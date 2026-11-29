@@ -2,7 +2,7 @@
 //! one model reply after another, each a command, a read, an edit, a patch or
 //! done, until the model says it is done. A route that takes function tools is
 //! offered the steps as tools (ADR 0185), and one reply may call several, which
-//! run in order (ADR 0200). Every step runs only after the person approves it.
+//! run in order (ADR 0203). Every step runs only after the person approves it.
 //! Every command runs in its own process group under the executor's timeout and
 //! is recorded in `results`, which the session's verdict reads; every read, edit
 //! and patch is recorded in `changes`. The loop stops at the model's `done`, at

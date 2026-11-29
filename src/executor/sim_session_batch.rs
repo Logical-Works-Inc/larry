@@ -1,4 +1,4 @@
-//! Several calls in one reply (larry#715, ADR 0200): each runs in order behind
+//! Several calls in one reply (larry#715, ADR 0203): each runs in order behind
 //! its own approval and is answered under its id, a declined or refused member
 //! holds back the `done` after it, a cancel and the step bound end the batch,
 //! and a batch that cannot be answered call by call runs nothing. Source: the
