@@ -195,7 +195,7 @@ fn run_to_deadline(
         made.dir.display()
     );
     let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
-    let task_id = identity::run_id(&task, &prepared.tenant)?;
+    let task_id = identity::run_id(&task, &prepared.tenant, |_| Ok(false))?;
     let limits = settings.ceilings.limits(&task, settings.timeout)?;
     let clock = Clock::virtual_at(Duration::from_secs(1_700_000_000));
     let stopped = Cell::new(false);

@@ -9,7 +9,7 @@
 //! kept as `<task>.recovered`, or `<task>.refused` when its bytes are refused.
 //!
 //! Liveness is the journal's own lock, never a process id: a task name is one
-//! canonical UUID version 7 text that a container cannot reuse, so no pid can
+//! canonical UUID text that a container cannot reuse, so no pid can
 //! claim another run's evidence (larry#182 defect 3). Recovery's owner reaches
 //! nothing, so a recovered task's body never runs again.
 //!
@@ -245,6 +245,19 @@ pub(super) fn recovered_evidence(
         }
     }
     Ok(None)
+}
+
+/// Whether anything of `task_id`'s run still stands among the journals: the journal itself
+/// or the evidence a recovery kept of it.
+///
+/// # Errors
+///
+/// [`ExecError::Journals`] when a path cannot be stat'ed.
+pub(super) fn stands(state: &Path, task_id: &str) -> Result<bool, ExecError> {
+    let journal = journal_path(state, task_id)
+        .try_exists()
+        .map_err(ExecError::Journals)?;
+    Ok(journal || recovered_evidence(state, task_id)?.is_some())
 }
 
 /// The owner a recovered run is restored with. The task body died with the

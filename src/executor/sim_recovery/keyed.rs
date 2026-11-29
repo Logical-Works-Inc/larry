@@ -25,7 +25,7 @@ use super::super::super::gate::{lease_start, task_settings, with_expiry};
 use super::super::super::identity;
 use super::super::super::journal_key::HostKey;
 use super::super::super::{ExecError, Task};
-use super::super::{Recovered, Recovery, journal_path};
+use super::super::{Recovered, Recovery, journal_path, stands};
 use super::{SEEDS, TestResult, scratch_directory, settings};
 use crate::admitted::admitted;
 use crate::faults::Faults;
@@ -203,9 +203,19 @@ fn sim_two_tenants_keep_separate_journal_keys() -> TestResult {
             rng.below(1 << 40)?
         );
         let task = Task::parse(asked.as_bytes())?;
-        let mine = identity::run_id(&task, &identity::named_tenant("sim-mine")?)?;
-        let theirs = identity::run_id(&task, &identity::named_tenant("sim-theirs")?)?;
+        let first = identity::named_tenant("sim-mine")?;
+        let second = identity::named_tenant("sim-theirs")?;
+        let mine = identity::run_id(&task, &first, |_| Ok(false))?;
+        let theirs = identity::run_id(&task, &second, |_| Ok(false))?;
         assert_ne!(mine, theirs, "seed {seed:#x}: one request, two runs");
+        for id in [&mine, &theirs] {
+            let version = lgwks_std::id::Uuid::parse(id)?.version();
+            assert_eq!(
+                version,
+                Some(8),
+                "seed {seed:#x}: nothing stands, so {id} is new"
+            );
+        }
 
         let state = scratch_directory()?;
         admitted_but_never_ticked(&state, &scopes, &mine)?;
@@ -227,6 +237,33 @@ fn sim_two_tenants_keep_separate_journal_keys() -> TestResult {
                 .exists(),
             "seed {seed:#x}: the copy under the other tenant's run is refused"
         );
+    }
+    Ok(())
+}
+
+/// larry#497: an id an earlier build used stands exactly while its journal or the evidence
+/// kept of it is there, and another run's files never make it stand.
+#[test]
+fn sim_a_run_id_stands_only_while_its_own_files_are_there() -> TestResult {
+    for seed in SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let id = format!("018f0000-0000-7000-8004-{:012x}", rng.below(1 << 40)?);
+        let other = format!("018f0000-0000-7000-8005-{:012x}", rng.below(1 << 40)?);
+        let state = scratch_directory()?;
+        let path = journal_path(&state, &id);
+        std::fs::create_dir_all(path.parent().ok_or("a journal has a directory")?)?;
+        assert!(!stands(&state, &id)?, "seed {seed:#x}: an empty state");
+        for extension in ["journal", "recovered", "refused"] {
+            let file = path.with_extension(extension);
+            std::fs::write(&file, b"")?;
+            assert!(stands(&state, &id)?, "seed {seed:#x}: {extension} stands");
+            assert!(
+                !stands(&state, &other)?,
+                "seed {seed:#x}: {extension} of another run"
+            );
+            std::fs::remove_file(&file)?;
+            assert!(!stands(&state, &id)?, "seed {seed:#x}: {extension} gone");
+        }
     }
     Ok(())
 }

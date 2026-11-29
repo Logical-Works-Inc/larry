@@ -238,7 +238,7 @@ impl World {
             made.dir.display()
         );
         let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
-        let task_id = identity::run_id(&task, &prepared.tenant)?;
+        let task_id = identity::run_id(&task, &prepared.tenant, |_| Ok(false))?;
         let limits = settings.ceilings.limits(&task, settings.timeout)?;
         let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
         let ran = |done: usize, _: usize| {
