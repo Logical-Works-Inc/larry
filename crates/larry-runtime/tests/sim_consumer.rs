@@ -7,6 +7,7 @@ mod seed;
 mod sim_kit;
 mod support;
 
+use larry_contracts::command::CommandAcceptance;
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_runtime::consumer::{ConsumerLimits, CursorError, MAX_PAGE_BYTES};
 use larry_runtime::owner::fixture::ScriptedOwner;
@@ -14,7 +15,8 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, reopen, replay, work};
 use support::{
-    TestRuntime, assert_state, command_id, operation, proposal, run, succeeded, tenant, unknown,
+    Client, TestRuntime, assert_state, command_id, operation, proposal, run, succeeded, tenant,
+    unknown,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -339,12 +341,12 @@ fn sim_consumer_duplicate_submit_never_duplicates_records() -> Outcome {
             reader(ScriptedOwner::scripted([succeeded(operation(15))]), 100)?;
         publish(&mut runtime, 15, 1)?;
         let body = read_work(15, 1, ReconciliationStrategy::IdempotentRetrySafe);
-        runtime.offer(15, &body)?;
         assert_eq!(
-            runtime.tick()?.duplicates(),
-            &[command_id(15)],
+            runtime.offer(15, &body)?,
+            CommandAcceptance::DuplicateReplay,
             "resubmit dedupes"
         );
+        runtime.tick()?;
         assert_eq!(
             drain(&mut runtime, 1)?,
             runtime.journal().len(),

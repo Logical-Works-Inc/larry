@@ -9,6 +9,7 @@ mod sim_kit;
 mod support;
 
 use larry_contracts::authority::Scope;
+use larry_contracts::command::CommandAcceptance;
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::state::RunState;
 use larry_runtime::error::RuntimeError;
@@ -20,8 +21,8 @@ use larry_runtime::runtime::{TickItem, TickReport};
 use seed::step;
 use sim_kit::{Offer, Sim, dispatch, read_work, reader, reopen, replay};
 use support::{
-    TestRuntime, assert_state, cancel, command_id, operation, proposal, run, succeeded, tenant,
-    unknown,
+    Client, TestRuntime, assert_state, cancel, command_id, operation, proposal, run, succeeded,
+    tenant, unknown,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -125,12 +126,12 @@ fn sim_cancel_resubmit_dedupes() -> Outcome {
             0,
             ReconciliationStrategy::RequiresHuman,
         );
-        runtime.submit(cancel(command_id(5), &body)?)?;
         assert_eq!(
-            runtime.tick()?.duplicates(),
-            &[command_id(5)],
+            runtime.submit(cancel(command_id(5), &body)?)?,
+            CommandAcceptance::DuplicateReplay,
             "cancel resubmit dedupes"
         );
+        runtime.tick()?;
         Ok((
             runtime.projection().receipts().len(),
             runtime.journal().len(),
@@ -190,15 +191,12 @@ fn sim_cancel_foreign_cancel_of_open_run_refused() -> Outcome {
                 lgwks_std::json::to_vec(&foreign)?.into_boxed_slice(),
             ),
         )?;
-        runtime.submit(command)?;
-        let tick = runtime.tick()?;
+        let refused = runtime.submit(command);
         assert!(
-            tick.refused().iter().any(|entry| {
-                entry.0 == TickItem::Command(command_id(9))
-                    && matches!(&entry.1, RuntimeError::RunTenantMismatch { .. })
-            }),
-            "foreign cancel is a typed denial: {tick:?}"
+            matches!(refused, Err(RuntimeError::RunTenantMismatch { .. })),
+            "foreign cancel is a typed denial: {refused:?}"
         );
+        runtime.tick()?;
         assert_state(runtime.projection(), run(8), RunState::Reconciling)?;
         Ok((
             runtime.projection().receipts().len(),
