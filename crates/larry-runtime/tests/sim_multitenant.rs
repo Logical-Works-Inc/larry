@@ -8,18 +8,20 @@ mod sim_kit;
 mod support;
 
 use larry_contracts::authority::Scope;
+use larry_contracts::command::CommandAcceptance;
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::state::RunState;
 use larry_runtime::error::RuntimeError;
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
 
-use larry_runtime::runtime::{TickItem, TickReport};
+use larry_runtime::runtime::TickReport;
 
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, reopen, replay, work};
 use support::{
-    TestRuntime, assert_state, command_id, operation, proposal, run, succeeded, tenant, unknown,
+    Client, TestRuntime, assert_state, command_id, operation, proposal, run, submit, succeeded,
+    tenant, unknown,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -80,14 +82,10 @@ fn sim_multitenant_same_run_bytes_refused_for_second_tenant() -> Outcome {
         assert_state(rt.projection(), run(1), RunState::Completed)?;
         let before = tenant_tally(&rt);
         let second = work(1, 2, 2, 5, ReconciliationStrategy::IdempotentRetrySafe);
-        rt.offer(2, &second)?;
-        let tick = rt.tick()?;
+        let refused = rt.submit(submit(command_id(2), &second)?);
         assert!(
-            tick.refused().iter().any(|entry| {
-                entry.0 == TickItem::Command(command_id(2))
-                    && matches!(&entry.1, RuntimeError::RunTenantMismatch { .. })
-            }),
-            "second tenant is a typed denial: {tick:?}"
+            matches!(refused, Err(RuntimeError::RunTenantMismatch { .. })),
+            "second tenant is a typed denial: {refused:?}"
         );
         assert_eq!(
             tenant_tally(&rt),
@@ -159,20 +157,11 @@ fn sim_multitenant_run_tenant_mismatch_refused() -> Outcome {
                 lgwks_std::json::to_vec(&trespass)?.into_boxed_slice(),
             ),
         )?;
-        match rt.submit(cmd) {
-            Err(RuntimeError::Command(_)) | Err(RuntimeError::RunTenantMismatch { .. }) => {}
-            Ok(()) => {
-                let tick = rt.tick()?;
-                assert!(
-                    tick.refused().iter().any(|entry| {
-                        entry.0 == TickItem::Command(command_id(6))
-                            && matches!(&entry.1, RuntimeError::RunTenantMismatch { .. })
-                    }),
-                    "trespassing submit is a typed denial: {tick:?}"
-                );
-            }
-            Err(other) => return Err(other.into()),
-        }
+        let refused = rt.submit(cmd);
+        assert!(
+            matches!(refused, Err(RuntimeError::RunTenantMismatch { .. })),
+            "trespassing submit is a typed denial: {refused:?}"
+        );
         assert_eq!(
             tenant_tally(&rt),
             before,
@@ -207,15 +196,12 @@ fn sim_multitenant_foreign_cancel_refused() -> Outcome {
                 lgwks_std::json::to_vec(&foreign)?.into_boxed_slice(),
             ),
         )?;
-        rt.submit(cmd)?;
-        let tick = rt.tick()?;
+        let refused = rt.submit(cmd);
         assert!(
-            tick.refused().iter().any(|entry| {
-                entry.0 == TickItem::Command(command_id(8))
-                    && matches!(&entry.1, RuntimeError::RunTenantMismatch { .. })
-            }),
-            "foreign cancel is a typed denial: {tick:?}"
+            matches!(refused, Err(RuntimeError::RunTenantMismatch { .. })),
+            "foreign cancel is a typed denial: {refused:?}"
         );
+        rt.tick()?;
         assert_eq!(tenant_tally(&rt), before, "refusal records no foreign fact");
         assert_state(rt.projection(), run(7), RunState::Completed)?;
         Ok(before)
@@ -494,23 +480,11 @@ fn sim_multitenant_conflicting_cancel_across_tenants_refused() -> Outcome {
             0,
             ReconciliationStrategy::RequiresHuman,
         );
-        match rt.submit(cancel(command_id(25), &foreign)?) {
-            Err(RuntimeError::Command(_)) => {}
-            Ok(()) => {
-                let result = rt.tick()?;
-                assert!(
-                    result.refused().iter().any(|entry| {
-                        entry.0 == TickItem::Command(command_id(25))
-                            && matches!(
-                                &entry.1,
-                                RuntimeError::Command(_) | RuntimeError::RunTenantMismatch { .. }
-                            )
-                    }),
-                    "cross-tenant cancel is a typed denial, got {result:?}"
-                );
-            }
-            Err(other) => return Err(other.into()),
-        }
+        let refused = rt.submit(cancel(command_id(25), &foreign)?);
+        assert!(
+            matches!(refused, Err(RuntimeError::Command(_))),
+            "cross-tenant cancel is a typed denial, got {refused:?}"
+        );
         assert_state(rt.projection(), run(25), RunState::Cancelled)?;
         Ok(tenant_tally(&rt))
     })
@@ -607,8 +581,12 @@ fn sim_multitenant_duplicate_never_disturbs_sibling() -> Outcome {
             ReconciliationStrategy::IdempotentRetrySafe,
         )?;
         let repeat = read_work(30, 1, ReconciliationStrategy::IdempotentRetrySafe);
-        rt.offer(30, &repeat)?;
-        assert_eq!(rt.tick()?.duplicates(), &[command_id(30)], "repeat dedupes");
+        assert_eq!(
+            rt.offer(30, &repeat)?,
+            CommandAcceptance::DuplicateReplay,
+            "repeat dedupes"
+        );
+        rt.tick()?;
         assert_state(rt.projection(), run(31), RunState::Completed)?;
         Ok(tenant_tally(&rt))
     })

@@ -20,7 +20,8 @@ use lgwks_macros::Error;
 use lgwks_std::json;
 
 use crate::governance::read::ReadFault;
-use read::{Job, Kind, Mutant, Outcome};
+pub(crate) use read::{EntryFault, Mutant, Outcome, judged};
+use read::{Job, Kind};
 
 /// Bytes one JSON file of the judged run may hold: a plan or a shard lists a few mutants.
 const MAX_JSON_BYTES: u64 = 4_194_304;

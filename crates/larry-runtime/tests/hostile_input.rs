@@ -1,7 +1,7 @@
 //! E63 hostile-input falsifiers at Larry's public command boundary.
 //!
 //! These cases exercise untrusted bytes and untrusted declarations through
-//! `Runtime::submit` and `Runtime::tick`. They do not model a canonical owner:
+//! `Runtime::submit_protocol` and `Runtime::tick`. They do not model a canonical owner:
 //! the scripted owner exists solely to prove that refused input caused zero
 //! dispatches, reconciliations, outcomes, or terminal receipts.
 
@@ -15,10 +15,10 @@ use larry_contracts::state::RunState;
 use larry_runtime::error::RuntimeError;
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
-use larry_runtime::runtime::TickItem;
 
 use support::{
-    assert_state, command_id, operation, proposal, run, runtime_with, submit, succeeded, tenant,
+    Client, assert_state, command_id, operation, proposal, run, runtime_with, submit, succeeded,
+    tenant,
 };
 
 /// Places arbitrary caller bytes in a valid submit envelope.
@@ -63,17 +63,13 @@ fn e63_malformed_work_payload_is_refused_before_authorization_or_effects()
         &[Scope::FileRead],
         100,
     )?;
-    runtime.submit(hostile_submit(1, 1, br#"{"run":"not-a-complete-payload"#)?)?;
-
-    let report = runtime.tick()?;
-
+    let refused = runtime.submit(hostile_submit(1, 1, br#"{"run":"not-a-complete-payload"#)?);
     assert!(
-        report.refused().iter().any(|entry| {
-            entry.0 == TickItem::Command(command_id(1))
-                && matches!(&entry.1, RuntimeError::Codec(_))
-        }),
-        "a malformed proposal must surface the typed codec denial: {report:?}"
+        matches!(refused, Err(RuntimeError::Codec(_))),
+        "a malformed proposal must surface the typed codec denial: {refused:?}"
     );
+
+    assert!(runtime.tick()?.admitted().is_empty());
     assert!(runtime.projection().intents().is_empty());
     assert!(runtime.projection().receipts().is_empty());
     assert!(runtime.journal().is_empty());
@@ -117,21 +113,17 @@ fn e63_foreign_cancel_is_refused_before_journal_or_state_mutation()
     let before_state = runtime.projection().run_state(run(4));
     let before_dispatches = runtime.owner().dispatched().len();
     let payload = lgwks_std::json::to_vec(&body)?;
-    runtime.submit(hostile_command(5, 2, CommandKind::Cancel, &payload)?)?;
-
-    let report = runtime.tick()?;
-
+    let refused = runtime.submit(hostile_command(5, 2, CommandKind::Cancel, &payload)?);
     assert!(
-        report.refused().iter().any(|entry| {
-            entry.0 == TickItem::Command(command_id(5))
-                && matches!(
-                    &entry.1,
-                    RuntimeError::RunTenantMismatch { run: rejected, expected, got }
-                        if *rejected == run(4) && *expected == tenant(1) && *got == tenant(2)
-                )
-        }),
-        "the foreign cancel is a typed denial: {report:?}"
+        matches!(
+            refused,
+            Err(RuntimeError::RunTenantMismatch { run: rejected, expected, got })
+                if rejected == run(4) && expected == tenant(1) && got == tenant(2)
+        ),
+        "the foreign cancel is a typed denial: {refused:?}"
     );
+
+    assert!(runtime.tick()?.admitted().is_empty());
     assert!(
         runtime.journal().command(command_id(5)).is_none(),
         "the foreign cancel was never admitted"

@@ -71,15 +71,6 @@ impl DisplayedEffect {
     }
 }
 
-/// One bounded queued command with its optional immutable display evidence.
-#[derive(Debug)]
-pub(super) struct ReadyCommand {
-    /// Envelope to admit.
-    pub(super) command: Command,
-    /// Display evidence, kept outside untrusted proposal bytes.
-    pub(super) display: Option<DisplayedEffect>,
-}
-
 impl<P, O> Runtime<P, O>
 where
     P: ProjectionBackend + Default,
@@ -88,7 +79,7 @@ where
     /// Resolves a command for display under one independently sufficient grant.
     /// The caller is the authenticated host, not a model. This does not submit,
     /// reserve or dispatch. The host displays the returned canonical identity
-    /// and supplies the same value to [`Self::submit_displayed`].
+    /// and supplies the same value to [`Self::submit_protocol`].
     ///
     /// # Errors
     /// Refuses unsupported owners, malformed/oversized commands, non-submit
@@ -143,28 +134,6 @@ where
                 grant.expiry().min(self.settings.validity.valid_until),
             ),
             presenter: holder,
-        })
-    }
-
-    /// Queues the exact display evidence alongside the command, subject to the
-    /// existing queue bound. Admission re-resolves rather than trusting it.
-    ///
-    /// # Errors
-    /// Refuses changed command identity and queue saturation, without enqueueing.
-    pub fn submit_displayed(
-        &mut self,
-        command: Command,
-        display: DisplayedEffect,
-    ) -> Result<(), RuntimeError> {
-        if command_digest(&command)? != display.command {
-            return Err(BindingError::Changed {
-                field: BindingField::Command,
-            }
-            .into());
-        }
-        self.enqueue(ReadyCommand {
-            command,
-            display: Some(display),
         })
     }
 
