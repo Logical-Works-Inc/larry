@@ -12,11 +12,14 @@
 //! edge has no TLS, so with a certificate the edge takes a loopback port of its
 //! own and [`front`] takes the public one; without one a bearer key is only ever
 //! served inside this host. What the host did is said and counted by `observe`
-//! (larry#727, ADR 0189).
+//! (larry#727, ADR 0189), which `App::observe` tells of every answer the edge
+//! writes (larry#504).
 
 mod error;
 mod front;
 mod observe;
+mod requests;
+mod submit;
 mod tls;
 
 use std::collections::BTreeMap;
@@ -24,7 +27,7 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::sync::{Arc, RwLock};
 
-use lgwks_bot::app::{App, Effect, Method, Principal, RequestHeaders};
+use lgwks_bot::app::{Answered, App, Effect, Method, Principal, RequestHeaders};
 use lgwks_bot::rt::edge::EdgeStop;
 use lgwks_bot::rt::sync::CancellationToken;
 use lgwks_std::hash::Digest;
@@ -32,7 +35,7 @@ use lgwks_std::hash::Digest;
 use crate::executor::{ExecError, admit_name, state_ledger};
 
 pub use error::ServeError;
-use observe::{Observed, Refusal, Route};
+use observe::{Heard, Observed, Refusal, Route};
 
 /// The variable naming the address `larry serve` binds.
 const ADDR_VAR: &str = "LARRY_SERVE_ADDR";
@@ -311,15 +314,30 @@ pub fn revoke_key(read: impl Fn(&str) -> Option<String>, tenant: &str) -> Result
     }
 }
 
-/// The routes Larry serves, each a transition on its tenant's cell, behind the
-/// key check. The check tells `observed` of each refusal and each route of the
-/// request it answered.
+/// The routes Larry answers itself, each a transition on its tenant's cell, behind
+/// the key check. `observed` is told of each refusal by the check, of each request a
+/// route answers, and of every answer the edge wrote.
 fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
     let refusals = Arc::clone(observed);
-    let health = Arc::clone(observed);
-    let whoami = Arc::clone(observed);
-    let metrics = Arc::clone(observed);
+    let edge = Arc::clone(observed);
+    let handler = |route: Route| {
+        let observed = Arc::clone(observed);
+        move |_: &mut (), who: &Principal, (): ()| {
+            observed.served(who.as_str(), route);
+            let body = match route {
+                Route::Health => HEALTH_BODY.as_bytes().to_vec(),
+                Route::Whoami => lgwks_std::json::json!({ "principal": who.as_str() })
+                    .to_string()
+                    .into_bytes(),
+                Route::Metrics => observed.metrics(who.as_str()),
+                // A submit is answered on the command pool, by `submit`.
+                Route::Tasks => Vec::new(),
+            };
+            vec![Effect::reply(200, body)]
+        }
+    };
     App::new(APP_NAME)
+        .observe(move |answered: &Answered<'_>| edge.heard(&Heard::from(answered)))
         .authenticate(move |tenant: &str, headers: &RequestHeaders<'_>| {
             let bearer = headers.bearer();
             let who = bearer.and_then(|token| judge(&snapshot, tenant, token));
@@ -329,31 +347,9 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
             }
             who
         })
-        .route_as(
-            Method::GET,
-            HEALTH_PATH,
-            move |_: &mut (), who: &Principal, (): ()| {
-                health.served(who.as_str(), Route::Health);
-                vec![Effect::reply(200, HEALTH_BODY.as_bytes().to_vec())]
-            },
-        )
-        .route_as(
-            Method::GET,
-            WHOAMI_PATH,
-            move |_: &mut (), who: &Principal, (): ()| {
-                whoami.served(who.as_str(), Route::Whoami);
-                let body = lgwks_std::json::json!({ "principal": who.as_str() });
-                vec![Effect::reply(200, body.to_string().into_bytes())]
-            },
-        )
-        .route_as(
-            Method::GET,
-            METRICS_PATH,
-            move |_: &mut (), who: &Principal, (): ()| {
-                metrics.served(who.as_str(), Route::Metrics);
-                vec![Effect::reply(200, metrics.metrics(who.as_str()))]
-            },
-        )
+        .route_as(Method::GET, HEALTH_PATH, handler(Route::Health))
+        .route_as(Method::GET, WHOAMI_PATH, handler(Route::Whoami))
+        .route_as(Method::GET, METRICS_PATH, handler(Route::Metrics))
 }
 
 /// The signals `larry serve` watches, registered before the serving line is
@@ -444,9 +440,11 @@ fn behind_front(
 
 /// `larry serve`: bind, register the stop and reload signals, `announce` the origin
 /// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
-/// and drain. Each SIGHUP re-reads the key store and prints one reload line, and each
-/// refused bearer and answered route prints one event line. With a certificate the
-/// origin is `https` and a stop prints one line counting how the TLS connections ended.
+/// and drain, submitted runs included; a run reads `env`. Each SIGHUP re-reads the key
+/// store and prints one reload line, and each refused bearer, answered route and other
+/// answer of the edge, a submit among them, prints one event line; each SIGHUP and the
+/// stop print the request totals. With a certificate the origin is `https` and a stop
+/// prints one line counting how the TLS connections ended.
 ///
 /// The signal watcher and the TLS front are scoped threads the scope joins before
 /// this returns. The line writer is joined too, unless its reader has stopped
@@ -460,6 +458,7 @@ fn behind_front(
 /// start or panicked, or [`ServeError::Host`] from the edge.
 pub fn run(
     settings: Settings,
+    env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     announce: impl FnOnce(&str, usize) -> io::Result<()>,
 ) -> Result<(), ServeError> {
     let bind_error = |cause| ServeError::Bind {
@@ -476,13 +475,16 @@ pub fn run(
     let state = settings.state;
     let snapshot = Arc::new(RwLock::new(settings.keys));
     let (observed, writer) = observe::start()?;
-    let app = app(Arc::clone(&snapshot), &observed);
+    let app = submit::mount(app(Arc::clone(&snapshot), &observed), env, &observed);
     let stop = EdgeStop::new();
     let done = CancellationToken::new();
     let closing = CancellationToken::new();
     let served = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
-            signals.wait(&done, || observed.reloaded(&reload(&snapshot, &state)));
+            signals.wait(&done, || {
+                observed.totals();
+                observed.reloaded(&reload(&snapshot, &state));
+            });
             closing.cancel();
             stop.stop();
         });
@@ -491,7 +493,7 @@ pub fn run(
             let lines = Arc::clone(&observed);
             scope.spawn(move || {
                 let limits = front::Limits::SERVE;
-                let said = move |line: &lgwks_std::json::Value| lines.front(line);
+                let said = move |line: &lgwks_std::json::Value| lines.host_line(line);
                 let served = lgwks_bot::rt::runtime::block_on(front::serve(
                     public, edge, config, limits, closing, said,
                 ));
@@ -514,10 +516,12 @@ pub fn run(
                 .map_err(|panic| io::Error::other(crate::panic_text(&*panic)))
                 .and_then(|served| served)
                 .map_err(ServeError::Front)?;
-            observed.front(&tally.line());
+            observed.host_line(&tally.line());
         }
         served
     });
+    // The edge returned, so its observer has heard every answer.
+    observed.totals();
     let written = writer.finish(&observed);
     served.and(written)
 }

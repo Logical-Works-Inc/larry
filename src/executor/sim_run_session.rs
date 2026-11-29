@@ -25,6 +25,10 @@ use crate::model::{Draft, Kind, Route, Usage, tenant_namespace};
 #[path = "sim_session_tools.rs"]
 mod tools;
 
+/// Each step and model call of a session as its own effect (larry#771).
+#[path = "sim_session_intents.rs"]
+mod intents;
+
 /// Every scope a terminal session on the host needs.
 const HOST_POLICY: &str =
     "file.read,file.write,process.spawn,model.invoke,model.command,net.egress";

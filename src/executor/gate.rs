@@ -69,6 +69,15 @@ const TASK_COST: u64 = 1;
 /// budget and its fence's offline ceiling.
 const MAX_EFFECTS: u32 = 114;
 
+/// The most effects one terminal session submits (larry#771): its setup; one model call for
+/// each of 256 steps and up to two refused replies before it, 8 window shrinks and one drop
+/// of the tools; each of the 256 steps; and the apply of its change.
+pub(super) const MAX_SESSION_EFFECTS: u32 = 1_035;
+
+/// The runs a session's effects take in the run table, one each: its durable journal retires
+/// none.
+const MAX_SESSION_RUNS: usize = 1_035;
+
 /// The scopes the executor is capable of. The capability snapshot pins them,
 /// so the policy alone decides what a task may do.
 const EXECUTOR_CAPABILITIES: [Scope; 6] = [
@@ -131,19 +140,33 @@ const SERVED_TENANTS: usize = 1;
 /// always names the same revision and a changed policy names a different one,
 /// rather than a constant only this build knows (larry#212).
 pub(super) fn task_settings(policy: &BTreeSet<Scope>) -> RuntimeSettings {
+    settings_for(policy, MAX_EFFECTS)
+}
+
+/// The settings a terminal session runs under: a task's, with room for each step and model
+/// call as its own effect (larry#771). Recovery restores every journal under them, since they
+/// hold whatever a task's journal holds too.
+pub(super) fn session_settings(policy: &BTreeSet<Scope>) -> RuntimeSettings {
+    let mut settings = settings_for(policy, MAX_SESSION_EFFECTS);
+    settings.run_capacity = MAX_SESSION_RUNS;
+    settings
+}
+
+/// The settings of a run that submits at most `effects` effects.
+fn settings_for(policy: &BTreeSet<Scope>, effects: u32) -> RuntimeSettings {
     let mut settings = RuntimeSettings::with_defaults(
         PolicySnapshot::new(policy_revision(policy), policy.clone()),
         CapabilitySnapshot::new(EXECUTOR_CAPABILITIES.iter().copied().collect()),
         ValiditySnapshot::new(SystemTime::UNIX_EPOCH),
         BudgetUnit::Requests,
-        u64::from(MAX_EFFECTS),
+        u64::from(effects),
     );
     settings.max_tenants = SERVED_TENANTS;
     // The operator's policy and fence action are read once, before the run, and
     // nothing the run can reach changes them, so the run's whole named work is
     // its offline exposure (E71): the runtime's default of 64 would refuse the
     // last model calls and every command of a 64-file brief.
-    settings.offline_dispatch_bound = MAX_EFFECTS;
+    settings.offline_dispatch_bound = effects;
     settings
 }
 
@@ -390,13 +413,37 @@ pub(super) struct Record<'a> {
 /// Admits `subject`, runs `run` as the run's first effect, then hands what it
 /// made to `then`, which submits each later effect through the same runtime and
 /// journal and returns the report (larry#768).
+pub(super) fn admit_then<'env, T: 'env>(
+    subject: Subject<'env>,
+    gate: Gate<'_>,
+    run: impl FnOnce() -> Result<T, ExecError> + 'env,
+    then: impl FnOnce(T, &mut steps::Commands<'env, '_>) -> Result<Report, ExecError>,
+) -> Result<Report, ExecError> {
+    admit(subject, gate, task_settings, run, then)
+}
+
+/// [`admit_then`] for a terminal session, whose runtime holds room for each of its steps
+/// and model calls (larry#771).
+///
+/// A session names no idempotency key, so it keeps no keyed record.
+pub(super) fn admit_session<'env, T: 'env>(
+    subject: Subject<'env>,
+    gate: Gate<'_>,
+    run: impl FnOnce() -> Result<T, ExecError> + 'env,
+    then: impl FnOnce(T, &mut steps::Commands<'env, '_>) -> Result<Report, ExecError>,
+) -> Result<Report, ExecError> {
+    admit(subject, gate, session_settings, run, then)
+}
+
+/// The admission both doors share, under the settings `sized` builds from the policy.
 ///
 /// The run's liveness lock is taken first, before its journal exists, and released after the
 /// journal is gone, so no other executor's recovery opens this run's journal (larry#456) and
 /// nothing a retry answers from is read outside it (larry#834).
-pub(super) fn admit_then<'env, T: 'env>(
+fn admit<'env, T: 'env>(
     subject: Subject<'env>,
     gate: Gate<'_>,
+    sized: fn(&BTreeSet<Scope>) -> RuntimeSettings,
     run: impl FnOnce() -> Result<T, ExecError> + 'env,
     then: impl FnOnce(T, &mut steps::Commands<'env, '_>) -> Result<Report, ExecError>,
 ) -> Result<Report, ExecError> {
@@ -404,7 +451,7 @@ pub(super) fn admit_then<'env, T: 'env>(
     private_tree(&settings.state_dir, &[JOURNALS_DIR]).map_err(ExecError::Journals)?;
     // `None` is a live run with this id.
     let lock = RunLock::take(&settings.state_dir, gate.task_id)?;
-    let finished = under_lock(subject, gate, lock.is_some(), run, then);
+    let finished = under_lock(subject, gate, lock.is_some(), sized, run, then);
     // A release fault never hides the task's own outcome: it fails a success, and beside a
     // failure it is an event of its own (larry#515).
     match (lock.map(RunLock::release), finished) {
@@ -419,11 +466,12 @@ pub(super) fn admit_then<'env, T: 'env>(
     }
 }
 
-/// [`admit_then`] under the run's lock; `locked` is whether this call holds it.
+/// [`admit`] under the run's lock; `locked` is whether this call holds it.
 fn under_lock<'env, T: 'env>(
     subject: Subject<'env>,
     gate: Gate<'_>,
     locked: bool,
+    sized: fn(&BTreeSet<Scope>) -> RuntimeSettings,
     run: impl FnOnce() -> Result<T, ExecError> + 'env,
     then: impl FnOnce(T, &mut steps::Commands<'env, '_>) -> Result<Report, ExecError>,
 ) -> Result<Report, ExecError> {
@@ -461,7 +509,7 @@ fn under_lock<'env, T: 'env>(
     // One settings record decides the policy revision, the admission lease and
     // the security generation the fence starts at, so the executor keeps no
     // copy of any of them (larry#212).
-    let run_settings = with_expiry(task_settings(policy), now).map_err(ExecError::Gate)?;
+    let run_settings = with_expiry(sized(policy), now).map_err(ExecError::Gate)?;
     #[cfg(test)]
     let run_settings = {
         let mut bounded = run_settings;

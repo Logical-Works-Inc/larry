@@ -11,6 +11,8 @@ mod coverage;
 mod larry_guard;
 #[path = "support/serve_cli.rs"]
 mod serve_cli;
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
 
 use std::error::Error;
 use std::net::SocketAddr;
