@@ -9,9 +9,13 @@
 //! CWE-20 (hostile identity bytes), RFC 3339 pre-epoch instants, larry#197
 //! (tenant isolation), E65 (display binding), Cell 04 (run-state algebra).
 
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
+use admitted::admitted;
 use larry_contracts::authority::{
     AttenuationRequest, Budget, BudgetUnit, Grant, ResourcePolicy, Scope, SecurityEpoch,
 };
@@ -59,8 +63,8 @@ fn instant(secs: u64) -> Result<SystemTime, Box<dyn std::error::Error>> {
 /// The scope a workspace view is bound to.
 fn scope(tenant: u8, workspace: u8) -> WorkspaceScope {
     WorkspaceScope::new(
-        TenantId::from_bytes([tenant; 16]),
-        WorkspaceId::from_bytes([workspace; 16]),
+        admitted(TenantId::from_bytes, [tenant; 16]),
+        admitted(WorkspaceId::from_bytes, [workspace; 16]),
     )
 }
 
@@ -92,7 +96,7 @@ fn sim_workspace_scope_and_version_roundtrip_assert_exact_bindings() -> Outcome 
         // excludes, and leave their definition lines uncovered.
         let scope_of: fn(&WorkBoard) -> WorkspaceScope = std::hint::black_box(WorkBoard::scope);
         assert_eq!(scope_of(&board), board_scope, "the board keeps its scope");
-        let run = RunId::from_bytes([tenant; 16]);
+        let run = admitted(RunId::from_bytes, [tenant; 16]);
         let item = WorkItem::new(board_scope, run, "resume", version, RunState::Admitted)?;
         let version_of: fn(&WorkItem) -> WorkVersion = std::hint::black_box(WorkItem::version);
         assert_eq!(version_of(&item), version, "the version reads back exactly");
@@ -112,7 +116,7 @@ fn sim_workspace_scope_and_version_roundtrip_assert_exact_bindings() -> Outcome 
         let mut board = board;
         board.upsert(WorkItem::new(
             scope(1, 1),
-            RunId::from_bytes([7; 16]),
+            admitted(RunId::from_bytes, [7; 16]),
             "held",
             version,
             RunState::Admitted,
@@ -121,9 +125,9 @@ fn sim_workspace_scope_and_version_roundtrip_assert_exact_bindings() -> Outcome 
         controller.continue_work(
             &mut missing,
             ContinueRequest::new(
-                CommandId::from_bytes([7; 16]),
+                admitted(CommandId::from_bytes, [7; 16]),
                 scope(1, 1),
-                RunId::from_bytes([7; 16]),
+                admitted(RunId::from_bytes, [7; 16]),
                 u64::MAX,
             ),
         )?
@@ -134,17 +138,18 @@ fn sim_workspace_scope_and_version_roundtrip_assert_exact_bindings() -> Outcome 
     );
     // A receipt binds the exact request, version and operation it names.
     let request = ContinueRequest::new(
-        CommandId::from_bytes([3; 16]),
+        admitted(CommandId::from_bytes, [3; 16]),
         scope(1, 1),
-        RunId::from_bytes([3; 16]),
+        admitted(RunId::from_bytes, [3; 16]),
         4,
     );
-    let receipt = ContinueReceipt::new(request, version, OperationId::from_bytes([5; 16]));
+    let receipt =
+        ContinueReceipt::new(request, version, admitted(OperationId::from_bytes, [5; 16]));
     assert_eq!(receipt.request, request);
     assert_eq!(receipt.version, version);
     assert_eq!(
         receipt.operation,
-        OperationId::from_bytes([5; 16]),
+        admitted(OperationId::from_bytes, [5; 16]),
         "the operation identity is the one named"
     );
     assert_eq!(
@@ -196,7 +201,7 @@ fn sim_contract_constructors_execute_out_of_line_with_exact_values() -> Outcome 
     // constructor's own signature; only the indirection is this test's.
     let new_request: fn(_, _, _, _, _) -> Result<EffectRequest, AuthorityError> =
         outlined(EffectRequest::new);
-    let operation = OperationId::from_bytes([0xA5; 16]);
+    let operation = admitted(OperationId::from_bytes, [0xA5; 16]);
     let before_epoch = SystemTime::UNIX_EPOCH
         .checked_sub(Duration::from_secs(1))
         .ok_or("the platform must hold one second before the epoch")?;
@@ -297,7 +302,7 @@ fn sim_model_command_scope_maps_to_its_own_capability() -> Outcome {
     );
     // A policy that refuses only ModelCommand denies exactly it, first.
     let request = EffectRequest::new(
-        OperationId::from_bytes([9; 16]),
+        admitted(OperationId::from_bytes, [9; 16]),
         scopes(&[Scope::FileRead, Scope::ModelCommand]),
         1,
         BudgetUnit::Requests,
@@ -508,8 +513,8 @@ fn sim_security_epoch_display_grant_depth_and_policy_accessors() -> Outcome {
     assert_eq!(full.allowed().len(), 2);
     // A grant past the delegation bound is refused naming the bound, however
     // it is constructed: directly and through attenuation.
-    let tenant = TenantId::from_bytes([1; 16]);
-    let holder = WorkerId::from_bytes([2; 16]);
+    let tenant = admitted(TenantId::from_bytes, [1; 16]);
+    let holder = admitted(WorkerId::from_bytes, [2; 16]);
     assert_eq!(
         Grant::new(
             tenant,
@@ -532,7 +537,7 @@ fn sim_security_epoch_display_grant_depth_and_policy_accessors() -> Outcome {
     )?;
     assert_eq!(root.delegation_depth(), 3, "depth three is the last rung");
     let request = AttenuationRequest::new(
-        WorkerId::from_bytes([9; 16]),
+        admitted(WorkerId::from_bytes, [9; 16]),
         scopes(&[Scope::FileRead]),
         Budget::new(10, BudgetUnit::Tokens),
         instant(900)?,

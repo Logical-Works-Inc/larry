@@ -76,6 +76,7 @@ pub(crate) use confine::Platform;
 pub(crate) use container::{ContainerProof, container_proof};
 pub use error::ExecError;
 pub use gate::admit_egress;
+pub(crate) use identity::admit_name;
 pub(crate) use island::Isolation;
 pub(crate) use keys::state_ledger;
 pub use keys::{
@@ -316,8 +317,7 @@ impl Settings {
         let state_dir = state_dir(&read)?;
         let (ceilings, timeout) = ceiling::Ceilings::from_env(&read)?;
         let path = read("PATH").ok_or(ExecError::PathUnset)?;
-        let store = Ledger::open(&state_dir)?;
-        let (tenant, tenant_text) = store.selected_tenant(&state_dir, &read)?;
+        let (store, tenant, tenant_text) = Ledger::open_selected(&state_dir, &read)?;
         // One spelling for every downstream path: a relative or symlinked state
         // directory canonicalizes here, once, so workspaces, journals and git
         // never see two spellings of one directory (larry#211).

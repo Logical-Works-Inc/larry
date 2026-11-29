@@ -4,9 +4,13 @@
 
 #![cfg(feature = "serde")]
 
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
+
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
+use admitted::admitted;
 use larry_contracts::authority::{
     Budget, BudgetUnit, Grant, MAX_DELEGATION_DEPTH, Scope, SecurityEpoch,
 };
@@ -61,7 +65,7 @@ fn mismatch(record: &str, stored: ContentDigest, derived: ContentDigest) -> Stri
 fn grant(tenant: TenantId, depth: u8) -> Result<Grant, AuthorityError> {
     Grant::new(
         tenant,
-        WorkerId::from_bytes([2; 16]),
+        admitted(WorkerId::from_bytes, [2; 16]),
         BTreeSet::from([Scope::FileRead]),
         Budget::new(7, BudgetUnit::Tokens),
         SystemTime::UNIX_EPOCH,
@@ -76,7 +80,7 @@ fn command(
     payload: &[u8],
 ) -> Result<Command, OrderingError> {
     Command::new(
-        CommandId::from_bytes([3; 16]),
+        admitted(CommandId::from_bytes, [3; 16]),
         tenant,
         parents,
         CommandContent::new(CommandKind::Submit, payload.into()),
@@ -91,7 +95,7 @@ fn event(
 ) -> Result<Event, OrderingError> {
     Event::new(
         tenant,
-        RunId::from_bytes([4; 16]),
+        admitted(RunId::from_bytes, [4; 16]),
         EventSequence::FIRST,
         parents,
         EventKind::StateTransition,
@@ -102,8 +106,8 @@ fn event(
 /// A terminal receipt of `tenant` with `disposition`.
 fn receipt(tenant: TenantId, disposition: TerminalDisposition) -> TerminalReceipt {
     TerminalReceipt::publish(
-        OperationId::from_bytes([5; 16]),
-        RunId::from_bytes([4; 16]),
+        admitted(OperationId::from_bytes, [5; 16]),
+        admitted(RunId::from_bytes, [4; 16]),
         tenant,
         disposition,
     )
@@ -125,7 +129,7 @@ fn binding(revision: u64) -> Outcome<EffectBinding> {
 
 #[test]
 fn a_decoded_grant_past_max_depth_is_refused() -> Outcome {
-    let tenant = TenantId::from_bytes([1; 16]);
+    let tenant = admitted(TenantId::from_bytes, [1; 16]);
     let held = grant(tenant, MAX_DELEGATION_DEPTH)?;
     assert_eq!(json::from_str::<Grant>(&json::to_string(&held)?)?, held);
     for depth in [MAX_DELEGATION_DEPTH.saturating_add(1), 200, u8::MAX] {
@@ -139,7 +143,7 @@ fn a_decoded_grant_past_max_depth_is_refused() -> Outcome {
 
 #[test]
 fn a_decoded_command_with_a_tampered_digest_is_refused() -> Outcome {
-    let tenant = TenantId::from_bytes([1; 16]);
+    let tenant = admitted(TenantId::from_bytes, [1; 16]);
     let held = command(tenant, Vec::new(), b"run the tests")?;
     assert_eq!(json::from_str::<Command>(&json::to_string(&held)?)?, held);
     let forged = ContentDigest::over(&[b"forged"]);
@@ -163,7 +167,11 @@ fn a_decoded_command_with_a_tampered_digest_is_refused() -> Outcome {
         &mismatch("command content", content, other.digest()),
     );
     // Another tenant's envelope keeps the content but not the envelope digest.
-    let neighbour = command(TenantId::from_bytes([9; 16]), Vec::new(), b"run the tests")?;
+    let neighbour = command(
+        admitted(TenantId::from_bytes, [9; 16]),
+        Vec::new(),
+        b"run the tests",
+    )?;
     assert_refused::<Command>(
         &forge(&held, &["tenant"], &neighbour.tenant())?,
         &mismatch(
@@ -177,7 +185,7 @@ fn a_decoded_command_with_a_tampered_digest_is_refused() -> Outcome {
 
 #[test]
 fn a_decoded_event_receipt_or_binding_with_a_tampered_digest_is_refused() -> Outcome {
-    let tenant = TenantId::from_bytes([1; 16]);
+    let tenant = admitted(TenantId::from_bytes, [1; 16]);
     let forged = ContentDigest::over(&[b"forged"]);
 
     let fact = event(tenant, Vec::new(), b"fact")?;
@@ -209,9 +217,9 @@ fn a_decoded_event_receipt_or_binding_with_a_tampered_digest_is_refused() -> Out
     assert_refused::<EffectBinding>(&forge(&shown, &["policy_revision"], &2_u64)?, &told);
     // The binding is refused where it is nested, inside a journaled intent.
     let intent = EffectIntent::new(
-        EffectId::from_bytes([6; 16]),
-        OperationId::from_bytes([5; 16]),
-        RunId::from_bytes([4; 16]),
+        admitted(EffectId::from_bytes, [6; 16]),
+        admitted(OperationId::from_bytes, [5; 16]),
+        admitted(RunId::from_bytes, [4; 16]),
         tenant,
         ReconciliationStrategy::RequiresHuman,
         SecurityEpoch::INITIAL,
@@ -233,7 +241,7 @@ fn sim_every_value_a_constructor_refuses_is_refused_on_decode() -> Outcome {
     let (mut accepted, mut refused) = (0_u32, 0_u32);
     for seed in 0..512 {
         let mut rng = Seeded::from_seed(seed);
-        let tenant = TenantId::from_bytes([u8::try_from(rng.below(250)?)?; 16]);
+        let tenant = admitted(TenantId::from_bytes, [u8::try_from(rng.below(250)?)?; 16]);
 
         let depth = u8::try_from(rng.below(256)?)?;
         let text = forge(&grant(tenant, 0)?, &["delegation_depth"], &depth)?;
@@ -247,7 +255,7 @@ fn sim_every_value_a_constructor_refuses_is_refused_on_decode() -> Outcome {
         for _ in 0..rng.below(bound.saturating_mul(3))? {
             let run = u8::try_from(rng.below(bound.saturating_mul(2))?)?;
             parents.push(CausalRef::new(
-                RunId::from_bytes([run; 16]),
+                admitted(RunId::from_bytes, [run; 16]),
                 EventSequence::FIRST,
             ));
         }

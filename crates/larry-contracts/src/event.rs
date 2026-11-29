@@ -318,13 +318,14 @@ impl Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::admitted::admitted;
 
     fn rid(byte: u8) -> RunId {
-        RunId::from_bytes([byte; 16])
+        admitted(RunId::from_bytes, [byte; 16])
     }
 
     fn tid() -> TenantId {
-        TenantId::from_bytes([0xEE; 16])
+        admitted(TenantId::from_bytes, [0xEE; 16])
     }
 
     fn causal(run: RunId, sequence: u64) -> CausalRef {

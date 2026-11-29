@@ -4,6 +4,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use super::admitted::admitted;
 use larry_contracts::authority::SecurityEpoch;
 use larry_contracts::binding::{BindingError, BindingField, EffectTarget, ResolvedEffect};
 use larry_contracts::effect::{EffectIntent, EffectOutcome};
@@ -16,7 +17,7 @@ use lgwks_bot::kernel::gate::GrantSet;
 /// grant names, without sharing the grants themselves across tenants.
 #[must_use]
 pub(crate) fn holder() -> WorkerId {
-    WorkerId::from_bytes([42; 16])
+    admitted(WorkerId::from_bytes, [42; 16])
 }
 
 /// Seed-selected field with a separate oracle from the digest implementation.
@@ -160,7 +161,7 @@ impl EffectOwner for AtomicOwner {
 
 #[cfg(test)]
 mod tests {
-    use super::{AtomicOwner, GrantSet, holder, resolved, swapped_field};
+    use super::{AtomicOwner, GrantSet, admitted, holder, resolved, swapped_field};
     use larry_contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
     use larry_contracts::binding::BindingError;
     use larry_contracts::effect::ReconciliationStrategy;
@@ -173,7 +174,7 @@ mod tests {
     /// stable resolved target and an owner that refuses an unbound dispatch.
     #[test]
     fn atomic_owner_fixtures_build_what_they_name() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(holder(), WorkerId::from_bytes([42; 16]));
+        assert_eq!(holder(), admitted(WorkerId::from_bytes, [42; 16]));
         assert_ne!(
             swapped_field(0),
             swapped_field(1),
@@ -186,17 +187,20 @@ mod tests {
             kept,
             "the swap changes the resolved identity"
         );
-        let operation = OperationId::from_bytes([1; 16]);
+        let operation = admitted(OperationId::from_bytes, [1; 16]);
         let body = WorkProposal::new(
-            RunId::from_bytes([1; 16]),
-            TenantId::from_bytes([1; 16]),
+            admitted(RunId::from_bytes, [1; 16]),
+            admitted(TenantId::from_bytes, [1; 16]),
             operation,
             [Scope::FileRead].into_iter().collect(),
             1,
             BudgetUnit::Requests,
             ReconciliationStrategy::Queryable,
         );
-        let intent = body.intent(TenantId::from_bytes([1; 16]), SecurityEpoch::INITIAL);
+        let intent = body.intent(
+            admitted(TenantId::from_bytes, [1; 16]),
+            SecurityEpoch::INITIAL,
+        );
         let mut owner = AtomicOwner::new(5, 0);
         let proof = GrantSet::empty().issue(&[])?;
         let at = SystemTime::UNIX_EPOCH
