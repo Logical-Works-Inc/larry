@@ -20,9 +20,18 @@ use sealed_report::{denial_lines, report_of};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn run_with_control(control: &str) -> Result<std::process::Output, Box<dyn std::error::Error>> {
+    run_commands(r#"[["true"]]"#, control)
+}
+
+/// `larry exec` of the `acceptance` commands, and any members written after them, under the
+/// host fence action `control`.
+fn run_commands(
+    acceptance: &str,
+    control: &str,
+) -> Result<std::process::Output, Box<dyn std::error::Error>> {
     let (state, origin) = fixture()?;
     let task = format!(
-        r#"{{"repo":"{}","base":"HEAD","acceptance":[["true"]]}}"#,
+        r#"{{"repo":"{}","base":"HEAD","acceptance":{acceptance}}}"#,
         origin.path().display()
     );
     let env = [
@@ -58,6 +67,90 @@ fn executor_epoch_advance_fences_the_admitted_operation() -> TestResult {
                 || line.contains("stale authority")
         }),
         "the sealed report must name the stale epoch: {report}"
+    );
+    Ok(())
+}
+
+/// Each acceptance command is its own effect (larry#768): a withdrawal after the first command
+/// stops the second before it spawns, so the change holds the first command's file alone and the
+/// rejected report names the withdrawal (ADR 0201).
+#[test]
+fn revoke_after_command_one_of_three_spawns_no_more() -> TestResult {
+    let output = run_commands(
+        r#"[["touch","first"],["touch","second"],["touch","third"]]"#,
+        "revoke-after:1",
+    )?;
+    let report = report_of(&output)?;
+    assert_eq!(output.status.code(), Some(2), "a stopped run is rejected");
+    let results = report
+        .get("results")
+        .and_then(lgwks_std::json::Value::as_array)
+        .ok_or("results missing")?;
+    assert_eq!(results.len(), 1, "one command ran: {report}");
+    assert_eq!(
+        report
+            .get("accepted")
+            .and_then(lgwks_std::json::Value::as_bool),
+        Some(false),
+        "a stopped run is never accepted: {report}"
+    );
+    let diff = report
+        .get("diff")
+        .and_then(lgwks_std::json::Value::as_str)
+        .ok_or("diff missing")?;
+    assert!(diff.contains("b/first"), "the first command ran: {diff}");
+    assert!(
+        !diff.contains("b/second") && !diff.contains("b/third"),
+        "no later command spawned: {diff}"
+    );
+    assert!(
+        denial_lines(&report)?
+            .iter()
+            .any(|line| line.contains("revoked by name")),
+        "the sealed report must name the withdrawal: {report}"
+    );
+    Ok(())
+}
+
+/// The proof commands are one effect after the last command (larry#768): whichever member asks
+/// for them, a withdrawal there runs none, and the rejected report seals no proof.
+#[test]
+fn revoke_after_the_last_command_spawns_no_proof_command() -> TestResult {
+    for proof in [
+        r#"{"journeys":[["true"]]}"#,
+        r#"{"numbers":[{"claim":"speed","name":"n","command":["true"]}]}"#,
+        r#"{"mutants":{"command":["true"],"outcomes":"outcomes.json"}}"#,
+    ] {
+        let members = format!(r#"[["true"]],"proof":{proof}"#);
+        let output = run_commands(&members, "revoke-after:1")?;
+        let report = report_of(&output)?;
+        assert_eq!(output.status.code(), Some(2), "{proof}: {report}");
+        assert!(report.get("proof").is_none(), "{proof}: {report}");
+        assert!(
+            denial_lines(&report)?
+                .iter()
+                .any(|line| line.contains("revoked by name")),
+            "{proof}: {report}"
+        );
+    }
+    Ok(())
+}
+
+/// The most commands one task may carry all run and are accepted: the run's budget covers the
+/// task's effect and every command's (larry#768).
+#[test]
+fn every_command_of_the_largest_task_is_admitted() -> TestResult {
+    let commands = format!("[{}]", [r#"["true"]"#; 16].join(","));
+    let output = run_commands(&commands, "authenticate:0")?;
+    let report = report_of(&output)?;
+    assert_eq!(output.status.code(), Some(0), "{report}");
+    assert_eq!(
+        report
+            .get("results")
+            .and_then(lgwks_std::json::Value::as_array)
+            .map(Vec::len),
+        Some(16),
+        "{report}"
     );
     Ok(())
 }
