@@ -217,6 +217,7 @@ fn list(
 
 /// The whole-task deadline of one run, read on one clock: each command's timeout is cut to
 /// what is left of it, and a command that cut ends short ends the task typed.
+#[derive(Clone, Copy)]
 pub(super) struct Deadline<'clock> {
     /// The clock the deadline reads.
     clock: &'clock Clock,

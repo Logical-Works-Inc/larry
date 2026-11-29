@@ -7,11 +7,33 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::super::Ledger;
+use crate::executor::journal_key::HostKey;
 use crate::executor::{ExecError, sim_tree};
 use crate::sim_error::SimError;
 use larry_contracts::authority::Scope;
 use larry_contracts::error::IdError;
 use lgwks_std::seeded::Seeded;
+
+/// The host key the ledger sims derive their receipt keys under.
+fn host() -> HostKey {
+    HostKey::new([0x11; 32])
+}
+
+/// The environment of `state` on a host whose key file is `key`, so no test
+/// reads or makes the key of the machine it runs on (larry#501).
+fn environment(
+    state: &Path,
+    key: &Path,
+) -> Result<impl Fn(&str) -> Option<String> + Clone + Send + Sync + use<>, &'static str> {
+    let state = state.to_str().ok_or("a UTF-8 scratch")?.to_owned();
+    let key = key.to_str().ok_or("a UTF-8 scratch")?.to_owned();
+    Ok(move |name: &str| match name {
+        "LARRY_STATE_DIR" => Some(state.clone()),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
+        "PATH" => Some(String::from("/usr/bin:/bin")),
+        _ => None,
+    })
+}
 
 /// Two tenants hold disjoint keys, rotate without crossing, and history answers
 /// only its own ids.
@@ -22,19 +44,20 @@ fn tenant_round(seed: u64) -> Result<(), SimError> {
     let tenants = ["alpha".to_owned(), format!("t-{}", rng.below(1_000_000)?)];
     let [ref alpha, ref other] = tenants;
     let mut actives = Vec::with_capacity(tenants.len());
+    let host = host();
     for tenant in &tenants {
-        let (id, secret) = ledger.signing_key_for(tenant)?;
+        let (id, secret) = ledger.signing_key_for(&host, tenant)?;
         if id != 1 {
             return Err(SimError::Missing("the first seal mints key id 1"));
         }
-        let again = ledger.signing_key_for(tenant)?;
+        let again = ledger.signing_key_for(&host, tenant)?;
         if again.0 != 1 || again.1.public_key() != secret.public_key() {
             return Err(SimError::Missing(
                 "a second use keeps key id 1 and its secret",
             ));
         }
         let read = ledger
-            .active_receipt_key(tenant)?
+            .active_receipt_key(&host, tenant)?
             .ok_or(SimError::Missing("a minted key reads back"))?;
         if read.0 != 1 || read.1 != secret.public_key() {
             return Err(SimError::Missing(
@@ -52,32 +75,26 @@ fn tenant_round(seed: u64) -> Result<(), SimError> {
     if first == second {
         return Err(SimError::Missing("two tenants never share a key"));
     }
-    let (second_id, _) = ledger.rotate_receipt_key(alpha)?;
+    let (second_id, _) = ledger.rotate_receipt_key(&host, alpha)?;
     if second_id != 2 {
         return Err(SimError::Missing("a rotation appends the next id"));
     }
-    let history = ledger.receipt_public_keys(alpha)?;
-    let ids: Vec<i64> = history.iter().map(|entry| entry.0).collect();
-    if ids.as_slice() != [2, 1] {
-        return Err(SimError::Missing("history keeps both ids, newest first"));
+    if ledger.active_receipt_key(&host, alpha)?.map(|key| key.0) != Some(2) {
+        return Err(SimError::Missing("the newest id is the active one"));
     }
     // The other tenant's history is untouched by the rotation.
-    if ledger.receipt_public_keys(other)?.len() != 1 {
+    if ledger.receipt_public_key(&host, other, 2)?.is_some() {
         return Err(SimError::Missing("a rotation never reaches another tenant"));
     }
-    // A retry answers from the exact row its receipt names: id 1 stays listed
-    // with the secret that sealed it, and an unminted id answers none.
-    let old_key = history
-        .iter()
-        .find(|entry| entry.0 == 1)
-        .map(|entry| entry.1.to_bytes())
+    // A retry answers from the exact row its receipt names: id 1 keeps the
+    // public half that sealed it, and an unminted id answers none.
+    let old_key = ledger
+        .receipt_public_key(&host, alpha, 1)?
         .ok_or(SimError::Missing("key id 1 stays listed"))?;
-    assert_eq!(old_key.len(), 32, "key id 1 stays sealed as 32 bytes");
-    if ledger
-        .receipt_public_keys(alpha)?
-        .iter()
-        .any(|entry| entry.0 == 9)
-    {
+    if old_key.to_bytes() != *first {
+        return Err(SimError::Missing("key id 1 keeps its public half"));
+    }
+    if ledger.receipt_public_key(&host, alpha, 9)?.is_some() {
         return Err(SimError::Missing("an unminted id answers none"));
     }
     Ok(())
@@ -250,11 +267,14 @@ fn sim_a_receipt_seal_is_carried() {
 fn sim_a_receipt_lookup_finds_the_named_key() -> Result<(), Box<dyn std::error::Error>> {
     use crate::executor::{Report, verify_state_report};
     let dir = sim_tree::scratch("larry-receipt-lookup")?;
+    let keys = sim_tree::scratch("larry-receipt-lookup-host")?;
+    let read = environment(&dir, &keys.join("host.key"))?;
     let ledger = Ledger::open(&dir)?;
     let tenant = ledger.dir_tenant(&dir)?;
     let tenant_hex = lgwks_std::hex::encode(tenant.as_bytes());
-    let (_, first) = ledger.signing_key_for(&tenant_hex)?;
-    let (_, second) = ledger.rotate_receipt_key(&tenant_hex)?;
+    let host = HostKey::from_env(&read, &std::fs::canonicalize(&dir)?)?;
+    let (_, first) = ledger.signing_key_for(&host, &tenant_hex)?;
+    let (_, second) = ledger.rotate_receipt_key(&host, &tenant_hex)?;
     assert_ne!(
         first.public_key().to_bytes(),
         second.public_key().to_bytes(),
@@ -268,14 +288,7 @@ fn sim_a_receipt_lookup_finds_the_named_key() -> Result<(), Box<dyn std::error::
         "denied": [],
     });
     let sealed = Report::sealed(body, &first, 1);
-    let state = dir.to_string_lossy().into_owned();
-    let verdict = verify_state_report(
-        |name| match name {
-            "LARRY_STATE_DIR" => Some(state.clone()),
-            _ => None,
-        },
-        sealed.bytes(),
-    )?;
+    let verdict = verify_state_report(&read, sealed.bytes())?;
     assert_eq!(
         verdict.task_id(),
         "lookup-task",
@@ -284,19 +297,34 @@ fn sim_a_receipt_lookup_finds_the_named_key() -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-/// A truncated seed never lands: the store's CHECK refuses a seed that is not
-/// 32 bytes, so no read ever sees it (CWE-732, larry#211).
+/// A truncated key row never lands: the store's CHECK refuses a salt, public key
+/// or tag that is not 32 bytes, so no read ever sees one (CWE-732, larry#211,
+/// larry#501).
 #[test]
 fn sim_a_truncated_key_is_refused_typed() -> Result<(), Box<dyn std::error::Error>> {
     let dir = sim_tree::scratch("larry-tenant-truncated")?;
     let ledger = Ledger::open(&dir)?;
-    let refused = ledger.conn.execute(
-        "INSERT INTO receipt_keys (tenant, key_id, seed) VALUES (?1, 1, ?2)",
-        lgwks_deps::storefront::rusqlite::params!["alpha", vec![7_u8; 31].as_slice()],
-    );
-    assert!(refused.is_err(), "a 31-byte seed is refused, never stored");
+    for columns in [
+        "zeroblob(31), zeroblob(32), zeroblob(32)",
+        "zeroblob(32), zeroblob(31), zeroblob(32)",
+        "zeroblob(32), zeroblob(32), zeroblob(31)",
+    ] {
+        let refused = ledger.conn.execute(
+            &format!(
+                "INSERT INTO receipt_signers (tenant, key_id, salt, public, tag) \
+                 VALUES ('alpha', 1, {columns})"
+            ),
+            [],
+        );
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|error| error.to_string().contains("CHECK")),
+            "{columns}: {refused:?}"
+        );
+    }
     assert!(
-        ledger.active_receipt_key("alpha")?.is_none(),
+        ledger.active_receipt_key(&host(), "alpha")?.is_none(),
         "a refused insert mints nothing"
     );
     Ok(())
@@ -320,10 +348,11 @@ fn sim_a_thousand_concurrent_tenant_provisions_hold_distinct_keys()
                     barrier.wait();
                     let ledger = Ledger::open(&dir_path).map_err(|error| error.to_string())?;
                     let mut ids = Vec::new();
+                    let host = host();
                     for index in 0..32_u32 {
                         let tenant = format!("tenant-{batch}-{index}");
                         let (id, secret) = ledger
-                            .signing_key_for(&tenant)
+                            .signing_key_for(&host, &tenant)
                             .map_err(|error| error.to_string())?;
                         if id != 1 {
                             return Err("each tenant mints its own key id 1".to_owned());
@@ -545,14 +574,10 @@ fn sim_a_damaged_policy_row_never_grants() -> TestResult {
 #[test]
 fn sim_a_prepared_runs_seal_is_the_tenants_active_key() -> TestResult {
     use crate::executor::prepared::prepare;
-    use crate::executor::{Report, Settings, verify_state_report};
+    use crate::executor::{Report, Settings, rotate_receipt_key, verify_state_report};
     let state = sim_tree::scratch("larry-prepared-seal")?;
-    let directory = state.to_str().ok_or("a UTF-8 scratch")?.to_owned();
-    let read = move |name: &str| match name {
-        "LARRY_STATE_DIR" => Some(directory.clone()),
-        "PATH" => Some(String::from("/usr/bin:/bin")),
-        _ => None,
-    };
+    let keys = sim_tree::scratch("larry-prepared-seal-host")?;
+    let read = environment(&state, &keys.join("host.key"))?;
     let settings = Settings::from_env(read.clone())?;
     for active in [1_i64, 2] {
         let prepared = prepare(&settings)?;
@@ -568,7 +593,8 @@ fn sim_a_prepared_runs_seal_is_the_tenants_active_key() -> TestResult {
         let sealed = Report::sealed(body, seal.key, seal.id);
         let verdict = verify_state_report(&read, sealed.bytes())?;
         assert_eq!(verdict.task_id(), "prepared", "key id {active} verifies");
-        prepared.ledger.rotate_receipt_key(&prepared.tenant_text)?;
+        let (next, _) = rotate_receipt_key(&read)?;
+        assert_eq!(next, active.saturating_add(1), "a rotation moves one id on");
     }
     Ok(())
 }
