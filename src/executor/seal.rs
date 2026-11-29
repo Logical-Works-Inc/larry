@@ -16,12 +16,15 @@ pub(super) struct SealedRun<'a> {
     /// Every result the run kept, the cut command's with `timed_out: true` when the deadline
     /// spent it.
     pub(super) results: Vec<lgwks_std::json::Value>,
+    /// The refusal that stopped the run before its next effect, when the gate refused one.
+    pub(super) denied: Option<String>,
     /// What the model wrote, when the task carried a brief.
     pub(super) authored: Option<Vec<lgwks_std::json::Value>>,
     /// The change as it stood after the acceptance commands, or `None` when the tree is gone.
     pub(super) diff: Option<Diff>,
     /// The floor and what the proof commands did; the seal derives the strength from it.
-    pub(super) proof: lgwks_std::json::Value,
+    /// `None` when the run was stopped before them.
+    pub(super) proof: Option<lgwks_std::json::Value>,
     /// The spent whole-task deadline, when one ended the run.
     pub(super) deadline_ms: Option<u64>,
     /// Whether the commands ran confined.
@@ -40,7 +43,7 @@ pub(super) fn seal_run(seal: SealedRun<'_>, id: i64, key: &lgwks_std::sign::Secr
         "task_id": seal.task_id,
         "task_digest": seal.task_digest,
         "results": seal.results,
-        "denied": [],
+        "denied": seal.denied.iter().collect::<Vec<_>>(),
         // Where the commands ran is part of what was run, so an opt-out is on the record
         // (larry#498).
         "confinement": {
@@ -48,8 +51,10 @@ pub(super) fn seal_run(seal: SealedRun<'_>, id: i64, key: &lgwks_std::sign::Secr
             "network": seal.network,
         },
     });
-    if let Some(object) = body.as_object_mut() {
-        object.insert(String::from(PROOF), seal.proof);
+    if let Some(proof) = seal.proof
+        && let Some(object) = body.as_object_mut()
+    {
+        object.insert(String::from(PROOF), proof);
     }
     if let Some(deadline_ms) = seal.deadline_ms
         && let Some(object) = body.as_object_mut()

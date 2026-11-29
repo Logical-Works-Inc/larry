@@ -475,13 +475,19 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
     let kept = Journal::open(&recovered, 4096, &keyed::journal_key(&recovered)?)?;
     let mut folded = FoldProjection::default();
     replay(&mut folded, &kept)?;
+    // Each effect is its own run (larry#768): the task's own effect completed, and the command
+    // the executor died in settles as unknown, never as done or retried.
     let runs = folded.run_ids();
-    assert_eq!(runs.len(), 1, "the dead task's one run is restored");
-    for id in runs {
+    let states: Vec<_> = runs.into_iter().map(|id| folded.run_state(id)).collect();
+    assert_eq!(states.len(), 2, "the dead task's two effects are restored");
+    for settled in [RunState::Completed, RunState::OutcomeUnknown] {
         assert_eq!(
-            folded.run_state(id),
-            Some(RunState::OutcomeUnknown),
-            "the dead run settles as unknown, never as done or retried"
+            states
+                .iter()
+                .filter(|state| **state == Some(settled))
+                .count(),
+            1,
+            "{states:?}"
         );
     }
     Ok(())

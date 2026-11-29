@@ -57,7 +57,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub(crate) use author::is_writable_path;
-use body::run_task;
+use body::{TaskRun, finish_task, prepare_task};
 use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
 pub(crate) use ledger::Ledger;
@@ -212,19 +212,19 @@ impl Report {
     }
 
     /// The report a ledger recorded, re-derived rather than trusted: its seal is
-    /// checked under this state directory's key and its verdict re-derived, so a
-    /// retry never answers with a record this state directory did not seal
-    /// (larry#182 defect 3).
+    /// checked under `key`, the tenant's key of the id the report names, and its
+    /// verdict re-derived, so a retry never answers with a record this tenant did
+    /// not seal (larry#182 defect 3), and a rotation strands none (larry#501).
     ///
     /// # Errors
     ///
-    /// [`ExecError::Receipt`] when the recorded bytes are not a report this
-    /// directory's key seals.
+    /// [`ExecError::Receipt`] when the recorded bytes are not a report `key`
+    /// sealed.
     pub(crate) fn parse(
         bytes: &[u8],
-        key: &lgwks_std::sign::SecretKey,
+        key: &lgwks_std::sign::PublicKey,
     ) -> Result<Report, ExecError> {
-        let verdict = receipt::verify(bytes, &key.public_key()).map_err(ExecError::Receipt)?;
+        let verdict = receipt::verify(bytes, key).map_err(ExecError::Receipt)?;
         let json = lgwks_std::json::from_slice(bytes)
             .map_err(|cause| ExecError::Receipt(ReceiptError::Malformed(cause)))?;
         Ok(Report {
@@ -482,8 +482,9 @@ pub(super) const fn backoff(wait: Duration) -> bool {
 /// when the task carries one, runs each acceptance command in order, and returns the report
 /// with the staged diff, sealed under the tenant's key. A task asking for model
 /// commands is denied: nothing runs, and its sealed report is never accepted. Every other
-/// task runs only after the admission gate authorized it (larry#164): the task body is the
-/// runtime's one dispatched effect, and a policy refusal seals a report that ran nothing.
+/// task runs only after the admission gate authorized it (larry#164): its clone and model
+/// step, each acceptance command and its proof commands are each one dispatched effect
+/// (larry#768), and a policy refusal seals a report that ran nothing.
 ///
 /// # Errors
 ///
@@ -543,7 +544,9 @@ fn execute_prepared(
     // (larry#182 defect 3).
     let resumable = task.idempotency_key().is_some();
     if resumable && let Some(earlier) = ledger.report(&task_id, MAX_REPORT_BYTES)? {
-        return Report::parse(&earlier, seal.key);
+        let host = settings.host_key()?;
+        let key = keys::named_key(ledger, host, &prepared.tenant_text, &earlier)?;
+        return Report::parse(&earlier, &key);
     }
     if task.has_model_commands() {
         let report = Report::sealed(
@@ -567,18 +570,30 @@ fn execute_prepared(
         path: repository,
         bytes: task.bytes(),
     };
-    let report = gate::admit_and_run(
-        subject,
+    // The one clock the deadline reads, anchored like every executor clock (larry#268).
+    let deadline_clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let run = TaskRun {
+        task,
+        repository,
         settings,
-        &task_id,
-        &task_digest,
-        prepared.tenant,
+        task_id: &task_id,
+        limits,
+        prepared,
+        watch,
+    };
+    let gate = gate::Gate {
+        settings,
+        task_id: &task_id,
+        task_digest: &task_digest,
+        tenant: prepared.tenant,
         seal,
-        || {
-            run_task(
-                task, repository, settings, &task_id, limits, prepared, watch,
-            )
-        },
+        clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+    };
+    let report = gate::admit_then(
+        subject,
+        gate,
+        || prepare_task(run, &deadline_clock),
+        |stage, commands| finish_task(run, stage, commands),
     )?;
     if resumable && report.carries_a_seal() {
         ledger.keep_report(&task_id, &task_digest, report.bytes())?;

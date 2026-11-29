@@ -151,7 +151,8 @@ fn every_adr_number_names_one_document() -> TestResult {
         .filter_map(|adr| adr_number(&adr.0).map(str::to_owned))
         .collect();
     let mut missing = Vec::new();
-    for document in ["INVARIANTS.md", "CODEBOOK.md"] {
+    // The ship checklist too: this decision moved from 0192 to 0195 (larry#755).
+    for document in ["INVARIANTS.md", "CODEBOOK.md", "docs/product/SHIP.md"] {
         let text = fs::read_to_string(root.join(document))?;
         for number in citations(&text) {
             if !held.contains(&number) {

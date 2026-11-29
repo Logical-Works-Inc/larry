@@ -222,6 +222,18 @@ fn the_floor_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The receipt seed decision is ticked with its own pull request (larry#501): the number
+/// predicted before the pull request existed went to another change.
+#[test]
+fn the_receipt_seed_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0198): PR #777,"),
+        "the ADR 0198 entry names PR #777"
+    );
+    Ok(())
+}
+
 /// The `/init` decision is ticked with its own pull request (larry#704): its first number
 /// went to another change that merged before it, and two decisions never share a number.
 #[test]

@@ -603,6 +603,28 @@ fn sim_a_ledger_write_on_a_busy_store_waits_without_spinning() -> TestResult {
     Ok(())
 }
 
+/// A store left at the receipt signer step, sixteen (larry#501), holds no floor table. The
+/// next open adds it behind that step and keeps the rows already written (larry#711): a
+/// floor placed at sixteen would never reach such a store.
+#[test]
+fn sim_a_store_at_the_signer_step_gains_the_floor_table() -> TestResult {
+    let directory = scratch_directory()?;
+    {
+        let ledger = Ledger::open(&directory)?;
+        ledger.keep_report("before", "digest", b"kept")?;
+        ledger
+            .conn
+            .execute_batch("DROP TABLE proof_floors; PRAGMA user_version = 16")?;
+    }
+    let reopened = Ledger::open(&directory)?;
+    let root = std::fs::canonicalize(&*directory)?;
+    let floor = crate::executor::proof::Floor::new(1, 2, 3)?;
+    reopened.set_proof_floor("t", &root, floor)?;
+    assert_eq!(reopened.proof_floor("t", &root)?, Some(floor));
+    assert_eq!(reopened.report("before", 4)?, Some(b"kept".to_vec()));
+    Ok(())
+}
+
 /// A state directory that cannot be made is the typed state-directory error, naming the
 /// cause, before any store file is touched.
 #[test]

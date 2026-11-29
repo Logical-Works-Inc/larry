@@ -25,7 +25,7 @@ one place, so the floor goes there.
 
 ## Decision
 
-- The floor is a row of `proof_floors` per tenant and repository root, ledger migration 16:
+- The floor is a row of `proof_floors` per tenant and repository root, ledger migration 17:
   viable mutants per 100 changed lines (0 to 1,000), percent of them killed (0 to 100) and
   passing journeys (0 to 16). A tenant holds at most 64. The deepest root holding the repo binds.
 - `larry floor <repo>` shows the floor that binds. `larry floor <repo> <mutants> <killed>
@@ -38,6 +38,8 @@ one place, so the floor goes there.
 - The seal, acceptance and `larry verify` use one derivation. A strength or verdict that differs
   from it is `Inconsistent`.
 - With no row nothing is refused, and the strength is still sealed.
+- A run the gate stops (ADR 0201) measured nothing: it seals no proof and no floor, and its
+  denial rejects it.
 
 ## Consequences
 
