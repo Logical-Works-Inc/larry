@@ -84,6 +84,7 @@ fn drive_with(
         place: Place::Open(&work),
         redactor: settings.redactor(&ledger)?,
         template: None,
+        skills: String::new(),
         observer: &mut observer,
     };
     let (steps, requests) = gateway.serve_while(replies, || Ok(turn.run("a simulated task")))?;

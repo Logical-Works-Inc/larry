@@ -60,6 +60,10 @@ pub(crate) mod reply;
 pub(crate) const MAX_INSTRUCTION_BYTES: usize = 65_536;
 /// Largest model reply the session parses or keeps in the conversation, in bytes.
 pub(super) const MAX_REPLY_BYTES: usize = 8192;
+/// Largest reply that says a patch, in bytes: its `apply_patch` arguments or its
+/// whole `patch` object. A Messages request asks for at most 8,192 tokens, about
+/// this much text (larry#716, ADR 0219).
+pub(super) const MAX_PATCH_REPLY_BYTES: usize = 32_768;
 /// Largest command or summary one reply may carry, in bytes.
 const MAX_COMMAND_BYTES: usize = 4096;
 /// Bytes of a file the model is shown when it reads one (larry#586).
@@ -277,9 +281,14 @@ pub(crate) fn run_session(
         )?,
         SessionDoor::Eval => Ledger::authorized_eval_repo(settings.state_dir(), cwd)?,
     };
+    // An evaluator's session reads the origin's skills, never a person's.
+    let home = match door {
+        SessionDoor::Tenant => settings.skills_home(),
+        SessionDoor::Eval => None,
+    };
     run_session_prepared(
         instruction,
-        &repository,
+        (&repository, home),
         settings,
         isolation,
         observer,
@@ -318,10 +327,11 @@ fn session_redactor(
 }
 
 /// Runs the session in an already authorized directory: the route, the model,
-/// the gated proposal and the sealed report.
+/// the gated proposal and the sealed report. The skills are read from that
+/// directory and, with one, from the person's home (larry#795).
 fn run_session_prepared(
     instruction: &str,
-    cwd: &Path,
+    (cwd, home): (&Path, Option<&Path>),
     settings: &Settings,
     isolation: Isolation,
     observer: &mut dyn Observer,
@@ -355,6 +365,7 @@ fn run_session_prepared(
             let island = open_island(isolation, settings, &task_id, cwd)?;
             let client = run_client(settings, &route, config, clock, &task_id);
             let redactor = session_redactor(settings, ledger, cwd, island.as_ref())?;
+            let skills = super::skills::load(ledger, &prepared.tenant_text, cwd, home)?;
             let mut turn = Turn {
                 client: &client,
                 settings,
@@ -369,6 +380,7 @@ fn run_session_prepared(
                 redactor,
                 // The route's words lead the system turn (larry#205).
                 template: route.prompt(),
+                skills: skills.section,
                 observer: &mut *observer,
             };
             let done = turn.run(instruction)?;
@@ -407,6 +419,7 @@ fn run_session_prepared(
                     "handoff": outcome.name(),
                 },
             });
+            super::skills::name_sent(&mut body, skills.record);
             // An isolated session records the change it made, whole or cut (larry#206).
             if island.is_some()
                 && let Some(object) = body.as_object_mut()

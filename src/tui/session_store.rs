@@ -17,7 +17,7 @@ use super::rows::Log;
 use super::sessions::{self, Held, Owner, Snapshot};
 use super::style::Style;
 use super::worker::Receipt;
-use crate::executor::{ExecError, Ledger, Settings};
+use crate::executor::{ExecError, Ledger, Settings, skills_command};
 
 /// Most sessions one `/resume` listing shows; the rest is counted, so a listing
 /// never fills the transcript.
@@ -112,6 +112,8 @@ pub(crate) struct SessionStore {
     owner: Owner,
     /// The folder `/export` writes inside, as the path the process runs in.
     folder: PathBuf,
+    /// The person's home, whose skills `/skills` lists beside the folder's.
+    home: Option<PathBuf>,
     /// The row the frame is held in, none until one is adopted.
     current: Option<Held>,
     /// The frame this terminal last wrote to that row, so a turn that changed none of it
@@ -149,6 +151,11 @@ impl SessionStore {
                 model: model.to_owned(),
             },
             folder: cwd.to_path_buf(),
+            home: settings
+                .as_ref()
+                .ok()
+                .and_then(Settings::skills_home)
+                .map(Path::to_path_buf),
             current: None,
             written: None,
             warned: false,
@@ -256,6 +263,30 @@ impl SessionStore {
         ) {
             Ok(lines) => Entry::Info(lines),
             Err(cause) => Entry::Notice(Style::BAD, cause.to_string()),
+        };
+        app.transcript().push(said);
+    }
+
+    /// Answers `/skills` with `words` after it for this tenant and folder; a
+    /// store that cannot hold the choice says why and changes nothing.
+    pub(crate) fn skills(&self, app: &mut App, words: &str) {
+        let said = match self.store {
+            Store::Ready(ref ledger) => match skills_command(
+                ledger,
+                &self.owner.tenant,
+                &self.folder,
+                self.home.as_deref(),
+                words,
+            ) {
+                Ok(lines) => Entry::Info(lines),
+                Err(cause) => Entry::Notice(Style::BAD, cause.to_string()),
+            },
+            Store::Refused(ref cause) => {
+                Entry::Notice(Style::WARN, format!("skills cannot be read: {cause}"))
+            }
+            Store::Unset => Entry::Info(vec![String::from(
+                "skills are off until the settings are fixed; see /status.",
+            )]),
         };
         app.transcript().push(said);
     }
