@@ -459,7 +459,64 @@ fn judge(settings: &Path, root: &Path, jobs_path: &Path) -> Result<Judgement, Fa
     Ok(score(settings, &judged, lines))
 }
 
-/// Holds each architecture to the floor on its own and the two to each other.
+/// Why one architecture's outcomes do not hold the floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shortfall {
+    /// No mutant ended caught or missed, so there is no score to hold to a floor: nothing
+    /// was proved about the changed lines (larry#519).
+    NoViable {
+        /// The mutants that did not build.
+        unviable: usize,
+        /// The mutants whose tests ran past the timeout.
+        timeout: usize,
+    },
+    /// The caught share of the viable mutants is under the floor.
+    UnderFloor {
+        /// The floor, in percent.
+        floor: usize,
+        /// The viable mutants no test caught.
+        missed: usize,
+    },
+}
+
+impl Shortfall {
+    /// The shortfall of `caught` and `missed` viable mutants at `floor` percent, if any.
+    /// `unviable` and `timeout` count what the score leaves out, to name when it leaves all.
+    const fn of(
+        floor: usize,
+        caught: usize,
+        missed: usize,
+        unviable: usize,
+        timeout: usize,
+    ) -> Option<Self> {
+        let viable = caught.saturating_add(missed);
+        if viable == 0 {
+            Some(Self::NoViable { unviable, timeout })
+        } else if caught.saturating_mul(100) < floor.saturating_mul(viable) {
+            Some(Self::UnderFloor { floor, missed })
+        } else {
+            None
+        }
+    }
+}
+
+impl fmt::Display for Shortfall {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::NoViable { unviable, timeout } => write!(
+                out,
+                "no viable mutant: unviable {unviable}, timeout {timeout}"
+            ),
+            Self::UnderFloor { floor, missed } => write!(
+                out,
+                "mutation score under the {floor}% floor: {missed} missed mutant(s) listed above"
+            ),
+        }
+    }
+}
+
+/// Holds each architecture to the floor on its own and the two to each other. An architecture
+/// passes only with a viable mutant and the floor's share of them caught.
 fn score(
     settings: Settings,
     judged: &[Vec<(Mutant, Outcome)>; 2],
@@ -476,10 +533,9 @@ fn score(
         };
         let (caught, missed) = (count(Outcome::Caught), count(Outcome::Missed));
         let viable = caught.saturating_add(missed);
+        let (unviable, timeout) = (count(Outcome::Unviable), count(Outcome::Timeout));
         lines.push(format!(
-            "{arch}: viable {viable} = caught {caught} + missed {missed}; left out of the denominator: unviable {}, timeout {}",
-            count(Outcome::Unviable),
-            count(Outcome::Timeout)
+            "{arch}: viable {viable} = caught {caught} + missed {missed}; left out of the denominator: unviable {unviable}, timeout {timeout}"
         ));
         for missed_one in outcomes
             .iter()
@@ -491,11 +547,8 @@ fn score(
                 mutant.file, mutant.line, mutant.replacement
             ));
         }
-        let floor = settings.floor;
-        if viable > 0 && caught.saturating_mul(100) < floor.saturating_mul(viable) {
-            lines.push(format!(
-                "::error::{arch}: mutation score under the {floor}% floor: {missed} missed mutant(s) listed above"
-            ));
+        if let Some(short) = Shortfall::of(settings.floor, caught, missed, unviable, timeout) {
+            lines.push(format!("::error::{arch}: {short}"));
             passed = false;
         }
         tallies.push(format!("{arch} caught {caught} of {viable} viable"));
