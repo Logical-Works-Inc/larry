@@ -1,0 +1,20 @@
+---
+type: Codebook
+title: Larry codebook, serve
+description: The serve part of CODEBOOK.md.
+resource: /docs/codebook/serve.md
+tags: [larry, codebook, modules]
+generated: {by: claude-code, at: 2026-11-29}
+verified: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
+status: public-alpha
+stale_after: 2026-12-06
+sources: [/CODEBOOK.md, larry#763]
+---
+
+# Larry codebook: serve
+
+## Root crate (the `larry` binary)
+
+| Module | Owns |
+|---|---|
+| `serve`, `serve::error`, `serve::observe`, `serve::tls`, `serve::front` | `larry serve`: the address, any one over TLS with a certificate and else loopback only (larry#505, ADR 0192, larry#728, ADR 0188), tenant keys, the snapshot a SIGHUP reloads, the routes on `lgwks_bot::app`, the stop signals; its typed refusals (ADR 0021, 0022, 0040); `tls` the one load of the certificate and key; `front` the bounded TLS front before the edge, its seeded sims in `sim_front.rs`; `observe` the event line and count for each refused bearer, route answer and reload, each tenant's metrics, and the one bounded writer thread (larry#727, ADR 0021, 0022, 0040, 0189) |

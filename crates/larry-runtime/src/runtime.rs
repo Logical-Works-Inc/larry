@@ -264,7 +264,7 @@ where
         // bounded below it would refuse a run the runtime already tracks
         // (larry#212).
         let projection = P::with_capacity(settings.run_capacity);
-        let journal = Journal::new(settings.journal_capacity)?;
+        let journal = Journal::new(settings.journal_capacity)?.within(settings.journal_bytes)?;
         let fence = RevocationFence::new(settings.security_epoch, settings.offline_dispatch_bound)?;
         Ok(Self {
             journal,
@@ -601,8 +601,9 @@ fn restored_run_tables<P: ProjectionBackend>(
 /// Returns [`RuntimeError::Codec`], [`RuntimeError::FoldDivergence`],
 /// [`RuntimeError::ForgedRecord`], [`RuntimeError::ReceiptAlreadyPublished`] or
 /// [`RuntimeError::ForgedAnswer`] from the rebuild, before the runtime exists,
-/// and [`RuntimeError::RunNotTracked`] for a run the projection tracks but
-/// recorded no tenant for.
+/// [`RuntimeError::RunNotTracked`] for a run the projection tracks but
+/// recorded no tenant for, and [`RuntimeError::JournalFull`] or
+/// [`RuntimeError::JournalBytesFull`] for a history past either ceiling.
 pub fn restore<P, O>(
     settings: RuntimeSettings,
     owner: O,
@@ -618,7 +619,9 @@ where
     // exists to perform.
     let settings = settings.pinned();
     settings.validate()?;
-    let journal = journal.reopen(settings.journal_capacity)?;
+    let journal = journal
+        .reopen(settings.journal_capacity)?
+        .within(settings.journal_bytes)?;
 
     // The projection is rebuilt at the configured capacity, not `P::default()`:
     // a host set above 1,024 runs writes a journal its own default projection

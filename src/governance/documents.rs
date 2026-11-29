@@ -10,8 +10,8 @@ use super::error::GovernanceError;
 use super::pystr;
 use super::read::{self, ReadFault};
 
-/// The top-level documents, in the Python `DOCUMENTS` order.
-pub(crate) const DOCUMENTS: [&str; 7] = [
+/// The top-level documents, in the Python `DOCUMENTS` order, then the codebook (larry#763).
+pub(crate) const DOCUMENTS: [&str; 8] = [
     "README.md",
     "index.md",
     "specification.md",
@@ -19,14 +19,16 @@ pub(crate) const DOCUMENTS: [&str; 7] = [
     "AGENTS.md",
     "GOVERNANCE.md",
     "log.md",
+    "CODEBOOK.md",
 ];
 /// The top-level documents split into parts to meet the 120-line law (larry#155): each keeps its
 /// name as an index, and every governed document under its directory is one of its parts, in
 /// load order. The rules that read a whole document read the index and then each part's body.
-pub(crate) const SPLIT: [(&str, &str); 3] = [
+pub(crate) const SPLIT: [(&str, &str); 4] = [
     ("specification.md", "docs/specification/"),
     ("research-ledger.md", "docs/research-ledger/"),
     ("log.md", "docs/log/"),
+    ("CODEBOOK.md", "docs/codebook/"),
 ];
 /// The directory whose `*.md` entries join the admitted set, at any depth.
 const DOCS_DIRECTORY: &str = "docs";
