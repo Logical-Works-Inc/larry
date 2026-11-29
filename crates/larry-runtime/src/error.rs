@@ -8,7 +8,7 @@
 use larry_contracts::error::{
     AuthorityError, CommandError, OrderingError, SequenceError, TransitionError,
 };
-use larry_contracts::ids::{OperationId, RunId, TenantId};
+use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use larry_contracts::replay::DenialReason;
 use larry_contracts::state::RunState;
 use lgwks_macros::Error;
@@ -178,6 +178,26 @@ pub enum RuntimeError {
         /// The state the pure algebra re-derived.
         rederived: RunState,
     },
+    /// A recorded outcome, receipt or reservation claims something the records before
+    /// it do not support, so nothing of it is applied (larry#486). The claim names
+    /// which check refused.
+    #[error("run {run} journal record refused: {claim}")]
+    ForgedRecord {
+        /// The run the refused record was written on.
+        run: RunId,
+        /// What the record claimed that the journal does not support.
+        claim: &'static str,
+    },
+    /// A recorded answer does not answer its question as the question stood, so a
+    /// restore refuses it rather than release or skip it (larry#486).
+    #[error("journal answer {command} refused: {cause}")]
+    ForgedAnswer {
+        /// The command the refused answer was accepted under.
+        command: CommandId,
+        /// The admission check the record fails.
+        #[source]
+        cause: crate::runtime::QuestionError,
+    },
     /// The clock's reading, placed after the Unix epoch, is past what the platform's
     /// `SystemTime` represents, so the tick has no instant to pin and runs no stage (E30).
     #[error("clock reading {elapsed:?} after the Unix epoch is outside the platform's time range")]
@@ -305,6 +325,8 @@ impl RuntimeError {
             | Self::UnresolvableOutcome { .. }
             | Self::ReceiptAlreadyPublished { .. }
             | Self::FoldDivergence { .. }
+            | Self::ForgedRecord { .. }
+            | Self::ForgedAnswer { .. }
             | Self::EffectIdentity { .. }
             | Self::Protocol(_)
             | Self::Question(_)
@@ -339,6 +361,10 @@ impl RuntimeError {
                 | Self::UnsupportedDisposition(_)
                 | Self::UnsupportedReconciliationAction(_)
                 | Self::FoldDivergence { .. }
+                | Self::ForgedRecord { .. }
+                | Self::ForgedAnswer { .. }
+                | Self::DuplicateOperation { .. }
+                | Self::ReceiptAlreadyPublished { .. }
                 | Self::DurableRepeat { .. }
                 | Self::RunTenantMismatch { .. }
                 | Self::EffectIdentity { .. }

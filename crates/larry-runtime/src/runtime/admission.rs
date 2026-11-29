@@ -229,7 +229,11 @@ where
             }
         }
         let held = command.clone();
-        let acceptance = self.journal.accept_command(command)?;
+        // An answer is journaled with who the host authenticated for it, so a
+        // restore judges it by that and not by the answer's own claim
+        // (larry#486).
+        let answered_by = principal.filter(|_| command.content().kind() == CommandKind::Answer);
+        let acceptance = self.journal.accept_presented(command, answered_by)?;
         // Nothing in memory moves until the entry is durable (larry#182). A
         // caller told its command went into the pending set must be able to
         // read it back after a crash, and a caller told its sync failed must
@@ -240,7 +244,7 @@ where
         // is refused by `accept_command` and never reaches `DuplicateReplay`.
         self.journal.sync()?;
         if acceptance == CommandAcceptance::Initial {
-            self.questions.fold(&held);
+            self.questions.fold(&held, answered_by)?;
             self.admitted.push_back(Admitted {
                 run,
                 command: held,
