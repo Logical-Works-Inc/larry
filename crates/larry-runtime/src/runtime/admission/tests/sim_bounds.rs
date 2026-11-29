@@ -109,7 +109,7 @@ fn sim_admit_with_display_on_non_submit_is_refused() -> Outcome {
             _at: SystemTime,
         ) -> EffectOutcome {
             EffectOutcome::Unknown {
-                operation: intent.operation,
+                operation: intent.operation(),
             }
         }
     }
@@ -433,14 +433,17 @@ fn withdraw(
     by_name: bool,
 ) -> Result<FenceRefusal, Box<dyn std::error::Error>> {
     if by_name {
-        assert!(runtime.fence.revoke(intent.operation)?, "first withdrawal");
+        assert!(
+            runtime.fence.revoke(intent.operation())?,
+            "first withdrawal"
+        );
         return Ok(FenceRefusal::Revoked {
-            operation: intent.operation,
+            operation: intent.operation(),
         });
     }
     let current = runtime.fence.advance_epoch()?;
     Ok(FenceRefusal::StaleEpoch {
-        admitted: intent.admission_epoch,
+        admitted: intent.admission_epoch(),
         current,
     })
 }
@@ -463,7 +466,7 @@ fn sim_a_withdrawal_after_the_mint_refuses_the_handoff_and_counts_nothing() -> O
                 None => None,
             };
             let spent = runtime.fence.offline_spent()?;
-            let live = runtime.live.get(&intent.operation).ok_or("live")?;
+            let live = runtime.live.get(&intent.operation()).ok_or("live")?;
             let (sends, sent_key) = (live.dispatches, live.dispatched);
             let auth = live
                 .proof
@@ -480,7 +483,7 @@ fn sim_a_withdrawal_after_the_mint_refuses_the_handoff_and_counts_nothing() -> O
                 usize::from(reached.saturating_add(1)),
                 "{case}: the owner is called only with live authority"
             );
-            let live = runtime.live.get(&intent.operation).ok_or("live")?;
+            let live = runtime.live.get(&intent.operation()).ok_or("live")?;
             assert_eq!(
                 live.dispatches.saturating_sub(sends),
                 reached,
@@ -502,7 +505,7 @@ fn sim_a_withdrawal_after_the_mint_refuses_the_handoff_and_counts_nothing() -> O
             );
             let fenced: Vec<_> = expected
                 .into_iter()
-                .map(|refusal| (intent.operation, refusal))
+                .map(|refusal| (intent.operation(), refusal))
                 .collect();
             assert_eq!(report.fenced(), fenced, "{case}: fenced");
             assert!(report.refused().is_empty(), "{case}: nothing refused");
@@ -535,8 +538,8 @@ fn sim_a_count_refused_after_the_reach_is_unspent_and_never_fenced() -> Outcome 
         else {
             return Err(format!("seed {seed}: {:?}", report.refused()).into());
         };
-        assert_eq!(*item, TickItem::Effect(intent.operation), "seed {seed}");
-        assert_eq!(*operation, intent.operation, "seed {seed}");
+        assert_eq!(*item, TickItem::Effect(intent.operation()), "seed {seed}");
+        assert_eq!(*operation, intent.operation(), "seed {seed}");
         assert_eq!(*cause, refusal, "seed {seed}: the fence's own cause");
         assert!(report.fenced().is_empty(), "seed {seed}: never fenced");
         assert_eq!(runtime.fence.offline_spent()?, spent, "seed {seed}");
@@ -553,7 +556,7 @@ fn sim_an_owner_refusal_at_the_handoff_restores_the_witness_and_counts_nothing()
     for seed in 0..32_u64 {
         let (mut runtime, intent, warrant) = minted_after_one_send(seed)?;
         let spent = runtime.fence.offline_spent()?;
-        let live = runtime.live.get(&intent.operation).ok_or("live")?;
+        let live = runtime.live.get(&intent.operation()).ok_or("live")?;
         let before = (live.dispatches, live.dispatched, live.sent);
         let (auth, mut required) = live
             .proof
@@ -571,7 +574,7 @@ fn sim_an_owner_refusal_at_the_handoff_restores_the_witness_and_counts_nothing()
             ),
             "seed {seed}: the owner's typed refusal: {refused:?}"
         );
-        let live = runtime.live.get(&intent.operation).ok_or("live")?;
+        let live = runtime.live.get(&intent.operation()).ok_or("live")?;
         assert_eq!(
             (live.dispatches, live.dispatched, live.sent),
             before,
@@ -579,7 +582,7 @@ fn sim_an_owner_refusal_at_the_handoff_restores_the_witness_and_counts_nothing()
         );
         assert_eq!(
             runtime.owner().dispatched(),
-            [intent.operation],
+            [intent.operation()],
             "seed {seed}: only the first send reached the owner"
         );
         assert_eq!(runtime.fence.offline_spent()?, spent, "seed {seed}");

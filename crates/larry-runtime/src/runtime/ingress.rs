@@ -10,13 +10,29 @@ use crate::MAX_READY_WORK;
 use crate::error::RuntimeError;
 use crate::owner::EffectOwner;
 use crate::projection::ProjectionBackend;
-use crate::protocol::{MAX_PROTOCOL_BACKOFF_TICKS, ProtocolError, ProtocolOffer, negotiate};
+use crate::protocol::{
+    MAX_PROTOCOL_BACKOFF_TICKS, PrincipalIssuer, ProtocolError, ProtocolOffer, negotiate,
+};
 
 impl<P, O> Runtime<P, O>
 where
     P: ProjectionBackend + Default,
     O: EffectOwner,
 {
+    /// Hands out this runtime's one [`PrincipalIssuer`] (larry#488, CWE-290).
+    ///
+    /// The host's authentication layer takes it as soon as it builds or restores
+    /// the runtime. Every later call is refused, so code that is handed the
+    /// runtime afterwards cannot name a principal. A restored runtime issues its
+    /// own: proofs of the runtime before it are foreign here.
+    ///
+    /// # Errors
+    ///
+    /// [`ProtocolError::IssuerTaken`] after the first call.
+    pub fn principal_issuer(&mut self) -> Result<PrincipalIssuer, ProtocolError> {
+        self.principals.issue()
+    }
+
     /// Negotiates protocol version and capabilities, then durably admits a
     /// command.
     ///
@@ -35,7 +51,8 @@ where
     /// # Errors
     ///
     /// Returns [`RuntimeError::Protocol`] for unsupported versions, absent
-    /// capabilities, headless questions, tenant mismatch or overload, and the
+    /// capabilities, headless questions, tenant mismatch, a principal proof this
+    /// runtime did not issue for the tenant or overload, and the
     /// admission refusals ([`RuntimeError::Command`],
     /// [`RuntimeError::RunTenantMismatch`], [`RuntimeError::Binding`], the
     /// journal's) from the durable write itself.
@@ -61,6 +78,13 @@ where
             }
             .into());
         }
+        // A principal counts only on the proof this runtime issued for this
+        // tenant. Any other is refused for every kind, before anything is held
+        // (larry#488).
+        let principal = offer
+            .proof()
+            .map(|proof| self.principals.admit(proof, negotiated.tenant))
+            .transpose()?;
         if self.admitted.len() >= MAX_READY_WORK {
             // A full set needs at least MAX_PROTOCOL_BACKOFF_TICKS ticks to
             // drain (asserted in `protocol`), so the capped delay is exact.
@@ -73,9 +97,8 @@ where
         // The command is acknowledged only once it is durable (E28): the version
         // returned is the acknowledgement, and the acceptance says whether this
         // request was already recorded (larry#182 defect 3). An answer carries
-        // the offer's host-authenticated principal, never a client's claim
-        // (E30, larry#331).
-        let acceptance = self.admit(command, display, offer.principal())?;
+        // the offer's proven principal, never a client's claim (E30, larry#331).
+        let acceptance = self.admit(command, display, principal)?;
         Ok((acceptance, negotiated.version))
     }
 }

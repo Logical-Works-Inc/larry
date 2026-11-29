@@ -153,20 +153,11 @@ fn question_command(
     Ok((ask, subject))
 }
 
-fn human(tenant_id: TenantId) -> larry_runtime::protocol::ProtocolOffer {
-    larry_runtime::protocol::ProtocolOffer::new(
-        tenant_id,
-        larry_runtime::protocol::ProtocolVersionRange::new(1, 1),
-        [
-            larry_runtime::protocol::ProtocolCapability::SubmitCommand,
-            larry_runtime::protocol::ProtocolCapability::HumanQuestion,
-        ]
-        .into_iter()
-        .collect(),
-        false,
-        false,
-    )
-    .authenticated(worker(1))
+fn human(
+    issuer: &larry_runtime::protocol::PrincipalIssuer,
+    tenant_id: TenantId,
+) -> larry_runtime::protocol::ProtocolOffer {
+    support::human_as(issuer, tenant_id, worker(1))
 }
 
 /// `size` questions, each asked and rejected through the protocol door: a restore
@@ -177,7 +168,7 @@ fn settled_questions(size: usize) -> Result<TestRuntime, Box<dyn std::error::Err
     let mut asking: TestRuntime =
         larry_runtime::runtime::Runtime::new(configured, ScriptedOwner::new(), clock()?)?;
     let tenant_id = tenant(1);
-    let offer = human(tenant_id);
+    let offer = human(&asking.principal_issuer()?, tenant_id);
     for index in 0..size {
         let (ask, subject) = question_command(index, tenant_id)?;
         let answer = Answer::new(ask.id(), worker(1), subject, Decision::Reject);
@@ -365,7 +356,7 @@ fn open_work_benchmark_prints_all_required_percentiles() -> Result<(), Box<dyn s
         })?;
 
         let mut ask_runtime = settled_questions(size)?;
-        let offer = human(tenant_id);
+        let offer = human(&ask_runtime.principal_issuer()?, tenant_id);
         measure(size, "ask", |index| {
             let ask_index = size.checked_add(index).ok_or("ask identity overflow")?;
             let (ask, _) = question_command(ask_index, tenant_id)?;

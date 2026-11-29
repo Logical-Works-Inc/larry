@@ -442,7 +442,10 @@ fn sim_payload_constructors_and_old_records() -> Outcome {
         tenant(1),
         larry_contracts::authority::SecurityEpoch::INITIAL,
     );
-    assert_eq!(reserved.strategy, ReconciliationStrategy::AlwaysCompensate);
+    assert_eq!(
+        reserved.strategy(),
+        ReconciliationStrategy::AlwaysCompensate
+    );
 
     // A record without an attempt number decodes with the whole budget spent.
     let full = lgwks_std::json::to_vec(&observed)?;

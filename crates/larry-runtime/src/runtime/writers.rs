@@ -271,7 +271,7 @@ where
         let tenant = self.tenant_of(run)?;
         // An owner's answer about another operation is never journaled: the fold
         // refuses such a record, and a restart could not open the journal.
-        if outcome.operation() != intent.operation {
+        if outcome.operation() != intent.operation() {
             return Err(RuntimeError::ForgedRecord {
                 run,
                 claim: "an owner answer for another operation",
@@ -290,13 +290,13 @@ where
         disposition: TerminalDisposition,
         report: &mut TickReport,
     ) -> Result<(), RuntimeError> {
-        if self.projection.has_receipt(intent.operation) {
+        if self.projection.has_receipt(intent.operation()) {
             return Err(RuntimeError::ReceiptAlreadyPublished {
-                operation: intent.operation,
+                operation: intent.operation(),
             });
         }
         let receipt =
-            TerminalReceipt::publish(intent.operation, run, self.tenant_of(run)?, disposition);
+            TerminalReceipt::publish(intent.operation(), run, self.tenant_of(run)?, disposition);
         let payload = ReceiptPayload::new(receipt);
         let bytes = lgwks_std::json::to_vec(&payload)?;
         self.record_event(

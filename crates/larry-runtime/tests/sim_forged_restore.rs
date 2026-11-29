@@ -21,7 +21,7 @@ use std::time::Duration;
 use larry_contracts::authority::Scope;
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::effect::{
-    EffectOutcome, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
+    EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
 };
 use larry_contracts::event::EventKind;
 use larry_contracts::ids::{CommandId, ContentDigest, TenantId, WorkerId};
@@ -31,15 +31,15 @@ use larry_runtime::journal::{Journal, JournalEntry, JournalKey};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::{CommandRefusal, OutcomePayload, ReceiptPayload, TransitionPayload};
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersionRange};
+use larry_runtime::protocol::{PrincipalIssuer, ProtocolOffer};
 use larry_runtime::runtime::{Answer, Decision, Question, QuestionError, Subject, restore};
 use lgwks_std::json::Value;
 
 use support::admitted::admitted;
 use support::temp_dir::TempDir;
 use support::{
-    Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, seeded, settings,
-    submit, succeeded, tenant, unknown,
+    Client, TestRuntime, clock, command_id, epoch, file_read as work, human_as, operation, run,
+    seeded, settings, succeeded, tenant, unknown,
 };
 
 /// What a test returns.
@@ -156,32 +156,9 @@ fn respondent() -> WorkerId {
     worker(1)
 }
 
-/// A client with a human at it, authenticated as [`respondent`].
-fn human(tenant_id: TenantId) -> ProtocolOffer {
-    ProtocolOffer::new(
-        tenant_id,
-        ProtocolVersionRange::new(1, 1),
-        BTreeSet::from([
-            ProtocolCapability::SubmitCommand,
-            ProtocolCapability::HumanQuestion,
-        ]),
-        false,
-        false,
-    )
-    .authenticated(respondent())
-}
-
-/// Tenant `byte`'s one file read.
-fn work(byte: u8) -> Outcome<Command> {
-    let body = proposal(
-        run(byte),
-        tenant(byte),
-        operation(byte),
-        &[Scope::FileRead],
-        1,
-        ReconciliationStrategy::Queryable,
-    );
-    submit(command_id(byte), &body)
+/// A client with a human at it, proved to be [`respondent`] by `issuer`.
+fn human(issuer: &PrincipalIssuer, tenant_id: TenantId) -> ProtocolOffer {
+    human_as(issuer, tenant_id, respondent())
 }
 
 /// The identity of tenant `byte`'s question.
@@ -229,9 +206,10 @@ fn restarted(journal: Journal, owner: ScriptedOwner) -> Result<TestRuntime, Runt
     restore(config, owner, at, journal)
 }
 
-/// Tenant `byte` sends `kind` under `id` from its authenticated human.
+/// The tenant of `offer` sends `kind` under `id` through it.
 fn send<T: lgwks_std::json::serde::Serialize>(
     runtime: &mut TestRuntime,
+    offer: &ProtocolOffer,
     byte: u8,
     id: CommandId,
     kind: CommandKind,
@@ -240,17 +218,19 @@ fn send<T: lgwks_std::json::serde::Serialize>(
     let bytes = lgwks_std::json::to_vec(body)?.into_boxed_slice();
     let content = CommandContent::new(kind, bytes);
     let command = Command::new(id, tenant(byte), Vec::new(), content)?;
-    runtime.submit_protocol(&human(tenant(byte)), command, None)?;
+    runtime.submit_protocol(offer, command, None)?;
     Ok(())
 }
 
-/// Tenant `byte` asks about its read and its human approves it.
-fn ask_and_approve(runtime: &mut TestRuntime, byte: u8) -> Outcome {
+/// Tenant `byte` asks about its read and its human, proved by `issuer`, approves it.
+fn ask_and_approve(runtime: &mut TestRuntime, issuer: &PrincipalIssuer, byte: u8) -> Outcome {
+    let offer = human(issuer, tenant(byte));
     let ask = question(byte, worker(0xA0))?;
-    send(runtime, byte, asked(byte), CommandKind::Ask, &ask)?;
+    send(runtime, &offer, byte, asked(byte), CommandKind::Ask, &ask)?;
     let seen = subject(byte, SCHEMA)?;
     let reply = Answer::new(asked(byte), respondent(), seen, approve_read());
-    send(runtime, byte, answered(byte), CommandKind::Answer, &reply)
+    let (id, kind) = (answered(byte), CommandKind::Answer);
+    send(runtime, &offer, byte, id, kind, &reply)
 }
 
 /// The journal the shipped runtime writes at `path`: every tenant asks, is approved and
@@ -262,8 +242,9 @@ fn honest(path: &Path) -> Outcome<Vec<Value>> {
         unknown(operation(OPEN)),
     ]);
     let mut runtime = restarted(Journal::open(path, CAPACITY, &KEY)?, owner)?;
+    let issuer = runtime.principal_issuer()?;
     for byte in TENANTS {
-        ask_and_approve(&mut runtime, byte)?;
+        ask_and_approve(&mut runtime, &issuer, byte)?;
     }
     for byte in TENANTS {
         runtime.submit(work(byte)?)?;
@@ -329,18 +310,31 @@ fn forge_outcome(history: &mut Vec<Value>, forgery: Forgery, byte: u8, other: u8
         return records::append_event(history, index, run(byte));
     }
     let claim: OutcomePayload = records::body(records::at(history, index)?, "Event")?;
-    let mut intent = claim.intent;
+    let held = claim.intent;
+    let mut named = held.operation();
+    let mut strategy = held.strategy();
     let mut outcome = claim.outcome;
     if matches!(forgery, Forgery::OutcomeIntent) {
-        intent.strategy = ReconciliationStrategy::AlwaysCompensate;
+        strategy = ReconciliationStrategy::AlwaysCompensate;
     } else {
-        let named = if matches!(forgery, Forgery::OutcomeForeign) {
+        named = if matches!(forgery, Forgery::OutcomeForeign) {
             operation(other)
         } else {
             operation(0x77)
         };
-        intent.operation = named;
         outcome = EffectOutcome::Succeeded { operation: named };
+    }
+    // A holder cannot write a field of an intent, so the forger constructs one.
+    let mut intent = EffectIntent::new(
+        held.id(),
+        named,
+        held.run(),
+        held.tenant(),
+        strategy,
+        held.admission_epoch(),
+    );
+    if let Some(binding) = held.binding() {
+        intent = intent.with_binding(*binding);
     }
     let claim = OutcomePayload::new(intent, outcome, claim.dispatches);
     records::set_body(records::at(history, index)?, "Event", &claim)
@@ -675,8 +669,9 @@ fn sim_an_answered_run_retired_from_a_full_table_restores() -> Outcome {
         seeded(seed, || -> Outcome {
             let owner = ScriptedOwner::scripted(TENANTS.map(|byte| succeeded(operation(byte))));
             let mut runtime = one_slot(Journal::new(CAPACITY)?, owner)?;
+            let issuer = runtime.principal_issuer()?;
             for byte in TENANTS {
-                ask_and_approve(&mut runtime, byte)?;
+                ask_and_approve(&mut runtime, &issuer, byte)?;
                 runtime.submit(work(byte)?)?;
                 let report = runtime.tick()?;
                 assert_eq!(report.receipts().len(), 1, "seed {seed}: tenant {byte}");

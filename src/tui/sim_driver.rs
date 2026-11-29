@@ -19,6 +19,10 @@ use crate::tui::sim_parts::{header as sim_header, shown};
 use crate::tui::style::{Style, text_width};
 use crate::tui::{BUSY_WAIT, IDLE_WAIT, STATUS_REASON, header, key, pace, start, tilde};
 
+/// The slash popup and the history walk the arrow keys share (larry#784).
+#[path = "sim_popup.rs"]
+mod popup;
+
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
 

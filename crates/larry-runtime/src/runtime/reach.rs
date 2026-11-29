@@ -29,9 +29,9 @@ where
         at: SystemTime,
         report: &mut TickReport,
     ) -> Result<(), RuntimeError> {
-        if self.projection.effect_phase(intent.operation) != Some(EffectPhase::Reserved) {
+        if self.projection.effect_phase(intent.operation()) != Some(EffectPhase::Reserved) {
             return Err(RuntimeError::IntentNotDurable {
-                operation: intent.operation,
+                operation: intent.operation(),
             });
         }
         let Some(outcome) = self.reach_owner(intent, OwnerReach::Mutate, at, report)? else {
@@ -42,10 +42,10 @@ where
             // effect did not fail; it did not happen.
             return Ok(());
         };
-        report.outcomes.push((intent.operation, outcome));
+        report.outcomes.push((intent.operation(), outcome));
         let sent = self
             .live
-            .get(&intent.operation)
+            .get(&intent.operation())
             .is_some_and(|live| live.sent);
         self.settle(run, intent, outcome, sent, report)
     }
@@ -73,7 +73,7 @@ where
     ) -> Result<Option<EffectOutcome>, RuntimeError> {
         Ok(match reach {
             OwnerReach::Mutate => {
-                let attempts = match self.live.get(&intent.operation) {
+                let attempts = match self.live.get(&intent.operation()) {
                     Some(live) => live.dispatches.saturating_add(1),
                     None => 1,
                 };
@@ -81,7 +81,7 @@ where
                 let warrant = match self.fence.authorize(key, &intent) {
                     Ok(warrant) => warrant,
                     Err(refusal) => {
-                        report.fenced.push((intent.operation, refusal));
+                        report.fenced.push((intent.operation(), refusal));
                         return Ok(None);
                     }
                 };
@@ -89,18 +89,18 @@ where
                 // call: a grant that lapsed since is not spent (larry#77). A reach
                 // with no live witness holds no proof at all, so it is refused
                 // rather than let through unchecked (larry#197).
-                let auth = match self.live.get(&intent.operation) {
+                let auth = match self.live.get(&intent.operation()) {
                     Some(live) => match live.proof.checked_auth() {
                         Ok((auth, required)) => (auth, required),
                         Err(reason) => {
-                            report.denied.push((intent.operation, reason));
+                            report.denied.push((intent.operation(), reason));
                             return Ok(None);
                         }
                     },
                     None => {
                         report
                             .denied
-                            .push((intent.operation, DenialReason::AuthorityExpired));
+                            .push((intent.operation(), DenialReason::AuthorityExpired));
                         return Ok(None);
                     }
                 };
@@ -116,7 +116,7 @@ where
             }
             OwnerReach::Observe => {
                 self.journal.sync()?;
-                if let Some(live) = self.live.get_mut(&intent.operation) {
+                if let Some(live) = self.live.get_mut(&intent.operation()) {
                     live.reconciliations = live.reconciliations.saturating_add(1);
                 }
                 Some(self.owner.reconcile(&intent, at))
@@ -140,11 +140,11 @@ where
         report: &mut TickReport,
     ) -> Result<Option<EffectOutcome>, RuntimeError> {
         if let Err(refusal) = self.fence.revalidate(warrant, &intent) {
-            report.fenced.push((intent.operation, refusal));
+            report.fenced.push((intent.operation(), refusal));
             return Ok(None);
         }
-        let previous = self.live.get(&intent.operation).cloned();
-        if let Some(live) = self.live.get_mut(&intent.operation) {
+        let previous = self.live.get(&intent.operation()).cloned();
+        if let Some(live) = self.live.get_mut(&intent.operation()) {
             live.dispatches = live.dispatches.saturating_add(1);
             live.dispatched = Some(key);
             // The reach below is about to happen, so this effect may now have
@@ -165,7 +165,7 @@ where
                 // Typed owner refusal guarantees no attempted effect.
                 // Restore the witness, including a previous successful reach.
                 if let Some(previous) = previous {
-                    self.live.insert(intent.operation, previous);
+                    self.live.insert(intent.operation(), previous);
                 }
                 return Err(error.into());
             }
@@ -190,9 +190,9 @@ where
     ) {
         if let Err(refusal) = self.fence.spend(warrant, intent) {
             report.refused.push((
-                TickItem::Effect(intent.operation),
+                TickItem::Effect(intent.operation()),
                 RuntimeError::Unspent {
-                    operation: intent.operation,
+                    operation: intent.operation(),
                     refusal,
                 },
             ));
