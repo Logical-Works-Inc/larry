@@ -19,23 +19,39 @@
 //! the file, and only ahead of every versioned record, whose first tag then
 //! binds it. A tail cut at a record boundary and a deleted file are not
 //! detected: nothing outside the file says how long it was.
+//!
+//! A retirement rewrites the file (larry#792): the new one is made beside it as
+//! `<file>.next`, synced and renamed over it, so a kill leaves the old file or
+//! the new one, never part of either. The store's `continue_with` would keep
+//! every superseded file (logicalworks-crates#1180).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use larry_contracts::command::{Command, CommandContent, CommandKind};
 use larry_contracts::event::{CausalRef, Event, EventKind, EventSequence};
 use larry_contracts::ids::{CommandId, RunId, TenantId, WorkerId};
-use lgwks_bot::kernel::journal::{DurabilityPromise, RecordJournal};
+use lgwks_bot::kernel::journal::{DurabilityPromise, MAX_JOURNAL_EVENTS, RecordJournal};
 use lgwks_std::hash::Digest;
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
-use super::JournalEntry;
+mod rewrite;
+
 use super::key::{JournalKey, TAG_BYTES};
+use super::retired::Kept;
+use super::{JournalEntry, all_but};
 use crate::error::RuntimeError;
 
 /// The first byte of a keyed record. The records written before the key are
 /// JSON objects, so none of them starts with it.
 const KEYED: u8 = 1;
+
+/// The store's byte ceiling as this journal counts it; a test holds it to
+/// [`MAX_JOURNAL_BYTES`].
+const STORE_BYTES: usize = 67_108_864;
+
+/// More than the store's frame adds to a record: its length, tag, archive and
+/// chain head.
+const FRAMING: usize = 64;
 
 /// An entry's parts as the file holds them, borrowed from the entry so an
 /// append copies nothing it does not encode.
@@ -73,6 +89,8 @@ enum Written<'a> {
         /// The payload bytes the kind interprets.
         payload: &'a [u8],
     },
+    /// What a rewrite keeps of the history it dropped.
+    Kept(&'a Kept),
 }
 
 /// The same parts read back, owned, before the contract constructors validate
@@ -111,10 +129,18 @@ enum Stored {
         /// The payload bytes the kind interprets.
         payload: Vec<u8>,
     },
+    /// What a rewrite kept of the history it dropped.
+    Kept(Kept),
 }
 
-/// An entry as the file holds it: with the principal recorded beside a command.
-type Presented = (JournalEntry, Option<WorkerId>);
+/// One record as the file holds it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Held {
+    /// An entry, with the principal recorded beside a command.
+    Entry(JournalEntry, Option<WorkerId>),
+    /// What a rewrite kept of the history it dropped.
+    Kept(Kept),
+}
 
 /// The encoded record for `entry`, a command's record naming `principal`.
 fn encode(entry: &JournalEntry, principal: Option<WorkerId>) -> Result<Vec<u8>, RuntimeError> {
@@ -139,10 +165,11 @@ fn encode(entry: &JournalEntry, principal: Option<WorkerId>) -> Result<Vec<u8>, 
     Ok(lgwks_std::json::to_vec(&written)?)
 }
 
-/// The entry `bytes` hold, rebuilt through the contract constructors.
-fn decode(bytes: &[u8]) -> Result<Presented, RuntimeError> {
+/// What `bytes` hold, an entry rebuilt through the contract constructors.
+fn decode(bytes: &[u8]) -> Result<Held, RuntimeError> {
     let stored: Stored = lgwks_std::json::from_slice(bytes)?;
     Ok(match stored {
+        Stored::Kept(kept) => Held::Kept(kept),
         Stored::Command {
             id,
             tenant,
@@ -153,7 +180,7 @@ fn decode(bytes: &[u8]) -> Result<Presented, RuntimeError> {
         } => {
             let content = CommandContent::new(kind, payload.into_boxed_slice());
             let command = Command::new(id, tenant, parents, content)?;
-            (JournalEntry::Command(command), principal)
+            Held::Entry(JournalEntry::Command(command), principal)
         }
         Stored::Event {
             tenant,
@@ -165,7 +192,7 @@ fn decode(bytes: &[u8]) -> Result<Presented, RuntimeError> {
         } => {
             let body = payload.into_boxed_slice();
             let event = Event::new(tenant, run, sequence, parents, kind, body)?;
-            (JournalEntry::Event(event), None)
+            Held::Entry(JournalEntry::Event(event), None)
         }
     })
 }
@@ -175,6 +202,8 @@ fn decode(bytes: &[u8]) -> Result<Presented, RuntimeError> {
 pub(super) struct Backing {
     /// The file, locked to this handle for its whole life.
     store: RecordJournal<Vec<u8>>,
+    /// Where the file is.
+    path: PathBuf,
     /// Records the index took that the file has not synced yet, in order.
     staged: Vec<Vec<u8>>,
     /// The key every record of this file is tagged under.
@@ -183,6 +212,8 @@ pub(super) struct Backing {
     chain: Digest,
     /// The position the next record takes.
     next: u64,
+    /// The bytes the file and the staged records take, framing included.
+    bytes: usize,
 }
 
 impl Backing {
@@ -203,15 +234,17 @@ impl Backing {
         path: &Path,
         key: &JournalKey,
         adopting: bool,
-    ) -> Result<(Self, Vec<Presented>), RuntimeError> {
-        let store = RecordJournal::<Vec<u8>>::open(path)?;
+    ) -> Result<(Self, Vec<Held>), RuntimeError> {
+        let store = rewrite::locked(path)?;
         let mut entries = Vec::with_capacity(store.committed());
         let mut chain = Digest::from_bytes([0; TAG_BYTES]);
         let mut next = 0_u64;
+        let mut bytes = 0_usize;
         let mut unkeyed_may_follow = adopting;
         for item in store.replay()? {
             let item = item?;
             let refused = RuntimeError::JournalUnauthenticated { index: next };
+            bytes = bytes.saturating_add(item.record().len().saturating_add(FRAMING));
             let (body, expected) = match item.record().split_first() {
                 Some((&KEYED, rest)) => {
                     let Some((body, tag)) = rest.split_last_chunk::<TAG_BYTES>() else {
@@ -236,10 +269,12 @@ impl Backing {
         }
         let backing = Self {
             store,
+            path: path.to_path_buf(),
             staged: Vec::new(),
             key: key.clone(),
             chain,
             next,
+            bytes,
         };
         Ok((backing, entries))
     }
@@ -248,19 +283,69 @@ impl Backing {
     ///
     /// # Errors
     ///
-    /// [`RuntimeError::Codec`] when the entry does not encode; nothing is
-    /// staged and the index has not taken the entry.
+    /// [`RuntimeError::Codec`] when the entry does not encode, and
+    /// [`RuntimeError::JournalFull`] or [`RuntimeError::JournalBytesFull`] at a
+    /// ceiling of the store. Nothing is staged and the index has not taken the
+    /// entry.
     pub(super) fn stage(
         &mut self,
         entry: &JournalEntry,
         principal: Option<WorkerId>,
     ) -> Result<(), RuntimeError> {
-        let body = encode(entry, principal)?;
-        let tag = self.key.tag(self.next, &self.chain, &body);
-        let record = [&[KEYED][..], &body, tag.as_bytes()].concat();
+        self.push(&encode(entry, principal)?)
+    }
+
+    /// Tags `body` after the record before it and stages it, refused while the
+    /// store can still take everything staged: a sync it cannot hold would
+    /// latch the journal for good.
+    fn push(&mut self, body: &[u8]) -> Result<(), RuntimeError> {
+        let tag = self.key.tag(self.next, &self.chain, body);
+        let record = [&[KEYED][..], body, tag.as_bytes()].concat();
+        if !self.holds_under(MAX_JOURNAL_EVENTS) {
+            return Err(RuntimeError::JournalFull {
+                capacity: MAX_JOURNAL_EVENTS,
+            });
+        }
+        let needed = self
+            .bytes
+            .saturating_add(record.len().saturating_add(FRAMING));
+        if needed > STORE_BYTES {
+            return Err(RuntimeError::JournalBytesFull {
+                limit: STORE_BYTES,
+                needed,
+            });
+        }
         self.staged.push(record);
+        self.bytes = needed;
         self.chain = tag;
         self.next = self.next.saturating_add(1);
+        Ok(())
+    }
+
+    /// Whether the file and the staged records are fewer than `records`.
+    fn holds_under(&self, records: usize) -> bool {
+        matches!(usize::try_from(self.next), Ok(held) if held < records)
+    }
+
+    /// Refused when the file and the staged records hold all but one `part`th of
+    /// either ceiling of the store.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::JournalFull`] or [`RuntimeError::JournalBytesFull`],
+    /// naming that line.
+    pub(super) fn room(&self, part: usize) -> Result<(), RuntimeError> {
+        let records = all_but(MAX_JOURNAL_EVENTS, part);
+        if !self.holds_under(records) {
+            return Err(RuntimeError::JournalFull { capacity: records });
+        }
+        let limit = all_but(STORE_BYTES, part);
+        if self.bytes >= limit {
+            return Err(RuntimeError::JournalBytesFull {
+                limit,
+                needed: self.bytes,
+            });
+        }
         Ok(())
     }
 
@@ -320,7 +405,7 @@ mod tests {
     use lgwks_bot::kernel::journal::{JournalError, RecordJournal};
 
     use super::super::{Journal, JournalKey};
-    use super::{Backing, JournalEntry, decode, encode};
+    use super::{Backing, Held, JournalEntry, decode, encode};
     use crate::admitted::admitted;
     use crate::error::RuntimeError;
     use larry_contracts::ids::WorkerId;
@@ -362,7 +447,7 @@ mod tests {
                 let back = decode(&encode(&entry, principal)?)?;
                 assert_eq!(
                     back,
-                    (entry, principal),
+                    Held::Entry(entry, principal),
                     "seed {seed}: the record rebuilds the entry"
                 );
             }
@@ -383,7 +468,7 @@ mod tests {
         let JournalEntry::Command(ref original) = command else {
             return Err("pair builds a command first".into());
         };
-        let (JournalEntry::Command(back), None) = decode(tampered.as_bytes())? else {
+        let Held::Entry(JournalEntry::Command(back), None) = decode(tampered.as_bytes())? else {
             return Err("a command record rebuilds a command".into());
         };
         assert_ne!(
@@ -441,7 +526,9 @@ mod tests {
         // The same command repeated by a writer that does hold the key.
         std::fs::write(path, &kept_whole)?;
         let (mut backing, held) = Backing::open(path, &KEY, false)?;
-        let &(ref first_entry, presented) = held.first().ok_or("the file holds an entry")?;
+        let Some(&Held::Entry(ref first_entry, presented)) = held.first() else {
+            return Err("the file holds an entry".into());
+        };
         backing.stage(first_entry, presented)?;
         backing.sync()?;
         drop(backing);

@@ -1,4 +1,4 @@
-//! An effect intent keeps what it was reserved with (larry#483, ADR 0212). Sources: CWE-471
+//! An effect intent keeps what it was reserved with (larry#483, ADR 0218). Sources: CWE-471
 //! (modification of assumed-immutable data) and CWE-639 (authorization bypass through a
 //! user-controlled key): a holder that can write `tenant` moves an effect to another tenant.
 

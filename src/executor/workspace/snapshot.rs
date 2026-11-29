@@ -25,6 +25,7 @@ use lgwks_macros::Error;
 use super::{Diff, ExecError, Git, Workspace, flag, spawn_error};
 use crate::executor::AuthorFault;
 use crate::executor::author::checked_target;
+use crate::executor::private_tree;
 use crate::executor::run::clip;
 
 /// Most entries (files and links) one snapshot copies.
@@ -485,7 +486,7 @@ impl Workspace {
         path_env: &str,
         limits: Limits,
     ) -> Result<(Workspace, Copied), ExecError> {
-        let root = state.join("ws").join(task_id);
+        let root = private_tree(state, &["ws", task_id]).map_err(ExecError::Workspace)?;
         std::fs::create_dir_all(root.join("tmp")).map_err(ExecError::Workspace)?;
         // Built before any git call: a refused folder still leaves a directory to remove.
         let workspace = Workspace {

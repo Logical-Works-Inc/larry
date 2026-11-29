@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0212: Larry's effect intent is written only by its constructor"
+title: "ADR 0218: Larry's effect intent is written only by its constructor"
 description: Why EffectIntent wraps one private field struct with read accessors, instead of private fields on a derived decode.
-resource: /docs/adr/0212-an-effect-intent-is-written-only-by-its-constructor.md
+resource: /docs/adr/0218-an-effect-intent-is-written-only-by-its-constructor.md
 tags: [larry, adr, contracts, security]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: focused tests and clippy on the oracle box and the CI run of PR 798, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#483, larry#475, "CWE-471", "CWE-639"]
 ---
 
-# 0212: An effect intent is written only by its constructor
+# 0218: An effect intent is written only by its constructor
 
 ## Status
 
