@@ -42,7 +42,7 @@ Changing a runtime rule is a specification change, never a refactor.
 
 ## Contracts (crates/larry-contracts)
 
-- `larry-contracts` owns no state, reads no clock and performs no I/O. Why: the algebra must stay pure to be replayable. Test: `crates/larry-contracts/tests/construction.rs`.
+- `larry-contracts` owns no state, reads no clock and performs no I/O. Why: the algebra must stay pure to be replayable. Test: `crates/larry-contracts/tests/construction.rs`. A record its constructor can refuse, or that holds a digest of its own content, is decoded only through that constructor (`serde(try_from)` over its one field struct), and a stored digest that is not the derived one is refused. Why: a derived decode accepted delegation depth 200 and kept any stored digest (larry#478, ADR 0177, CWE-502, CWE-345). Test: `crates/larry-contracts/tests/decode_constructors.rs` (`a_decoded_grant_past_max_depth_is_refused`, `a_decoded_command_with_a_tampered_digest_is_refused`, `a_decoded_event_receipt_or_binding_with_a_tampered_digest_is_refused`, `sim_every_value_a_constructor_refuses_is_refused_on_decode`).
 
 ## Workspace and dependencies
 
