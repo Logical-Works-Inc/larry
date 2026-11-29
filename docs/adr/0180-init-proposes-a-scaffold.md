@@ -8,12 +8,13 @@ generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-28}
 status: accepted
 stale_after: 2027-05-28
-sources: [larry#684, larry#704, larry#263, larry#243, INVARIANTS.md]
+sources: [larry#684, larry#704, larry#705, larry#263, larry#243, INVARIANTS.md]
 ---
 
 ## Status
 
-Accepted. It is part 1 of larry#263.
+Accepted. It is the `/init` part of larry#263, shipped as larry#704 and
+larry#705.
 
 ## Context
 
@@ -37,7 +38,16 @@ calls no model and runs no command of the folder.
 - The line the person needs is told after the snapshot is removed, so a fault
   of that removal (ADR 0169) does not replace it.
 
-larry#705 adds the build and test commands from the folder's manifests.
+The build and test commands come from the manifests (larry#705): at most 32 of
+`Cargo.toml`, `package.json`, `go.mod`, `Makefile`, `CMakeLists.txt` and
+`pyproject.toml`, the shallowest first.
+
+- Each is read through the same bounded reader that follows no link.
+- A command is a fixed word. The only folder text beside it is a folder name
+  of ASCII letters, digits, `_`, `-` and `.` that starts with no `-`. A
+  manifest in another folder is counted and told, never written (CWE-74).
+- A script body is never copied: `package.json` gives `npm run build`, not
+  what the script says.
 
 ## Rejected
 
@@ -47,10 +57,13 @@ larry#705 adds the build and test commands from the folder's manifests.
   sends the folder off the machine before the person has any instructions.
 - Overwrite an existing file with a fresh scaffold. It destroys what the person
   wrote.
+- Run `cargo metadata` or `npm run` to list commands. It runs the folder before
+  the person has agreed to anything.
 
 ## Consequences
 
-- The scaffold names the languages and nothing about the code's design.
+- The scaffold names the languages and commands and nothing about the code's
+  design. A Makefile rule or a manifest shape it does not know gives no command.
 - The run copies the folder, so its time grows with the folder.
 
 ## Reverse when
