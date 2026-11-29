@@ -26,7 +26,7 @@ use larry_runtime::protocol::{
 use lgwks_bot::app::{
     App, CommandLimits, Effect, EffectResult, Method, OnInput, Principal, Provider, ReplyTag,
 };
-use lgwks_bot::cap::Cap;
+use lgwks_bot::kernel::cap::Cap;
 use lgwks_bot::rt::edge::MAX_BODY_BYTES;
 use lgwks_macros::Error;
 use lgwks_std::json::{Value, json};
