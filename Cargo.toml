@@ -109,7 +109,7 @@ unicode-width = "=0.2.3"  # gap: Logical-Works-Inc/logicalworks-crates#1067
 # already in the lock through `lgwks_std`'s HTTP client, so this adds no crate. Retire when the edge
 # serves TLS.
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }  # gap: Logical-Works-Inc/logicalworks-crates#1179; licence OR misread: logicalworks-crates#1181
-# The code mode sandbox (larry#828, ADR 0228): an interpreter that meters every instruction runs the
+# The code mode sandbox (larry#828, ADR 0232): an interpreter that meters every instruction runs the
 # pinned QuickJS module in assets/quickjs/, so fuel, wall time and memory bound a program that no
 # native engine's interrupt reaches. No estate crate runs untrusted code.
 wasmi = { version = "=2.0.4", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }  # gap: Logical-Works-Inc/logicalworks-crates#1183

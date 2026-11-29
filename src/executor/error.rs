@@ -278,6 +278,9 @@ pub enum ExecError {
     /// its key is unset.
     #[error("exec model config: {0}")]
     ModelConfig(#[source] ModelError),
+    /// A session's model call failed, so its effect is journaled failed (larry#771).
+    #[error("exec model call: {0}")]
+    Call(#[source] ModelError),
     /// The route a task's model calls would use is unknown, absent or damaged
     /// (larry#201): nothing was sent.
     #[error("exec: {0}")]
@@ -295,6 +298,12 @@ pub enum ExecError {
     /// nothing is sealed (larry#506).
     #[error("exec: the task was cancelled, so nothing was sealed")]
     Cancelled,
+    /// A retry of an idempotency key whose first run is still running: nothing ran a
+    /// second time, and the same retry later reads that run's report (larry#834).
+    #[error(
+        "exec the run of this idempotency_key is still running, so nothing ran; retry it later"
+    )]
+    StillRunning,
     /// The admission gate refused to run the task.
     #[error("exec gate: {0}")]
     Gate(#[from] RuntimeError),

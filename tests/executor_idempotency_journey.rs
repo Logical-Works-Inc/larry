@@ -271,6 +271,110 @@ fn executor_owner_reads_proof_tenant_before_running_task() -> TestResult {
     Ok(())
 }
 
+/// Runs `sql` on the state directory's store, as the disk or another writer would change it.
+fn on_the_store(state: &Path, sql: &str) -> TestResult {
+    Connection::open(state.join("executor.db"))?.execute_batch(sql)?;
+    Ok(())
+}
+
+#[test]
+fn a_report_the_store_refuses_never_runs_the_command_again() -> TestResult {
+    // larry#834. Source: the Idempotent Receiver pattern (the record of a processed request
+    // outlives the processing) and SQLite's SQLITE_FULL. The store refuses the write that
+    // keeps the sealed report, after the command ran: the run journal is then the only
+    // evidence, so it stays, and the keyed retry answers from it and runs nothing.
+    let (state, origin) = fixture()?;
+    let marker = TempDir::new()?;
+    let count = marker.path().join("runs");
+    let limits = [("LARRY_STATE_DIR", state.path().as_os_str())];
+    let made = spawn_larry_args(&["limits"], &limits, b"")?.wait_with_output()?;
+    assert_eq!(made.status.code(), Some(0), "{made:?}");
+    on_the_store(
+        state.path(),
+        "CREATE TRIGGER full_disk BEFORE UPDATE OF report ON reports \
+         BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;",
+    )?;
+    let task = keyed_document(origin.path(), "full-1", &count);
+    assert_refused(&run_counted(state.path(), &task)?, "disk is full");
+    assert_eq!(fs::read_to_string(&count)?, "ran\n", "the command ran once");
+    assert_eq!(
+        journal_entries(state.path())?,
+        1,
+        "a report the store refused keeps the run's journal"
+    );
+
+    on_the_store(state.path(), "DROP TRIGGER full_disk;")?;
+    let retry = report_of(&run_counted(state.path(), &task)?)?;
+    assert_eq!(
+        fs::read_to_string(&count)?,
+        "ran\n",
+        "the keyed retry must not run the command whose report was refused"
+    );
+    assert!(
+        !flag_of(&retry, "accepted")?,
+        "a run whose report was lost is never accepted"
+    );
+    assert!(
+        denial_lines(&retry)?
+            .first()
+            .is_some_and(|line| line.contains("recovered")),
+        "the retry answers from the journal it kept: {retry}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_keyed_retry_beside_a_live_run_is_refused_as_still_running() -> TestResult {
+    // larry#834. Source: draft-ietf-httpapi-idempotency-key-header-07 section 2.6 (a retry
+    // of a request still being processed is its own conflict answer, never a second run).
+    let (state, origin) = fixture()?;
+    let scratch = TempDir::new()?;
+    let count = scratch.path().join("runs");
+    let hold = scratch.path().join("hold");
+    make_fifo(&hold)?;
+    let document = lgwks_std::json::json!({
+        "repo": origin.path().to_string_lossy(),
+        "base": "HEAD",
+        "idempotency_key": "live-1",
+        "acceptance": [["sh", "-c", format!(
+            "echo ran >> {}; cat < {}",
+            count.display(),
+            hold.display()
+        )]],
+    })
+    .to_string();
+    let first = spawn_exec_in(
+        Some(state.path()),
+        None,
+        &document,
+        &[("LARRY_EXEC_OPEN", "1")],
+    )?;
+    let release = await_fifo_writer(&hold)?;
+    assert_refused(&run_counted(state.path(), &document)?, "still running");
+    assert_eq!(
+        journal_entries(state.path())?,
+        1,
+        "the refused retry leaves the live run's journal alone"
+    );
+    drop(release);
+    let finished = first.wait_with_output()?;
+    assert!(
+        flag_of(&report_of(&finished)?, "accepted")?,
+        "the live run is not disturbed by the retry"
+    );
+    assert_eq!(
+        run_counted(state.path(), &document)?.stdout,
+        finished.stdout,
+        "a later retry answers the first run's own report"
+    );
+    assert_eq!(
+        fs::read_to_string(&count)?,
+        "ran\n",
+        "one keyed request ran its command once"
+    );
+    Ok(())
+}
+
 /// The `acceptance` member of `document`, rendered back as text.
 fn acceptance_of(document: &str) -> Result<String, Box<dyn Error>> {
     let parsed: Value = json::from_str(document)?;

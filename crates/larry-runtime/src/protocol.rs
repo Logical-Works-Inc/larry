@@ -10,8 +10,9 @@ use lgwks_macros::Error;
 pub const MIN_PROTOCOL_VERSION: u16 = 1;
 /// Maximum protocol version accepted by this runtime.
 pub const MAX_PROTOCOL_VERSION: u16 = 1;
-/// Maximum deterministic overload delay, measured in logical ticks.
-pub(crate) const MAX_PROTOCOL_BACKOFF_TICKS: u32 = 4;
+/// Maximum deterministic overload delay, measured in logical ticks. A door that refuses
+/// a client for load names this delay, as [`ProtocolError::Overloaded`] does.
+pub const MAX_PROTOCOL_BACKOFF_TICKS: u32 = 4;
 
 /// A full pending set drains `MAX_RUNS_PER_TICK` commands a tick, so it needs at
 /// least `MAX_PROTOCOL_BACKOFF_TICKS` ticks: the overload delay is always the cap.
@@ -325,25 +326,23 @@ pub enum ProtocolError {
     },
 }
 
-/// Selects the highest overlapping protocol version without mutating state.
+/// The highest version a client offering `offered` and `capabilities` shares with a
+/// host that speaks `supported`, without mutating state.
 ///
-/// `supported` is the range the runtime's settings name, so a host that pins a
-/// narrower or wider range negotiates it rather than a constant (larry#212).
-///
-/// Crate-internal: external callers negotiate through
-/// [`Runtime::submit_protocol`](crate::runtime::Runtime::submit_protocol),
-/// which also applies the tenant and overload checks a bare negotiation
-/// cannot.
+/// This is the version and capability check
+/// [`Runtime::submit_protocol`](crate::runtime::Runtime::submit_protocol) makes, for a
+/// door that must refuse a client before it opens anything for it (E47, larry#835). It
+/// admits nothing: the tenant, principal and overload checks stay with the submission.
 ///
 /// # Errors
-/// Returns typed errors for unsupported bounds, missing capabilities, and a
-/// human question that cannot be answered headlessly.
-pub(crate) fn negotiate(
-    offer: &ProtocolOffer,
+///
+/// A reversed or unsupported range, or an offer without `SubmitCommand`.
+pub fn agreed_version(
+    offered: ProtocolVersionRange,
+    capabilities: &BTreeSet<ProtocolCapability>,
     supported: ProtocolVersionRange,
-) -> Result<NegotiatedProtocol, ProtocolError> {
-    let &ProtocolOffer(tenant_id, ref range, ref capabilities, headless, needs_answer, ..) = offer;
-    let &ProtocolVersionRange(offered_min, offered_max) = range;
+) -> Result<u16, ProtocolError> {
+    let ProtocolVersionRange(offered_min, offered_max) = offered;
     let supported_min = supported.minimum();
     let supported_max = supported.maximum();
     let lower = offered_min.max(supported_min);
@@ -367,6 +366,28 @@ pub(crate) fn negotiate(
             capability: ProtocolCapability::SubmitCommand,
         });
     }
+    Ok(upper)
+}
+
+/// Selects the highest overlapping protocol version without mutating state.
+///
+/// `supported` is the range the runtime's settings name, so a host that pins a
+/// narrower or wider range negotiates it rather than a constant (larry#212).
+///
+/// Crate-internal: external callers negotiate through
+/// [`Runtime::submit_protocol`](crate::runtime::Runtime::submit_protocol),
+/// which also applies the tenant and overload checks a bare negotiation
+/// cannot.
+///
+/// # Errors
+/// Returns typed errors for unsupported bounds, missing capabilities, and a
+/// human question that cannot be answered headlessly.
+pub(crate) fn negotiate(
+    offer: &ProtocolOffer,
+    supported: ProtocolVersionRange,
+) -> Result<NegotiatedProtocol, ProtocolError> {
+    let &ProtocolOffer(tenant_id, range, ref capabilities, headless, needs_answer, ..) = offer;
+    let version = agreed_version(range, capabilities, supported)?;
     if needs_answer && !capabilities.contains(&ProtocolCapability::HumanQuestion) {
         return Err(ProtocolError::CapabilityMissing {
             capability: ProtocolCapability::HumanQuestion,
@@ -377,6 +398,6 @@ pub(crate) fn negotiate(
     }
     Ok(NegotiatedProtocol {
         tenant: tenant_id,
-        version: upper,
+        version,
     })
 }

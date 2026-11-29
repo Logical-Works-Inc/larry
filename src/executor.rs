@@ -48,6 +48,7 @@ mod sim_repo_identity;
 mod sim_secondary;
 #[cfg(test)]
 pub(crate) mod sim_tree;
+mod skills;
 mod task;
 mod watch;
 mod workspace;
@@ -100,6 +101,7 @@ pub use session::SessionError;
 pub(crate) use session::{
     Approval, Handoff, MAX_INSTRUCTION_BYTES, Observer, SessionDoor, Stop, run_session,
 };
+pub(crate) use skills::skills_command;
 pub(crate) use task::Knobs;
 pub use task::{Task, TaskError};
 pub(crate) use watch::Watch;
@@ -565,11 +567,7 @@ fn execute_prepared(
             clock.now(),
             MAX_REPORT_BYTES,
         )? {
-            Claim::Kept(earlier) => {
-                let host = settings.host_key()?;
-                let key = keys::named_key(ledger, host, tenant, &earlier)?;
-                return Report::parse(&earlier, &key);
-            }
+            Claim::Kept(earlier) => return parsed_report(ledger, settings, tenant, &earlier),
             Claim::Open { made: this_run } => made = Some(this_run),
         }
     }
@@ -615,6 +613,11 @@ fn execute_prepared(
                 task_id: &task_id,
                 repo: repository,
             }),
+            record: made.map(|_| gate::Record {
+                ledger,
+                tenant,
+                clock: &clock,
+            }),
         };
         gate::admit_then(
             subject,
@@ -629,6 +632,30 @@ fn execute_prepared(
         }
         None => ran,
     }
+}
+
+/// The report `tenant`'s run `task_id` keeps, if it has one, checked under the key it names.
+fn kept_report(
+    ledger: &Ledger,
+    settings: &Settings,
+    tenant: &str,
+    task_id: &str,
+) -> Result<Option<Report>, ExecError> {
+    ledger
+        .report(tenant, task_id, MAX_REPORT_BYTES)?
+        .map(|bytes| parsed_report(ledger, settings, tenant, &bytes))
+        .transpose()
+}
+
+/// The kept report `bytes` are, re-derived under the tenant's key of the id they name.
+fn parsed_report(
+    ledger: &Ledger,
+    settings: &Settings,
+    tenant: &str,
+    bytes: &[u8],
+) -> Result<Report, ExecError> {
+    let key = keys::named_key(ledger, settings.host_key()?, tenant, bytes)?;
+    Report::parse(bytes, &key)
 }
 
 /// The BLAKE3 digest of `bytes`, as 64 hex characters.

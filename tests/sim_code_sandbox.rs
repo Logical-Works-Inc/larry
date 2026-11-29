@@ -5,7 +5,7 @@
 //! tenant's tools, and gives one trace hash for one seed. Sources: CWE-400 (uncontrolled resource
 //! consumption), CWE-674 (uncontrolled recursion), CWE-668 (exposure of a resource to the wrong
 //! sphere), and the sparse-array builtins that ran past an interrupt deadline in the engine
-//! measurement of ADR 0228.
+//! measurement of ADR 0232.
 
 #[path = "support/json_at.rs"]
 mod json_at;

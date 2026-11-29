@@ -32,7 +32,7 @@ use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::journal::JournalError;
 
 use super::ExecError;
-use super::gate::{lease_start, task_settings, with_expiry};
+use super::gate::{lease_start, session_settings, with_expiry};
 use super::journal_key::HostKey;
 use crate::faults::{Fault, Faults};
 
@@ -96,10 +96,18 @@ impl RunLock {
         }
     }
 
-    /// `file` locked without waiting, or `None` when another process holds it.
+    /// `file` locked without waiting, or `None` when another process holds it. A lock won on a
+    /// file its holder has since removed holds nothing, because the next run makes a new file
+    /// at that path, so it is `None` too (larry#834).
     fn held(file: std::fs::File, path: PathBuf) -> std::io::Result<Option<Self>> {
         match file.try_lock() {
-            Ok(()) => Ok(Some(Self { file, path })),
+            Ok(()) => {
+                #[cfg(unix)]
+                if !still_named(&file, &path)? {
+                    return Ok(None);
+                }
+                Ok(Some(Self { file, path }))
+            }
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(error)) => Err(error),
         }
@@ -115,6 +123,18 @@ impl RunLock {
         };
         drop(self.file);
         removed
+    }
+}
+
+/// Whether `path` still names the file `file` holds open: same device, same inode.
+#[cfg(unix)]
+fn still_named(file: &std::fs::File, path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+    let open = file.metadata()?;
+    match std::fs::metadata(path) {
+        Ok(named) => Ok((named.dev(), named.ino()) == (open.dev(), open.ino())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -201,7 +221,7 @@ fn live_between(
     if !path.try_exists().map_err(ExecError::Journals)? {
         return Ok(false);
     }
-    let capacity = task_settings(policy).journal_capacity;
+    let capacity = session_settings(policy).journal_capacity;
     match key.open(&path, capacity) {
         Err(RuntimeError::Durable(JournalError::Locked { .. })) => Ok(true),
         Ok(_) => Ok(false),
@@ -300,7 +320,8 @@ const fn unknown(intent: &EffectIntent) -> EffectOutcome {
 fn recover_one(path: &Path, policy: &BTreeSet<Scope>, key: &HostKey) -> Result<(), RuntimeError> {
     // One clock: the lease starts at its reading and the restored runtime ticks on it (larry#436).
     let clock = larry_runtime::live_clock()?;
-    let run_settings = with_expiry(task_settings(policy), lease_start(&clock)?)?;
+    // A session's bounds: they hold whatever a task's journal or a session's holds (larry#771).
+    let run_settings = with_expiry(session_settings(policy), lease_start(&clock)?)?;
     let journal = key.open(path, run_settings.journal_capacity)?;
     let mut runtime = restore::<FoldProjection, _>(run_settings, Recovered, clock, journal)?;
     runtime.tick()?;

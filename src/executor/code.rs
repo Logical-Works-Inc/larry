@@ -1,4 +1,4 @@
-//! The code mode sandbox (larry#828, ADR 0228): one program the model wrote, run once in an
+//! The code mode sandbox (larry#828, ADR 0232): one program the model wrote, run once in an
 //! interpreted QuickJS with a bound on everything it can spend. The program reaches what the
 //! module's WASI imports give it, and none of them is a file, a socket or a real clock. Each tool
 //! call leaves the interpreter, is answered by the caller's [`CodeTools`] and resumes it.
@@ -46,7 +46,7 @@ pub struct Bounds {
     pub wall: Duration,
     /// Interpreter fuel, which stops one program at the same place on every host. It is not an
     /// instruction count: a JavaScript loop pass spends about 170,000 units and a step inside a
-    /// built-in far fewer, so [`Bounds::wall`] is what ends long built-ins (ADR 0228).
+    /// built-in far fewer, so [`Bounds::wall`] is what ends long built-ins (ADR 0232).
     pub fuel: u64,
     /// Bytes of linear memory.
     pub memory: usize,

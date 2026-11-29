@@ -10,9 +10,10 @@ use std::fmt;
 use lgwks_std::json::{self, Value, json};
 
 use super::super::author::unfenced;
+use super::super::compact::Said;
 use super::super::edit::Edit;
 use super::super::patch::Patch;
-use crate::model::{Called, MAX_CALLS, Tool, ToolCall};
+use crate::model::{Called, Completion, MAX_CALLS, Tool, ToolCall};
 
 /// Longest call id a session echoes back to the gateway, in bytes.
 const MAX_CALL_ID_BYTES: usize = 128;
@@ -54,6 +55,9 @@ pub(crate) enum Reply {
 pub(crate) enum ReplyFault {
     /// The reply is over [`super::MAX_REPLY_BYTES`].
     TooLong,
+    /// The reply, or its `apply_patch` arguments, is over
+    /// [`super::MAX_PATCH_REPLY_BYTES`].
+    PatchTooLong,
     /// The reply is not JSON; the parser's reason, so the model sees where it broke.
     NotJson(String),
     /// The reply is JSON but not an object.
@@ -92,6 +96,11 @@ impl fmt::Display for ReplyFault {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Self::TooLong => write!(out, "the reply is over {} bytes", super::MAX_REPLY_BYTES),
+            Self::PatchTooLong => write!(
+                out,
+                "the reply is over {} bytes, the most a patch may be",
+                super::MAX_PATCH_REPLY_BYTES
+            ),
             Self::NotJson(ref cause) => write!(out, "the reply is not JSON ({cause})"),
             Self::NotAnObject => out.write_str("the reply is not a JSON object"),
             Self::Keys => out.write_str(
@@ -189,18 +198,28 @@ fn parse_patch(field: &Value) -> Result<Reply, ReplyFault> {
     }))
 }
 
-/// Parses one model reply: one surrounding code fence and outer whitespace are allowed.
+/// Parses one model reply: one surrounding code fence and outer whitespace are
+/// allowed. Past [`super::MAX_REPLY_BYTES`] only an object that says a patch is
+/// read, up to [`super::MAX_PATCH_REPLY_BYTES`] (ADR 0219).
 pub(crate) fn parse_reply(text: &str) -> Result<Reply, ReplyFault> {
-    if text.len() > super::MAX_REPLY_BYTES {
+    let body = unfenced(text).trim();
+    let long = text.len() > super::MAX_REPLY_BYTES;
+    if text.len() > super::MAX_PATCH_REPLY_BYTES {
+        return Err(ReplyFault::PatchTooLong);
+    }
+    if long && !body.starts_with('{') {
         return Err(ReplyFault::TooLong);
     }
-    let value: Value = json::from_str(unfenced(text).trim())
-        .map_err(|cause| ReplyFault::NotJson(cause.to_string()))?;
+    let value: Value =
+        json::from_str(body).map_err(|cause| ReplyFault::NotJson(cause.to_string()))?;
     let object = value.as_object().ok_or(ReplyFault::NotAnObject)?;
     let mut entries = object.iter();
     let (Some((key, field)), None) = (entries.next(), entries.next()) else {
         return Err(ReplyFault::Keys);
     };
+    if long && key != "patch" {
+        return Err(ReplyFault::TooLong);
+    }
     step_of(key, field)
 }
 
@@ -293,8 +312,13 @@ fn parse_call(call: &ToolCall) -> Result<Reply, ReplyFault> {
     if !(1..=MAX_CALL_ID_BYTES).contains(&call.id.len()) {
         return Err(ReplyFault::TornCall);
     }
-    if call.arguments.len() > super::MAX_REPLY_BYTES {
-        return Err(ReplyFault::TooLong);
+    let (bound, past) = if call.name == "apply_patch" {
+        (super::MAX_PATCH_REPLY_BYTES, ReplyFault::PatchTooLong)
+    } else {
+        (super::MAX_REPLY_BYTES, ReplyFault::TooLong)
+    };
+    if call.arguments.len() > bound {
+        return Err(past);
     }
     let &(_, key, member) = CALLS
         .iter()
@@ -360,7 +384,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         ),
         tool(
             "apply_patch",
-            "Change up to 16 files, all or none.",
+            "Change up to 16 files, all or none. The arguments are at most 32768 bytes.",
             json!({
                 "text": text("A patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections."),
                 "expect_digests": {
@@ -378,10 +402,160 @@ pub(crate) fn tools() -> Vec<Tool> {
     ]
 }
 
+/// The model reply as the conversation keeps it: the reply itself, or only its
+/// length when it is past `bound`, so an oversized reply cannot grow the next
+/// request. A blank reply is named, because the Messages API refuses an empty
+/// turn.
+fn kept_reply(reply: &str, bound: usize) -> String {
+    if reply.trim().is_empty() {
+        String::from("(an empty reply)")
+    } else if reply.len() > bound {
+        format!(
+            "(a reply of {} bytes, over the bound, was dropped)",
+            reply.len()
+        )
+    } else {
+        reply.to_owned()
+    }
+}
+
+/// What a completion says: the reply as the conversation keeps it and what it
+/// parses into. Only calls that will each be answered are kept as calls; any
+/// other reply is kept as text, so the next request never carries a call with
+/// no result.
+pub(crate) fn heard(completion: &Completion) -> (Said, Result<Heard, ReplyFault>) {
+    let content = completion.content();
+    let parsed = parse_heard(content, completion.called());
+    let said = match *completion.called() {
+        // A patch the session took is kept whole, so the model sees what it
+        // changed (ADR 0219).
+        Called::Nothing => {
+            let bound = if matches!(parsed, Ok(Heard::Step(Reply::Patch(_)))) {
+                super::MAX_PATCH_REPLY_BYTES
+            } else {
+                super::MAX_REPLY_BYTES
+            };
+            Said::Text(kept_reply(content, bound))
+        }
+        Called::One(ref call) if parsed.is_ok() => Said::Called(vec![call.clone()]),
+        Called::One(ref call) => Said::Text(kept_reply(
+            &format!("(called {} with {})", call.name, call.arguments),
+            super::MAX_REPLY_BYTES,
+        )),
+        Called::Several(ref calls) => match parsed {
+            Ok(Heard::Batch(ref members)) => {
+                Said::Called(members.iter().map(|member| member.call.clone()).collect())
+            }
+            Ok(Heard::Step(_)) | Err(_) => {
+                Said::Text(format!("({} calls in one reply)", calls.len()))
+            }
+        },
+        Called::TooMany => Said::Text(String::from("(too many calls in one reply)")),
+        Called::Torn => Said::Text(String::from("(an unreadable call)")),
+    };
+    (said, parsed)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{MAX_COMMAND_BYTES, MAX_REPLY_BYTES};
-    use super::{Edit, Patch, Reply, ReplyFault, parse_reply};
+    use super::super::{MAX_COMMAND_BYTES, MAX_PATCH_REPLY_BYTES, MAX_REPLY_BYTES};
+    use super::{Edit, Heard, Patch, Reply, ReplyFault, kept_reply, parse_heard, parse_reply};
+    use crate::model::{Called, ToolCall};
+
+    /// Source: CWE-193, an off-by-one at a bound (larry#716, ADR 0219).
+    /// Requirement proved: a reply of exactly its bound is kept whole and one
+    /// byte past it is only counted.
+    #[test]
+    fn a_reply_is_kept_whole_up_to_its_bound_and_counted_past_it() {
+        for bound in [MAX_REPLY_BYTES, MAX_PATCH_REPLY_BYTES] {
+            let whole = "x".repeat(bound);
+            assert_eq!(kept_reply(&whole, bound), whole, "at the bound");
+            let past = "x".repeat(bound.saturating_add(1));
+            assert_eq!(
+                kept_reply(&past, bound),
+                format!(
+                    "(a reply of {} bytes, over the bound, was dropped)",
+                    past.len()
+                ),
+                "one past the bound"
+            );
+        }
+    }
+
+    /// A `patch` object and `apply_patch` arguments of exactly `bytes` each.
+    fn patch_of(bytes: usize) -> (String, String) {
+        let arguments = |length: usize| {
+            let frame = "{\"text\":\"\",\"expect_digests\":{}}".len();
+            let text = "p".repeat(length.saturating_sub(frame));
+            format!("{{\"text\":\"{text}\",\"expect_digests\":{{}}}}")
+        };
+        let inner = arguments(bytes.saturating_sub("{\"patch\":}".len()));
+        (format!("{{\"patch\":{inner}}}"), arguments(bytes))
+    }
+
+    /// Source: CWE-770 and the Messages `max_tokens` member (larry#716, ADR
+    /// 0219). Requirement proved: a patch, said as an object or as an
+    /// `apply_patch` call, is read up to 32,768 bytes and refused one byte past;
+    /// every other step keeps the 8,192 byte bound.
+    #[test]
+    fn a_patch_reply_reaches_its_own_bound_and_no_further() {
+        let (object, arguments) = patch_of(MAX_PATCH_REPLY_BYTES);
+        let (past_object, past_arguments) = patch_of(MAX_PATCH_REPLY_BYTES.saturating_add(1));
+        assert_eq!(object.len(), MAX_PATCH_REPLY_BYTES, "exactly the bound");
+        assert!(
+            matches!(parse_reply(&object), Ok(Reply::Patch(_))),
+            "an object at the bound"
+        );
+        assert_eq!(
+            parse_reply(&past_object),
+            Err(ReplyFault::PatchTooLong),
+            "an object one past"
+        );
+        let torn = format!("{{\"patch\":{}", "p".repeat(MAX_REPLY_BYTES));
+        assert!(
+            matches!(parse_reply(&torn), Err(ReplyFault::NotJson(_))),
+            "a long patch that is torn says why"
+        );
+        let padded = format!("{:<width$}", "{\"done\":\"z\"}", width = MAX_REPLY_BYTES);
+        assert_eq!(
+            parse_reply(&padded),
+            Ok(Reply::Done(String::from("z"))),
+            "another step of exactly the reply bound"
+        );
+        let long_done = format!("{{\"done\":\"{}\"}}", "z".repeat(MAX_REPLY_BYTES));
+        assert_eq!(
+            parse_reply(&long_done),
+            Err(ReplyFault::TooLong),
+            "no other step passes the reply bound"
+        );
+
+        let called = |name: &str, arguments: String| {
+            let call = ToolCall {
+                id: String::from("call-1"),
+                name: String::from(name),
+                arguments,
+            };
+            parse_heard("", &Called::One(call))
+        };
+        assert_eq!(arguments.len(), MAX_PATCH_REPLY_BYTES, "exactly the bound");
+        assert!(
+            matches!(
+                called("apply_patch", arguments),
+                Ok(Heard::Step(Reply::Patch(_)))
+            ),
+            "a call at the bound"
+        );
+        assert_eq!(
+            called("apply_patch", past_arguments),
+            Err(ReplyFault::PatchTooLong),
+            "a call one past"
+        );
+        assert_eq!(
+            called("shell", "x".repeat(MAX_REPLY_BYTES.saturating_add(1))),
+            Err(ReplyFault::TooLong),
+            "every other tool keeps the reply bound"
+        );
+    }
 
     /// A `patch` reply carries its text and digests, past the field bound; a
     /// missing, extra, mistyped or NUL-carrying one is refused with the reason

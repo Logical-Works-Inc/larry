@@ -1,5 +1,5 @@
 //! `larry code`: runs one program from standard input in the code mode sandbox (larry#828, ADR
-//! 0228) and prints what it did as one JSON line. This door offers no tool, so each `tools` call
+//! 0232) and prints what it did as one JSON line. This door offers no tool, so each `tools` call
 //! is refused; a session's own tools reach the sandbox through the gate (larry#825).
 
 use std::ffi::OsString;

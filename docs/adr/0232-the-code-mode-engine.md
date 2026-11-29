@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0228: code mode interprets a pinned QuickJS module in wasmi"
+title: "ADR 0232: code mode interprets a pinned QuickJS module in wasmi"
 description: Which engine runs a program the model wrote, the bounds on it, and the measurement that would change the engine.
-resource: /docs/adr/0228-the-code-mode-engine.md
+resource: /docs/adr/0232-the-code-mode-engine.md
 tags: [larry, adr, executor, code-mode, sandbox]
 generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: the sandbox sim red then green; focused tests and every number below on the Oracle build box, 2026-11-29}
@@ -11,7 +11,7 @@ stale_after: 2027-05-29
 sources: [larry#828, larry#825, logicalworks-crates#1183, https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0]
 ---
 
-# 0228: the code mode engine
+# 0232: the code mode engine
 
 Status: accepted, 2026-11-29 (larry#828, part of larry#825).
 

@@ -2,8 +2,9 @@
 //! one step per reply, until it says it is done. This is what a
 //! Terminal-Bench task asks of an agent, and what `larry acp` runs for Harbor.
 //!
-//! The session is one displayed `WorkProposal` through the executor's admission
-//! gate, like every task. Run on the host (`larry acp`) it needs every executor
+//! The session passes the executor's admission gate, like every task: its setup, each
+//! model call, each approved step and the apply of its change are each one displayed
+//! `WorkProposal` and effect on the session's runtime (larry#771, ADR 0201). Run on the host (`larry acp`) it needs every executor
 //! scope, `model.command` among them, which no default policy holds, so it runs
 //! only where an operator has granted it, as for a Harbor task container that
 //! isolates the commands. Run isolated (the terminal frontend, larry#243) every
@@ -32,6 +33,7 @@
 //! report counts it interrupted (larry#242). The sealed report records every
 //! command in `results`, every read and edit in `changes`, and what compaction did.
 
+use std::cell::OnceCell;
 use std::path::Path;
 
 use lgwks_macros::Error;
@@ -45,10 +47,10 @@ use super::author::run_client;
 use super::digest_hex;
 use super::gate::{self, Subject};
 use super::identity::fresh_id;
-use super::island::{Island, Isolation, Outcome};
+use super::island::{Island, Isolation};
 use super::redact::Redactor;
 use super::run::{Place, StreamCallback};
-use super::session_turn::Turn;
+use super::session_turn::{Bench, Steps, Turn};
 use super::workspace::report_members;
 use crate::model::Usage;
 
@@ -60,6 +62,10 @@ pub(crate) mod reply;
 pub(crate) const MAX_INSTRUCTION_BYTES: usize = 65_536;
 /// Largest model reply the session parses or keeps in the conversation, in bytes.
 pub(super) const MAX_REPLY_BYTES: usize = 8192;
+/// Largest reply that says a patch, in bytes: its `apply_patch` arguments or its
+/// whole `patch` object. A Messages request asks for at most 8,192 tokens, about
+/// this much text (larry#716, ADR 0219).
+pub(super) const MAX_PATCH_REPLY_BYTES: usize = 32_768;
 /// Largest command or summary one reply may carry, in bytes.
 const MAX_COMMAND_BYTES: usize = 4096;
 /// Bytes of a file the model is shown when it reads one (larry#586).
@@ -277,9 +283,14 @@ pub(crate) fn run_session(
         )?,
         SessionDoor::Eval => Ledger::authorized_eval_repo(settings.state_dir(), cwd)?,
     };
+    // An evaluator's session reads the origin's skills, never a person's.
+    let home = match door {
+        SessionDoor::Tenant => settings.skills_home(),
+        SessionDoor::Eval => None,
+    };
     run_session_prepared(
         instruction,
-        &repository,
+        (&repository, home),
         settings,
         isolation,
         observer,
@@ -317,11 +328,59 @@ fn session_redactor(
     Ok(redactor)
 }
 
+/// The report body of a finished turn: what ran, what it changed, what stopped it
+/// and, for a session in a copy, that change whole or cut (larry#206). The stop
+/// comes back beside it.
+fn turn_body(
+    (task_id, task_digest): (&str, &str),
+    done: Steps,
+    route: &Value,
+    isolation: Isolation,
+    isle: Option<&Island>,
+) -> (Value, Stop) {
+    let authored = authored_usage(&done.usage);
+    let commands = done.tally.results.len();
+    let mut body = json!({
+        "task_id": task_id,
+        "task_digest": task_digest,
+        "diff": null,
+        "results": done.tally.results,
+        "changes": done.tally.changes,
+        "authored": authored,
+        "denied": done.denied.into_iter().collect::<Vec<String>>(),
+        "session": {
+            "stop": done.stop.name(),
+            "commands": commands,
+            "reads": done.tally.reads,
+            "edits": done.tally.edits,
+            "declined": done.tally.declined,
+            "interrupted": done.tally.interrupted,
+            "route": route,
+            "protocol": done.protocol,
+            "compaction": done.compaction,
+            "isolation": match isle {
+                Some(isle) => isle.describe(),
+                None => json!({ "mode": isolation.name() }),
+            },
+            "handoff": done.handoff.name(),
+        },
+    });
+    if isle.is_some()
+        && let Some(object) = body.as_object_mut()
+    {
+        for (name, member) in report_members(done.diff) {
+            object.insert(name.to_owned(), member);
+        }
+    }
+    (body, done.stop)
+}
+
 /// Runs the session in an already authorized directory: the route, the model,
-/// the gated proposal and the sealed report.
+/// the gated effects and the sealed report. The setup effect reads the skills
+/// from that directory and, with one, from the person's home (larry#795).
 fn run_session_prepared(
     instruction: &str,
-    cwd: &Path,
+    (cwd, home): (&Path, Option<&Path>),
     settings: &Settings,
     isolation: Isolation,
     observer: &mut dyn Observer,
@@ -333,92 +392,72 @@ fn run_session_prepared(
     let document = json::to_vec(&json!({"session": {"cwd": cwd.to_string_lossy(), "instruction": instruction, "isolation": isolation.name()}})).map_err(|cause| ExecError::Gate(cause.into()))?;
     let task_id = fresh_id()?;
     let task_digest = digest_hex(&document);
+    // The retry budget's timeline, built before anything is copied, so a host whose clock
+    // refuses copies nothing (larry#436).
+    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let client = run_client(settings, &route, config, clock, &task_id);
+    let island: OnceCell<Option<Island>> = OnceCell::new();
     let mut stop = None;
     let subject = Subject {
         required: isolation.required(),
         path: cwd,
         bytes: &document,
     };
-    let seal = prepared.seal();
-    let report = gate::admit_and_run(
-        subject,
+    let admission = gate::Gate {
         settings,
-        &task_id,
-        &task_digest,
-        prepared.tenant,
-        seal,
-        || {
-            // The retry budget's timeline, built before the copy so a host whose clock refuses
-            // copies nothing (larry#436).
-            let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
-            // Opened inside the gate: a denied session copies nothing.
-            let island = open_island(isolation, settings, &task_id, cwd)?;
-            let client = run_client(settings, &route, config, clock, &task_id);
-            let redactor = session_redactor(settings, ledger, cwd, island.as_ref())?;
-            let mut turn = Turn {
+        task_id: &task_id,
+        task_digest: &task_digest,
+        tenant: prepared.tenant,
+        seal: prepared.seal(),
+        clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+        // A session is stopped by its own person, so none outside it withdraws it.
+        withdrawal: None,
+        // It names no idempotency key, so no retry answers from a kept report.
+        record: None,
+    };
+    // The session's first effect: opened inside the gate, so a denied session copies nothing
+    // and reads no skill.
+    let (opened, run_id) = (&island, task_id.as_str());
+    let setup = move || {
+        let copy = open_island(isolation, settings, run_id, cwd)?;
+        let redactor =
+            session_redactor(settings, ledger, cwd, opened.get_or_init(|| copy).as_ref())?;
+        let skills = super::skills::load(ledger, &prepared.tenant_text, cwd, home)?;
+        Ok((redactor, skills))
+    };
+    let eyes: &mut dyn Observer = &mut *observer;
+    // Each model call, step and apply is then its own effect (larry#771).
+    let report = gate::admit_session(subject, admission, setup, |(redactor, skills), commands| {
+        let isle = island.get().and_then(Option::as_ref);
+        let turn = Turn {
+            bench: Bench {
                 client: &client,
                 settings,
                 ledger,
                 limits: prepared.limits,
                 task_id: &task_id,
                 tenant: &prepared.tenant_text,
-                place: match island {
-                    Some(ref isle) => isle.place(),
+                place: match isle {
+                    Some(isle) => isle.place(),
                     None => Place::Open(cwd),
                 },
-                redactor,
-                // The route's words lead the system turn (larry#205).
-                template: route.prompt(),
-                observer: &mut *observer,
-            };
-            let done = turn.run(instruction)?;
-            let authored = authored_usage(&done.usage);
-            let mut outcome = Outcome::None;
-            let mut diff = None;
-            if let Some(ref isle) = island
-                && done.stop == Stop::EndTurn
-            {
-                diff = isle.diff()?;
-                outcome = isle.hand_off(cwd, diff.as_ref(), &mut *observer);
-            }
-            let commands = done.tally.results.len();
-            let mut body = json!({
-                "task_id": task_id,
-                "task_digest": task_digest,
-                "diff": null,
-                "results": done.tally.results,
-                "changes": done.tally.changes,
-                "authored": authored,
-                "denied": [],
-                "session": {
-                    "stop": done.stop.name(),
-                    "commands": commands,
-                    "reads": done.tally.reads,
-                    "edits": done.tally.edits,
-                    "declined": done.tally.declined,
-                    "interrupted": done.tally.interrupted,
-                    "route": route.seal(),
-                    "protocol": done.protocol,
-                    "compaction": done.compaction,
-                    "isolation": match island {
-                        Some(ref isle) => isle.describe(),
-                        None => json!({ "mode": isolation.name() }),
-                    },
-                    "handoff": outcome.name(),
-                },
-            });
-            // An isolated session records the change it made, whole or cut (larry#206).
-            if island.is_some()
-                && let Some(object) = body.as_object_mut()
-            {
-                for (name, member) in report_members(diff) {
-                    object.insert(name.to_owned(), member);
-                }
-            }
-            stop = Some(done.stop);
-            Ok(Report::sealed(body, &prepared.seal_key, prepared.seal_id))
-        },
-    )?;
+            },
+            session: &task_digest,
+            island: isle,
+            origin: cwd,
+            redactor,
+            // The route's words lead the system turn (larry#205).
+            template: route.prompt(),
+            skills: skills.section,
+            observer: eyes,
+        };
+        let done = turn.run(instruction, commands)?;
+        let named = (task_id.as_str(), task_digest.as_str());
+        let (mut body, ended) = turn_body(named, done, &route.seal(), isolation, isle);
+        super::skills::name_sent(&mut body, skills.record);
+        stop = Some(ended);
+        Ok(Report::sealed(body, &prepared.seal_key, prepared.seal_id))
+    })?;
     let stop = match stop {
         Some(stop) => stop,
         None => {
