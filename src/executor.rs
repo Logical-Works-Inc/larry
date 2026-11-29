@@ -47,6 +47,7 @@ mod sim_repo_identity;
 mod sim_secondary;
 #[cfg(test)]
 pub(crate) mod sim_tree;
+mod skills;
 mod task;
 mod watch;
 mod workspace;
@@ -99,6 +100,7 @@ pub use session::SessionError;
 pub(crate) use session::{
     Approval, Handoff, MAX_INSTRUCTION_BYTES, Observer, SessionDoor, Stop, run_session,
 };
+pub(crate) use skills::skills_command;
 pub(crate) use task::Knobs;
 pub use task::{Task, TaskError};
 pub(crate) use watch::Watch;

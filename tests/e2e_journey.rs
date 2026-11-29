@@ -34,6 +34,8 @@ mod mock_model;
 mod origin;
 #[path = "e2e_journey/pane.rs"]
 mod pane;
+#[path = "e2e_journey/probes.rs"]
+mod probes;
 #[path = "support/ps.rs"]
 mod ps;
 #[path = "support/pty.rs"]
@@ -46,6 +48,8 @@ mod read;
 mod sealed_report;
 #[path = "e2e_journey/sessions.rs"]
 mod sessions;
+#[path = "e2e_journey/skills.rs"]
+mod skills;
 #[path = "support/terminal_cases.rs"]
 mod terminal_cases;
 #[path = "support/tui_queue.rs"]
@@ -63,6 +67,7 @@ use journey::{
 };
 use mock_model::{Config, Fault};
 use origin::{fixture, git_command};
+use probes::{assert_group_gone, await_tree_text, tree_copies};
 use pty::deadline::{FifoRelease, await_event};
 use pty::{Journey, Pty};
 
@@ -124,36 +129,6 @@ fn faulted(seed: u64, fault: Fault, replies: &[&str]) -> Config {
         script: vec![Some(fault)],
         ..scripted(seed, replies)
     }
-}
-
-/// Every `tree` copy under the live workspace trees.
-fn tree_copies(workspaces: &Path) -> Vec<PathBuf> {
-    let trees = std::fs::read_dir(workspaces)
-        .into_iter()
-        .flatten()
-        .flatten();
-    trees.map(|entry| entry.path().join("tree")).collect()
-}
-
-/// The first non-empty trimmed text of `name` (empty reads flaked on Linux, PR #251).
-fn await_tree_text(workspaces: &Path, name: &str, what: &str) -> Journey<String> {
-    await_event(what, || {
-        Ok(tree_copies(workspaces)
-            .into_iter()
-            .filter_map(|tree| std::fs::read_to_string(tree.join(name)).ok())
-            .map(|text| text.trim().to_owned())
-            .find(|text| !text.is_empty()))
-    })
-}
-
-/// Asserts `pid` names no live process: the `role` died with its group, not alone.
-fn assert_group_gone(pid: &str, role: &str) -> Journey {
-    let probe = Command::new("kill")
-        .args(["-0", pid])
-        .stderr(Stdio::null())
-        .status()?;
-    assert!(!probe.success(), "{role} {pid} outlived its group");
-    Ok(())
 }
 
 /// The journey: a task typed into the frame, the model's command shown and approved with `y`,

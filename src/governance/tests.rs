@@ -629,69 +629,94 @@ fn the_cargo_sweep_names_every_locked_estate_release() -> Result<(), Box<dyn std
             .join("dependencies")
             .join("cargo-sweep.md"),
     )?;
-    let Some(line) = sweep.lines().find(|line| line.contains("newest release:")) else {
-        return Err("docs/dependencies/cargo-sweep.md has no `newest release:` line".into());
-    };
-    let named: Vec<&str> = line
-        .split(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
-        .filter(|word| word.matches('.').count() == 2)
-        .collect();
-    let mut wanted = Vec::new();
     for name in SWEEP_ESTATE {
         let locked = locked_versions(&lock, name);
         assert_eq!(locked.len(), 1, "one {name} release is locked: {locked:?}");
-        wanted.extend(locked);
     }
-    assert_eq!(
-        named, wanted,
-        "the sweep's newest-release line must list the locked {SWEEP_ESTATE:?} in order"
-    );
-    // larry#187: the product plan's pin ruling names the same releases, so it follows the lock too.
     let plan = std::fs::read_to_string(root().join("docs").join("product").join("README.md"))?;
-    let Some(ruling) = plan
-        .lines()
-        .find(|line| line.contains("Newest estate pins"))
-    else {
-        return Err("docs/product/README.md has no `Newest estate pins` ruling".into());
-    };
-    // larry#673: lgwks_std 5.1.0 was moved in the lock first. The estate crates are exact-pinned
-    // (AGENTS.md, Dependencies), so the manifest names the locked release with `=`: a caret pin
-    // would let a plain `cargo update` move the estate with no line in the diff saying so.
     let manifest = std::fs::read_to_string(root().join("Cargo.toml"))?;
-    for name in SWEEP_ESTATE {
-        for version in locked_versions(&lock, name) {
-            let pin = format!("{name} = {{ version = \"={version}\"");
-            assert!(
-                manifest.lines().any(|line| line.starts_with(&pin)),
-                "the root manifest must exact-pin the locked release: `{pin}`"
-            );
-        }
-    }
-    // larry#393: the ruling names lgwks_ast too, so all four follow the lock.
-    for name in SWEEP_ESTATE {
-        for version in locked_versions(&lock, name) {
-            let pin = format!("{name} {version}");
-            assert!(
-                ruling.contains(&pin),
-                "the product plan's pin ruling must name the locked `{pin}`"
-            );
-        }
-    }
-    // larry#189, #191: every locked estate release was moved by a shipped PR, so a ticked ship
-    // checklist line names it. Any ticked line counts, so the next bump adds its own line.
     let ship = std::fs::read_to_string(root().join("docs").join("product").join("SHIP.md"))?;
+    let missing = missing_estate_pins(&lock, &sweep, &plan, &manifest, &ship);
+    assert!(
+        missing.is_empty(),
+        "every document names the locked estate releases:\n{}",
+        missing.join("\n")
+    );
+    Ok(())
+}
+
+/// Each document that does not name a locked estate release, one entry per miss, so a bump
+/// learns every document it still owes in one failure (larry#841).
+pub(super) fn missing_estate_pins(
+    lock: &str,
+    sweep: &str,
+    plan: &str,
+    manifest: &str,
+    ship: &str,
+) -> Vec<String> {
+    let mut missing = Vec::new();
+    let wanted: Vec<&str> = SWEEP_ESTATE
+        .iter()
+        .flat_map(|name| locked_versions(lock, name))
+        .collect();
+    match sweep.lines().find(|line| line.contains("newest release:")) {
+        None => missing.push(String::from(
+            "docs/dependencies/cargo-sweep.md has no `newest release:` line",
+        )),
+        Some(line) => {
+            let named: Vec<&str> = line
+                .split(|ch: char| !(ch.is_ascii_digit() || ch == '.'))
+                .filter(|word| word.matches('.').count() == 2)
+                .collect();
+            if named != wanted {
+                missing.push(format!(
+                    "docs/dependencies/cargo-sweep.md `newest release:` lists {named:?}, the lock {wanted:?} of {SWEEP_ESTATE:?}"
+                ));
+            }
+        }
+    }
+    // larry#187, #393: the product plan's pin ruling names the same four releases.
+    let ruling = plan
+        .lines()
+        .find(|line| line.contains("Newest estate pins"));
+    if ruling.is_none() {
+        missing.push(String::from(
+            "docs/product/README.md, the product plan, has no `Newest estate pins` ruling",
+        ));
+    }
+    // larry#189, #191: a shipped PR moved each locked release, so a ticked ship checklist line
+    // names it; any ticked line counts, so the next bump adds its own line.
     let ticked: Vec<&str> = ship
         .lines()
         .filter(|line| line.starts_with("- [x]"))
         .collect();
+    let mut manifest_misses = Vec::new();
+    let mut plan_misses = Vec::new();
+    let mut ship_misses = Vec::new();
     for name in SWEEP_ESTATE {
-        for version in locked_versions(&lock, name) {
-            let pin = format!("{name} {version}");
-            assert!(
-                ticked.iter().any(|line| line.contains(&pin)),
-                "a ticked ship checklist line must name the locked `{pin}`"
-            );
+        for version in locked_versions(lock, name) {
+            // larry#673: exact pins, so a plain `cargo update` never moves the estate unseen.
+            let pin = format!("{name} = {{ version = \"={version}\"");
+            if !manifest.lines().any(|line| line.starts_with(&pin)) {
+                manifest_misses.push(pin);
+            }
+            let named = format!("{name} {version}");
+            if ruling.is_some_and(|line| !line.contains(&named)) {
+                plan_misses.push(named.clone());
+            }
+            if !ticked.iter().any(|line| line.contains(&named)) {
+                ship_misses.push(named);
+            }
         }
     }
-    Ok(())
+    for (document, misses) in [
+        ("the root manifest must exact-pin", manifest_misses),
+        ("the product plan's pin ruling must name", plan_misses),
+        ("a ticked ship checklist line must name", ship_misses),
+    ] {
+        if !misses.is_empty() {
+            missing.push(format!("{document} the locked {misses:?}"));
+        }
+    }
+    missing
 }
