@@ -73,7 +73,7 @@ fn executor_epoch_advance_fences_the_admitted_operation() -> TestResult {
 
 /// Each acceptance command is its own effect (larry#768): a withdrawal after the first command
 /// stops the second before it spawns, so the change holds the first command's file alone and the
-/// rejected report names the withdrawal.
+/// rejected report names the withdrawal (ADR 0201).
 #[test]
 fn revoke_after_command_one_of_three_spawns_no_more() -> TestResult {
     let output = run_commands(
@@ -87,6 +87,13 @@ fn revoke_after_command_one_of_three_spawns_no_more() -> TestResult {
         .and_then(lgwks_std::json::Value::as_array)
         .ok_or("results missing")?;
     assert_eq!(results.len(), 1, "one command ran: {report}");
+    assert_eq!(
+        report
+            .get("accepted")
+            .and_then(lgwks_std::json::Value::as_bool),
+        Some(false),
+        "a stopped run is never accepted: {report}"
+    );
     let diff = report
         .get("diff")
         .and_then(lgwks_std::json::Value::as_str)
