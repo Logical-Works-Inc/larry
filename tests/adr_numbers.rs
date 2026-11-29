@@ -109,6 +109,30 @@ fn sources(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     Ok(out)
 }
 
+/// The directory of the codebook's parts (larry#763).
+const CODEBOOK_PARTS: &str = "docs/codebook";
+/// More parts than this is a codebook the check refuses to read whole.
+const MAX_CODEBOOK_PARTS: usize = 64;
+
+/// The codebook as one document: its index and every part, in name order.
+fn codebook(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut parts = Vec::new();
+    for entry in fs::read_dir(root.join(CODEBOOK_PARTS))? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "md") {
+            if parts.len() == MAX_CODEBOOK_PARTS {
+                return Err(
+                    format!("{CODEBOOK_PARTS} holds more than {MAX_CODEBOOK_PARTS}").into(),
+                );
+            }
+            parts.push(path);
+        }
+    }
+    parts.sort();
+    parts.insert(0, root.join("CODEBOOK.md"));
+    Ok(parts)
+}
+
 /// The four-digit numbers `text` cites after `ADR `.
 fn citations(text: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -151,12 +175,15 @@ fn every_adr_number_names_one_document() -> TestResult {
         .filter_map(|adr| adr_number(&adr.0).map(str::to_owned))
         .collect();
     let mut missing = Vec::new();
+    let mut governed = codebook(root)?;
+    governed.push(root.join("INVARIANTS.md"));
     // The ship checklist too: this decision moved from 0192 to 0195 (larry#755).
-    for document in ["INVARIANTS.md", "CODEBOOK.md", "docs/product/SHIP.md"] {
-        let text = fs::read_to_string(root.join(document))?;
+    governed.push(root.join("docs/product/SHIP.md"));
+    for document in governed {
+        let text = fs::read_to_string(&document)?;
         for number in citations(&text) {
             if !held.contains(&number) {
-                missing.push(format!("{document} cites ADR {number}"));
+                missing.push(format!("{} cites ADR {number}", document.display()));
             }
         }
     }
@@ -201,7 +228,7 @@ fn a_proof_comment_cites_the_receipt_decision_by_its_held_number() -> TestResult
         .and_then(|adr| adr_number(&adr.0).map(str::to_owned))
         .ok_or("no receipt decision")?;
     let mut documents = sources(root)?;
-    documents.push(root.join("CODEBOOK.md"));
+    documents.extend(codebook(root)?);
     documents.push(root.join("INVARIANTS.md"));
     let mut stale = Vec::new();
     for document in documents {

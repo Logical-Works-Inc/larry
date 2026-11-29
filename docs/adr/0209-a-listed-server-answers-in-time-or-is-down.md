@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0205: a listed server answers in time or is down"
+title: "ADR 0209: a listed server answers in time or is down"
 description: /mcp starts each stored server behind the start gate, bounds what it may cost, and lists one that does not answer as down.
-resource: /docs/adr/0205-a-listed-server-answers-in-time-or-is-down.md
+resource: /docs/adr/0209-a-listed-server-answers-in-time-or-is-down.md
 tags: [larry, adr, mcp, executor, tui]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run, 2026-11-28}
@@ -10,7 +10,7 @@ status: accepted
 stale_after: 2027-05-28
 sources: [larry#685, MCP 2025-11-25 Lifecycle and stdio, MCP 2026-07-28]
 ---
-# ADR 0205: a listed server answers in time or is down
+# ADR 0209: a listed server answers in time or is down
 
 ## Status
 
