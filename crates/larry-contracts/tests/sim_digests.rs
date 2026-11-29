@@ -5,7 +5,10 @@
 #![cfg(feature = "serde")]
 
 use std::str::FromStr;
+use std::time::{Duration, SystemTime};
 
+use larry_contracts::authority::SecurityEpoch;
+use larry_contracts::binding::{EffectBinding, EffectTarget, ResolvedEffect};
 use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind, accept};
 use larry_contracts::effect::{TerminalDisposition, TerminalReceipt};
 use larry_contracts::error::CommandError;
@@ -239,6 +242,57 @@ fn sim_a_record_digested_before_framing_still_decodes_unchanged() -> Outcome {
         assert_eq!(decoded.digest().to_string(), receipt_then, "seed {seed}");
         let unmarked = lgwks_std::json::to_string(&receipt)?.replace("v2:", "");
         assert!(refused::<TerminalReceipt>(&unmarked), "seed {seed}");
+    }
+    Ok(())
+}
+
+/// For 512 seeds, the field, resolved and display digests of an effect binding are the bare
+/// BLAKE3 of their concatenated parts, as before larry#479, so a journaled bound intent
+/// decodes unchanged and keeps its effect key.
+#[test]
+fn sim_a_bound_effect_keeps_the_bytes_it_was_journaled_with() -> Outcome {
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let bytes = drawn(&mut rng, 64)?;
+        let target = EffectTarget::new(&bytes, &[], &bytes, &[], &bytes, &[])?;
+        let held: [&[u8]; 6] = [&bytes, &[], &bytes, &[], &bytes, &[]];
+        let mut parts = b"larry/e65/resolved/v1\0".to_vec();
+        for ((index, part), field) in (0_u8..).zip(held).zip(target.fields()) {
+            let then = unframed(&[b"larry/e65/field/v1\0", &[index], part]);
+            assert_eq!(field.to_string(), then, "seed {seed}: field {index}");
+            parts.extend_from_slice(field.as_bytes());
+        }
+        let schema = rng.below(1_000)?;
+        let policy = rng.below(1_000)?;
+        parts.extend_from_slice(&schema.to_be_bytes());
+        parts.extend_from_slice(&policy.to_be_bytes());
+        let resolved = ResolvedEffect::new(target, schema, SecurityEpoch::new(policy));
+        assert_eq!(
+            resolved.digest().to_string(),
+            unframed(&[&parts]),
+            "seed {seed}"
+        );
+
+        let approval: ContentDigest =
+            lgwks_std::json::from_str(&format!("\"{}\"", unframed(&[&bytes])))?;
+        let revision = rng.below(1_000)?;
+        let lasts = Duration::from_secs(rng.below(1_000_000)?);
+        let until = SystemTime::UNIX_EPOCH
+            .checked_add(lasts)
+            .ok_or("an expiry in range")?;
+        let binding = EffectBinding::new(resolved, approval, revision, until);
+        let shown = unframed(&[
+            b"larry/e65/display/v1\0",
+            resolved.digest().as_bytes(),
+            approval.as_bytes(),
+            &revision.to_be_bytes(),
+            &[0],
+            &lasts.as_nanos().to_be_bytes(),
+        ]);
+        assert_eq!(binding.digest().to_string(), shown, "seed {seed}");
+        let stored = lgwks_std::json::to_string(&binding)?;
+        assert!(!stored.contains("v2:"), "seed {seed}");
+        assert_eq!(kept::<EffectBinding>(&stored)?, binding, "seed {seed}");
     }
     Ok(())
 }

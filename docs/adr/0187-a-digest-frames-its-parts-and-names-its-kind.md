@@ -35,8 +35,11 @@ receipt digests had no domain, so one preimage read as two kinds gave one digest
   approval journaled before this change still releases its effect after a restore.
 - `accept` compares a retry's parents, kind and payload, not two digests that two rules
   may have written.
-- The e65 binding digests keep their old bytes. Each carries its own tag and puts its one
-  variable part last, and journaled intents and `effect_key` hold those bytes.
+- The e65 field, resolved and display digests keep their old bytes. Each carries its own
+  tag and puts its one variable part last, and journaled intents and `effect_key` hold
+  those bytes.
+- The e65 command and approval digests are framed. A display is never decoded, so a command
+  digest lives in one process. A journaled approval digest is read, never derived again.
 
 ## Consequences
 
@@ -67,6 +70,7 @@ receipt digests had no domain, so one preimage read as two kinds gave one digest
 (`sim_two_splits_of_one_text_digest_differently`,
 `sim_one_preimage_under_two_kinds_differs`,
 `sim_a_record_digested_before_framing_still_decodes_unchanged`,
+`sim_a_bound_effect_keeps_the_bytes_it_was_journaled_with`,
 `every_kind_is_its_own_domain_and_a_changed_kind_is_a_conflict`),
 `crates/larry-runtime/tests/sim_legacy_digests.rs`
 (`sim_an_approval_recorded_before_framing_still_releases_its_effect`,
