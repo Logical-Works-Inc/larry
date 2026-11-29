@@ -223,3 +223,43 @@ fn a_bump_that_misses_every_document_names_each_one_in_one_failure() {
     let loose = missing_estate_pins(lock, &new_sweep, &new_plan, &caret, &new_ship);
     assert_eq!(loose.len(), 1, "a caret pin is no exact pin: {loose:#?}");
 }
+
+/// Whether `readme` installs `version`: exactly one line starts `cargo install --git`, and it
+/// names `--tag v<version>` followed by a space, so a longer tag with the same start never passes.
+fn installs(readme: &str, version: &str) -> bool {
+    let wanted = format!("--tag v{version} ");
+    let mut lines = readme
+        .lines()
+        .filter(|line| line.starts_with("cargo install --git"));
+    lines.next().is_some_and(|line| line.contains(&wanted)) && lines.next().is_none()
+}
+
+/// The README's `cargo install --git --tag` line
+/// (<https://doc.rust-lang.org/cargo/commands/cargo-install.html>) names the package version,
+/// the one `larry mcp` reports as its `serverInfo` version. Source: larry#856, where the package
+/// still said 0.1.0 after 300 merged pull requests and nothing tied the two together.
+#[test]
+fn the_readme_installs_the_tag_of_this_version() -> SimResult {
+    let version = env!("CARGO_PKG_VERSION");
+    let readme = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"),
+    )?;
+    assert!(
+        installs(&readme, version),
+        "README.md must hold one `cargo install --git` line, naming --tag v{version}"
+    );
+    let line = "cargo install --git u --tag v1.2.3 --locked\n";
+    assert!(installs(line, "1.2.3"), "the one line passes");
+    for (broken, why) in [
+        (line.replace("v1.2.3", "v1.2.4"), "another tag"),
+        (line.replace("v1.2.3", "v1.2.30"), "a longer tag"),
+        (format!("{line}{line}"), "two lines"),
+        (
+            String::from("run `cargo install --git u --tag v1.2.3 `\n"),
+            "no install line",
+        ),
+    ] {
+        assert!(!installs(&broken, "1.2.3"), "{why} fails");
+    }
+    Ok(())
+}
