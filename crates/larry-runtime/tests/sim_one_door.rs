@@ -10,7 +10,7 @@ mod sim_kit;
 mod support;
 
 use larry_contracts::authority::Scope;
-use larry_contracts::command::{Command, CommandContent, CommandKind};
+use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::ids::{CommandId, ContentDigest, TenantId};
 use larry_runtime::MAX_READY_WORK;
@@ -79,7 +79,11 @@ fn an_oversized_payload_through_submit_is_refused() -> Sim<()> {
 
     capped.max_payload_bytes = size;
     let mut exact: TestRuntime = Runtime::new(capped, ScriptedOwner::new(), clock()?)?;
-    exact.submit(command)?;
+    exact.submit(command.clone())?;
+    let journaled = exact.journal().len();
+    let retried = exact.submit(command)?;
+    assert_eq!(retried, CommandAcceptance::DuplicateReplay);
+    assert_eq!(exact.journal().len(), journaled, "a retry journals nothing");
     assert_eq!(exact.tick()?.admitted(), &[command_id(1)]);
     Ok(())
 }

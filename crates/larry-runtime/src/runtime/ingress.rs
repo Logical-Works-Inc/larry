@@ -21,7 +21,7 @@ where
     /// command.
     ///
     /// This is the only way a command enters the runtime (larry#485, ADR
-    /// 0178): every caller presents an offer, and the payload ceiling and the
+    /// 0184): every caller presents an offer, and the payload ceiling and the
     /// tenant's share of the pending set are judged before anything is held, so
     /// a refusal cannot mutate the pending set or the journal. The command,
     /// with its displayed effect when present, is durably admitted before this

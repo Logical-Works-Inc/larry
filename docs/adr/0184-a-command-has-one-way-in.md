@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0178: a command has one way in"
+title: "ADR 0184: a command has one way in"
 description: Why Runtime::submit, Runtime::submit_displayed and the unjournaled queue behind them are removed.
-resource: /docs/adr/0178-a-command-has-one-way-in.md
+resource: /docs/adr/0184-a-command-has-one-way-in.md
 tags: [larry, adr, runtime, ingress, tenant, admission]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: an_oversized_payload_through_submit_is_refused red then green; larry-runtime tests on the build box, 2026-11-28}
@@ -11,7 +11,7 @@ stale_after: 2027-05-28
 sources: [larry#485, E47, E28, ADR 0020, ADR 0025]
 ---
 
-# 0178: a command has one way in
+# 0184: a command has one way in
 
 Status: accepted, 2026-11-28 (larry#485).
 

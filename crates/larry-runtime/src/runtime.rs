@@ -23,7 +23,7 @@
 //! A command enters through [`Runtime::submit_protocol`] and nowhere else: it
 //! negotiates, meets the payload ceiling and its tenant's share, and is
 //! journaled before the caller is answered. There is no unjournaled queue
-//! beside that door (larry#485, ADR 0178).
+//! beside that door (larry#485, ADR 0184).
 //!
 //! # The one place the fence is enforced
 //!
