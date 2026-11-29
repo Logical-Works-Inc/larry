@@ -176,7 +176,8 @@ pub fn is_current(root: &Path) -> Result<bool, TrackerError> {
 }
 
 /// Port of the generator's `tracker_errors`: an unreadable or unrenderable tracker, a stale or
-/// missing page, a cell inventory that differs from `spec`, and falsifier ids or totals that drifted.
+/// missing page, a cell inventory that differs from `spec`, falsifier ids or totals that drifted,
+/// and a `spec` that yields no cell row or no falsifier row to compare with.
 pub(crate) fn drift_errors(root: &Path, spec: &str, patterns: &Patterns) -> Vec<String> {
     let data = match load_data(root) {
         Ok(data) => data,
@@ -206,7 +207,12 @@ pub(crate) fn drift_errors(root: &Path, spec: &str, patterns: &Patterns) -> Vec<
         .map(|id| patterns.classes.repr(id))
         .collect();
     let tracked_cells = ids_of(&data, "cells", patterns);
-    if !declared_cells.is_empty() && tracked_cells != declared_cells {
+    if declared_cells.is_empty() {
+        // Nothing to compare against is not a pass (larry#520).
+        errors.push(String::from(
+            "progress tracker: specification.md declares no cell rows, so the tracker cell inventory cannot be checked",
+        ));
+    } else if tracked_cells != declared_cells {
         let declared: BTreeSet<&String> = declared_cells.iter().collect();
         let tracked: BTreeSet<&String> = tracked_cells.iter().collect();
         let missing: Vec<String> = declared
@@ -228,7 +234,11 @@ pub(crate) fn drift_errors(root: &Path, spec: &str, patterns: &Patterns) -> Vec<
             .iter()
             .map(|id| patterns.classes.repr(id))
             .collect();
-    if !declared_falsifiers.is_empty() {
+    if declared_falsifiers.is_empty() {
+        errors.push(String::from(
+            "progress tracker: specification.md declares no falsifier rows, so the tracker falsifiers cannot be checked",
+        ));
+    } else {
         let tracked: BTreeSet<String> = ids_of(&data, "falsifiers", patterns).into_iter().collect();
         let unknown: Vec<String> = tracked.difference(&declared_falsifiers).cloned().collect();
         if !unknown.is_empty() {

@@ -32,7 +32,7 @@ sources: [/CODEBOOK.md, larry#763]
 | `runtime::approval` | E30 durable questions and answers, the question book folded from the journal with each answer judged again against its journaled principal (ADR 0199), the approval gate (ADR 0027) |
 | `runtime::display`, `runtime::boundary` | E65 display and admission on the real command path; `boundary` the grant a displayed effect was admitted under and its presenter, journaled with the intent and judged with the current policy before every mutating reach (larry#477) |
 | `runtime::ingress` | `submit_protocol`, the one way a command enters the runtime: negotiate, tenant check, principal proof check and bounded backoff, then durable admission (E47, larry#485, ADR 0184); `principal_issuer`, the one hand-over of the runtime's issuer (larry#488, ADR 0206) |
-| `runtime::live` | Run and effect witnesses the journal does not carry |
+| `runtime::live` | Run and effect witnesses the journal does not carry; an effect closed as succeeded, failed or compensated keeps none, so stages 3 and 4, a correction's hold and a restore cost the open effects (larry#809) |
 | `runtime::reconcile` | Stage 3 reconciliation and stage 4 cancellation |
 | `runtime::reach` | The one owner reach: the warrant, the checked `cap::Auth` proof and required capabilities, the handoff re-check, owner proof read, call and count (larry#76, #77, #461) |
 | `runtime::retry` | The retry decision on `lgwks_bot::retry` over `fence::effect_key` (larry#78, ADR 0017) |

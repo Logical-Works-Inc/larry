@@ -490,7 +490,7 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
                 }
                 // A host command reaches whatever the host does; a confined one only its copy.
                 let scopes = match self.hands.bench.place {
-                    Place::Open(_) => BTreeSet::from([
+                    Place::Open(_) | Place::Server(_) => BTreeSet::from([
                         Scope::ProcessSpawn,
                         Scope::ModelCommand,
                         Scope::NetworkEgress,
