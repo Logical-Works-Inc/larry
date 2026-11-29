@@ -219,6 +219,26 @@ fn sim_a_cut_download_gets_the_verdict_of_the_whole_run() -> Check {
 }
 
 #[test]
+fn a_download_under_a_full_page_asks_nothing() -> Check {
+    let settings = read(".github/workflows/mutants.yml")?;
+    let mut rng = Rng(4);
+    let cut = Cut::new(&drawn(10, &settings, &mut rng)?, &settings, &mut rng)?;
+    let name = "mutants-outcomes-x86_64-0";
+    // A shard that uploaded nothing, which `gh` could still be asked for: the download was
+    // not cut, so the missing artifact is the run's own.
+    fs::rename(
+        cut.dir.join("artifacts").join(name),
+        cut.dir.join("remote").join(name),
+    )?;
+    refused(
+        &cut.judge("o/r", "7")?,
+        "9 outcomes artifacts for 5 shard(s) on 2 architectures",
+    )?;
+    assert_eq!(cut.asked()?, Vec::<String>::new(), "nothing was asked");
+    Ok(())
+}
+
+#[test]
 fn what_the_page_left_out_and_cannot_be_fetched_fails_closed() -> Check {
     let settings = read(".github/workflows/mutants.yml")?;
     let mut rng = Rng(9);
