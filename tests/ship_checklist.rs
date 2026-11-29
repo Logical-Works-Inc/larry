@@ -304,6 +304,18 @@ fn the_state_tree_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The tracker drift decision is ticked with its own pull request (larry#520): 0217 to 0222
+/// were held by `main` and open pull requests, and two decisions never share a number.
+#[test]
+fn the_drift_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0223): PR #822,"),
+        "the ADR 0223 entry names PR #822"
+    );
+    Ok(())
+}
+
 #[test]
 fn an_adr_past_the_floor_with_no_line_is_named_and_an_older_one_is_not() {
     let sample = "- [x] #1 a fix (ADR 0092): PR #2. #3 another (ADR 0094).";
