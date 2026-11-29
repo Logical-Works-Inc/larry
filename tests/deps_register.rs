@@ -1,6 +1,6 @@
 //! `contract/APPROVED.toml` is audited in the suite by the checker that owns its rules
 //! (`lgwks_deps`, the library behind `lgwks-deps check .`), so a manifest edge and its approval
-//! cannot drift apart unseen (larry#766).
+//! cannot drift apart unseen (larry#766, ADR 0197).
 
 use std::error::Error;
 use std::path::Path;
