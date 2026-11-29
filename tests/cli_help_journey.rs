@@ -439,6 +439,79 @@ fn a_dropped_larry_guard_leaves_no_orphan() -> TestResult {
     Ok(())
 }
 
+/// The `serve` verbs are their own launcher module and the code map names it, so a change
+/// to them is found where the map says (size law, Director 2026-10-10; ADR 0054).
+#[test]
+fn the_codebook_names_the_serve_launcher_module() -> TestResult {
+    let module = "src/bin/larry/serve_cli.rs";
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = std::fs::read_to_string(root.join(module))?;
+    assert!(
+        source.contains("fn run_serve"),
+        "{module} owns the serve verbs"
+    );
+    let codebook = std::fs::read_to_string(root.join("CODEBOOK.md"))?;
+    assert!(codebook.contains(module), "CODEBOOK.md names {module}");
+    Ok(())
+}
+
+/// Each `serve` verb runs only under its own word: `key` issues, `revoke` revokes and
+/// `provision` records a root. Every near miss of a verb (one letter dropped, upper case,
+/// a trailing letter) is refused with nothing written (larry#88, ADR 0054; POSIX exit status).
+#[test]
+fn each_serve_verb_runs_only_under_its_own_word() -> TestResult {
+    let state = TempDir::new()?;
+    let env = [("LARRY_STATE_DIR", state.path().as_os_str())];
+    let serve = |verb: &str, operand: &str| -> Result<Output, Box<dyn Error>> {
+        Ok(spawn_larry_args(&["serve", verb, operand], &env, b"")?.wait_with_output()?)
+    };
+
+    for verb in ["key", "revoke", "provision"] {
+        let mut near: Vec<String> = (0..verb.len())
+            .map(|dropped| {
+                let kept = verb.char_indices().filter(|&(at, _)| at != dropped);
+                kept.map(|(_, letter)| letter).collect()
+            })
+            .collect();
+        near.extend([verb.to_uppercase(), format!("{verb}s")]);
+        for word in near {
+            let output = serve(&word, "t1")?;
+            assert_eq!(output.status.code(), Some(1), "{word:?} is refused");
+            assert!(
+                stderr_of(&output).contains("unknown arguments"),
+                "{word:?} is no verb: {}",
+                stderr_of(&output)
+            );
+            assert!(output.stdout.is_empty(), "{word:?} prints nothing");
+        }
+    }
+    assert_eq!(
+        std::fs::read_dir(state.path())?.count(),
+        0,
+        "a refused word writes nothing"
+    );
+
+    let issued = serve("key", "t1")?;
+    assert_eq!(issued.status.code(), Some(0), "{}", stderr_of(&issued));
+    let issued = String::from_utf8(issued.stdout)?;
+    assert!(issued.contains("shown"), "`key` issues: {issued}");
+    let revoked = serve("revoke", "t1")?;
+    assert_eq!(revoked.status.code(), Some(0), "{}", stderr_of(&revoked));
+    let revoked = String::from_utf8(revoked.stdout)?;
+    assert!(
+        revoked.contains("takes_effect"),
+        "`revoke` revokes: {revoked}"
+    );
+    let provision = serve("provision", "/")?;
+    assert_eq!(provision.status.code(), Some(1), "no policy is a refusal");
+    assert!(
+        stderr_of(&provision).contains("LARRY_POLICY"),
+        "`provision` asks for the policy it records: {}",
+        stderr_of(&provision)
+    );
+    Ok(())
+}
+
 /// More arguments than the command line takes is a typed refusal naming the bound,
 /// never a silent truncation (larry#338).
 #[test]
