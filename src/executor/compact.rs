@@ -64,7 +64,7 @@ const REFUSED: &str = "Your reply was refused: ";
 const REFUSED_ASK: &str =
     ". Reply with exactly one JSON object: {\"command\": \"...\"} or {\"done\": \"...\"}.";
 /// What closes it when the session offers tools.
-const REFUSED_CALL: &str = ". Call exactly one tool.";
+const REFUSED_CALL: &str = ". Call a tool.";
 
 const _: () = assert!(
     MAX_MESSAGES.checked_sub(4 + MAX_TURNS).is_some(),
