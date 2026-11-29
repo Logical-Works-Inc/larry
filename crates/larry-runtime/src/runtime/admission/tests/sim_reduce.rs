@@ -10,6 +10,7 @@ use std::iter;
 use std::path::Path;
 
 use larry_contracts::command::{Command, CommandAcceptance, CommandKind};
+use larry_contracts::effect::{EffectOutcome, ReconciliationStrategy};
 use larry_contracts::event::EventKind;
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use larry_contracts::state::RunState;
@@ -55,6 +56,112 @@ fn ceiling(seed: u64) -> Result<usize, Box<dyn std::error::Error>> {
     let reduced = probe.tick()?.admitted().len();
     assert_eq!(reduced, usize::from(b_count(seed)?), "seed {seed}: probe");
     Ok(probe.journal().len().saturating_add(1))
+}
+
+/// The operations the runtime holds a live entry for.
+fn live_of(runtime: &Rt) -> BTreeSet<OperationId> {
+    runtime.live.keys().copied().collect()
+}
+
+/// A seeded mix of effects: the commands, the owner's answers in dispatch
+/// order, the operations that stay open and the ones that close.
+#[derive(Default)]
+struct Mix {
+    commands: Vec<Command>,
+    answers: Vec<EffectOutcome>,
+    open: BTreeSet<OperationId>,
+    closed: Vec<OperationId>,
+}
+
+/// Eight tenants' submissions, two each of succeeded, failed, permanently
+/// unknown and still being asked about, in an order the seed turns.
+fn mix(seed: u64) -> Result<Mix, Box<dyn std::error::Error>> {
+    let mut mixed = Mix::default();
+    for index in 0..8_u8 {
+        let byte = |base: u8| ids(base.saturating_add(index), seed);
+        let tenant = admitted(TenantId::from_bytes, byte(0x10));
+        let run = admitted(RunId::from_bytes, byte(0x30));
+        let operation = admitted(OperationId::from_bytes, byte(0x50));
+        let mut body = work_body(run, tenant, operation);
+        let kind = seed.saturating_add(u64::from(index)) % 4;
+        mixed.answers.push(match kind {
+            0 => EffectOutcome::Succeeded { operation },
+            1 => EffectOutcome::Failed { operation },
+            _ => EffectOutcome::Unknown { operation },
+        });
+        if kind == 2 {
+            body.strategy = ReconciliationStrategy::RequiresHuman;
+        }
+        if kind < 2 {
+            mixed.closed.push(operation);
+        } else {
+            mixed.open.insert(operation);
+        }
+        let id = admitted(CommandId::from_bytes, byte(0x70));
+        mixed
+            .commands
+            .push(command(id, CommandKind::Submit, &body)?);
+    }
+    Ok(mixed)
+}
+
+/// Submits every closed operation id again, on new runs of one new tenant, and
+/// checks that each is refused by name. `base` keeps two rounds' ids apart.
+fn reuse_is_refused(runtime: &mut Rt, seed: u64, base: u8, closed: &[OperationId]) -> Outcome {
+    let tenant = admitted(TenantId::from_bytes, ids(base, seed));
+    let mut again = Vec::new();
+    for (step, used) in (1_u8..).zip(closed.iter().copied()) {
+        let at = base.saturating_add(step);
+        let run = admitted(RunId::from_bytes, ids(at, seed));
+        let id = admitted(CommandId::from_bytes, ids(at.saturating_add(8), seed));
+        let body = work_body(run, tenant, used);
+        runtime.ack(command(id, CommandKind::Submit, &body)?)?;
+        again.push((id, used));
+    }
+    let report = runtime.tick()?;
+    for (id, used) in again {
+        assert!(
+            report.refused().iter().any(|entry| {
+                entry.0 == TickItem::Command(id)
+                    && matches!(
+                        entry.1,
+                        RuntimeError::DuplicateOperation { operation } if operation == used
+                    )
+            }),
+            "seed {seed}: a closed effect's id is not free: {report:?}"
+        );
+    }
+    Ok(())
+}
+
+/// larry#809: an effect keeps a live entry only until it closes as succeeded or
+/// failed. A permanent unknown and an effect still asked about stay, a restore
+/// builds the same table, and every closed effect's operation id is still
+/// refused, live and restored, so a tick and a restore cost the open effects and
+/// not the history.
+#[test]
+fn sim_a_closed_effect_keeps_no_live_entry() -> Outcome {
+    for seed in 0..32_u64 {
+        let mixed = mix(seed)?;
+        let mut runtime = memory(ScriptedOwner::scripted(mixed.answers))?;
+        for item in mixed.commands {
+            runtime.ack(item)?;
+        }
+        runtime.tick()?;
+        assert_eq!(live_of(&runtime), mixed.open, "seed {seed}: live");
+        assert_eq!(mixed.closed.len(), 4, "seed {seed}: closed");
+        let sent = runtime.owner().dispatched().len();
+        reuse_is_refused(&mut runtime, seed, 0x90, &mixed.closed)?;
+        assert_eq!(runtime.owner().dispatched().len(), sent, "seed {seed}");
+
+        let journal = runtime.into_journal();
+        let mut restored: Rt = restore(settings()?, ScriptedOwner::new(), clock(), journal)?;
+        assert_eq!(live_of(&restored), mixed.open, "seed {seed}: restored");
+        reuse_is_refused(&mut restored, seed, 0xB0, &mixed.closed)?;
+        assert!(restored.owner().dispatched().is_empty(), "seed {seed}");
+        assert_eq!(live_of(&restored), mixed.open, "seed {seed}: unchanged");
+    }
+    Ok(())
 }
 
 /// What a runtime holds after tenant A's reduce failed.

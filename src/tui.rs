@@ -19,6 +19,7 @@ mod composer;
 mod export;
 mod jobs;
 mod layout;
+mod mcp;
 mod paint;
 mod pane;
 mod pending;
@@ -272,8 +273,9 @@ pub fn run() -> Result<(), TuiError> {
     store.adopt(&mut app);
     let watch = Watch::register().map_err(TuiError::Signal)?;
     // Declared before the terminal, so an unwind restores the screen before the worker's
-    // drop reaps the session.
+    // drop reaps the session, and a listing's drop ends its servers.
     let mut worker: Option<Worker> = None;
+    let mut listing: Option<mcp::Listing> = None;
     let mut screen = Terminal::enter().map_err(TuiError::Terminal)?;
     let stopped = Arc::new(AtomicBool::new(false));
     let done = CancellationToken::new();
@@ -284,7 +286,7 @@ pub fn run() -> Result<(), TuiError> {
         let outcome = drive(
             &mut app,
             &mut screen,
-            &mut worker,
+            (&mut worker, &mut listing),
             &settings,
             &cwd,
             &mut store,
@@ -325,11 +327,21 @@ fn close<Fault>(
     (restored, worker.and_then(Worker::finish))
 }
 
-/// The loop: paint, wait for a key or a tick, take the session's events, act.
+/// How long one turn waits for a key: the short step while a session or a listing runs.
+fn pace(busy: bool, listing: bool) -> Duration {
+    if busy || listing {
+        BUSY_WAIT
+    } else {
+        IDLE_WAIT
+    }
+}
+
+/// The loop: paint, wait for a key or a tick, take the session's events and a finished
+/// listing, act.
 fn drive(
     app: &mut App,
     screen: &mut Terminal,
-    worker: &mut Option<Worker>,
+    (worker, listing): (&mut Option<Worker>, &mut Option<mcp::Listing>),
     settings: &Result<Settings, ExecError>,
     cwd: &Path,
     store: &mut SessionStore,
@@ -349,7 +361,7 @@ fn drive(
             screen.write(&bytes).map_err(TuiError::Terminal)?;
         }
         shown = Some(frame);
-        let wait = if app.busy() { BUSY_WAIT } else { IDLE_WAIT };
+        let wait = pace(app.busy(), listing.is_some());
         let mut effects = Vec::new();
         // Only a key, a paste, a resize or a session event is a turn; a tick
         // changes nothing the session row holds.
@@ -379,6 +391,11 @@ fn drive(
                 // The session ended: reap its thread now.
                 *worker = None;
             }
+        }
+        if let Some(rows) = listing.as_mut().and_then(mcp::Listing::take) {
+            *listing = None;
+            effects.extend(app.handle(Input::Listed(rows)));
+            turn = true;
         }
         effects.extend(app.handle(Input::Tick(clock.elapsed())));
         let mut quit = false;
@@ -412,6 +429,15 @@ fn drive(
                 Effect::Session(command) => store.command(app, command),
                 Effect::Export(target) => store.export(app, &target),
                 Effect::Skills(words) => store.skills(app, &words),
+                // A listing under way answers this ask too.
+                Effect::Mcp if listing.is_none() => match mcp::Listing::start() {
+                    Ok(started) => *listing = Some(started),
+                    Err(cause) => {
+                        let why = format!("mcp: the listing could not start: {cause}");
+                        app.handle(Input::Listed(vec![why]));
+                    }
+                },
+                Effect::Mcp => {}
             }
         }
         if turn {

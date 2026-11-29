@@ -30,13 +30,13 @@ use super::pane::Pane;
 use super::pending::{Pending, QUEUE_BOUND};
 use super::session_store::Transcript;
 use super::sessions::Snapshot;
-use super::style::{Style, sanitize};
+use super::style::{Style, sanitize, sanitize_line};
 use super::worker::{Decision, Ended, Event};
 
 /// Most transcript entries kept; the oldest goes first.
 pub(crate) const MAX_ENTRIES: usize = 512;
 /// What `/help` prints.
-const HELP: [&str; 11] = [
+const HELP: [&str; 12] = [
     "Enter sends the task. Ctrl+J adds a new line. Enter while working queues the next turn (8).",
     "Larry asks before each command: y runs it, a runs it and stops asking, n declines.",
     "Esc stops a task. PgUp and PgDn scroll. Ctrl+C on an empty box quits.",
@@ -47,6 +47,7 @@ const HELP: [&str; 11] = [
     "/ps lists background commands with their last lines. /stop ends them.",
     "/init proposes an AGENTS.md for this folder as a diff; y writes it.",
     "/skills lists the skills sent to the model; /skills off <name> and on <name> pick them.",
+    "/mcp lists your MCP servers and their tools. `larry mcp add` adds one.",
     "/quit leaves Larry; with background commands running it asks first.",
 ];
 /// One key, already read from the terminal.
@@ -107,6 +108,8 @@ pub(crate) enum Input {
     Tick(Duration),
     /// An event from the running session.
     Worker(Event),
+    /// The rows of the MCP listing `/mcp` asked for (larry#685).
+    Listed(Vec<String>),
 }
 
 /// What the driver must do.
@@ -128,6 +131,8 @@ pub(crate) enum Effect {
     Init,
     /// List the skills, or turn one on or off, as these words say (larry#795).
     Skills(String),
+    /// Ask each stored MCP server for its tools.
+    Mcp,
 }
 
 /// A command over the stored sessions (larry#256). Only an idle frame sends one.
@@ -355,6 +360,13 @@ impl App {
                 Vec::new()
             }
             Input::Worker(event) => self.event(event),
+            Input::Listed(rows) => {
+                // A server names its own tools: each row is made safe.
+                self.push(Entry::Info(
+                    rows.iter().map(|row| sanitize_line(row)).collect(),
+                ));
+                Vec::new()
+            }
             Input::Key(key) => {
                 self.hint = None;
                 self.key(key)
@@ -614,6 +626,10 @@ impl App {
                 self.scroll = 0;
             }
             "/ps" => self.push(Entry::Info(self.pending.ps_rows())),
+            "/mcp" => {
+                self.push(Entry::Info(vec![String::from("Listing MCP servers...")]));
+                return vec![Effect::Mcp];
+            }
             "/recap" => self.push(Entry::Info(recap(&self.snapshot()))),
             "/stop" => return self.stop(),
             _ => return self.quit_or_leave(),
