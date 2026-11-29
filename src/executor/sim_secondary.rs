@@ -420,7 +420,7 @@ fn sim_a_keyed_retry_on_a_running_host_answers_from_a_sibling_journal() -> TestR
         made.dir.display()
     );
     let task = Task::parse(text.as_bytes())?;
-    let id = identity::run_id(&task, &prepared.tenant)?;
+    let id = identity::run_id(&task, &prepared.tenant, |_| Ok(false))?;
     std::fs::create_dir_all(host.state_dir().join(JOURNALS_DIR))?;
     std::fs::write(journal_path(host.state_dir(), &id), b"evidence")?;
     let report = execute(&task, &host)?.json().clone();

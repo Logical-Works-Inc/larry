@@ -3,7 +3,8 @@
 //! itself.
 //!
 //! Source: RFC 9562 section 5.7 (a version 7 UUID carries a 48-bit millisecond
-//! stamp, a 12-bit counter and 62 bits of OS entropy) and
+//! stamp, a 12-bit counter and 62 bits of OS entropy), section 5.8 (version 8 is
+//! the version of a value an application derives by its own rule) and
 //! draft-ietf-httpapi-idempotency-key-header-07 section 2 (the client's key is
 //! what lets a server recognize a retry). Requirement proved: a run id never
 //! repeats across processes, and a task that names an idempotency key maps to the
@@ -137,29 +138,53 @@ pub(super) fn fresh_id() -> Result<String, ExecError> {
         .map_err(ExecError::Id)
 }
 
+/// `bytes` as a version 8 UUID (RFC 9562 section 5.8), the version of a value an
+/// application derives by its own rule: the version nibble and the variant bits are
+/// set and the other 122 bits are the digest's (larry#497).
+fn version_eight(mut bytes: [u8; 16]) -> lgwks_std::id::Uuid {
+    let &mut [_, _, _, _, _, _, ref mut version, _, ref mut variant, ..] = &mut bytes;
+    *version = (*version & 0x0f) | 0x80;
+    *variant = (*variant & 0x3f) | 0x80;
+    lgwks_std::id::Uuid::from(bytes)
+}
+
 /// The run id of one task under one tenant.
 ///
-/// A task that names no idempotency key is a fresh identifier, so two deliberate
-/// runs of one task are two runs. A task that names one is derived from the task
-/// digest, that key and the tenant, so a client retry of the same document maps
-/// to the same run id and the runtime reports it as a duplicate instead of
-/// running the task again (larry#182 defect 3).
+/// A task that names no idempotency key is a fresh version 7 identifier, so two
+/// deliberate runs of one task are two runs. A task that names one is a version 8
+/// identifier derived from the task digest, that key and the tenant, so a client
+/// retry of the same document maps to the same run id and the runtime reports it
+/// as a duplicate instead of running the task again (larry#182 defect 3).
+///
+/// An earlier build filed a keyed run under the digest with no version bits.
+/// `stands` says whether the state directory still holds a record or evidence
+/// under that id; while it does, the retry keeps it, so an upgrade never runs a
+/// keyed body twice (larry#497).
 ///
 /// # Errors
 ///
-/// [`ExecError::Id`] when the OS entropy or the clock refuses a fresh identifier.
-pub(super) fn run_id(task: &Task, tenant: &TenantId) -> Result<String, ExecError> {
+/// [`ExecError::Id`] when the OS entropy or the clock refuses a fresh identifier,
+/// and `stands`'s own when it cannot read.
+pub(super) fn run_id(
+    task: &Task,
+    tenant: &TenantId,
+    stands: impl FnOnce(&str) -> Result<bool, ExecError>,
+) -> Result<String, ExecError> {
     let Some(key) = task.idempotency_key() else {
         return fresh_id();
     };
     let digest = digest_hex(task.bytes());
-    Ok(lgwks_std::id::Uuid::from(identity16(&[
+    let derived = identity16(&[
         KEY_TAG,
         tenant.as_bytes(),
         digest.as_bytes(),
         key.as_bytes(),
-    ]))
-    .to_string())
+    ]);
+    let unversioned = lgwks_std::id::Uuid::from(derived).to_string();
+    if stands(&unversioned)? {
+        return Ok(unversioned);
+    }
+    Ok(version_eight(derived).to_string())
 }
 
 /// Seeded adversarial simulations of the identity rules (larry#182 defect 3).
@@ -173,7 +198,12 @@ mod sim;
 mod tests {
     use lgwks_std::id::Uuid;
 
-    use super::{KEY_TAG, fresh_id, identity16, named_tenant, run_id};
+    use super::{KEY_TAG, fresh_id, identity16, named_tenant};
+
+    /// [`super::run_id`] in a state directory no earlier build wrote.
+    fn run_id(task: &super::Task, tenant: &super::TenantId) -> Result<String, super::ExecError> {
+        super::run_id(task, tenant, |_| Ok(false))
+    }
 
     /// A task document over `repo` whose acceptance is `acceptance`, under `key`
     /// when it is given.

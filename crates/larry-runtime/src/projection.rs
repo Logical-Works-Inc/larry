@@ -130,6 +130,11 @@ pub trait ProjectionBackend {
     /// Whether the journal has published a receipt for `operation`.
     fn has_receipt(&self, operation: OperationId) -> bool;
 
+    /// Whether the journal has published a receipt for any effect of `run`.
+    /// A full run share asks this of each of its rows, so the answer may not
+    /// walk the receipt list (larry#839).
+    fn has_run_receipt(&self, run: RunId) -> bool;
+
     /// Every recorded authorization, in decision order. Replaying this slice
     /// through `replay::replay_log` re-derives each decision from its own
     /// pinned inputs (R71, E55).
@@ -612,6 +617,15 @@ impl ProjectionBackend for FoldProjection {
 
     fn has_receipt(&self, operation: OperationId) -> bool {
         self.receipt_operations.contains(&operation)
+    }
+
+    fn has_run_receipt(&self, run: RunId) -> bool {
+        // Only a receipt's own record makes a phase `Reconciled`.
+        self.runs.get(&run).is_some_and(|view| {
+            view.effects
+                .values()
+                .any(|phase| matches!(phase, EffectPhase::Reconciled { .. }))
+        })
     }
 
     fn authorizations(&self) -> &[ReplayRecord] {

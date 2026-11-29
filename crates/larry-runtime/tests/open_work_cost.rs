@@ -28,6 +28,7 @@ use larry_contracts::replay::{
 use larry_runtime::journal::Journal;
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::{IntentPayload, OutcomePayload, ReceiptPayload};
+use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
 
 use support::admitted::admitted;
@@ -316,6 +317,72 @@ fn measure(
         percentile(&samples, 99)?,
     );
     std::io::stderr().lock().write_all(line.as_bytes())?;
+    Ok(())
+}
+
+/// How many of the open runs of the cancellation drive are cancelled.
+const CANCELLING: usize = 1_000;
+
+/// `size` runs that each hold one effect nothing can resolve, the first
+/// [`CANCELLING`] of them cancelled, so they stay `Cancelling` (larry#839).
+fn cancelling_runs(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>> {
+    let mut configured = bench_settings()?;
+    configured.max_tenants = 1;
+    let tenant_id = tenant(1);
+    let mut runtime: TestRuntime =
+        larry_runtime::runtime::Runtime::new(configured, ScriptedOwner::new(), clock()?)?;
+    let body = |index: usize| {
+        proposal(
+            admitted(RunId::from_bytes, wide(index, 51)),
+            tenant_id,
+            admitted(OperationId::from_bytes, wide(index, 52)),
+            &[Scope::FileRead],
+            1,
+            ReconciliationStrategy::Queryable,
+        )
+    };
+    for index in 0..size {
+        let id = admitted(CommandId::from_bytes, wide(index, 53));
+        runtime.submit(submit(id, &body(index))?)?;
+        if index.saturating_add(1).is_multiple_of(BATCH) {
+            runtime.tick()?;
+        }
+    }
+    runtime.tick()?;
+    for index in 0..CANCELLING.min(size) {
+        runtime.submit(command(
+            admitted(CommandId::from_bytes, wide(index, 54)),
+            tenant_id,
+            CommandKind::Cancel,
+            lgwks_std::json::to_vec(&body(index))?,
+        )?)?;
+        if index.saturating_add(1).is_multiple_of(BATCH) {
+            runtime.tick()?;
+        }
+    }
+    // The reconciliation budget is spent, so a later tick only holds them.
+    for _ in 0..8 {
+        runtime.tick()?;
+    }
+    Ok(runtime)
+}
+
+/// A tick with a thousand runs held `Cancelling`, as the open effects grow.
+#[test]
+fn a_tick_with_cancelling_runs_prints_its_cost() -> Result<(), Box<dyn std::error::Error>> {
+    for size in [1_000_usize, 5_000, 10_000] {
+        let mut runtime = cancelling_runs(size)?;
+        let first = admitted(RunId::from_bytes, wide(0, 51));
+        assert_eq!(
+            runtime.projection().run_state(first),
+            Some(larry_contracts::state::RunState::Cancelling),
+            "the drive holds its cancelled runs"
+        );
+        measure(size, "tick-cancelling", |_| {
+            runtime.tick()?;
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 

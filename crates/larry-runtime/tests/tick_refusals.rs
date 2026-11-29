@@ -618,6 +618,10 @@ impl ProjectionBackend for Diverging {
         self.0.has_receipt(operation)
     }
 
+    fn has_run_receipt(&self, run: RunId) -> bool {
+        self.0.has_run_receipt(run)
+    }
+
     fn authorizations(&self) -> &[ReplayRecord] {
         self.0.authorizations()
     }

@@ -175,11 +175,16 @@ impl Ledger {
         found
     }
 
-    /// Whether `tenant` already holds a row of `task_id`.
-    fn holds_report(&self, tenant: &str, task_id: &str) -> Result<bool, ExecError> {
+    /// Whether `tenant` already holds a row of `task_id`, kept or held, one from before the
+    /// tenant column included.
+    ///
+    /// # Errors
+    ///
+    /// [`ExecError::Sql`] when the statement fails.
+    pub(crate) fn holds_report(&self, tenant: &str, task_id: &str) -> Result<bool, ExecError> {
         self.conn
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM reports WHERE task_id = ?1 AND tenant = ?2)",
+                "SELECT EXISTS(SELECT 1 FROM reports WHERE task_id = ?1 AND tenant IN (?2, ''))",
                 rusqlite::params![task_id, tenant],
                 |row| row.get::<_, bool>(0),
             )
