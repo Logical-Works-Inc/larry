@@ -269,6 +269,18 @@ fn the_codebook_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The owner-only state tree is ticked with its own pull request (larry#782): 0210 and 0211
+/// were held by open pull requests, and two decisions never share a number.
+#[test]
+fn the_state_tree_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0212): PR #802,"),
+        "the ADR 0212 entry names PR #802"
+    );
+    Ok(())
+}
+
 #[test]
 fn an_adr_past_the_floor_with_no_line_is_named_and_an_older_one_is_not() {
     let sample = "- [x] #1 a fix (ADR 0092): PR #2. #3 another (ADR 0094).";
