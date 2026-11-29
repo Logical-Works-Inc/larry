@@ -16,6 +16,7 @@
 
 use std::path::Path;
 
+use larry_contracts::error::IdError;
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
 
 use super::ExecError;
@@ -54,6 +55,20 @@ fn identity16(parts: &[&[u8]]) -> [u8; 16] {
 /// executor tenant and a serve tenant never disagree about a name (larry#211).
 const MAX_TENANT_NAME: usize = 64;
 
+/// Refuses a tenant name that spells the nil or max UUID: a name is what a
+/// person types for a tenant, so that text names nobody, as the id type itself
+/// rules (larry#480). A name that is not UUID text at all is the usual name.
+///
+/// # Errors
+///
+/// The id type's own refusal of the UUID the name spells.
+pub(crate) fn admit_name(name: &str) -> Result<(), IdError> {
+    match name.parse::<TenantId>() {
+        Ok(_) | Err(IdError::Parse(_)) => Ok(()),
+        Err(cause) => Err(cause),
+    }
+}
+
 /// The tenant a name selects: validated like the edge validates it, then derived
 /// from the name alone, so a named tenant never depends on a path and survives
 /// every move of the state directory (larry#211).
@@ -61,7 +76,8 @@ const MAX_TENANT_NAME: usize = 64;
 /// # Errors
 ///
 /// [`ExecError::BadTenant`] when the name is empty, too long or carries a byte
-/// outside ascii letters, digits, `_` and `-`.
+/// outside ascii letters, digits, `_` and `-`, and
+/// [`ExecError::ReservedTenant`] when it spells the nil or max UUID.
 pub(super) fn named_tenant(name: &str) -> Result<TenantId, ExecError> {
     let valid = (1..=MAX_TENANT_NAME).contains(&name.len())
         && name
@@ -72,37 +88,38 @@ pub(super) fn named_tenant(name: &str) -> Result<TenantId, ExecError> {
             value: name.to_owned(),
         });
     }
-    Ok(TenantId::from_bytes(identity16(&[
-        TENANT_TAG,
-        name.as_bytes(),
-    ])))
+    admit_name(name).map_err(|cause| ExecError::ReservedTenant { cause })?;
+    TenantId::from_bytes(identity16(&[TENANT_TAG, name.as_bytes()])).map_err(ExecError::Identifier)
 }
 
 /// The tenant rows an old binary filed under its path-derived tenant: the
 /// legacy spelling's hash, used only to locate those rows for the one-time
 /// rename onto the stored tenant. Never an identity (larry#211).
-pub(super) fn legacy_tenant_of(state: &Path) -> TenantId {
+pub(super) fn legacy_tenant_of(state: &Path) -> Result<TenantId, ExecError> {
     TenantId::from_bytes(identity16(&[
         TENANT_TAG,
         state.as_os_str().as_encoded_bytes(),
     ]))
+    .map_err(ExecError::Identifier)
 }
 
 /// The worker id the runs of one tenant are held by: derived from the stored
 /// tenant, so one directory holds one worker whatever the spelling, and two
 /// hosts never share one by spelling alone (larry#211).
-pub(super) fn worker_of(tenant: &TenantId) -> WorkerId {
+pub(super) fn worker_of(tenant: &TenantId) -> Result<WorkerId, ExecError> {
     WorkerId::from_bytes(identity16(&[WORKER_TAG, tenant.as_bytes()]))
+        .map_err(ExecError::Identifier)
 }
 
 /// The run, operation and command ids one task id names.
-pub(super) fn ids_of(task_id: &str) -> (RunId, OperationId, CommandId) {
+pub(super) fn ids_of(task_id: &str) -> Result<(RunId, OperationId, CommandId), ExecError> {
     let bytes = task_id.as_bytes();
-    (
-        RunId::from_bytes(identity16(&[RUN_TAG, bytes])),
-        OperationId::from_bytes(identity16(&[OPERATION_TAG, bytes])),
-        CommandId::from_bytes(identity16(&[COMMAND_TAG, bytes])),
-    )
+    Ok((
+        RunId::from_bytes(identity16(&[RUN_TAG, bytes])).map_err(ExecError::Identifier)?,
+        OperationId::from_bytes(identity16(&[OPERATION_TAG, bytes]))
+            .map_err(ExecError::Identifier)?,
+        CommandId::from_bytes(identity16(&[COMMAND_TAG, bytes])).map_err(ExecError::Identifier)?,
+    ))
 }
 
 /// The one identity of a run that carries no process id at all: a UUID version 7

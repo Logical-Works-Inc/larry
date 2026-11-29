@@ -1,18 +1,7 @@
-//! The terminal frontend (larry#239), `larry mcp`, the MCP stdio server (larry#84), `larry acp`,
-//! the Agent Client Protocol agent Harbor runs Terminal-Bench through (larry#93),
-//! `larry model`, one completion through the configured gateway (larry#83),
-//! `larry exec`, the task-document executor (larry#85), and `larry verify` and
-//! `larry key`, the receipt check and the key it trusts (larry#86), and
-//! `larry route`, the tenant's model routes in the state directory (larry#201), and
-//! `larry eval`, one priced arm over the matched task set (larry#87), and
-//! `larry governance` and `larry tracker`, the document gate (larry#53, ADR 0010), and
-//! `larry mascot`, the pixel raccoon's SVG, preview and pet package (larry#152, ADR 0014), and
-//! `larry mutants verdict`, the mutation lane's verdict from main's build (larry#387, ADR 0098), and
-//! `larry serve`, the HTTP host on lgwks_bot's app edge (larry#88, ADR 0021), and
-//! `larry help`, `--help` and `-h`, the one table every subcommand and the
-//! `LARRY_*` variables it reads are printed from (larry#228, ADR 0054).
-//! The frontend runs real terminal sessions and asks before every command; it
-//! exits 0 when the person quits.
+//! The `larry` launcher. With no word it is the terminal frontend (larry#239), which runs
+//! real terminal sessions, asks before every command and exits 0 when the person quits.
+//! With a word it runs that row of the one `COMMANDS` table, which `larry help`, `--help`
+//! and `-h` print with the `LARRY_*` variables each command reads (larry#228, ADR 0054).
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -22,8 +11,9 @@ use std::time::Duration;
 use larry_demo::executor::mcp_servers::{ServerError, run as mcp_run};
 use larry_demo::executor::routes::{RouteCliError, run as route_run};
 use larry_demo::executor::{
-    ExecError, MAX_REPORT_BYTES, Report, Settings, Task, Verdict, admit_egress, execute,
-    process_env, rotate_receipt_key, state_public_key, trusted_key, verify, verify_state_report,
+    ExecError, MAX_REPORT_BYTES, Report, Settings, Task, Verdict, admit_egress, command_limits,
+    execute, process_env, rotate_receipt_key, state_public_key, trusted_key, verify,
+    verify_state_report,
 };
 use larry_demo::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
 use lgwks_macros::Error;
@@ -119,7 +109,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 14] = [
+static COMMANDS: [Subcommand; 15] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -177,6 +167,12 @@ static COMMANDS: [Subcommand; 14] = [
         run: |rest| ran("", route_once(rest)),
     },
     Subcommand {
+        name: "limits",
+        summary: "print or set what each command may use: `limits [name=value ...]`",
+        env: "LARRY_STATE_DIR, LARRY_TENANT",
+        run: limits_run,
+    },
+    Subcommand {
         name: "eval",
         summary: "run a matched task set as one priced arm",
         env: "LARRY_STATE_DIR, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_EXEC_OPEN, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
@@ -213,7 +209,7 @@ static COMMANDS: [Subcommand; 14] = [
     Subcommand {
         name: "serve",
         summary: "serve the HTTP edge; manage keys and provision executor roots",
-        env: "LARRY_SERVE_ADDR, LARRY_SERVE_PLAINTEXT, LARRY_STATE_DIR, LARRY_POLICY",
+        env: "LARRY_SERVE_ADDR, LARRY_STATE_DIR, LARRY_POLICY",
         run: run_serve,
     },
 ];
@@ -428,15 +424,22 @@ fn key_rotate_once() -> Result<(), ExecError> {
 /// `larry key` with no word prints the key; `larry key rotate` rotates it; any
 /// other shape is refused before anything is minted.
 fn key_run(rest: &[OsString]) -> Result<ExitCode, Refusal> {
+    match *rest {
+        [] => ran("", key_once()),
+        [ref sub] if sub == "rotate" => ran("", key_rotate_once()),
+        _ => Err(Refusal::Unknown),
+    }
+}
+
+/// `larry limits [name=value ...]`: set each named limit of the selected tenant's row, then
+/// print the row every command runs under as JSON (larry#499). One refused word changes none.
+fn limits_run(rest: &[OsString]) -> Result<ExitCode, Refusal> {
     let words: Option<Vec<&str>> = rest.iter().map(|word| word.to_str()).collect();
     let words = words.ok_or(Refusal::Unknown)?;
-    if words.is_empty() {
-        ran("", key_once())
-    } else if words.as_slice() == ["rotate"] {
-        ran("", key_rotate_once())
-    } else {
-        Err(Refusal::Unknown)
-    }
+    let listed = process_env()
+        .and_then(|read| command_limits(read, &words))
+        .and_then(|row| print_line(&row));
+    ran("", listed)
 }
 
 /// `larry serve`: bind `LARRY_SERVE_ADDR` (loopback by default), print one JSON line naming

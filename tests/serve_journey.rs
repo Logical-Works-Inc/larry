@@ -363,50 +363,36 @@ fn percentile_line(label: &str, mut latencies: Vec<Duration>) -> String {
     )
 }
 
+/// The edge has no TLS, so a bearer key sent off loopback goes in clear (CWE-319,
+/// RFC 6750 section 5.3): no setting opens such a bind.
 #[test]
-fn a_non_loopback_bind_without_the_plaintext_opt_in_is_refused() -> TestResult {
+fn a_non_loopback_bind_is_refused_with_no_opt_in() -> TestResult {
     let state = fresh_state_dir()?;
-    let message = refusal(start_at("0.0.0.0:0", &state), "0.0.0.0 without the opt-in")?;
-    assert!(
-        message.contains("exit status: 1")
-            && message.contains("0.0.0.0:0")
-            && message.contains("LARRY_SERVE_PLAINTEXT=1"),
-        "a non-loopback bind is refused naming its address and the opt-in, exit 1: {message}"
-    );
-    let mut loopback = start_at("127.0.0.1:0", &state)?;
-    let (status, stderr) = loopback.signal_and_wait("TERM")?;
-    assert!(status.success(), "loopback starts with no opt-in: {stderr}");
     let dir = state.display().to_string();
-    let mut opted = Serving::start(&[
-        ("LARRY_SERVE_ADDR", "0.0.0.0:0"),
-        ("LARRY_SERVE_PLAINTEXT", "1"),
-        ("LARRY_STATE_DIR", dir.as_str()),
-    ])?;
-    let on_loopback = SocketAddr::from(([127, 0, 0, 1], opted.addr().port()));
-    assert_eq!(
-        get(on_loopback, "/healthz", None)?,
-        (200, String::from("ok")),
-        "the opted-in host answers on loopback"
-    );
-    let (status, stderr) = opted.signal_and_wait("TERM")?;
-    assert!(status.success(), "the opted-in host stops clean: {stderr}");
-    Ok(())
-}
-
-#[test]
-fn a_plaintext_flag_other_than_one_is_refused() -> TestResult {
-    for value in ["true", "0", "", "yes"] {
-        let started = Serving::start(&[
-            ("LARRY_SERVE_ADDR", "127.0.0.1:0"),
-            ("LARRY_SERVE_PLAINTEXT", value),
-        ]);
-        let message = refusal(started, &format!("{value:?} as the opt-in"))?;
-        assert!(
-            message.contains("exit status: 1")
-                && message.contains(&format!("LARRY_SERVE_PLAINTEXT={value:?}")),
-            "{value:?} is refused naming itself, exit 1: {message}"
-        );
+    for addr in ["0.0.0.0:0", "[::]:0", "[::ffff:127.0.0.1]:0"] {
+        for flag in [None, Some("1"), Some("true"), Some("")] {
+            let mut env = vec![
+                ("LARRY_SERVE_ADDR", addr),
+                ("LARRY_STATE_DIR", dir.as_str()),
+            ];
+            env.extend(flag.map(|value| ("LARRY_SERVE_PLAINTEXT", value)));
+            let message = refusal(Serving::start(&env), &format!("{addr} with {flag:?}"))?;
+            assert!(
+                message.contains("exit status: 1")
+                    && message.contains(&format!("{addr} is not loopback"))
+                    && message.contains("with no opt-in"),
+                "{addr} with {flag:?} is refused naming the address, exit 1: {message}"
+            );
+        }
     }
+    let mut loopback = start_at("127.0.0.1:0", &state)?;
+    assert_eq!(
+        get(loopback.addr(), "/healthz", None)?,
+        (200, String::from("ok")),
+        "loopback serves"
+    );
+    let (status, stderr) = loopback.signal_and_wait("TERM")?;
+    assert!(status.success(), "the loopback host stops clean: {stderr}");
     Ok(())
 }
 

@@ -1,11 +1,12 @@
 use super::*;
+use crate::admitted::admitted;
 
 fn tid() -> TenantId {
-    TenantId::from_bytes([0x44; 16])
+    admitted(TenantId::from_bytes, [0x44; 16])
 }
 
 fn worker(byte: u8) -> WorkerId {
-    WorkerId::from_bytes([byte; 16])
+    admitted(WorkerId::from_bytes, [byte; 16])
 }
 
 fn scopes(list: &[Scope]) -> BTreeSet<Scope> {
@@ -186,7 +187,7 @@ fn the_boundary_refuses_another_tenants_effect_and_another_workers_grant()
     let grant = root_grant()?;
     let required = scopes(&[Scope::FileRead]);
     let cost = Budget::new(1, BudgetUnit::Tokens);
-    let stranger = TenantId::from_bytes([0x55; 16]);
+    let stranger = admitted(TenantId::from_bytes, [0x55; 16]);
     let claim = EffectClaim::new(stranger, worker(1), &required, cost);
     assert_eq!(
         validate_at_effect_boundary(&grant, &claim, &full_policy(), epoch_plus(500)),
