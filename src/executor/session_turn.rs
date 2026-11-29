@@ -532,7 +532,7 @@ impl Turn<'_> {
     /// The directory reads and edits happen in: the folder itself, or its confined copy.
     fn tree(&self) -> &Path {
         match self.place {
-            Place::Open(path) => path,
+            Place::Open(path) | Place::Server(path) => path,
             Place::Confined(confine) => confine.tree(),
         }
     }
