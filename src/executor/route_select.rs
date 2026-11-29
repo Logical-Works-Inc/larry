@@ -1,12 +1,10 @@
 //! The route a briefed task sends its model calls to (larry#202, larry#203).
 //! `select_for` chooses it: the named route when the task names one, else the
 //! best-ranked eligible route over the tenant's table, with the transport and
-//! key binding gates, then the residency rule and the budget filter before the
-//! shipped local ranker scores the survivors by meaning. The tenant's stored
-//! residency policy (`larry route residency`) is checked after the choice
-//! exactly as `routes::resolve_for` checks it, so a briefed task cannot reach
-//! a route outside it either. `task_select` builds the ranker's query from the
-//! brief. Nothing is sent to choose it.
+//! key binding gates, then `LARRY_RESIDENCY`, the tenant's stored residency
+//! policy (`larry route residency`) and the budget filter before the shipped
+//! local ranker scores the survivors by meaning. `task_select` builds the
+//! ranker's query from the brief. Nothing is sent to choose it.
 
 use std::path::Path;
 
@@ -88,13 +86,14 @@ impl Scorer for LazyScorer {
 /// The route a briefed task sends its model calls to: the named route when the
 /// task names one (resolved exactly as the configured resolver does), else the
 /// best-ranked eligible route. An explicit name always wins; without one the
-/// transport and key binding gates, then the residency rule and the budget
+/// transport and key binding gates, then both residency rules and the budget
 /// filter before the shipped local ranker scores the survivors by meaning,
 /// and without the `rerank` feature the eligible default wins (larry#202).
-/// The tenant's stored residency policy (`larry route residency`) is checked
-/// after the choice exactly as `resolve_for` checks it, so a briefed task
-/// cannot reach a route outside it either (larry#203). Nothing is sent to
-/// choose it.
+/// The tenant's stored residency policy (`larry route residency`) is one of
+/// those rules: an unnamed task goes to a route it allows, and a named route
+/// outside it is refused as `resolve_for` refuses it, so a briefed task cannot
+/// reach a route outside it (larry#203, larry#743). Nothing is sent to choose
+/// it.
 ///
 /// # Errors
 ///
@@ -116,7 +115,12 @@ pub(super) fn select_for(
     } else {
         env_route(read).map_err(ExecError::ModelConfig)?
     };
-    let policy = Policy::parse(read).map_err(ExecError::Route)?;
+    let mut policy = Policy::parse(read).map_err(ExecError::Route)?;
+    // The stored policy filters beside `LARRY_RESIDENCY`, before the choice, so
+    // an unnamed task goes to the next route the tenant may use (larry#743).
+    if let Some(stored) = ledger.residency(&tenant)? {
+        policy.residency = policy.residency.with_stored(stored);
+    }
     // The engine builds on its first scored candidate, never on construction:
     // a tenant whose choice needs no ranking never fails for a missing model
     // or home directory, and a missing engine fails only the ranking that
@@ -149,13 +153,7 @@ pub(super) fn select_for(
         }
         None => select(&tenant, &table, named, environment, query, &policy, None),
     };
-    let selection = choice.map_err(ExecError::Route)?;
-    if let Some(allowed) = ledger.residency(&tenant)?
-        && let Some(refusal) = selection.route().residency_refusal(&allowed)
-    {
-        return Err(ExecError::Route(refusal));
-    }
-    Ok(selection)
+    choice.map_err(ExecError::Route)
 }
 
 /// The route a briefed task sends its model calls to: the named route when
@@ -165,9 +163,8 @@ pub(super) fn select_for(
 ///
 /// # Errors
 ///
-/// [`ExecError::Route`] for an unknown name, a malformed ranking knob, no
-/// eligible route or an unavailable ranker; [`ExecError::ModelConfig`] for an
-/// environment route that cannot be read.
+/// [`ExecError::Route`] as [`select_for`] refuses; [`ExecError::ModelConfig`]
+/// for an environment route that cannot be read.
 pub(crate) fn task_select(
     settings: &Settings,
     ledger: &Ledger,
@@ -193,10 +190,10 @@ mod tests {
     use crate::executor::{ExecError, Ledger};
     use crate::model::{Draft, Kind, Route, RouteError};
 
-    /// A stored route with one residency is refused after the choice when the
-    /// tenant's stored policy allows only another country: the refusal names
-    /// the route, and no request leaves the host (larry#203). Without the
-    /// stored check the selection succeeds, so this test fails on it.
+    /// The only stored route declares a country the tenant's stored policy does
+    /// not allow: the refusal names it, and no request leaves the host
+    /// (larry#203). Without the stored filter the selection succeeds, so this
+    /// test fails on it.
     #[test]
     fn select_for_refuses_a_route_outside_the_stored_policy()
     -> Result<(), Box<dyn std::error::Error>> {

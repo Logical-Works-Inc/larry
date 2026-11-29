@@ -14,9 +14,10 @@
 //! query bound; equal scores keep table order; hostile text ranks and seals
 //! cleanly; a table past the tenant cap still ranks.
 
-use super::sim_select::{Check, Stub, choose, open_policy};
-use super::{Budget, Method, Policy, Residency, Selection, query_of};
+use super::sim_select::{Check, Stub, TENANT, choose, open_policy, stored};
+use super::{Budget, Method, Policy, Residency, Selection, query_of, select};
 use crate::model::route::{Draft, Kind, Route, RouteError, Table};
+use crate::rerank::{Candidate, Deadline, RerankError, Scorer};
 use lgwks_std::seeded::Seeded;
 
 /// Seeds each control runs.
@@ -251,6 +252,103 @@ fn sim_ranked_choice_matches_the_reference_for_every_seed() -> Check {
                 assert_eq!(stub.calls, 0, "seed {seed}: the engine never ran");
             }
         }
+    }
+    Ok(())
+}
+
+/// A scorer that reads each candidate's score from its own description, so a
+/// route keeps its score whichever others the filters removed.
+#[derive(Default)]
+struct ByText {
+    /// Every candidate text it was shown.
+    seen: Vec<String>,
+}
+
+impl Scorer for ByText {
+    fn score(
+        &mut self,
+        _query: &str,
+        rows: &[Candidate],
+        _batch: usize,
+        _deadline: Deadline,
+    ) -> Result<Vec<f64>, RerankError> {
+        rows.iter()
+            .map(|row| {
+                self.seen.push(row.text().to_owned());
+                row.text()
+                    .parse::<f64>()
+                    .map_err(|cause| RerankError::Engine(cause.to_string()))
+            })
+            .collect()
+    }
+}
+
+/// The route the ranker would score best declares a country the stored policy
+/// does not allow: without the policy it wins; with it the route never reaches
+/// the engine and the best of the rest wins as `ranked` (larry#743, ADR 0131:
+/// filters, then rank).
+#[test]
+fn sim_a_best_ranked_route_outside_the_stored_policy_never_reaches_the_ranker() -> Check {
+    let outside = [Some("US"), Some("DE"), None];
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let mut routes = Vec::new();
+        let mut best: Option<(usize, String)> = None;
+        for index in 0..rng.index(4)?.saturating_add(2) {
+            let id = format!("route-{index}");
+            let score = rng.index(100)?;
+            routes.push(stored(&id, Some("CA"), &score.to_string())?);
+            if best.as_ref().is_none_or(|&(top, _)| score > top) {
+                best = Some((score, id));
+            }
+        }
+        let drawn = *outside.get(rng.index(outside.len())?).ok_or("a country")?;
+        let place = rng.index(routes.len().saturating_add(1))?;
+        routes.insert(place, stored("outside", drawn, "100")?);
+        let table = Table::new(routes, Some(String::from("outside")));
+        let (_, winner) = best.ok_or("an eligible route")?;
+
+        let mut policy = open_policy()?;
+        let mut open = ByText::default();
+        let unfiltered = select(
+            TENANT,
+            &table,
+            None,
+            None,
+            Some("a task"),
+            &policy,
+            Some(&mut open),
+        )?;
+        assert_eq!(
+            unfiltered.route().id(),
+            "outside",
+            "seed {seed}: it ranks best"
+        );
+
+        policy.residency = policy.residency.with_stored(vec![String::from("CA")]);
+        let mut held = ByText::default();
+        let choice = select(
+            TENANT,
+            &table,
+            None,
+            None,
+            Some("a task"),
+            &policy,
+            Some(&mut held),
+        )?;
+        assert_eq!(
+            (choice.route().id(), choice.method),
+            (winner.as_str(), Method::Ranked),
+            "seed {seed}: the next eligible route wins"
+        );
+        assert!(
+            !held.seen.iter().any(|text| text == "100"),
+            "seed {seed}: the engine never sees the route outside the policy"
+        );
+        assert!(
+            !choice.seal().to_string().contains("outside"),
+            "seed {seed}: nor does the sealed ranking"
+        );
     }
     Ok(())
 }
