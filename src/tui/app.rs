@@ -30,7 +30,7 @@ use super::pane::Pane;
 use super::pending::{Pending, QUEUE_BOUND};
 use super::session_store::Transcript;
 use super::sessions::Snapshot;
-use super::style::{Style, sanitize};
+use super::style::{Style, sanitize, sanitize_line};
 use super::worker::{Decision, Ended, Event};
 
 /// Most transcript entries kept; the oldest goes first.
@@ -355,7 +355,7 @@ impl App {
             Input::Listed(rows) => {
                 // A server names its own tools: each row is made safe.
                 self.push(Entry::Info(
-                    rows.iter().map(|row| sanitize(row, false)).collect(),
+                    rows.iter().map(|row| sanitize_line(row)).collect(),
                 ));
                 Vec::new()
             }

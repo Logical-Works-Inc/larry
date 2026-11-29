@@ -141,3 +141,95 @@ fn tui_journey_mcp_lists_healthy_servers_and_marks_the_hung_one_down() -> Journe
     assert!(ran.status.success(), "Ctrl+C exits 0: {}", ran.status);
     Ok(())
 }
+
+/// What `/mcp` listed is in the saved session as soon as it is on screen: a `kill -9` right
+/// then loses none of it, with no later key to save it (larry#685, larry#256).
+#[test]
+fn tui_journey_kill_nine_keeps_what_mcp_listed() -> Journey {
+    // The chat column wraps the row after "it closed before it".
+    const ROW: &str = "ends: down (it closed before";
+    let (state, work) = fixture()?;
+    add(state.path(), "ends", &["/bin/sh", "-c", "exit 0"])?;
+    mock_model::run(Config::seeded(12), |mock| -> Journey {
+        std::thread::scope(|owner| -> Journey {
+            let env = operator(state.path(), mock);
+            let mut pty = Pty::open(owner, work.path(), &env)?;
+            pty.wait_for(READY)?;
+            pty.send("/mcp\r")?;
+            pty.wait_for(ROW)?;
+            let pid = pty.pid()?;
+            let killed = Command::new("kill").args(["-9", &pid]).status()?;
+            assert!(killed.success(), "kill -9 {pid} was delivered");
+            let (status, _) = pty.finish()?;
+            assert!(!status.success(), "kill -9 left a success: {status}");
+            let mut fresh = Pty::open(owner, work.path(), &env)?;
+            fresh.wait_for(READY)?;
+            fresh.send("/resume 1\r")?;
+            fresh.wait_for(ROW)?;
+            fresh.send(QUIT)?;
+            assert_exited(&fresh.finish()?.0, "the resumed frame quits 0");
+            Ok(())
+        })
+    })
+}
+
+/// A `kill -9` while a server is being asked leaves it running in a session of its own; the
+/// next `/mcp` ends it before it lists (larry#685, larry#242's group in the ledger).
+#[test]
+fn tui_journey_kill_nine_mid_listing_leaves_no_server_behind() -> Journey {
+    let (state, work) = fixture()?;
+    let pid_file = state.path().join("orphan.pid");
+    let pid_path = pid_file.to_str().ok_or("the state path is not text")?;
+    add(
+        state.path(),
+        "stuck",
+        &[
+            "/bin/sh",
+            "-c",
+            "echo $$ > \"$0\"; exec sleep 300",
+            pid_path,
+        ],
+    )?;
+    let alive = |pid: &str| -> Journey<bool> {
+        let probe = Command::new("kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()?;
+        Ok(probe.success())
+    };
+    mock_model::run(Config::seeded(13), |mock| -> Journey {
+        std::thread::scope(|owner| -> Journey {
+            let env = operator(state.path(), mock);
+            let mut pty = Pty::open(owner, work.path(), &env)?;
+            pty.wait_for(READY)?;
+            pty.send("/mcp\r")?;
+            let orphan =
+                await_event(
+                    "the hung server wrote its pid",
+                    || match std::fs::read_to_string(&pid_file) {
+                        Ok(text) => Ok(Some(text).filter(|text| text.ends_with('\n'))),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                        Err(error) => Err(error.into()),
+                    },
+                )?;
+            let orphan = orphan.trim();
+            let pid = pty.pid()?;
+            let killed = Command::new("kill").args(["-9", &pid]).status()?;
+            assert!(killed.success(), "kill -9 {pid} was delivered");
+            assert!(!pty.finish()?.0.success(), "kill -9 left no success");
+            assert!(alive(orphan)?, "the server outlives the killed larry");
+
+            let removed = larry(state.path(), &["mcp", "remove", "stuck"])?;
+            assert!(removed.status.success(), "remove exits 0");
+            add(state.path(), "ends", &["/bin/sh", "-c", "exit 0"])?;
+            let mut fresh = Pty::open(owner, work.path(), &env)?;
+            fresh.wait_for(READY)?;
+            fresh.send("/mcp\r")?;
+            fresh.wait_for("ends: down")?;
+            assert!(!alive(orphan)?, "the next listing ended server {orphan}");
+            fresh.send(QUIT)?;
+            assert_exited(&fresh.finish()?.0, "the second frame quits 0");
+            Ok(())
+        })
+    })
+}

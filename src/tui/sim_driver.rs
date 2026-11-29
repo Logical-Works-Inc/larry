@@ -15,8 +15,9 @@ use crate::executor::{ExecError, Settings};
 use crate::sim_error::SimError;
 use crate::tui::app::{App, Effect, Input, Key};
 use crate::tui::cells::{Entry, Header};
+use crate::tui::sim_parts::{header as sim_header, shown};
 use crate::tui::style::{Style, text_width};
-use crate::tui::{STATUS_REASON, header, key, start, tilde};
+use crate::tui::{BUSY_WAIT, IDLE_WAIT, STATUS_REASON, header, key, pace, start, tilde};
 
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -334,4 +335,31 @@ fn sim_driver_start_with_refused_settings_runs_nothing_and_says_why() -> TestRes
         ))
     );
     Ok(())
+}
+
+/// slow-upstream (larry#685): a listing under way is taken within one spinner step of being
+/// ready, whether or not a session runs. Catches rows left waiting on the idle poll.
+#[test]
+fn sim_driver_a_listing_under_way_is_polled_at_the_busy_pace() {
+    for (busy, listing, want) in [
+        (false, false, IDLE_WAIT),
+        (false, true, BUSY_WAIT),
+        (true, false, BUSY_WAIT),
+        (true, true, BUSY_WAIT),
+    ] {
+        assert_eq!(pace(busy, listing), want, "busy {busy}, listing {listing}");
+    }
+}
+
+/// forged-row (CWE-117): a listed row that holds a line break and an escape paints as one clean
+/// row, so no server's failure text reads as another server's row (larry#685).
+#[test]
+fn sim_driver_a_listed_row_stays_one_clean_row() {
+    let mut app = App::new(sim_header(), Vec::new(), 120, 34);
+    app.handle(Input::Listed(vec![String::from(
+        "a: down (x\nb: no tools\u{1b})",
+    )]));
+    let painted = shown(&app);
+    assert!(painted.contains("a: down (xb: no tools)"), "{painted:?}");
+    assert!(!painted.contains('\u{1b}'), "{painted:?}");
 }

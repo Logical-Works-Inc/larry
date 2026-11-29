@@ -423,3 +423,41 @@ fn sim_a_listing_says_why_each_server_is_down() -> Result<(), SimError> {
     assert_eq!(rows, ["ends: down (the listing was stopped)"], "cancelled");
     Ok(())
 }
+
+/// CWE-526 (an environment that carries what a child was never meant to read): a stored server
+/// starts in the person's home with PATH, HOME and LANG alone, beside what its shell adds.
+#[test]
+fn sim_a_server_starts_at_home_with_no_inherited_environment() -> Result<(), SimError> {
+    let state = scratch("larry-mcp-env-state")?;
+    let home = scratch("larry-mcp-env-home")?;
+    let (at, house) = (state.display().to_string(), home.display().to_string());
+    let read = move |name: &str| match name {
+        "LARRY_STATE_DIR" => Some(at.clone()),
+        "HOME" => Some(house.clone()),
+        "PATH" => Some(String::from("/usr/bin:/bin")),
+        _ => Some(String::from("not-for-a-server")),
+    };
+    let mut out = Vec::new();
+    // A relative name: the file lands wherever the server was started.
+    run(
+        &read,
+        &["add", "peek", "/bin/sh", "-c", "env > seen"],
+        &mut out,
+    )?;
+    listing(&read, &AtomicBool::new(false))?;
+    let seen = std::fs::read_to_string(home.join("seen"))?;
+    let names: Vec<&str> = seen
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(name, _)| name))
+        .collect();
+    for name in ["PATH", "HOME"] {
+        assert!(names.contains(&name), "{name} is given: {seen}");
+    }
+    let allowed = ["PATH", "HOME", "LANG", "PWD", "OLDPWD", "SHLVL", "_"];
+    assert!(
+        names.iter().all(|name| allowed.contains(name)),
+        "nothing else is inherited: {names:?}"
+    );
+    assert!(!seen.contains("not-for-a-server"), "{seen}");
+    Ok(())
+}

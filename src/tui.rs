@@ -327,6 +327,15 @@ fn close<Fault>(
     (restored, worker.and_then(Worker::finish))
 }
 
+/// How long one turn waits for a key: the short step while a session or a listing runs.
+fn pace(busy: bool, listing: bool) -> Duration {
+    if busy || listing {
+        BUSY_WAIT
+    } else {
+        IDLE_WAIT
+    }
+}
+
 /// The loop: paint, wait for a key or a tick, take the session's events and a finished
 /// listing, act.
 fn drive(
@@ -352,8 +361,7 @@ fn drive(
             screen.write(&bytes).map_err(TuiError::Terminal)?;
         }
         shown = Some(frame);
-        let waiting = app.busy() || listing.is_some();
-        let wait = if waiting { BUSY_WAIT } else { IDLE_WAIT };
+        let wait = pace(app.busy(), listing.is_some());
         let mut effects = Vec::new();
         // Only a key, a paste, a resize or a session event is a turn; a tick
         // changes nothing the session row holds.
