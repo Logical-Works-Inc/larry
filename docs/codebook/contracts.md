@@ -21,7 +21,7 @@ sources: [/CODEBOOK.md, larry#763]
 | `state` | The run-state algebra and its one transition function |
 | `event` | Recorded events and per-run sequencing |
 | `command` | Command envelopes and duplicate suppression |
-| `effect` | Intents, reconciliation strategies, terminal receipts |
+| `effect` | Intents, reconciliation strategies, terminal receipts; an `EffectIntent` is read through accessors and written only by its constructor, a decode included (larry#483, ADR 0210) |
 | `authority` | Grants, attenuation (the executor's worker grant), the one cover rule for a typed claim and the boundary re-validation |
 | `binding` | Resolution of an intent to its external target; five identity fields of at most 65,536 bytes and the payload `PayloadHasher` streams, at most 256 MiB (larry#481) |
 | `replay` | The pure authorization reducer and pinned replay; expiry on `lgwks_bot::skew::lease_holds`, coverage on `lgwks_bot::gate::GrantSet` (larry#77); no effect without a scope is built or decoded, and a deficit naming no required scope still refuses (larry#476) |
