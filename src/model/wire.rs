@@ -358,15 +358,20 @@ fn usage_of(document: &Value) -> Option<Usage> {
 }
 
 /// The Anthropic `usage` block: `input_tokens` and `output_tokens`, with the
-/// prompt-caching counts when reported.
+/// prompt-caching counts when reported. Its `input_tokens` is only what the cache neither
+/// served nor took, so the prompt is that count and both cache counts; a sum that does not
+/// fit is no report (larry#853, Anthropic prompt caching).
 fn anthropic_usage(document: &Value) -> Option<Usage> {
     let usage = &document["usage"];
-    counts(
-        usage["input_tokens"].as_u64(),
-        usage["output_tokens"].as_u64(),
-        first_count(&[&usage["cache_read_input_tokens"]]),
-        first_count(&[&usage["cache_creation_input_tokens"]]),
-    )
+    let cached = first_count(&[&usage["cache_read_input_tokens"]]);
+    let written = first_count(&[&usage["cache_creation_input_tokens"]]);
+    let prompt = usage["input_tokens"].as_u64().and_then(|fresh| {
+        cached
+            .into_iter()
+            .chain(written)
+            .try_fold(fresh, u64::checked_add)
+    });
+    counts(prompt, usage["output_tokens"].as_u64(), cached, written)
 }
 
 /// The Responses `usage` block: `input_tokens` and `output_tokens`, with the
