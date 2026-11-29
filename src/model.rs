@@ -310,17 +310,6 @@ impl ModelError {
         }
     }
 
-    /// Whether the gateway refused a request because it offered tools: a 400,
-    /// 404 or 422 whose code or reason says `tool`, as OpenRouter, vLLM and
-    /// Ollama word it. A terminal session then keeps the JSON protocol (ADR 0178).
-    pub(crate) fn is_tools_refused(&self) -> bool {
-        matches!(
-            *self,
-            Self::Client { status: 400 | 404 | 422, ref detail }
-                if detail.to_ascii_lowercase().contains("tool")
-        )
-    }
-
     /// The model's window as this refusal names it, in tokens; read it only after
     /// [`ModelError::is_context_overflow`] says the refusal is one (larry#236).
     /// The reason it reads is bounded to the 512 characters a refusal carries,

@@ -547,9 +547,16 @@ impl Turn<'_> {
                 Err(cause) if cause.is_context_overflow() => conversation
                     .shrink(request.bytes(), cause.window())
                     .map_err(|overflow| self.refuse(format!("model: {cause}; {overflow}")))?,
-                // A gateway that takes no tools is asked again in the JSON
-                // protocol, once, before anything was said in tools (ADR 0178).
-                Err(cause) if conversation.may_drop_tools() && cause.is_tools_refused() => {
+                // A gateway that takes no tools (a 400, 404 or 422 whose code or
+                // reason says `tool`, as OpenRouter, vLLM and Ollama word it) is
+                // asked again in the JSON protocol, once, before anything was
+                // said in tools (ADR 0178).
+                Err(ModelError::Client {
+                    status: 400 | 404 | 422,
+                    ref detail,
+                }) if conversation.may_drop_tools()
+                    && detail.to_ascii_lowercase().contains("tool") =>
+                {
                     conversation.drop_tools(&self.system(false));
                 }
                 Err(cause) => return Err(self.refuse(format!("model: {cause}"))),

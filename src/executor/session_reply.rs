@@ -16,6 +16,16 @@ use crate::model::{Called, Tool, ToolCall};
 /// Longest call id a session echoes back to the gateway, in bytes.
 const MAX_CALL_ID_BYTES: usize = 128;
 
+/// Each offered tool: its name, the reply key its call says, and the argument
+/// member that holds that key's value, `None` when the arguments are the value.
+const CALLS: [(&str, &str, Option<&str>); 5] = [
+    ("shell", "command", Some("command")),
+    ("read", "read", Some("path")),
+    ("edit", "edit", None),
+    ("apply_patch", "patch", None),
+    ("done", "done", Some("summary")),
+];
+
 /// One reply, parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Reply {
@@ -213,24 +223,19 @@ pub(crate) fn parse_heard(content: &str, called: &Called) -> Result<Reply, Reply
     }
 }
 
-/// Parses one call into the step the JSON protocol would say: `shell`, `read`
-/// and `done` carry the value of their key as one member, `edit` and
-/// `apply_patch` carry it as the arguments themselves.
+/// Parses one call into the step the JSON protocol would say, as [`CALLS`]
+/// maps its arguments. An id that is empty or over its bound is a torn call.
 fn parse_call(call: &ToolCall) -> Result<Reply, ReplyFault> {
-    if call.id.len() > MAX_CALL_ID_BYTES {
+    if !(1..=MAX_CALL_ID_BYTES).contains(&call.id.len()) {
         return Err(ReplyFault::TornCall);
     }
     if call.arguments.len() > super::MAX_REPLY_BYTES {
         return Err(ReplyFault::TooLong);
     }
-    let (key, member) = match call.name.as_str() {
-        "shell" => ("command", Some("command")),
-        "read" => ("read", Some("path")),
-        "edit" => ("edit", None),
-        "apply_patch" => ("patch", None),
-        "done" => ("done", Some("summary")),
-        _ => return Err(ReplyFault::UnknownTool),
-    };
+    let &(_, key, member) = CALLS
+        .iter()
+        .find(|&&(name, ..)| name == call.name)
+        .ok_or(ReplyFault::UnknownTool)?;
     let arguments: Value =
         json::from_str(&call.arguments).map_err(|cause| ReplyFault::NotJson(cause.to_string()))?;
     let field = match member {

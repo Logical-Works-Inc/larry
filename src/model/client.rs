@@ -168,15 +168,17 @@ impl ModelClient {
         self.encode_offering(messages, &[])
     }
 
-    /// Whether this client's route takes function tools.
+    /// Whether a terminal session offers this client's route its steps as
+    /// function tools. The Messages and Responses shapes keep the JSON protocol
+    /// until their own adapters speak tools (larry#713, larry#714, ADR 0178).
     pub(crate) const fn native_tools(&self) -> bool {
-        self.config.kind().native_tools()
+        matches!(self.config.kind(), Kind::OpenAiChat)
     }
 
-    /// [`ModelClient::encode`] offering `tools`, when there are any and the
-    /// route takes them.
+    /// [`ModelClient::encode`] offering `tools` in the chat shape; a caller
+    /// passes none for a route [`ModelClient::native_tools`] refuses.
     pub(crate) fn encode_offering(&self, messages: &[Message], tools: &[Tool]) -> Request {
-        let offered = !tools.is_empty() && self.native_tools();
+        let offered = !tools.is_empty();
         let (model, temperature) = (self.config.model(), self.config.temperature());
         let body = if offered {
             wire::tool_request_body(model, temperature, messages, tools)

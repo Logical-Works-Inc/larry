@@ -507,10 +507,15 @@ impl Conversation {
         }
         for exchange in &self.exchanges {
             let answer = match exchange.answer {
-                Answer::Refused { ref fault } if self.offers_tools() => {
-                    format!("{REFUSED}{fault}{REFUSED_CALL}")
+                Answer::Refused { ref fault } => {
+                    let ask = if self.offers_tools() {
+                        REFUSED_CALL
+                    } else {
+                        REFUSED_ASK
+                    };
+                    format!("{REFUSED}{fault}{ask}")
                 }
-                _ => exchange.answer.text(),
+                Answer::Observed { .. } => exchange.answer.text(),
             };
             match exchange.reply {
                 Said::Text(ref text) => {

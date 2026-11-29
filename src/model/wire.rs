@@ -148,9 +148,9 @@ fn parse_chat(text: &str, offered: bool) -> Result<Completion, ModelError> {
     let choice = document
         .get("choices")
         .and_then(|choices| choices.get(0_usize));
-    let called = match choice {
-        Some(choice) if offered => tools::called(choice),
-        _ => Called::Nothing,
+    let called = match choice.filter(|_| offered) {
+        Some(choice) => tools::called(choice),
+        None => Called::Nothing,
     };
     let said = choice
         .and_then(|choice| choice.get("message"))
@@ -158,8 +158,12 @@ fn parse_chat(text: &str, offered: bool) -> Result<Completion, ModelError> {
         .and_then(Value::as_str);
     let content = match said {
         Some(content) => content,
-        None if called != Called::Nothing => "",
-        None => return Err(ModelError::Malformed("the reply has no message content")),
+        None => {
+            if called == Called::Nothing {
+                return Err(ModelError::Malformed("the reply has no message content"));
+            }
+            ""
+        }
     };
     Ok(Completion {
         content: content.to_owned(),
@@ -435,8 +439,13 @@ fn leading_document(text: &str) -> Result<Value, ModelError> {
         if let Some(said) = said {
             assembled.push_str(said);
         }
-        let called = delta.is_some_and(|delta| calls.absorb(delta));
-        if said.is_some() || called {
+        let parts = delta
+            .and_then(|delta| delta.get("tool_calls"))
+            .and_then(Value::as_array);
+        if let Some(parts) = parts {
+            calls.absorb(parts);
+        }
+        if said.is_some() || parts.is_some() {
             chunks = chunks.saturating_add(1);
         }
     }
