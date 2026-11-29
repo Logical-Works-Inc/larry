@@ -65,6 +65,37 @@ fn tui_journey_a_completed_popup_row_runs_that_command() -> Journey {
     Ok(())
 }
 
+/// A typed draft through the shipped binary (larry#810): Up over it recalls `/help`, Down
+/// gives it back, and Enter sends those words to the model.
+#[test]
+fn tui_journey_up_then_down_gives_the_draft_back() -> Journey {
+    const DRAFT: &str = "keep this draft";
+    let ran = frame(
+        scripted(7, &[r#"{"done":"draft sent"}"#]),
+        |pty, mock, _| {
+            pty.wait_for(READY)?;
+            pty.send("/help\r")?;
+            pty.wait_for("/ps lists background commands")?;
+            pty.send(DRAFT)?;
+            pty.send("\x1b[A\x1b[B\r")?;
+            pty.wait_for("draft sent")?;
+            let sent = mock.requests();
+            assert!(
+                sent.iter()
+                    .any(|body| String::from_utf8_lossy(body).contains(DRAFT)),
+                "the draft is the task the model gets"
+            );
+            Ok(())
+        },
+    )?;
+    assert!(
+        ran.status.success(),
+        "Ctrl+C on an empty box exits 0: {}",
+        ran.status
+    );
+    Ok(())
+}
+
 /// `/stop` ends the running command's process group: the mock model asks
 /// for a command with a background member, the person approves it, `/ps` lists it,
 /// `/stop` kills the whole group, the frame says Interrupted, the background pid is
