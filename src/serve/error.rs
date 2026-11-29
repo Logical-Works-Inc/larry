@@ -3,6 +3,7 @@
 
 use std::io;
 use std::net::{AddrParseError, SocketAddr};
+use std::path::PathBuf;
 
 use lgwks_bot::app::AppError;
 use lgwks_macros::Error;
@@ -28,14 +29,50 @@ pub enum ServeError {
         #[source]
         cause: AddrParseError,
     },
-    /// The address is not loopback, where a bearer key would go in clear.
+    /// The address is not loopback and no certificate is set, so a bearer key would go in
+    /// clear.
     #[error(
-        "serve: {addr} is not loopback and the edge has no TLS; plaintext is served on loopback only, with no opt-in: bind a loopback address behind a TLS terminator on this host"
+        "serve: {addr} is not loopback and no TLS certificate is set; plaintext is served on loopback only, with no opt-in: set LARRY_SERVE_TLS_CERT and LARRY_SERVE_TLS_KEY, or bind a loopback address"
     )]
     Plaintext {
         /// The address asked for.
         addr: SocketAddr,
     },
+    /// One of the certificate and key paths is set without the other.
+    #[error("serve: {set} is set and {unset} is not; TLS needs both")]
+    TlsHalf {
+        /// The variable that is set.
+        set: &'static str,
+        /// The variable that is missing.
+        unset: &'static str,
+    },
+    /// The certificate or key file cannot be read.
+    #[error("serve: {var}={path:?} cannot be read: {cause}")]
+    TlsRead {
+        /// The variable naming the file.
+        var: &'static str,
+        /// The path as set.
+        path: PathBuf,
+        /// The operating system's refusal.
+        #[source]
+        cause: io::Error,
+    },
+    /// The file was read and holds no usable PEM. No byte of it is quoted.
+    #[error("serve: {var}={path:?} {reason}")]
+    TlsPem {
+        /// The variable naming the file.
+        var: &'static str,
+        /// The path as set.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
+    /// TLS refused the certificate with the key, a mismatched pair for one.
+    #[error("serve: the TLS certificate and key are refused: {0}")]
+    TlsRefused(#[source] rustls::Error),
+    /// The TLS front could not start or failed.
+    #[error("serve: the TLS front: {0}")]
+    Front(#[source] io::Error),
     /// The state directory's store, which holds the key digests, failed.
     #[error("serve: key store: {0}")]
     Store(#[source] ExecError),

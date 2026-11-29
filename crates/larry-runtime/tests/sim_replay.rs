@@ -19,7 +19,9 @@ use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::projection::{FoldProjection, replay_authorizations};
 
 use seed::step;
-use sim_kit::{Offer, Sim, offer_runs, read_work, reader, reopen, replay, trace, work};
+use sim_kit::{
+    JOURNAL_KEY, Offer, Sim, offer_runs, read_work, reader, reopen, replay, trace, work,
+};
 use support::{
     Client, TestRuntime, assert_state, command_id, operation, proposal, run, succeeded, tenant,
     unknown,
@@ -509,7 +511,7 @@ fn sim_replay_from_the_file_matches_the_memory_trace_for_every_seed() -> Outcome
             .join(format!("larry-sim-replay-{seed}.journal"));
         let open = |owner| -> Sim<TestRuntime> {
             let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
-            let journal = Journal::open(&path, settings.journal_capacity)?;
+            let journal = Journal::open(&path, settings.journal_capacity, &JOURNAL_KEY)?;
             Ok(restore(settings, owner, clock()?, journal)?)
         };
         let mut durable = open(ScriptedOwner::scripted(outcomes()))?;

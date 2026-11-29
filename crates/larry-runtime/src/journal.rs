@@ -24,6 +24,8 @@
 //! fact an owner or a caller saw is ever missing from the file; the next open
 //! replays it through the same acceptance rules. [`Journal::new`] stays
 //! memory-only, and a clone is always memory-only: the file has one writer.
+//! Every record in the file is tagged under the host's [`JournalKey`], so a
+//! file rewritten by something without the key does not open (larry#487).
 //!
 //! A memory journal does not hold its whole history for life (larry#489). A
 //! retired run's entries leave, and `retired::Retired` keeps what still
@@ -33,7 +35,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 mod durable;
+mod key;
 pub(crate) mod retired;
+
+pub use key::JournalKey;
 
 use larry_contracts::command::{Command, CommandAcceptance, accept};
 use larry_contracts::error::CommandError;
@@ -124,6 +129,8 @@ impl Clone for Journal {
 impl Journal {
     /// Opens the durable journal at `path`, bounded to `capacity` entries,
     /// creating the file when it is absent and replaying every entry it holds.
+    /// Records are checked against `key` as they replay and tagged under it as
+    /// they are appended.
     ///
     /// Each replayed entry passes the same rules a live append does: a command
     /// identity is accepted once, events are gap-free per run, and digests are
@@ -134,15 +141,41 @@ impl Journal {
     ///
     /// [`RuntimeError::Durable`] when the store refuses (another writer holds
     /// the file, committed bytes break the chain, a ceiling, the device),
+    /// [`RuntimeError::JournalUnauthenticated`] for a record `key` did not tag
+    /// at its position,
     /// [`RuntimeError::Codec`] for a record that does not decode,
     /// [`RuntimeError::DurableRepeat`] for a command recorded twice,
     /// [`RuntimeError::Sequence`] for an event out of order,
     /// [`RuntimeError::JournalFull`] when the file holds more than `capacity`,
     /// and [`RuntimeError::JournalBytesFull`] when it holds more than the
     /// largest byte quota.
-    pub fn open(path: &Path, capacity: usize) -> Result<Self, RuntimeError> {
+    pub fn open(path: &Path, capacity: usize, key: &JournalKey) -> Result<Self, RuntimeError> {
+        Self::replayed(path, capacity, key, false)
+    }
+
+    /// [`Journal::open`] that also reads a file written before records were
+    /// keyed. Records with no version byte are taken on trust, so a host calls
+    /// this only for the files it finds before it first uses its key, and
+    /// [`Journal::open`] ever after. What is appended is keyed, and the first
+    /// keyed record binds everything ahead of it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Journal::open`]; a record with no version byte behind a keyed one is
+    /// [`RuntimeError::JournalUnauthenticated`].
+    pub fn adopt(path: &Path, capacity: usize, key: &JournalKey) -> Result<Self, RuntimeError> {
+        Self::replayed(path, capacity, key, true)
+    }
+
+    /// The file at `path` replayed through the acceptance rules.
+    fn replayed(
+        path: &Path,
+        capacity: usize,
+        key: &JournalKey,
+        adopting: bool,
+    ) -> Result<Self, RuntimeError> {
         let mut journal = Self::new(capacity)?;
-        let (backing, entries) = durable::Backing::open(path)?;
+        let (backing, entries) = durable::Backing::open(path, key, adopting)?;
         for (index, entry) in entries.into_iter().enumerate() {
             match entry {
                 JournalEntry::Command(command) => {

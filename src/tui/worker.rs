@@ -24,7 +24,7 @@ use lgwks_std::json::{Deserialize, Serialize};
 
 use crate::executor::{
     Approval, ExecError, Handoff, Isolation, Observer, Report, SessionDoor, Settings, Stop,
-    StreamCallback, run_session,
+    StreamCallback, run_init, run_session,
 };
 
 /// Events one session may have in flight to the frame.
@@ -349,8 +349,19 @@ impl Worker {
         })
     }
 
+    /// Starts `/init` in `cwd` (larry#684): its one question is the review of its diff.
+    pub(crate) fn init(cwd: PathBuf, settings: Settings) -> std::io::Result<Self> {
+        Self::start(false, move |relay| {
+            let settings = relay.host(settings);
+            run_init(&cwd, &settings, relay).map(|done| {
+                relay.send(Event::Receipt(receipt_of(&done.report)));
+                done.stop
+            })
+        })
+    }
+
     /// Runs `job` on the session thread with its relay; the job's outcome is the last event.
-    /// `spawn` is its one production caller; the worker sims give it a job that breaks.
+    /// `spawn` and `init` are its production callers; the worker sims give it a job that breaks.
     pub(super) fn start<F>(always: bool, job: F) -> std::io::Result<Self>
     where
         F: FnOnce(&mut Relay) -> Result<Stop, ExecError> + Send + 'static,
