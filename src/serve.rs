@@ -1,19 +1,23 @@
 //! `larry serve`: the HTTP host on lgwks_bot's app edge (larry#88, ADR 0021),
 //! with a bearer key per service tenant (larry#89, ADR 0022), a revoke that
-//! lands on SIGHUP and a key cap (larry#210, ADR 0040), on a loopback address
-//! only (larry#728, ADR 0188).
+//! lands on SIGHUP and a key cap (larry#210, ADR 0040), over TLS with a
+//! certificate (larry#505, ADR 0192) and else on a loopback address only
+//! (larry#728, ADR 0188).
 //!
 //! Larry builds one [`App`] and serves it with `App::serve`, so the estate's
 //! edge owns the framing, the `/t/{tenant}/...` prefix, the body ceiling, the
 //! mailboxes and their refusals; Larry owns the routes, the keys, the address and
 //! the stop. The authenticator does no I/O, so it reads a snapshot of the
 //! digests; the signal watcher re-reads the store on SIGHUP and swaps it. The
-//! edge has no TLS, so a bearer key is only ever served inside this host: no
-//! setting binds another address. What the host did is said and counted by
-//! `observe` (larry#727, ADR 0189).
+//! edge has no TLS, so with a certificate the edge takes a loopback port of its
+//! own and [`front`] takes the public one; without one a bearer key is only ever
+//! served inside this host. What the host did is said and counted by `observe`
+//! (larry#727, ADR 0189).
 
 mod error;
+mod front;
 mod observe;
+mod tls;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -79,18 +83,23 @@ pub struct Settings {
     keys: Keys,
     /// `LARRY_STATE_DIR`, the directory a reload reads the store from.
     state: String,
+    /// The certificate and key the port speaks TLS with, when they are set.
+    tls: Option<Arc<rustls::ServerConfig>>,
 }
 
 impl Settings {
     /// Settings from `read` (the process environment in the binary): [`ADDR_VAR`]
-    /// when set, else loopback on [`DEFAULT_PORT`]; a loopback address only; then
-    /// the key digests in `LARRY_STATE_DIR`'s store.
+    /// when set, else loopback on [`DEFAULT_PORT`]; the certificate and key when
+    /// set, and without them a loopback address only; then the key digests in
+    /// `LARRY_STATE_DIR`'s store.
     ///
     /// # Errors
     ///
-    /// [`ServeError::Address`], [`ServeError::Plaintext`], [`ServeError::Store`]
-    /// (unset or failed state directory), [`ServeError::KeyCap`] past the cap,
-    /// and [`ServeError::Digest`] for a damaged row.
+    /// [`ServeError::Address`], [`ServeError::TlsHalf`], [`ServeError::TlsRead`],
+    /// [`ServeError::TlsPem`], [`ServeError::TlsRefused`],
+    /// [`ServeError::Plaintext`], [`ServeError::Store`] (unset or failed state
+    /// directory), [`ServeError::KeyCap`] past the cap, and
+    /// [`ServeError::Digest`] for a damaged row.
     pub fn from_env(read: impl Fn(&str) -> Option<String>) -> Result<Self, ServeError> {
         let value = match read(ADDR_VAR) {
             Some(set) => set,
@@ -100,14 +109,20 @@ impl Settings {
             Ok(addr) => addr,
             Err(cause) => return Err(ServeError::Address { value, cause }),
         };
-        if !addr.ip().is_loopback() {
+        let tls = tls::load(&read)?;
+        if tls.is_none() && !addr.ip().is_loopback() {
             return Err(ServeError::Plaintext { addr });
         }
         let state = read("LARRY_STATE_DIR")
             .filter(|value| !value.is_empty())
             .ok_or(ServeError::Store(ExecError::StateDirUnset))?;
         let keys = Keys::load(&store_env(&state))?;
-        Ok(Self { addr, keys, state })
+        Ok(Self {
+            addr,
+            keys,
+            state,
+            tls,
+        })
     }
 }
 
@@ -410,49 +425,97 @@ impl Signals {
     }
 }
 
-/// `larry serve`: bind, register the stop and reload signals, `announce` the bound
-/// address and how many tenants hold a key, then serve until SIGTERM or SIGINT and
-/// drain. Each SIGHUP re-reads the key store and prints one reload line, and each
-/// refused bearer and answered route prints one event line.
+/// The public listener and what the TLS front needs to carry it to the edge.
+type Fronted = (TcpListener, SocketAddr, Arc<rustls::ServerConfig>);
+
+/// The listener the edge serves, and with a certificate the front before it: the
+/// edge then takes a loopback port the system picks.
+fn behind_front(
+    public: TcpListener,
+    tls: Option<Arc<rustls::ServerConfig>>,
+) -> Result<(TcpListener, Option<Fronted>), ServeError> {
+    let Some(config) = tls else {
+        return Ok((public, None));
+    };
+    let inner = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(ServeError::Front)?;
+    let edge = inner.local_addr().map_err(ServeError::Front)?;
+    Ok((inner, Some((public, edge, config))))
+}
+
+/// `larry serve`: bind, register the stop and reload signals, `announce` the origin
+/// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
+/// and drain. Each SIGHUP re-reads the key store and prints one reload line, and each
+/// refused bearer and answered route prints one event line. With a certificate the
+/// origin is `https` and a stop prints one line counting how the TLS connections ended.
 ///
-/// The signal watcher is a scoped thread the scope joins before this returns. The
-/// line writer is joined too, unless its reader has stopped reading, when the
-/// process exit ends it.
+/// The signal watcher and the TLS front are scoped threads the scope joins before
+/// this returns. The line writer is joined too, unless its reader has stopped
+/// reading, when the process exit ends it.
 ///
 /// # Errors
 ///
 /// [`ServeError::Bind`], [`ServeError::Signal`], [`ServeError::Announce`] from
-/// `announce`, [`ServeError::Watcher`] when the watcher panicked,
-/// [`ServeError::Writer`] when the line writer cannot start or panicked, or
-/// [`ServeError::Host`] from the edge.
+/// `announce`, [`ServeError::Front`] from the TLS front, [`ServeError::Watcher`]
+/// when the watcher panicked, [`ServeError::Writer`] when the line writer cannot
+/// start or panicked, or [`ServeError::Host`] from the edge.
 pub fn run(
     settings: Settings,
-    announce: impl FnOnce(SocketAddr, usize) -> io::Result<()>,
+    announce: impl FnOnce(&str, usize) -> io::Result<()>,
 ) -> Result<(), ServeError> {
     let bind_error = |cause| ServeError::Bind {
         addr: settings.addr,
         cause,
     };
-    let listener = TcpListener::bind(settings.addr).map_err(bind_error)?;
-    let local = listener.local_addr().map_err(bind_error)?;
+    let public = TcpListener::bind(settings.addr).map_err(bind_error)?;
+    let local = public.local_addr().map_err(bind_error)?;
+    let (listener, fronted) = behind_front(public, settings.tls)?;
+    let scheme = if fronted.is_some() { "https" } else { "http" };
     let signals = Signals::register()?;
-    announce(local, settings.keys.digests.len()).map_err(ServeError::Announce)?;
+    announce(&format!("{scheme}://{local}"), settings.keys.digests.len())
+        .map_err(ServeError::Announce)?;
     let state = settings.state;
     let snapshot = Arc::new(RwLock::new(settings.keys));
     let (observed, writer) = observe::start()?;
     let app = app(Arc::clone(&snapshot), &observed);
     let stop = EdgeStop::new();
     let done = CancellationToken::new();
+    let closing = CancellationToken::new();
     let served = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
             signals.wait(&done, || observed.reloaded(&reload(&snapshot, &state)));
+            closing.cancel();
             stop.stop();
         });
+        let front = fronted.map(|(public, edge, config)| {
+            let (closing, done) = (closing.clone(), done.clone());
+            let lines = Arc::clone(&observed);
+            scope.spawn(move || {
+                let limits = front::Limits::SERVE;
+                let said = move |line: &lgwks_std::json::Value| lines.front(line);
+                let served = lgwks_bot::rt::runtime::block_on(front::serve(
+                    public, edge, config, limits, closing, said,
+                ));
+                // A front that failed leaves no way in, so the host stops.
+                if served.is_err() {
+                    done.cancel();
+                }
+                served
+            })
+        });
         let served = app.serve(listener, &stop).map_err(ServeError::Host);
+        closing.cancel();
         done.cancel();
         watcher.join().map_err(|panic| ServeError::Watcher {
             cause: crate::panic_text(&*panic),
         })?;
+        if let Some(front) = front {
+            let tally = front
+                .join()
+                .map_err(|panic| io::Error::other(crate::panic_text(&*panic)))
+                .and_then(|served| served)
+                .map_err(ServeError::Front)?;
+            observed.front(&tally.line());
+        }
         served
     });
     let written = writer.finish(&observed);

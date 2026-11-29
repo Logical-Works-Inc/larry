@@ -59,7 +59,7 @@ const SUBCOMMANDS: [&str; 15] = [
 
 /// The `LARRY_*` variables a user must be able to find in help: one per command
 /// that reads one, and the two wildcards the executor and the routes use.
-const VARIABLES: [&str; 11] = [
+const VARIABLES: [&str; 13] = [
     "LARRY_STATE_DIR",
     "LARRY_POLICY",
     "LARRY_EXEC_TIMEOUT_MS",
@@ -68,6 +68,8 @@ const VARIABLES: [&str; 11] = [
     "LARRY_MODEL_KEY",
     "LARRY_RECEIPT_KEY",
     "LARRY_SERVE_ADDR",
+    "LARRY_SERVE_TLS_CERT",
+    "LARRY_SERVE_TLS_KEY",
     "LARRY_EVAL_PRICE_IN",
     "LARRY_EVAL_PRICE_OUT",
     "LARRY_KEY_*",
@@ -122,6 +124,26 @@ fn help_lists_every_subcommand_with_its_env() -> TestResult {
                 "every subcommand line names its env: {line}"
             );
         }
+    }
+    Ok(())
+}
+
+/// Every door that runs a task reads the host's journal key, so bare `larry`
+/// and each of those words name the variable that moves it (larry#487).
+#[test]
+fn help_names_the_journal_key_file_for_every_door_that_runs_a_task() -> TestResult {
+    let output = spawn_larry_args(&["help"], &[], b"")?.wait_with_output()?;
+    let help = String::from_utf8(output.stdout)?;
+    let named = |opening: &str| {
+        help.lines()
+            .find(|line| line.trim_start().starts_with(opening))
+            .is_some_and(|line| line.contains("LARRY_JOURNAL_KEY_FILE"))
+    };
+    for opening in ["(env:", "mcp ", "acp ", "exec ", "eval "] {
+        assert!(named(opening), "the {opening} line names the file: {help}");
+    }
+    for opening in ["model ", "verify ", "serve "] {
+        assert!(!named(opening), "{opening} reads no journal: {help}");
     }
     Ok(())
 }
@@ -452,6 +474,10 @@ fn the_codebook_names_the_serve_launcher_module() -> TestResult {
     );
     let codebook = std::fs::read_to_string(root.join("CODEBOOK.md"))?;
     assert!(codebook.contains(module), "CODEBOOK.md names {module}");
+    assert!(
+        codebook.contains("`serve::front`"),
+        "CODEBOOK.md names the TLS front the serve verbs start (larry#505)"
+    );
     Ok(())
 }
 

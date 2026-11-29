@@ -14,6 +14,7 @@ pub(super) mod fence_control;
 mod gate;
 mod identity;
 mod island;
+mod journal_key;
 mod keys;
 mod ledger;
 mod patch;
@@ -51,7 +52,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 pub(crate) use author::is_writable_path;
@@ -79,6 +80,8 @@ pub use error::ExecError;
 pub use gate::admit_egress;
 pub(crate) use identity::admit_name;
 pub(crate) use island::Isolation;
+use journal_key::HostKey;
+pub use journal_key::KeyFault;
 pub(crate) use keys::state_ledger;
 pub use keys::{
     provision_tenant, rotate_receipt_key, state_public_key, trusted_key, verify_state_report,
@@ -267,6 +270,8 @@ pub struct Settings {
     home: Option<String>,
     /// Where a task's route reads its key and the `LARRY_MODEL_*` knobs from.
     read: EnvReader,
+    /// The host key run journals are tagged under, read at its first use (larry#487).
+    host: Arc<OnceLock<HostKey>>,
     /// The model budget every door of this state directory spends from (larry#672).
     limiter: Arc<crate::model::Limiter>,
     /// Optional host authority action for the next admitted task.
@@ -347,9 +352,24 @@ impl Settings {
             policy,
             local,
             read: Arc::new(read),
+            host: Arc::default(),
             limiter: crate::model::Limiter::over(Box::new(std::sync::Mutex::new(store))),
             fence_control,
         })
+    }
+
+    /// The host key every run journal is tagged under, read or made once per
+    /// settings.
+    ///
+    /// # Errors
+    ///
+    /// [`ExecError::JournalKey`] naming why the key file cannot be used.
+    fn host_key(&self) -> Result<&HostKey, ExecError> {
+        if let Some(key) = self.host.get() {
+            return Ok(key);
+        }
+        let key = HostKey::from_env(&*self.read, &self.state_dir)?;
+        Ok(self.host.get_or_init(|| key))
     }
 
     /// Whether this door is local: remote doors deny a tenant with no root row.
