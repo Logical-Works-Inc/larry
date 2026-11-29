@@ -71,6 +71,7 @@ pub use approval::{Answer, Decision, Question, QuestionError, Subject};
 pub use display::DisplayedEffect;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::time::SystemTime;
 
 use lgwks_bot::kernel::clock::Clock;
 
@@ -79,7 +80,7 @@ use larry_contracts::effect::{
 };
 use larry_contracts::event::EventKind;
 use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
-use larry_contracts::replay::DenialReason;
+use larry_contracts::replay::{DenialReason, ValiditySnapshot};
 use larry_contracts::state::{RunState, TransitionEvent};
 
 use crate::error::RuntimeError;
@@ -331,6 +332,26 @@ where
         &mut self.fence
     }
 
+    /// Starts a new admission lease at the clock's reading and returns the instant it ends: one
+    /// configured lease past now, under the same skew allowance. The host calls it before each
+    /// further effect it submits on a runtime that already admitted work, so an effect is judged
+    /// from when it is asked for and a long earlier effect never leaves it expired (larry#768).
+    /// An effect already admitted keeps the lease it was judged under.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::ClockOutOfRange`] when the platform cannot hold the reading or the sum.
+    pub fn renew_validity(&mut self) -> Result<SystemTime, RuntimeError> {
+        let at = sample(&self.clock)?;
+        let until =
+            at.checked_add(self.settings.lease)
+                .ok_or_else(|| RuntimeError::ClockOutOfRange {
+                    elapsed: self.clock.now(),
+                })?;
+        self.settings.validity = ValiditySnapshot::with_skew(until, self.settings.skew_bound);
+        Ok(until)
+    }
+
     /// Consumes the runtime and returns its journal.
     ///
     /// The journal is the whole state, so holding it is holding the runtime.
@@ -577,9 +598,11 @@ fn restored_run_tables<P: ProjectionBackend>(
 ///
 /// # Errors
 ///
-/// Returns [`RuntimeError::Codec`] or [`RuntimeError::FoldDivergence`] from
-/// the rebuild, and [`RuntimeError::RunNotTracked`] for a run the projection
-/// tracks but recorded no tenant for.
+/// Returns [`RuntimeError::Codec`], [`RuntimeError::FoldDivergence`],
+/// [`RuntimeError::ForgedRecord`], [`RuntimeError::ReceiptAlreadyPublished`] or
+/// [`RuntimeError::ForgedAnswer`] from the rebuild, before the runtime exists,
+/// and [`RuntimeError::RunNotTracked`] for a run the projection tracks but
+/// recorded no tenant for.
 pub fn restore<P, O>(
     settings: RuntimeSettings,
     owner: O,
@@ -607,7 +630,7 @@ where
     let pending = admission::recover(&journal)?;
     // Questions and answers are commands, so the book is a fold over the
     // journal in order, never the dead process's memory (E30).
-    let questions = approval::Book::rebuild(&journal);
+    let questions = approval::Book::rebuild(&journal)?;
     // The fence is live state the journal does not hold, so a runtime resuming
     // recorded history counts its whole offline allowance spent until the host
     // reaches the authority source (E71): neither a restart nor settings older

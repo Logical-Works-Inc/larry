@@ -1,6 +1,6 @@
 //! The ledger of process groups a run has started and not yet settled, the
-//! receipt signing key and the tenant's model routes, in `<state>/executor.db`
-//! (larry#85, larry#86, larry#201).
+//! receipt keys' public halves and the tenant's model routes, in
+//! `<state>/executor.db` (larry#85, larry#86, larry#201, larry#501).
 
 use std::fs::File;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -29,7 +29,8 @@ const KEY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS receipt_key(id INTEGER PRIM
 const TENANT_KEY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tenant_keys(tenant TEXT PRIMARY KEY, \
     digest TEXT NOT NULL CHECK (length(digest) = 64));";
 
-/// Owner-only mode for the store and its write-ahead files: the seed is the key.
+/// Owner-only mode for the store and its write-ahead files: they hold every
+/// tenant's reports and transcripts.
 const OWNER_ONLY: u32 = 0o600;
 
 /// Schema of the sealed-report table, version 4 (larry#182 defect 3): one row per
@@ -61,7 +62,7 @@ impl Ledger {
     /// a waiter leaves the core to the holder (larry#398 removed the lock loop that
     /// spun beside it).
     ///
-    /// The store holds the receipt key, so it is created owner-only before SQLite
+    /// The store holds tenant records, so it is created owner-only before SQLite
     /// opens it (SQLite gives the write-ahead files the database's mode), and a
     /// store left wider by an earlier release is narrowed on every open.
     ///
@@ -86,12 +87,13 @@ impl Ledger {
         // (larry#205, #534); the tenant key step appends as 10
         // (larry#211 part B) and the residency step as 11 (larry#203). The TUI
         // session table appends as 12 (larry#256), the model budgets as 13
-        // (larry#672), the patch undo records as 14 (larry#640) and the command
-        // limits as 15 (larry#499). Reports and live groups keep their shape
-        // here; their tenant columns land in part C.
+        // (larry#672), the patch undo records as 14 (larry#640), the command
+        // limits as 15 (larry#499), the receipt signer rows as 16 (larry#501)
+        // and the added MCP servers as 17 (larry#685). Reports and live groups
+        // keep their shape here; their tenant columns land in part C.
         lgwks_deps::sqlite::migrate(
             &conn,
-            15,
+            17,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -108,6 +110,8 @@ impl Ledger {
                 budgets::BUDGET_SCHEMA,
                 patches::PATCH_SCHEMA,
                 limits::LIMITS_SCHEMA,
+                receipts::SIGNERS_SCHEMA,
+                mcp::MCP_SCHEMA,
             ],
         )
         .map_err(ExecError::Ledger)?;
@@ -389,6 +393,10 @@ pub(crate) mod sessions;
 #[path = "ledger_patches.rs"]
 mod patches;
 
+/// The MCP servers a tenant added (larry#685).
+#[path = "ledger_mcp.rs"]
+pub(super) mod mcp;
+
 /// The route table's reads and writes (larry#201), a child module so the
 /// connection stays private to the ledger.
 #[path = "ledger_routes.rs"]
@@ -398,10 +406,14 @@ mod routes;
 #[path = "ledger_policy.rs"]
 mod policy;
 
-/// The stored default tenant, the tenant selection and the per-tenant receipt
-/// keys (larry#211 part B), a child module so the connection stays private.
+/// The stored default tenant and the tenant selection (larry#211 part B), a child
+/// module so the connection stays private.
 #[path = "ledger_tenant.rs"]
 mod tenant;
+
+/// Each tenant's receipt signing keys, derived and never stored (larry#501).
+#[path = "ledger_receipts.rs"]
+mod receipts;
 
 /// Seeded adversarial simulations of the report rows a keyed retry answers from
 /// (larry#182 defect 3).
@@ -412,8 +424,6 @@ mod sim;
 /// Ledger tests: a dead leader and a damaged row are both settled.
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use larry_contracts::authority::Scope;
     use lgwks_deps::storefront::rusqlite;
     use lgwks_std::process::ProcessIdentity;
@@ -681,77 +691,6 @@ mod tests {
                 "every concurrent first open succeeds"
             );
         }
-        Ok(())
-    }
-
-    /// Executors racing their first receipt on one fresh state directory all sign
-    /// under the tenant's key id 1, a reopen keeps it, the store is owner-only, and another
-    /// directory (another tenant) holds another key (larry#86, larry#211).
-    #[test]
-    fn sim_racing_first_uses_share_one_signing_key() -> Result<(), Box<dyn std::error::Error>> {
-        /// Racers per round: past the two executors the journeys start together.
-        const RACERS: usize = 16;
-        /// Rounds, each on a fresh directory.
-        const ROUNDS: usize = 8;
-        let mut keys_per_round: Vec<[u8; 32]> = Vec::with_capacity(ROUNDS);
-        for _round in 0..ROUNDS {
-            let directory = scratch_directory()?;
-            let barrier = std::sync::Barrier::new(RACERS);
-            let drawn = std::thread::scope(|scope| {
-                let racers: Vec<_> = (0..RACERS)
-                    .map(|_racer| {
-                        scope.spawn(|| {
-                            barrier.wait();
-                            Ledger::open(&directory)
-                                .and_then(|ledger| {
-                                    let tenant = ledger.dir_tenant(&directory)?;
-                                    let tenant = lgwks_std::hex::encode(tenant.as_bytes());
-                                    ledger
-                                        .signing_key_for(&tenant)
-                                        .map(|(_, key)| key.public_key().to_bytes())
-                                })
-                                .map_err(|error| error.to_string())
-                        })
-                    })
-                    .collect();
-                racers
-                    .into_iter()
-                    .map(|racer| match racer.join() {
-                        Ok(outcome) => outcome,
-                        Err(_panicked) => Err("a racer panicked".to_owned()),
-                    })
-                    .collect::<Result<Vec<[u8; 32]>, String>>()
-            })?;
-            let first = *drawn.first().ok_or("every round draws a key")?;
-            assert!(
-                drawn.iter().all(|key| *key == first),
-                "every racer on one directory signs under one key"
-            );
-            let reopened = Ledger::open(&directory)?;
-            let tenant = reopened.dir_tenant(&directory)?;
-            let tenant = lgwks_std::hex::encode(tenant.as_bytes());
-            let (id, _) = reopened.signing_key_for(&tenant)?;
-            assert_eq!(id, 1, "the first seal mints key id 1");
-            let kept = reopened.signing_key_for(&tenant)?.1.public_key().to_bytes();
-            assert_eq!(kept, first, "a reopen keeps the stored key");
-            let mode = std::fs::metadata(directory.join("executor.db"))?
-                .permissions()
-                .mode();
-            assert_eq!(
-                mode & 0o777,
-                0o600,
-                "the store holding the seed is owner-only"
-            );
-            keys_per_round.push(first);
-        }
-        let mut distinct = keys_per_round.clone();
-        distinct.sort_unstable();
-        distinct.dedup();
-        assert_eq!(
-            distinct.len(),
-            ROUNDS,
-            "each state directory draws its own key"
-        );
         Ok(())
     }
 }

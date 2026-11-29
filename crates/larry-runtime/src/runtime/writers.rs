@@ -269,6 +269,14 @@ where
         dispatches: u8,
     ) -> Result<(), RuntimeError> {
         let tenant = self.tenant_of(run)?;
+        // An owner's answer about another operation is never journaled: the fold
+        // refuses such a record, and a restart could not open the journal.
+        if outcome.operation() != intent.operation() {
+            return Err(RuntimeError::ForgedRecord {
+                run,
+                claim: "an owner answer for another operation",
+            });
+        }
         let payload = OutcomePayload::new(intent, outcome, dispatches);
         let bytes = lgwks_std::json::to_vec(&payload)?;
         self.record_event(tenant, run, EventKind::EffectOutcomeRecorded, bytes)

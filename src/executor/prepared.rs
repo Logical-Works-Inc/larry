@@ -43,11 +43,14 @@ impl Prepared {
 ///
 /// The key is minted here, on the run path, at most key id 1 on first use: the
 /// read-only lookups behind `larry key` and `larry verify` never mint (larry#211).
+/// Its seed is derived from the host key and never stored, so a host key that
+/// cannot be used refuses the run before anything else is read (larry#501).
 pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     let ledger = Ledger::open(&settings.state_dir)?;
     let tenant = settings.tenant();
     let tenant_text = settings.tenant_text().to_owned();
-    let (seal_id, seal_key) = ledger.signing_key_for(&tenant_text)?;
+    let host = settings.host_key()?;
+    let (seal_id, seal_key) = ledger.signing_key_for(host, &tenant_text)?;
     // Read before any clone or model call: a damaged row runs nothing (larry#499).
     let limits = ledger.command_limits(&tenant_text)?;
     // The one clock the reap's group waits read, built the way the gate builds its own, so a
@@ -60,9 +63,9 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     super::patch::undo::recover(&ledger, state)?;
     let policy = &settings.policy;
     let faults = settings.faults();
-    // Read before any journal is, so a key that cannot be used refuses the run
-    // with every journal where it was (larry#487).
-    let key = settings.host_key()?.for_start(state)?;
+    // The key was read before any journal is, so one that cannot be used refuses
+    // the run with every journal where it was (larry#487).
+    let key = host.for_start(state)?;
     for fault in sweep(faults, state, &ledger.live_tasks()?, |task| {
         recovery::journal_live(state, policy, &key, task)
     })? {

@@ -1,7 +1,8 @@
 //! The operator's host fence action and how its outcome reads (larry#215, ADR 0121).
 //!
 //! `LARRY_FENCE_CONTROL` names one authority action — revoke, advance or
-//! authenticate — applied after the admitted task is durable and before
+//! authenticate on the task's own effect, or revoke-after on a later one
+//! (larry#768) — applied after the admitted effect is durable and before
 //! `Runtime::tick` can reach the owner. A reach the fence or the journal
 //! refuses is sealed with its cause, never with a bare denial, so the denial
 //! line stays the operator's whole evidence for what held the dispatch.
@@ -17,12 +18,18 @@ use larry_runtime::runtime::{Runtime, TickReport};
 use super::ExecError;
 use super::gate::scope_name;
 
+/// The words `LARRY_FENCE_CONTROL` accepts, as a refusal names them.
+const EXPECTED: &str = "expected revoke, advance, revoke-after:<commands> or authenticate:<epoch>";
+
 /// One operator-controlled fence action applied after durable admission and
 /// before the executor's owner reach.
 #[derive(Clone, Copy)]
 pub(crate) enum FenceControl {
     /// Withdraw the operation of the task being admitted.
     Revoke,
+    /// Withdraw the effect that follows this many acceptance commands, once it is admitted:
+    /// the command at that place, or the proof commands after the last.
+    RevokeAfter(usize),
     /// Move the fence to its next security epoch.
     Advance,
     /// Re-authenticate at the authority source's reported epoch.
@@ -43,13 +50,20 @@ pub(super) fn read(
             "advance" => Ok(Some(FenceControl::Advance)),
             _ => Err(ExecError::BadFenceControl {
                 value,
-                cause: String::from("expected revoke, advance or authenticate:<epoch>"),
+                cause: String::from(EXPECTED),
             }),
         };
     };
     match (kind, argument) {
         ("revoke", "") => Ok(Some(FenceControl::Revoke)),
         ("advance", "") => Ok(Some(FenceControl::Advance)),
+        ("revoke-after", commands) => commands
+            .parse::<usize>()
+            .map(|commands| Some(FenceControl::RevokeAfter(commands)))
+            .map_err(|cause| ExecError::BadFenceControl {
+                value,
+                cause: cause.to_string(),
+            }),
         ("authenticate", epoch) => epoch
             .parse::<u64>()
             .map(|value| Some(FenceControl::Authenticate(SecurityEpoch::new(value))))
@@ -59,34 +73,42 @@ pub(super) fn read(
             }),
         _ => Err(ExecError::BadFenceControl {
             value,
-            cause: String::from("expected revoke, advance or authenticate:<epoch>"),
+            cause: String::from(EXPECTED),
         }),
     }
 }
 
 /// Applies one operator authority action after durable admission and before
-/// `Runtime::tick` reaches the external owner.
+/// `Runtime::tick` reaches the external owner. `ordinal` is the effect's place
+/// after the task's own, `None` for the task's own.
 pub(super) fn apply<O: EffectOwner>(
     runtime: &mut Runtime<FoldProjection, O>,
     control: FenceControl,
     operation: OperationId,
+    ordinal: Option<usize>,
 ) -> Result<(), RuntimeError> {
-    match control {
-        FenceControl::Revoke => runtime
+    match (control, ordinal) {
+        (FenceControl::Revoke, None) => runtime
             .fence_mut()
             .revoke(operation)
             .map(|_| ())
             .map_err(RuntimeError::from),
-        FenceControl::Advance => runtime
+        (FenceControl::RevokeAfter(after), Some(place)) if place == after => runtime
+            .fence_mut()
+            .revoke(operation)
+            .map(|_| ())
+            .map_err(RuntimeError::from),
+        (FenceControl::Advance, None) => runtime
             .fence_mut()
             .advance_epoch()
             .map(|_| ())
             .map_err(RuntimeError::from),
-        FenceControl::Authenticate(epoch) => runtime
+        (FenceControl::Authenticate(epoch), None) => runtime
             .fence_mut()
             .authenticate(epoch)
             .map(|_| ())
             .map_err(RuntimeError::from),
+        _ => Ok(()),
     }
 }
 
