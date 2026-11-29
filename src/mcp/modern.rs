@@ -44,17 +44,13 @@ const TTL_MS: u64 = 3_600_000;
 /// Methods this era answers; anything else, `ping` included, is method-not-found.
 pub(super) const METHODS: [&str; 3] = ["server/discover", "tools/list", "tools/call"];
 
-/// The `_meta` object of a request's params, if it is one.
-fn meta_of(params: Option<&Map>) -> Option<&Map> {
+/// The `_meta` of a request that opens itself as a 2026-07-28 request: an
+/// object that carries the protocol version key, whatever the value.
+pub(super) fn stateless_meta(params: Option<&Map>) -> Option<&Map> {
     params
         .and_then(|map| map.get("_meta"))
         .and_then(Value::as_object)
-}
-
-/// Whether the request opens itself as a 2026-07-28 request: its `_meta`
-/// carries the protocol version key, whatever the value.
-pub(super) fn is_stateless(params: Option<&Map>) -> bool {
-    meta_of(params).is_some_and(|meta| meta.contains_key(VERSION_KEY))
+        .filter(|meta| meta.contains_key(VERSION_KEY))
 }
 
 /// The reply to a request that needs `_meta` and sent none, with no legacy
@@ -67,17 +63,16 @@ pub(super) fn missing_meta(id: &Value) -> Value {
     )
 }
 
-/// Takes one stateless request: version, then method, then the rest of `_meta`.
+/// Takes one stateless request, `meta` being what [`stateless_meta`] found in
+/// `params`: version, then method, then the rest of `meta`.
 pub(super) fn request<'run>(
     id: &Value,
     method: &str,
+    meta: &Map,
     params: Option<&Map>,
     executor: &'run Executor,
 ) -> Step<'run> {
     let refused = |code, message| Step::Reply(wire::error(id, code, message));
-    let Some(meta) = meta_of(params) else {
-        return Step::Reply(missing_meta(id));
-    };
     let Some(requested) = meta.get(VERSION_KEY).and_then(Value::as_str) else {
         return refused(
             wire::INVALID_PARAMS,
@@ -195,7 +190,7 @@ fn complete(id: &Value, body: Value, cacheable: bool) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{Executor, check_meta, is_stateless, request};
+    use super::{Executor, check_meta, request, stateless_meta};
     use crate::json_at::At;
     use lgwks_std::json::{Map, Value, json};
 
@@ -210,9 +205,15 @@ mod tests {
     fn only_the_version_key_opens_a_stateless_request() {
         let with = json!({"_meta": {"io.modelcontextprotocol/protocolVersion": 1}});
         let without = json!({"_meta": {"progressToken": 1}});
-        assert!(is_stateless(params(&with)), "version key present");
-        assert!(!is_stateless(params(&without)), "other keys do not count");
-        assert!(!is_stateless(None), "no params");
+        assert!(
+            stateless_meta(params(&with)).is_some(),
+            "version key present"
+        );
+        assert!(
+            stateless_meta(params(&without)).is_none(),
+            "other keys do not count"
+        );
+        assert!(stateless_meta(None).is_none(), "no params");
     }
 
     /// Source: MCP 2026-07-28 Basic: a request missing a required field is -32602.
@@ -252,13 +253,19 @@ mod tests {
                 "io.modelcontextprotocol/clientCapabilities": {}}})
         };
         let absent = Executor::Absent(crate::executor::ExecError::StateDirUnset);
-        let old = request(&id, "ping", params(&at("2025-11-25")), &absent).reply();
+        let ping = |version: &str| {
+            let frame = at(version);
+            let found = params(&frame);
+            stateless_meta(found)
+                .and_then(|meta| request(&id, "ping", meta, found, &absent).reply())
+        };
+        let old = ping("2025-11-25");
         assert_eq!(
             old.as_ref().and_then(|reply| reply.member("/error/code")),
             Some(&json!(-32022)),
             "older revision"
         );
-        let now = request(&id, "ping", params(&at("2026-07-28")), &absent).reply();
+        let now = ping("2026-07-28");
         assert_eq!(
             now.as_ref().and_then(|reply| reply.member("/error/code")),
             Some(&json!(-32601)),
