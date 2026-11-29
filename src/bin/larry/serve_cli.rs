@@ -17,7 +17,8 @@ use super::{Failed, Refusal, print_line, ran, write_line};
 fn serve_once() -> Result<(), Failed<ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
     let settings = larry_demo::serve::Settings::from_env(read).map_err(Failed::Run)?;
-    larry_demo::serve::run(settings, |origin, keyed| {
+    let env = process_env().map_err(Failed::Env)?;
+    larry_demo::serve::run(settings, env, |origin, keyed| {
         let path = larry_demo::serve::HEALTH_PATH;
         let line = lgwks_std::json::json!({
             "serving": origin,

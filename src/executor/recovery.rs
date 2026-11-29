@@ -32,7 +32,7 @@ use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::journal::JournalError;
 
 use super::ExecError;
-use super::gate::{lease_start, task_settings, with_expiry};
+use super::gate::{lease_start, session_settings, with_expiry};
 use super::journal_key::HostKey;
 use crate::faults::{Fault, Faults};
 
@@ -221,7 +221,7 @@ fn live_between(
     if !path.try_exists().map_err(ExecError::Journals)? {
         return Ok(false);
     }
-    let capacity = task_settings(policy).journal_capacity;
+    let capacity = session_settings(policy).journal_capacity;
     match key.open(&path, capacity) {
         Err(RuntimeError::Durable(JournalError::Locked { .. })) => Ok(true),
         Ok(_) => Ok(false),
@@ -320,7 +320,8 @@ const fn unknown(intent: &EffectIntent) -> EffectOutcome {
 fn recover_one(path: &Path, policy: &BTreeSet<Scope>, key: &HostKey) -> Result<(), RuntimeError> {
     // One clock: the lease starts at its reading and the restored runtime ticks on it (larry#436).
     let clock = larry_runtime::live_clock()?;
-    let run_settings = with_expiry(task_settings(policy), lease_start(&clock)?)?;
+    // A session's bounds: they hold whatever a task's journal or a session's holds (larry#771).
+    let run_settings = with_expiry(session_settings(policy), lease_start(&clock)?)?;
     let journal = key.open(path, run_settings.journal_capacity)?;
     let mut runtime = restore::<FoldProjection, _>(run_settings, Recovered, clock, journal)?;
     runtime.tick()?;
@@ -425,19 +426,11 @@ pub(super) fn recover(
                 continue;
             }
         };
-        if !path.try_exists().map_err(ExecError::Journals)? {
+        if !path.try_exists().map_err(ExecError::Journals)?
+            || !set_aside(&mut recovery, faults, path, policy, key)?
+        {
             continue;
         }
-        let kept_as = match recover_one(&path, policy, key) {
-            Ok(()) => RECOVERED_EXT,
-            Err(RuntimeError::Durable(JournalError::Locked { .. })) => continue,
-            Err(refusal) if refusal.refuses_the_record() => REFUSED_EXT,
-            Err(cause) => {
-                recovery.keep(faults, path, KeptCause::Journal(cause));
-                continue;
-            }
-        };
-        std::fs::rename(&path, path.with_extension(kept_as)).map_err(ExecError::Journals)?;
         // The dead run's lock goes with its journal, so its evidence is one entry.
         if let Some(lock) = guard {
             lock.release()?;
@@ -445,6 +438,49 @@ pub(super) fn recover(
         recovery.set_aside = recovery.set_aside.saturating_add(1);
     }
     Ok(recovery)
+}
+
+/// Recovers the one journal `task_id` left, on a host whose sweep ran at an earlier start: a
+/// sibling that died since then left it, and a keyed retry must answer from it (larry#500). The
+/// caller holds the run's lock, so no live run owns the file.
+///
+/// # Errors
+///
+/// [`ExecError::Journals`] when the journal cannot be stat'ed or renamed.
+pub(super) fn settle_own(
+    faults: &Faults,
+    state: &Path,
+    policy: &BTreeSet<Scope>,
+    key: &HostKey,
+    task_id: &str,
+) -> Result<(), ExecError> {
+    let path = journal_path(state, task_id);
+    if path.try_exists().map_err(ExecError::Journals)? {
+        set_aside(&mut Recovery::default(), faults, path, policy, key)?;
+    }
+    Ok(())
+}
+
+/// Recovers one dead run's journal and renames it to its evidence; `false` when it stays a
+/// journal, held by another executor or kept and reported.
+fn set_aside(
+    recovery: &mut Recovery,
+    faults: &Faults,
+    path: PathBuf,
+    policy: &BTreeSet<Scope>,
+    key: &HostKey,
+) -> Result<bool, ExecError> {
+    let kept_as = match recover_one(&path, policy, key) {
+        Ok(()) => RECOVERED_EXT,
+        Err(RuntimeError::Durable(JournalError::Locked { .. })) => return Ok(false),
+        Err(refusal) if refusal.refuses_the_record() => REFUSED_EXT,
+        Err(cause) => {
+            recovery.keep(faults, path, KeptCause::Journal(cause));
+            return Ok(false);
+        }
+    };
+    std::fs::rename(&path, path.with_extension(kept_as)).map_err(ExecError::Journals)?;
+    Ok(true)
 }
 
 /// Seeded adversarial simulations of the recovery (larry#182 defect 3).
