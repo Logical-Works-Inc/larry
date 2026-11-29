@@ -192,8 +192,11 @@ fn sim_each_new_kind_reads_its_reply_to_one_shape() -> TestResult {
         let completion = rng.below(500)?;
         let cached = rng.below(prompt.saturating_add(1))?;
         let written = prompt.saturating_sub(cached);
+        // larry#853: Anthropic's `input_tokens` is only what the cache neither served nor
+        // took, so the whole prompt is that count and both cache counts.
+        let fresh = rng.below(64)?;
         let want = Some(Usage {
-            prompt_tokens: prompt,
+            prompt_tokens: fresh.saturating_add(prompt),
             completion_tokens: completion,
             cached_tokens: Some(cached),
             cache_write_tokens: Some(written),
@@ -205,7 +208,7 @@ fn sim_each_new_kind_reads_its_reply_to_one_shape() -> TestResult {
             ],
             "stop_reason": "end_turn",
             "usage": {
-                "input_tokens": prompt,
+                "input_tokens": fresh,
                 "output_tokens": completion,
                 "cache_read_input_tokens": cached,
                 "cache_creation_input_tokens": written,
