@@ -21,7 +21,8 @@ use larry_runtime::projection::{FoldProjection, replay_authorizations};
 use seed::step;
 use sim_kit::{Offer, Sim, offer_runs, read_work, reader, reopen, replay, trace, work};
 use support::{
-    TestRuntime, assert_state, command_id, operation, proposal, run, succeeded, tenant, unknown,
+    Client, TestRuntime, assert_state, command_id, operation, proposal, run, succeeded, tenant,
+    unknown,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.

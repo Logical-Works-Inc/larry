@@ -25,19 +25,20 @@ use fence_kit::{
     open_retry_safe_effect, runtime_at, settings_at, settings_that_outlive_a_year, work, work_in,
 };
 use support::{
-    TestRuntime, clock, command_id, epoch, operation, proposal, run, runtime, submit, tenant,
+    Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, runtime, submit,
+    tenant,
 };
 
-/// Revoking an operation while its command is still queued stops it reaching
+/// Revoking an operation while its command is still pending stops it reaching
 /// the owner at all.
 #[test]
 fn e71_revocation_before_admission_fences_the_effect_at_the_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut rt = runtime()?;
-    // Queued, not yet admitted: the command is in the ready queue and the
-    // journal knows nothing about it.
+    // Admitted, not yet reduced: the journal holds the command and no effect.
     rt.submit(work(1, operation(1), ReconciliationStrategy::Queryable)?)?;
-    assert_eq!(rt.journal().len(), 0);
+    assert_eq!(rt.journal().len(), 1);
+    assert_eq!(rt.projection().effect_phase(operation(1)), None);
     assert!(rt.fence_mut().revoke(operation(1))?);
 
     let tick = rt.tick()?;

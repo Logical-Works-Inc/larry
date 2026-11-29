@@ -46,10 +46,10 @@ Rules live in `INVARIANTS.md` with their tests; decisions in `docs/adr/`. Each m
 | `error` | Every refused runtime operation |
 | `runtime` | `TickReport`, stage 2 (admit, reserve, dispatch), indexed cancellation and per-tenant run counts, `restore`; `runtime::settings` the `RuntimeSettings` every capacity, payload ceiling, skew bound, attempt bound, protocol range and lease, with their Cell 05 defaults and the one validation `Runtime::new` and `restore` apply (larry#212, ADR 0056, larry#216) |
 | `runtime::instant` | The tick's one pinned instant and the live clock's epoch anchor (`live_clock`): `lgwks_bot::clock` read as time since the Unix epoch (larry#74, #182) |
-| `runtime::admission` | E28 durable admission before the acknowledgement, the pending set, safe-boundary promotion, nothing in memory before the sync (ADR 0025, ADR 0036); a submission naming no scope refused before a write, or before its run moves when it came by the ready queue (larry#476) |
+| `runtime::admission` | E28 durable admission before the acknowledgement, the pending set, safe-boundary promotion, nothing in memory before the sync (ADR 0025, ADR 0036); a submission naming no scope refused before a write, or before its run moves when a restore held it pending (larry#476) |
 | `runtime::approval` | E30 durable questions and answers, the question book folded from the journal, the approval gate (ADR 0027) |
 | `runtime::display`, `runtime::boundary` | E65 display and admission on the real command path; `boundary` the grant a displayed effect was admitted under and its presenter, journaled with the intent and judged with the current policy before every mutating reach (larry#477) |
-| `runtime::ingress` | `submit_protocol`: negotiate, tenant check and bounded backoff before the queue (E47) |
+| `runtime::ingress` | `submit_protocol`, the one way a command enters the runtime: negotiate, tenant check and bounded backoff, then durable admission (E47, larry#485, ADR 0184) |
 | `runtime::live` | Run and effect witnesses the journal does not carry |
 | `runtime::reconcile` | Stage 3 reconciliation and stage 4 cancellation |
 | `runtime::reach` | The one owner reach: the warrant, the checked `cap::Auth` proof and required capabilities, the handoff re-check, owner proof read, call and count (larry#76, #77, #461) |

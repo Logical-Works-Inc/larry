@@ -17,6 +17,7 @@ use std::io::Write;
 use std::path::Path;
 
 use larry_contracts::authority::Scope;
+use larry_contracts::command::CommandAcceptance;
 use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::ids::{ContentDigest, TenantId};
 use larry_contracts::state::RunState;
@@ -25,14 +26,14 @@ use larry_runtime::journal::{Journal, JournalEntry};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::projection::replay_authorizations;
-use larry_runtime::runtime::{TickItem, restore};
+use larry_runtime::runtime::restore;
 use lgwks_bot::kernel::journal::JournalError;
 use sim_kit::{
     Offer, Sim, dispatch, fresh_journal, read_work, reader, remove, reopen, replay, trace, work,
 };
 use support::{
-    TestRuntime, assert_state, cancel, clock, command_id, operation, proposal, run, runtime_with,
-    settings, submit, succeeded, tenant, unknown,
+    Client, TestRuntime, assert_state, cancel, clock, command_id, operation, proposal, run,
+    runtime_with, settings, submit, succeeded, tenant, unknown,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -274,13 +275,12 @@ fn sim_crash_resubmit_after_restore_is_duplicate() -> Outcome {
             clock()?,
             runtime.into_journal(),
         )?;
-        restored.offer(11, &body)?;
-        let tick = restored.tick()?;
         assert_eq!(
-            tick.duplicates(),
-            &[command_id(11)],
+            restored.offer(11, &body)?,
+            CommandAcceptance::DuplicateReplay,
             "resubmit is a duplicate"
         );
+        let tick = restored.tick()?;
         assert!(tick.admitted().is_empty(), "duplicate admits nothing");
         assert_eq!(
             restored.owner().dispatched().len(),
@@ -305,20 +305,11 @@ fn sim_crash_conflicting_retry_after_restore_refused() -> Outcome {
         dispatch(&mut runtime, 12, 12, &[Scope::FileRead], 1, strat)?;
         let mut restored = reopen(runtime.into_journal(), 100)?;
         let changed = read_work(12, 9, strat);
-        match restored.submit(submit(command_id(12), &changed)?) {
-            Err(RuntimeError::Command(_)) => {}
-            Ok(()) => {
-                let tick = restored.tick()?;
-                assert!(
-                    tick.refused().iter().any(|entry| {
-                        entry.0 == TickItem::Command(command_id(12))
-                            && matches!(&entry.1, RuntimeError::Command(_))
-                    }),
-                    "conflicting retry is a typed denial after restore: {tick:?}"
-                );
-            }
-            Err(other) => return Err(other.into()),
-        }
+        let refused = restored.submit(submit(command_id(12), &changed)?);
+        assert!(
+            matches!(refused, Err(RuntimeError::Command(_))),
+            "conflicting retry is a typed denial after restore: {refused:?}"
+        );
         Ok(trace(restored.journal()))
     })
 }

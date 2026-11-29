@@ -12,12 +12,12 @@ pub const MAX_PROTOCOL_VERSION: u16 = 1;
 /// Maximum deterministic overload delay, measured in logical ticks.
 pub(crate) const MAX_PROTOCOL_BACKOFF_TICKS: u32 = 4;
 
-/// A full ready queue drains `MAX_RUNS_PER_TICK` commands a tick, so it needs at
+/// A full pending set drains `MAX_RUNS_PER_TICK` commands a tick, so it needs at
 /// least `MAX_PROTOCOL_BACKOFF_TICKS` ticks: the overload delay is always the cap.
 const _: () = assert!(
     crate::MAX_READY_WORK >= crate::MAX_RUNS_PER_TICK.saturating_mul(4)
         && MAX_PROTOCOL_BACKOFF_TICKS == 4,
-    "a full ready queue takes at least the capped backoff to drain"
+    "a full pending set takes at least the capped backoff to drain"
 );
 
 /// Capabilities a client may offer to the runtime protocol.
@@ -199,7 +199,7 @@ pub enum ProtocolError {
         /// Tenant named by the command.
         command: TenantId,
     },
-    /// The bounded ready queue is full.
+    /// The bounded pending set is full.
     #[error("command queue is full at {capacity}; retry after {retry_after_ticks} logical ticks")]
     Overloaded {
         /// Maximum queued command count.

@@ -20,7 +20,8 @@ use larry_runtime::runtime::TickReport;
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, replay, work};
 use support::{
-    TestRuntime, assert_state, command_id, operation, proposal, run, succeeded, tenant, unknown,
+    Client, TestRuntime, assert_state, command_id, operation, proposal, run, succeeded, tenant,
+    unknown,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
