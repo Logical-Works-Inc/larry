@@ -5,6 +5,7 @@ mod author;
 mod body;
 mod ceiling;
 mod cgroup;
+pub mod code;
 mod compact;
 mod confine;
 mod container;
