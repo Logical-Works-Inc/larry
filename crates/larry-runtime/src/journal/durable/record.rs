@@ -175,10 +175,10 @@ pub(super) fn decode(body: &[u8]) -> Result<Held, RuntimeError> {
     let (parts, framed) = unframed(body)?;
     let stored: Stored = lgwks_std::json::from_slice(parts)?;
     Ok(match (stored, framed) {
-        (Stored::Kept(kept), None) => Held::Kept(kept),
-        (Stored::Kept(_), Some(_)) => {
+        (Stored::Kept(_), after) if after.is_some() => {
             return Err(malformed("what a rewrite keeps is not framed"));
         }
+        (Stored::Kept(kept), _) => Held::Kept(kept),
         (
             Stored::Command {
                 id,
@@ -334,6 +334,14 @@ mod tests {
     fn framed(parts: &str, payload: &[u8]) -> Result<Vec<u8>, std::num::TryFromIntError> {
         let length = u32::try_from(parts.len())?.to_le_bytes();
         Ok([&[FRAMED][..], &length, parts.as_bytes(), payload].concat())
+    }
+
+    /// What a rewrite keeps is read as the JSON it is, with nothing framed.
+    #[test]
+    fn what_a_rewrite_keeps_is_read_unframed() -> Outcome {
+        let held = decode(br#"{"Kept":{"Issued":1}}"#)?;
+        assert!(matches!(held, Held::Kept(_)), "{held:?}");
+        Ok(())
     }
 
     #[test]
