@@ -1,6 +1,7 @@
 //! Stages 3 and 4 of the tick: reconcile open effects, then complete each
 //! cancellation whose owned effects have all reconciled.
 
+use std::collections::BTreeSet;
 use std::time::SystemTime;
 
 use larry_contracts::effect::EffectOutcome;
@@ -280,16 +281,24 @@ where
         report: &mut TickReport,
     ) -> Result<(), RuntimeError> {
         let cancelling: Vec<RunId> = self.cancelling.iter().copied().collect();
+        // One walk of the live table, however many runs are cancelling
+        // (larry#839). Finishing a run changes no effect, so the set holds for
+        // the whole loop.
+        let held: BTreeSet<RunId> = self
+            .live
+            .values()
+            .filter(|live| self.cancelling.contains(&live.intent.run()))
+            .filter(|live| {
+                matches!(
+                    self.projection.effect_phase(live.intent.operation()),
+                    Some(EffectPhase::Reserved | EffectPhase::Observed { .. })
+                )
+            })
+            .map(|live| live.intent.run())
+            .collect();
 
         for run in cancelling {
-            let still_open = self.live.values().any(|live| {
-                live.intent.run() == run
-                    && matches!(
-                        self.projection.effect_phase(live.intent.operation()),
-                        Some(EffectPhase::Reserved | EffectPhase::Observed { .. })
-                    )
-            });
-            if still_open {
+            if held.contains(&run) {
                 continue;
             }
             if let Err(error) = self.advance(run, TransitionEvent::FinishCancellation) {

@@ -426,19 +426,11 @@ pub(super) fn recover(
                 continue;
             }
         };
-        if !path.try_exists().map_err(ExecError::Journals)? {
+        if !path.try_exists().map_err(ExecError::Journals)?
+            || !set_aside(&mut recovery, faults, path, policy, key)?
+        {
             continue;
         }
-        let kept_as = match recover_one(&path, policy, key) {
-            Ok(()) => RECOVERED_EXT,
-            Err(RuntimeError::Durable(JournalError::Locked { .. })) => continue,
-            Err(refusal) if refusal.refuses_the_record() => REFUSED_EXT,
-            Err(cause) => {
-                recovery.keep(faults, path, KeptCause::Journal(cause));
-                continue;
-            }
-        };
-        std::fs::rename(&path, path.with_extension(kept_as)).map_err(ExecError::Journals)?;
         // The dead run's lock goes with its journal, so its evidence is one entry.
         if let Some(lock) = guard {
             lock.release()?;
@@ -446,6 +438,49 @@ pub(super) fn recover(
         recovery.set_aside = recovery.set_aside.saturating_add(1);
     }
     Ok(recovery)
+}
+
+/// Recovers the one journal `task_id` left, on a host whose sweep ran at an earlier start: a
+/// sibling that died since then left it, and a keyed retry must answer from it (larry#500). The
+/// caller holds the run's lock, so no live run owns the file.
+///
+/// # Errors
+///
+/// [`ExecError::Journals`] when the journal cannot be stat'ed or renamed.
+pub(super) fn settle_own(
+    faults: &Faults,
+    state: &Path,
+    policy: &BTreeSet<Scope>,
+    key: &HostKey,
+    task_id: &str,
+) -> Result<(), ExecError> {
+    let path = journal_path(state, task_id);
+    if path.try_exists().map_err(ExecError::Journals)? {
+        set_aside(&mut Recovery::default(), faults, path, policy, key)?;
+    }
+    Ok(())
+}
+
+/// Recovers one dead run's journal and renames it to its evidence; `false` when it stays a
+/// journal, held by another executor or kept and reported.
+fn set_aside(
+    recovery: &mut Recovery,
+    faults: &Faults,
+    path: PathBuf,
+    policy: &BTreeSet<Scope>,
+    key: &HostKey,
+) -> Result<bool, ExecError> {
+    let kept_as = match recover_one(&path, policy, key) {
+        Ok(()) => RECOVERED_EXT,
+        Err(RuntimeError::Durable(JournalError::Locked { .. })) => return Ok(false),
+        Err(refusal) if refusal.refuses_the_record() => REFUSED_EXT,
+        Err(cause) => {
+            recovery.keep(faults, path, KeptCause::Journal(cause));
+            return Ok(false);
+        }
+    };
+    std::fs::rename(&path, path.with_extension(kept_as)).map_err(ExecError::Journals)?;
+    Ok(true)
 }
 
 /// Seeded adversarial simulations of the recovery (larry#182 defect 3).

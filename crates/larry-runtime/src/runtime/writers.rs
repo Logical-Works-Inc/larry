@@ -132,14 +132,7 @@ where
     /// Whether `run` is terminal and its receipt is sealed, so the table may
     /// let it go.
     fn sealed_terminal(&self, run: RunId) -> bool {
-        self.projection
-            .run_state(run)
-            .is_some_and(RunState::is_terminal)
-            && self
-                .projection
-                .receipts()
-                .iter()
-                .any(|receipt| receipt.run() == run)
+        self.terminal_in_view(run) && self.projection.has_run_receipt(run)
     }
 
     /// Refuses an envelope whose tenant differs from an established run owner.

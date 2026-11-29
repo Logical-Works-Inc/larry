@@ -13,12 +13,13 @@ use larry_runtime::error::RuntimeError;
 use lgwks_std::json::Value;
 use lgwks_std::seeded::{DrawError, Seeded};
 
-use super::ExecError;
 use super::gate::{self, Subject, admit_and_run, lease_end};
 use super::prepared::prepare;
 use super::receipt::Seal;
 use super::recovery::{JOURNALS_DIR, journal_path};
 use super::sim_tree::{Shape, origin, scratch, settings};
+use super::{ExecError, Task, execute, identity};
+use crate::eval::percentile;
 use crate::faults::tests::collected;
 use crate::faults::{Event, Fault, Faults};
 
@@ -351,6 +352,135 @@ fn sim_each_kept_entry_of_a_start_is_one_event() -> TestResult {
         told.sort();
         expected.sort();
         assert_eq!(told, expected, "seed {seed}: one event per kept entry");
+    }
+    Ok(())
+}
+
+/// A host sweeps and recovers once (larry#500): a start refused in its sweep leaves the host to
+/// try again, the first one that finishes tells each stuck entry, later starts read none of them
+/// again, and a journal a sibling leaves while the host lives is recovered by the next host. The
+/// count of stuck runs is drawn from the seed.
+#[test]
+fn sim_a_host_recovers_leftovers_once_and_later_starts_read_none() -> TestResult {
+    for seed in 0..4 {
+        let state = scratch("secondary-once")?;
+        let mut first_host = settings(&state, None)?;
+        let (channel, seen) = collected(Some(first_host.state_dir()));
+        first_host.faults = channel;
+        let runs = Seeded::from_seed(seed).below(3)?.saturating_add(1);
+        let state_dir = first_host.state_dir().to_path_buf();
+        std::fs::create_dir_all(state_dir.join(JOURNALS_DIR))?;
+        let listed = state_dir.join("ws");
+        std::fs::write(&listed, b"no directory")?;
+        assert!(
+            matches!(prepare(&first_host), Err(ExecError::Workspace(_))),
+            "seed {seed}: a sweep that cannot list refuses the start"
+        );
+        std::fs::remove_file(&listed)?;
+        for number in 0..runs {
+            let journal = journal_path(&state_dir, &format!("stuck-{number}"));
+            std::fs::create_dir_all(state_dir.join("ws").join(format!("stuck-{number}")))?;
+            std::fs::write(&journal, b"evidence")?;
+            std::fs::create_dir(journal.with_extension("lock"))?;
+        }
+        prepare(&first_host)?;
+        let told = seen.events()?.len();
+        assert!(told > 0, "seed {seed}: the first start tells what it kept");
+        let sibling = journal_path(&state_dir, "sibling");
+        std::fs::write(&sibling, b"evidence")?;
+        let shared = first_host.clone();
+        prepare(&first_host)?;
+        prepare(&shared)?;
+        assert_eq!(
+            seen.events()?.len(),
+            told,
+            "seed {seed}: a later start reads no leftover"
+        );
+        assert!(sibling.exists(), "seed {seed}: it waits for the next host");
+        prepare(&settings(&state, None)?)?;
+        assert!(!sibling.exists(), "seed {seed}: the next host recovers it");
+    }
+    Ok(())
+}
+
+/// A keyed retry on a host that already started still answers from the journal a dead sibling
+/// left for its run: it settles that one journal under the run's lock and runs nothing
+/// (larry#500, larry#834).
+#[test]
+fn sim_a_keyed_retry_on_a_running_host_answers_from_a_sibling_journal() -> TestResult {
+    let (state, root) = (
+        scratch("secondary-keyed")?,
+        scratch("secondary-keyed-root")?,
+    );
+    let host = settings(&state, None)?;
+    let made = origin(&host, &root, 2, Shape::Git)?;
+    let prepared = prepare(&host)?;
+    let text = format!(
+        r#"{{"repo":"{}","base":"HEAD","acceptance":[["true"]],"idempotency_key":"once"}}"#,
+        made.dir.display()
+    );
+    let task = Task::parse(text.as_bytes())?;
+    let id = identity::run_id(&task, &prepared.tenant)?;
+    std::fs::create_dir_all(host.state_dir().join(JOURNALS_DIR))?;
+    std::fs::write(journal_path(host.state_dir(), &id), b"evidence")?;
+    let report = execute(&task, &host)?.json().clone();
+    let denied = report.get("denied").map(Value::to_string);
+    assert!(
+        denied.is_some_and(|lines| lines.contains("set aside") || lines.contains("recovered")),
+        "{report}"
+    );
+    Ok(())
+}
+
+/// Prints what a task start costs on one host with no leftover and with 1,024 journals it keeps:
+/// the first start, then p50, p95 and p99 of 64 later ones, and the peak RSS where the host
+/// reports one (larry#500). No time is asserted; the count of events proves what was read.
+#[test]
+fn a_start_with_leftovers_prints_its_percentiles() -> TestResult {
+    use std::io::Write as _;
+    for leftovers in [0, 1024] {
+        let state = scratch("secondary-cost")?;
+        let mut host = settings(&state, None)?;
+        let (channel, seen) = collected(Some(host.state_dir()));
+        host.faults = channel;
+        std::fs::create_dir_all(host.state_dir().join(JOURNALS_DIR))?;
+        for number in 0..leftovers {
+            let journal = journal_path(host.state_dir(), &format!("stuck-{number}"));
+            std::fs::write(&journal, b"evidence")?;
+            std::fs::create_dir(journal.with_extension("lock"))?;
+        }
+        let clock = larry_runtime::live_clock()?;
+        let timed = || -> Result<u64, Box<dyn Error>> {
+            let before = clock.now();
+            prepare(&host)?;
+            Ok(u64::try_from(
+                clock.now().saturating_sub(before).as_micros(),
+            )?)
+        };
+        let first = timed()?;
+        let mut later = Vec::new();
+        for _ in 0..64 {
+            later.push(timed()?);
+        }
+        later.sort_unstable();
+        let at = |percent| percentile(&later, percent);
+        let mut out = std::io::stdout().lock();
+        writeln!(
+            out,
+            "leftovers {leftovers}: first {first} us, later p50 {:?} p95 {:?} p99 {:?} us",
+            at(50),
+            at(95),
+            at(99)
+        )?;
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            let peak = status.lines().find(|line| line.starts_with("VmHWM"));
+            writeln!(out, "{peak:?}")?;
+        }
+        assert_eq!(
+            seen.events()?.len(),
+            leftovers,
+            "each kept journal is told once"
+        );
     }
     Ok(())
 }
