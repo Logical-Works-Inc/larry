@@ -34,6 +34,8 @@ mod gate;
 mod held_group;
 #[path = "support/http_wire.rs"]
 mod http_wire;
+#[path = "executor_journey/keyed.rs"]
+mod keyed;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
 #[path = "executor_journey/limits.rs"]
@@ -423,11 +425,14 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
         hold.display()
     );
     let task = task_json(origin.path(), "HEAD", &acceptance);
+    // A host key this journey holds, so it can replay what the binary tagged (larry#487).
+    let key = scratch.path().join("journal.key");
+    keyed::write_key(&key)?;
     // The marker must outlive the workspace, so it lies outside it and the command runs under
     // the operator's opt-out (larry#498). The next start opts out too: a rerun of the body
     // would then write the marker again instead of being refused and passing unseen.
-    let open = [("LARRY_EXEC_OPEN", "1")];
-    let mut child = spawn_exec_in(Some(state.path()), None, &task, &open)?;
+    let env = keyed::open_env(state.path(), &key);
+    let mut child = spawn_larry_args(&["exec"], &env, task.as_bytes())?;
     // The command opens the fifo's read end only after it writes the marker, and the write end
     // opens only once that read end is open: the marker is on disk when this returns (larry#268).
     let _hold = await_fifo_writer(&hold)?;
@@ -448,8 +453,7 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
         .write_all(torn)?;
 
     let next = task_json(origin.path(), "HEAD", r#"[["true"]]"#);
-    let started = spawn_exec_in(Some(state.path()), None, &next, &open)?;
-    report_of(&started.wait_with_output()?)?;
+    report_of(&spawn_larry_args(&["exec"], &env, next.as_bytes())?.wait_with_output()?)?;
     assert_eq!(
         journals(state.path(), "journal")?,
         Vec::<std::path::PathBuf>::new(),
@@ -468,7 +472,7 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
     );
 
     // Opening it again replays cleanly: the recovery took the torn tail back.
-    let kept = Journal::open(&recovered, 4096)?;
+    let kept = Journal::open(&recovered, 4096, &keyed::journal_key(&recovered)?)?;
     let mut folded = FoldProjection::default();
     replay(&mut folded, &kept)?;
     let runs = folded.run_ids();

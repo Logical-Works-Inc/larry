@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use lgwks_deps::storefront::rusqlite;
 use lgwks_std::json::Value;
+use lgwks_std::seeded::Seeded;
 
 use crate::executor::route_select::select_for;
 use crate::executor::routes::tenant_text;
@@ -191,6 +192,53 @@ fn sim_select_for_gives_every_route_fault_its_exact_refusal() -> TestResult {
     }
     ledger.clear_residency(&tenant)?;
     store_damage(&ledger, &directory, &tenant)
+}
+
+/// A route outside the stored policy gives way to the next one the tenant may use, in
+/// whatever order the table holds them; with none left the default is named (larry#743).
+#[test]
+fn sim_a_stored_policy_filters_before_the_choice() -> TestResult {
+    for seed in 0..32 {
+        let mut rng = Seeded::from_seed(seed);
+        let (directory, ledger, tenant) = store("select-policy-filter")?;
+        let outside = [Some("US"), Some("DE"), None];
+        let drawn = outside
+            .get(rng.index(outside.len())?)
+            .copied()
+            .ok_or(SimError::Missing("a drawn country"))?;
+        // The default is the first or the second id, so table order never decides.
+        let (default, other) = if rng.index(2)? == 0 {
+            ("alpha", "beta")
+        } else {
+            ("beta", "alpha")
+        };
+        ledger.put_route(&tenant, &route(&tenant, default, drawn)?, true)?;
+        ledger.put_route(&tenant, &route(&tenant, other, Some("CA"))?, false)?;
+        ledger.set_residency(&tenant, &[String::from("CA")])?;
+        let settings = Environment::new();
+        assert_eq!(
+            choice(ask(&ledger, &directory, None, &settings))?,
+            Ok((other.to_owned(), String::from("sole"))),
+            "seed {seed}: the next route the tenant may use"
+        );
+        let refusal = Err(RouteError::ResidencyNotAllowed {
+            route: default.to_owned(),
+            residency: drawn.map(str::to_owned),
+            allowed: vec![String::from("CA")],
+        });
+        assert_eq!(
+            choice(ask(&ledger, &directory, Some(default), &settings))?,
+            refusal,
+            "seed {seed}: a name is never replaced"
+        );
+        ledger.put_route(&tenant, &route(&tenant, other, drawn)?, false)?;
+        assert_eq!(
+            choice(ask(&ledger, &directory, None, &settings))?,
+            refusal,
+            "seed {seed}: nothing is left, so the default is named"
+        );
+    }
+    Ok(())
 }
 
 /// A row edited in the store (another tenant's key variable, then damage) and a lost

@@ -479,7 +479,7 @@ fn sim_journal_bounds_and_inspection() -> Outcome {
     let path = here.path().join("bounds.journal");
     assert!(
         matches!(
-            Journal::open(&path, 0),
+            Journal::open(&path, 0, &larry_runtime::journal::JournalKey::new([1; 32])),
             Err(RuntimeError::JournalFull { capacity: 0 })
         ),
         "opening at capacity zero refuses before reading the file"
