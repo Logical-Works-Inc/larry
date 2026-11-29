@@ -57,7 +57,7 @@ const SUBCOMMANDS: [&str; 13] = [
 
 /// The `LARRY_*` variables a user must be able to find in help: one per command
 /// that reads one, and the two wildcards the executor and the routes use.
-const VARIABLES: [&str; 11] = [
+const VARIABLES: [&str; 13] = [
     "LARRY_STATE_DIR",
     "LARRY_POLICY",
     "LARRY_EXEC_TIMEOUT_MS",
@@ -66,6 +66,8 @@ const VARIABLES: [&str; 11] = [
     "LARRY_MODEL_KEY",
     "LARRY_RECEIPT_KEY",
     "LARRY_SERVE_ADDR",
+    "LARRY_SERVE_TLS_CERT",
+    "LARRY_SERVE_TLS_KEY",
     "LARRY_EVAL_PRICE_IN",
     "LARRY_EVAL_PRICE_OUT",
     "LARRY_KEY_*",

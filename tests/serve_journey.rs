@@ -23,6 +23,12 @@ mod serve_cli;
 mod coverage;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
+#[path = "support/pki.rs"]
+mod pki;
+#[path = "serve_journey/tls.rs"]
+mod tls;
+#[path = "support/tls_client.rs"]
+mod tls_client;
 
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write as _};

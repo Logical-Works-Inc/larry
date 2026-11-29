@@ -217,7 +217,7 @@ static COMMANDS: [Subcommand; 14] = [
     Subcommand {
         name: "serve",
         summary: "serve the HTTP edge; manage keys and provision executor roots",
-        env: "LARRY_SERVE_ADDR, LARRY_STATE_DIR, LARRY_POLICY",
+        env: "LARRY_SERVE_ADDR, LARRY_SERVE_TLS_CERT, LARRY_SERVE_TLS_KEY, LARRY_STATE_DIR, LARRY_POLICY",
         run: run_serve,
     },
 ];
@@ -430,18 +430,19 @@ fn key_run(rest: &[OsString]) -> Result<ExitCode, Refusal> {
     }
 }
 
-/// `larry serve`: bind `LARRY_SERVE_ADDR` (loopback by default), print one JSON line naming
-/// the bound address, the edge's liveness path, the tenant probe and how many tenants hold a
-/// key in `LARRY_STATE_DIR`, then serve until SIGTERM or SIGINT and exit 0.
+/// `larry serve`: bind `LARRY_SERVE_ADDR` (loopback by default), speaking TLS when
+/// `LARRY_SERVE_TLS_CERT` and `LARRY_SERVE_TLS_KEY` name a certificate and key, print one JSON
+/// line naming the origin, the edge's liveness path, the tenant probe and how many tenants hold
+/// a key in `LARRY_STATE_DIR`, then serve until SIGTERM or SIGINT and exit 0.
 fn serve_once() -> Result<(), Failed<larry_demo::serve::ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
     let settings = larry_demo::serve::Settings::from_env(read).map_err(Failed::Run)?;
-    larry_demo::serve::run(settings, |addr, keyed| {
+    larry_demo::serve::run(settings, |origin, keyed| {
         let path = larry_demo::serve::HEALTH_PATH;
         let line = lgwks_std::json::json!({
-            "serving": format!("http://{addr}"),
-            "health": format!("http://{addr}{path}"),
-            "probe": format!("http://{addr}/t/{{tenant}}{path}"),
+            "serving": origin,
+            "health": format!("{origin}{path}"),
+            "probe": format!("{origin}/t/{{tenant}}{path}"),
             "keyed_tenants": keyed,
         });
         let mut out = io::stdout().lock();

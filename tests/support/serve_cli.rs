@@ -108,8 +108,8 @@ pub(crate) fn fill_key_store(
 pub(crate) struct Serving {
     /// The child; `None` once it was waited for.
     child: Option<Larry>,
-    /// The child's process id, for sending it a signal.
-    pid: u32,
+    /// The child's process id, for sending it a signal and reading its memory.
+    pub(crate) pid: u32,
     /// The child's standard output, read one line at a time by `reader`.
     lines: Option<Receiver<io::Result<String>>>,
     /// The reader thread, joined with the host.
@@ -257,9 +257,15 @@ impl Serving {
             .get("serving")
             .and_then(Value::as_str)
             .ok_or("the serving line names its address")?;
+        // A host given a certificate says `https`, and one given none says `http`.
+        let scheme = if env.iter().any(|pair| pair.0 == "LARRY_SERVE_TLS_CERT") {
+            "https://"
+        } else {
+            "http://"
+        };
         let addr = serving
-            .strip_prefix("http://")
-            .ok_or("the serving address is http")?
+            .strip_prefix(scheme)
+            .ok_or_else(|| format!("the serving address {serving} is not {scheme}"))?
             .parse()?;
         Ok(Self {
             pid: child.id(),

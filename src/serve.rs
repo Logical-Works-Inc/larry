@@ -1,17 +1,21 @@
 //! `larry serve`: the HTTP host on lgwks_bot's app edge (larry#88, ADR 0021),
 //! with a bearer key per service tenant (larry#89, ADR 0022), a revoke that
-//! lands on SIGHUP and a key cap (larry#210, ADR 0040), on a loopback address
-//! only (larry#728, ADR 0188).
+//! lands on SIGHUP and a key cap (larry#210, ADR 0040), over TLS with a
+//! certificate (larry#505, ADR 0192) and else on a loopback address only
+//! (larry#728, ADR 0188).
 //!
 //! Larry builds one [`App`] and serves it with `App::serve`, so the estate's
 //! edge owns the framing, the `/t/{tenant}/...` prefix, the body ceiling, the
 //! mailboxes and their refusals; Larry owns the routes, the keys, the address and
 //! the stop. The authenticator does no I/O, so it reads a snapshot of the
 //! digests; the signal watcher re-reads the store on SIGHUP and swaps it. The
-//! edge has no TLS, so a bearer key is only ever served inside this host: no
-//! setting binds another address.
+//! edge has no TLS, so with a certificate the edge takes a loopback port of its
+//! own and [`front`] takes the public one; without one a bearer key is only ever
+//! served inside this host.
 
 mod error;
+mod front;
+mod tls;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -73,18 +77,23 @@ pub struct Settings {
     keys: Keys,
     /// `LARRY_STATE_DIR`, the directory a reload reads the store from.
     state: String,
+    /// The certificate and key the port speaks TLS with, when they are set.
+    tls: Option<Arc<rustls::ServerConfig>>,
 }
 
 impl Settings {
     /// Settings from `read` (the process environment in the binary): [`ADDR_VAR`]
-    /// when set, else loopback on [`DEFAULT_PORT`]; a loopback address only; then
-    /// the key digests in `LARRY_STATE_DIR`'s store.
+    /// when set, else loopback on [`DEFAULT_PORT`]; the certificate and key when
+    /// set, and without them a loopback address only; then the key digests in
+    /// `LARRY_STATE_DIR`'s store.
     ///
     /// # Errors
     ///
-    /// [`ServeError::Address`], [`ServeError::Plaintext`], [`ServeError::Store`]
-    /// (unset or failed state directory), [`ServeError::KeyCap`] past the cap,
-    /// and [`ServeError::Digest`] for a damaged row.
+    /// [`ServeError::Address`], [`ServeError::TlsHalf`], [`ServeError::TlsRead`],
+    /// [`ServeError::TlsPem`], [`ServeError::TlsRefused`],
+    /// [`ServeError::Plaintext`], [`ServeError::Store`] (unset or failed state
+    /// directory), [`ServeError::KeyCap`] past the cap, and
+    /// [`ServeError::Digest`] for a damaged row.
     pub fn from_env(read: impl Fn(&str) -> Option<String>) -> Result<Self, ServeError> {
         let value = match read(ADDR_VAR) {
             Some(set) => set,
@@ -94,14 +103,20 @@ impl Settings {
             Ok(addr) => addr,
             Err(cause) => return Err(ServeError::Address { value, cause }),
         };
-        if !addr.ip().is_loopback() {
+        let tls = tls::load(&read)?;
+        if tls.is_none() && !addr.ip().is_loopback() {
             return Err(ServeError::Plaintext { addr });
         }
         let state = read("LARRY_STATE_DIR")
             .filter(|value| !value.is_empty())
             .ok_or(ServeError::Store(ExecError::StateDirUnset))?;
         let keys = Keys::load(&store_env(&state))?;
-        Ok(Self { addr, keys, state })
+        Ok(Self {
+            addr,
+            keys,
+            state,
+            tls,
+        })
     }
 }
 
@@ -294,8 +309,7 @@ fn app(snapshot: Arc<RwLock<Keys>>) -> App<()> {
 }
 
 /// The one line a reload prints on standard output: how many tenants hold a key
-/// now, or why none do. A closed log pipe must not stop the server (larry#338), so
-/// a failed write is reported on stderr and the host keeps serving.
+/// now, or why none do.
 fn announce_reload(outcome: &Result<usize, ServeError>) {
     let line = match *outcome {
         Ok(count) => lgwks_std::json::json!({ "reloaded": true, "keyed_tenants": count }),
@@ -305,22 +319,30 @@ fn announce_reload(outcome: &Result<usize, ServeError>) {
             "refused": cause.to_string(),
         }),
     };
+    emit("reload", &line);
+}
+
+/// Prints one JSON `line` of the running host on standard output. A closed log
+/// pipe must not stop the server (larry#338), so a failed write is reported on
+/// standard error and the host keeps serving.
+fn emit(what: &str, line: &lgwks_std::json::Value) {
     let mut out = io::stdout().lock();
     if let Err(cause) = writeln!(out, "{line}").and_then(|()| out.flush()) {
-        report_reload_fault(&cause);
+        report_line_fault(what, &cause);
     }
 }
 
-/// Reports a reload line that could not be written on standard error, the
-/// operator's channel. A stderr that also failed leaves no channel to report on,
-/// and the watcher keeps serving regardless (larry#338).
-fn report_reload_fault(cause: &io::Error) {
+/// Reports a line that could not be written on standard error, the operator's
+/// channel. A stderr that also fails leaves the trace as the one record, and the
+/// host keeps serving (larry#338).
+fn report_line_fault(what: &str, cause: &io::Error) {
     let mut err = io::stderr().lock();
-    let written = writeln!(
+    if let Err(second) = writeln!(
         err,
-        "larry serve: reload line could not be written: {cause}"
-    );
-    drop(written);
+        "larry serve: {what} line could not be written: {cause}"
+    ) {
+        lgwks_std::trace::warn!(%second, %cause, what, "serve: no stream takes the line");
+    }
 }
 
 /// The signals `larry serve` watches, registered before the serving line is
@@ -392,45 +414,92 @@ impl Signals {
     }
 }
 
-/// `larry serve`: bind, register the stop and reload signals, `announce` the bound
-/// address and how many tenants hold a key, then serve until SIGTERM or SIGINT and
-/// drain. Each SIGHUP re-reads the key store and prints one reload line.
+/// The public listener and what the TLS front needs to carry it to the edge.
+type Fronted = (TcpListener, SocketAddr, Arc<rustls::ServerConfig>);
+
+/// The listener the edge serves, and with a certificate the front before it: the
+/// edge then takes a loopback port the system picks.
+fn behind_front(
+    public: TcpListener,
+    tls: Option<Arc<rustls::ServerConfig>>,
+) -> Result<(TcpListener, Option<Fronted>), ServeError> {
+    let Some(config) = tls else {
+        return Ok((public, None));
+    };
+    let inner = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(ServeError::Front)?;
+    let edge = inner.local_addr().map_err(ServeError::Front)?;
+    Ok((inner, Some((public, edge, config))))
+}
+
+/// `larry serve`: bind, register the stop and reload signals, `announce` the origin
+/// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
+/// and drain. Each SIGHUP re-reads the key store and prints one reload line. With a
+/// certificate the origin is `https` and a stop prints one line counting how the
+/// TLS connections ended.
 ///
-/// The signal watcher is a scoped thread the scope joins before this returns, so
-/// no task outlives the serve.
+/// The signal watcher and the TLS front are scoped threads the scope joins before
+/// this returns, so no task outlives the serve.
 ///
 /// # Errors
 ///
 /// [`ServeError::Bind`], [`ServeError::Signal`], [`ServeError::Announce`] from
-/// `announce`, [`ServeError::Watcher`] when the watcher panicked, or
-/// [`ServeError::Host`] from the edge.
+/// `announce`, [`ServeError::Front`] from the TLS front, [`ServeError::Watcher`]
+/// when the watcher panicked, or [`ServeError::Host`] from the edge.
 pub fn run(
     settings: Settings,
-    announce: impl FnOnce(SocketAddr, usize) -> io::Result<()>,
+    announce: impl FnOnce(&str, usize) -> io::Result<()>,
 ) -> Result<(), ServeError> {
     let bind_error = |cause| ServeError::Bind {
         addr: settings.addr,
         cause,
     };
-    let listener = TcpListener::bind(settings.addr).map_err(bind_error)?;
-    let local = listener.local_addr().map_err(bind_error)?;
+    let public = TcpListener::bind(settings.addr).map_err(bind_error)?;
+    let local = public.local_addr().map_err(bind_error)?;
+    let (listener, fronted) = behind_front(public, settings.tls)?;
+    let scheme = if fronted.is_some() { "https" } else { "http" };
     let signals = Signals::register()?;
-    announce(local, settings.keys.digests.len()).map_err(ServeError::Announce)?;
+    announce(&format!("{scheme}://{local}"), settings.keys.digests.len())
+        .map_err(ServeError::Announce)?;
     let state = settings.state;
     let snapshot = Arc::new(RwLock::new(settings.keys));
     let app = app(Arc::clone(&snapshot));
     let stop = EdgeStop::new();
     let done = CancellationToken::new();
+    let closing = CancellationToken::new();
     std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
             signals.wait(&done, || announce_reload(&reload(&snapshot, &state)));
+            closing.cancel();
             stop.stop();
         });
+        let front = fronted.map(|(public, edge, config)| {
+            let (closing, done) = (closing.clone(), done.clone());
+            scope.spawn(move || {
+                let limits = front::Limits::SERVE;
+                let served = lgwks_bot::rt::runtime::block_on(front::serve(
+                    public, edge, config, limits, closing,
+                ));
+                // A front that failed leaves no way in, so the host stops.
+                if served.is_err() {
+                    done.cancel();
+                }
+                served
+            })
+        });
         let served = app.serve(listener, &stop).map_err(ServeError::Host);
+        closing.cancel();
         done.cancel();
         watcher.join().map_err(|panic| ServeError::Watcher {
             cause: crate::panic_text(&*panic),
         })?;
+        if let Some(front) = front {
+            let tally = front
+                .join()
+                .map_err(|panic| io::Error::other(crate::panic_text(&*panic)))
+                .and_then(|served| served)
+                .map_err(ServeError::Front)?;
+            emit("tally", &tally.line());
+        }
         served
     })
 }
