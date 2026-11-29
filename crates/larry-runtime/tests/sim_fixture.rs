@@ -6,10 +6,14 @@
 //! the public `EffectOwner` trait twice and refuses any divergence, so a seed
 //! that fails replays exactly.
 
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::time::SystemTime;
 
+use admitted::admitted;
 use larry_contracts::authority::SecurityEpoch;
 use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
 use larry_contracts::ids::{EffectId, OperationId, RunId, TenantId};
@@ -27,13 +31,19 @@ type Seen = (bool, u8);
 /// An intent for operation byte `byte`, otherwise fixed.
 fn intent(byte: u8) -> EffectIntent {
     EffectIntent::new(
-        EffectId::from_bytes([0x33; 16]),
-        OperationId::from_bytes([byte; 16]),
-        RunId::from_bytes([0x11; 16]),
-        TenantId::from_bytes([0x22; 16]),
+        admitted(EffectId::from_bytes, [0x33; 16]),
+        admitted(OperationId::from_bytes, [byte; 16]),
+        admitted(RunId::from_bytes, [0x11; 16]),
+        admitted(TenantId::from_bytes, [0x22; 16]),
         ReconciliationStrategy::Queryable,
         SecurityEpoch::INITIAL,
     )
+}
+
+/// A drawn operation byte from 1 to 254: all zeros and all ones name no
+/// operation (larry#480).
+fn operation_byte(stream: &mut Seeded) -> Result<u8, DrawError> {
+    Ok(stream.below(254)?.to_le_bytes()[0].saturating_add(1))
 }
 
 /// The script a seed draws: up to eight outcomes, each a success or an
@@ -42,7 +52,7 @@ fn script(stream: &mut Seeded) -> Result<Vec<EffectOutcome>, DrawError> {
     let length = stream.below(9)?;
     let mut outcomes = Vec::new();
     for _ in 0..length {
-        let operation = OperationId::from_bytes([stream.below(256)?.to_le_bytes()[0]; 16]);
+        let operation = admitted(OperationId::from_bytes, [operation_byte(stream)?; 16]);
         outcomes.push(if stream.below(2)? == 0 {
             EffectOutcome::Succeeded { operation }
         } else {
@@ -109,7 +119,7 @@ fn witness_world(seed: u64) -> Result<(Vec<u8>, Vec<u8>), Box<dyn Error>> {
     let proof = GrantSet::empty().issue(&[])?;
     let at = SystemTime::UNIX_EPOCH;
     for _ in 0..stream.below(17)? {
-        let asked = intent(stream.below(256)?.to_le_bytes()[0]);
+        let asked = intent(operation_byte(&mut stream)?);
         // The scripted outcome is not read here; the witness lists below are.
         let _outcome = if stream.below(2)? == 0 {
             owner.dispatch(&asked, &proof, &[], at)?
@@ -137,7 +147,7 @@ fn sim_fixture_records_each_call_path_in_order() -> Result<(), Box<dyn Error>> {
         script(&mut stream)?;
         let (mut want_dispatched, mut want_reconciled) = (Vec::new(), Vec::new());
         for _ in 0..stream.below(17)? {
-            let byte = stream.below(256)?.to_le_bytes()[0];
+            let byte = operation_byte(&mut stream)?;
             if stream.below(2)? == 0 {
                 want_dispatched.push(byte);
             } else {

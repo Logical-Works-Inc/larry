@@ -28,6 +28,7 @@ use larry_runtime::runtime::{Runtime, RuntimeSettings, TickItem};
 
 use seed::step;
 use sim_kit::{Offer, Sim, offer_runs, read_work, reader, replay, work};
+use support::admitted::admitted;
 use support::{
     Client, TestRuntime, assert_state, command_id, operation, run, settings, submit, succeeded,
     unknown,
@@ -92,9 +93,9 @@ fn steer_command(
     padding: usize,
 ) -> Result<Command, Box<dyn std::error::Error>> {
     let body = WorkProposal::new(
-        RunId::from_bytes(*scope.as_bytes()),
+        admitted(RunId::from_bytes, *scope.as_bytes()),
         scope,
-        OperationId::from_bytes(identity.to_be_bytes()),
+        admitted(OperationId::from_bytes, identity.to_be_bytes()),
         BTreeSet::new(),
         0,
         BudgetUnit::Requests,
@@ -109,7 +110,7 @@ fn steer_command(
     }
     let bytes = lgwks_std::json::to_vec(&payload)?.into_boxed_slice();
     let content = CommandContent::new(CommandKind::Steer, bytes);
-    let id = CommandId::from_bytes(identity.to_be_bytes());
+    let id = admitted(CommandId::from_bytes, identity.to_be_bytes());
     Ok(Command::new(id, scope, Vec::new(), content)?)
 }
 
@@ -126,7 +127,7 @@ fn steer_publish(
 
 /// Portable tenant identity for steering tests.
 fn steer_tenant(value: u128) -> TenantId {
-    TenantId::from_bytes(value.to_be_bytes())
+    admitted(TenantId::from_bytes, value.to_be_bytes())
 }
 
 /// E55/Cell 05: a full journal refuses the append with its ceiling.

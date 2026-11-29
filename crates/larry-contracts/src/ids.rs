@@ -7,6 +7,12 @@
 //! `api-newtype-safety`). Generation uses OS entropy through lgwks_std;
 //! rehydration accepts canonical RFC 4122 text or raw bytes.
 //!
+//! No identifier is the nil or the max UUID (RFC 9562 sections 5.9 and 5.10):
+//! either one is a value two callers can both name without ever being given it,
+//! so every way to build an identifier, serde included, goes through the one
+//! check that refuses both (larry#480). No version is required: recorded ids are
+//! random or BLAKE3-derived bytes.
+//!
 //! [`ContentDigest`] is a BLAKE3 digest (lgwks_std feature `hash`,
 //! INV-HASH-DETERMINISTIC: the same bytes always produce the same digest)
 //! and is the canonical content-identity primitive used for command
@@ -30,6 +36,20 @@ use lgwks_std::json::serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::IdError;
 
+/// The nil UUID's bytes (RFC 9562 section 5.9).
+const NIL: [u8; 16] = [0x00; 16];
+/// The max UUID's bytes (RFC 9562 section 5.10).
+const MAX: [u8; 16] = [0xff; 16];
+
+/// The one admission every identifier passes, whatever built the bytes.
+fn admitted(uuid: Uuid) -> Result<Uuid, IdError> {
+    match *uuid.as_bytes() {
+        NIL => Err(IdError::Nil),
+        MAX => Err(IdError::Max),
+        _ => Ok(uuid),
+    }
+}
+
 /// Generates the identifier newtypes shared across the contract layer.
 macro_rules! define_id {
     (
@@ -47,16 +67,22 @@ macro_rules! define_id {
             ///
             /// Returns [`IdError::Entropy`] when the OS entropy source fails.
             pub fn generate() -> Result<Self, IdError> {
-                Uuid::new_v4().map(Self).map_err(IdError::Entropy)
+                Uuid::new_v4()
+                    .map_err(IdError::Entropy)
+                    .and_then(admitted)
+                    .map(Self)
             }
 
             /// Rehydrates an identifier from its raw 16 network-order bytes.
             ///
-            /// This is the deserialization path for recorded values; it
-            /// imposes no version bits, mirroring `Uuid`'s `From<[u8; 16]>`.
-            #[must_use]
-            pub fn from_bytes(raw: [u8; 16]) -> Self {
-                Self(Uuid::from(raw))
+            /// This is the path for recorded and derived values; it imposes no
+            /// version bits, mirroring `Uuid`'s `From<[u8; 16]>`.
+            ///
+            /// # Errors
+            ///
+            /// [`IdError::Nil`] or [`IdError::Max`] for the reserved values.
+            pub fn from_bytes(raw: [u8; 16]) -> Result<Self, IdError> {
+                admitted(Uuid::from(raw)).map(Self)
             }
 
             /// The identifier's raw 16 network-order bytes.
@@ -76,7 +102,10 @@ macro_rules! define_id {
             type Err = IdError;
 
             fn from_str(text: &str) -> Result<Self, Self::Err> {
-                Uuid::parse(text).map(Self).map_err(IdError::Parse)
+                Uuid::parse(text)
+                    .map_err(IdError::Parse)
+                    .and_then(admitted)
+                    .map(Self)
             }
         }
 
@@ -97,9 +126,7 @@ macro_rules! define_id {
                 D: Deserializer<'de>,
             {
                 let text = String::deserialize(deserializer)?;
-                Uuid::parse(&text)
-                    .map(Self)
-                    .map_err(lgwks_serde::de::Error::custom)
+                text.parse().map_err(lgwks_serde::de::Error::custom)
             }
         }
     };
@@ -140,51 +167,161 @@ define_id!(
     OperationId
 );
 
+impl EffectId {
+    /// The local effect identity of `operation`: the same bytes, so a resumed
+    /// run rebuilds the identity it recorded. An operation id is already an
+    /// admitted value, so nothing here can be refused.
+    #[must_use]
+    pub const fn of_operation(operation: OperationId) -> Self {
+        Self(operation.0)
+    }
+}
+
+/// What marks a framed digest in text; a digest written before larry#479 has no mark.
+const FRAMED_MARK: &str = "v2:";
+
+/// What a digest is of. Each kind is its own domain, so one preimage read as two
+/// kinds gives two digests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DigestKind {
+    /// A caller's own parts ([`ContentDigest::over`]).
+    Parts,
+    /// A command's kind tag and payload.
+    CommandContent,
+    /// A command's scoped envelope.
+    CommandEnvelope,
+    /// An event's kind tag and payload.
+    EventPayload,
+    /// A terminal receipt's fields.
+    TerminalReceipt,
+    /// A consumer's empty history for one tenant.
+    ConsumerOrigin,
+    /// A consumer's chained history prefix.
+    ConsumerPrefix,
+    /// One journal entry as a consumer chains it.
+    ConsumerEntry,
+}
+
+impl DigestKind {
+    /// The domain string framed ahead of the parts. It stands in for a BLAKE3
+    /// `derive_key` context, which lgwks_std does not offer (logicalworks-crates#1176).
+    const fn domain(self) -> &'static str {
+        match self {
+            Self::Parts => "larry/digest/v2/parts",
+            Self::CommandContent => "larry/digest/v2/command-content",
+            Self::CommandEnvelope => "larry/digest/v2/command-envelope",
+            Self::EventPayload => "larry/digest/v2/event-payload",
+            Self::TerminalReceipt => "larry/digest/v2/terminal-receipt",
+            Self::ConsumerOrigin => "larry/digest/v2/consumer-origin",
+            Self::ConsumerPrefix => "larry/digest/v2/consumer-prefix",
+            Self::ConsumerEntry => "larry/digest/v2/consumer-entry",
+        }
+    }
+}
+
+/// How a digest was computed. It travels with the digest, so a stored record is
+/// checked by the rule that wrote it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum DigestFormat {
+    /// The parts concatenated, with no domain of their own: records written before
+    /// larry#479, and the e65 binding family, whose parts carry their own tag and
+    /// are fixed width.
+    Concatenated,
+    /// The domain and then each part, every one behind its length.
+    Framed,
+}
+
 /// A BLAKE3 content digest (32 bytes) over canonical contract content.
 ///
 /// Determinism is inherited from lgwks_std hashing (INV-HASH-DETERMINISTIC):
 /// identical parts always produce an identical digest, which is what makes
-/// dedup decisions and receipt identity replayable (E28, E55).
+/// dedup decisions and receipt identity replayable (E28, E55). A framed digest
+/// is written `v2:<hex>`; bare hex is a digest from before larry#479.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ContentDigest(hash::Digest);
+pub struct ContentDigest {
+    /// The 32 digest bytes.
+    hash: hash::Digest,
+    /// The rule that computed them.
+    format: DigestFormat,
+}
 
 impl ContentDigest {
-    /// Wraps an already-computed lgwks BLAKE3 digest (crate-internal
-    /// rehydration for constructors that stream their parts).
+    /// Hashes `parts` as `kind`: the kind's domain and then each part are length
+    /// framed, so neither a different split nor a different kind gives this digest.
     #[must_use]
-    pub(crate) const fn from_blake3(digest: hash::Digest) -> Self {
-        Self(digest)
+    pub fn of(kind: DigestKind, parts: &[&[u8]]) -> Self {
+        let mut hasher = hash::Hasher::new();
+        hasher.write_framed(kind.domain().as_bytes());
+        for part in parts {
+            hasher.write_framed(part);
+        }
+        Self {
+            hash: hasher.finalize(),
+            format: DigestFormat::Framed,
+        }
     }
 
-    /// Hashes the given byte parts, in order, with BLAKE3.
-    ///
-    /// Callers pass fixed-width parts (or a single trailing variable-width
-    /// part) so concatenation stays unambiguous.
+    /// Hashes a caller's own byte parts, in order, as [`DigestKind::Parts`].
     #[must_use]
     pub fn over(parts: &[&[u8]]) -> Self {
+        Self::of(DigestKind::Parts, parts)
+    }
+
+    /// Hashes the parts concatenated. Only for parts that are unambiguous by
+    /// themselves, and for checking a record written that way.
+    pub(crate) fn concatenated(parts: &[&[u8]]) -> Self {
         let mut hasher = hash::Hasher::new();
         for part in parts {
             hasher.update(part);
         }
-        Self(hasher.finalize())
+        Self {
+            hash: hasher.finalize(),
+            format: DigestFormat::Concatenated,
+        }
+    }
+
+    /// A digest a caller streamed itself over concatenated, self-tagged bytes
+    /// (the e65 payload identity), so it keeps the unmarked form.
+    pub(crate) const fn from_blake3(hash: hash::Digest) -> Self {
+        Self {
+            hash,
+            format: DigestFormat::Concatenated,
+        }
+    }
+
+    /// The digest of `parts` as `kind` under the rule `format` names.
+    pub(crate) fn derive(format: DigestFormat, kind: DigestKind, parts: &[&[u8]]) -> Self {
+        match format {
+            DigestFormat::Concatenated => Self::concatenated(parts),
+            DigestFormat::Framed => Self::of(kind, parts),
+        }
+    }
+
+    /// The rule that computed this digest.
+    pub(crate) const fn format(self) -> DigestFormat {
+        self.format
     }
 
     /// The raw 32 digest bytes.
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; 32] {
-        self.0.as_bytes()
+        self.hash.as_bytes()
     }
 
-    /// Lowercase hex form (64 characters).
+    /// Lowercase hex form of the bytes (64 characters).
     #[must_use]
     pub fn to_hex(&self) -> String {
-        self.0.to_hex()
+        self.hash.to_hex()
     }
 }
 
 impl fmt::Display for ContentDigest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0.to_hex())
+        if self.format == DigestFormat::Framed {
+            f.write_str(FRAMED_MARK)?;
+        }
+        f.write_str(&self.hash.to_hex())
     }
 }
 
@@ -194,7 +331,7 @@ impl Serialize for ContentDigest {
     where
         S: Serializer,
     {
-        serializer.collect_str(&self.0.to_hex())
+        serializer.collect_str(self)
     }
 }
 
@@ -205,8 +342,12 @@ impl<'de> Deserialize<'de> for ContentDigest {
         D: Deserializer<'de>,
     {
         let text = String::deserialize(deserializer)?;
-        hash::Digest::from_hex(&text)
-            .map(Self)
+        let (format, hex) = match text.strip_prefix(FRAMED_MARK) {
+            Some(hex) => (DigestFormat::Framed, hex),
+            None => (DigestFormat::Concatenated, text.as_str()),
+        };
+        hash::Digest::from_hex(hex)
+            .map(|hash| Self { hash, format })
             .map_err(lgwks_serde::de::Error::custom)
     }
 }
@@ -221,25 +362,27 @@ mod tests {
     ];
 
     #[test]
-    fn same_bytes_rehydrate_to_equal_identifiers() {
-        let run_a = RunId::from_bytes(RAW);
-        let run_b = RunId::from_bytes(RAW);
+    fn same_bytes_rehydrate_to_equal_identifiers() -> Result<(), IdError> {
+        let run_a = RunId::from_bytes(RAW)?;
+        let run_b = RunId::from_bytes(RAW)?;
         assert_eq!(run_a, run_b);
+        Ok(())
     }
 
     #[test]
-    fn identifier_kinds_are_distinct_newtypes() {
+    fn identifier_kinds_are_distinct_newtypes() -> Result<(), IdError> {
         // Distinct kinds over the same bytes are equal to themselves but
         // cannot be assigned to each other; the type system enforces it.
-        let run = RunId::from_bytes(RAW);
-        let tenant = TenantId::from_bytes(RAW);
-        assert_eq!(run, RunId::from_bytes(run.as_bytes().to_owned()));
-        assert_eq!(tenant, TenantId::from_bytes(tenant.as_bytes().to_owned()));
+        let run = RunId::from_bytes(RAW)?;
+        let tenant = TenantId::from_bytes(RAW)?;
+        assert_eq!(run, RunId::from_bytes(run.as_bytes().to_owned())?);
+        assert_eq!(tenant, TenantId::from_bytes(tenant.as_bytes().to_owned())?);
+        Ok(())
     }
 
     #[test]
-    fn display_roundtrips_through_parse() {
-        let id = TenantId::from_bytes(RAW);
+    fn display_roundtrips_through_parse() -> Result<(), IdError> {
+        let id = TenantId::from_bytes(RAW)?;
         let text = id.to_string();
         assert_eq!(text.len(), 36);
         let parsed = text.parse::<TenantId>();
@@ -247,6 +390,7 @@ mod tests {
             matches!(parsed, Ok(ref value) if *value == id),
             "canonical display must parse: {parsed:?}"
         );
+        Ok(())
     }
 
     #[test]
@@ -282,7 +426,7 @@ mod tests {
     #[cfg(feature = "serde")]
     #[test]
     fn identifiers_and_digests_roundtrip_through_json() -> Result<(), Box<dyn std::error::Error>> {
-        let id = RunId::from_bytes(RAW);
+        let id = RunId::from_bytes(RAW)?;
         let decoded: RunId = lgwks_std::json::from_str(&lgwks_std::json::to_string(&id)?)?;
         assert_eq!(decoded, id, "identifier must roundtrip through JSON");
 

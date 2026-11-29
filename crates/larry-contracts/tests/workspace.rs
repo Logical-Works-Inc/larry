@@ -1,6 +1,10 @@
 //! Public-interface falsifiers for the bounded workspace/Continue boundary.
 //! Test owners exercise the adapter contract; they are not live Moo evidence.
 
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
+
+use admitted::admitted;
 use larry_contracts::ids::{CommandId, ContentDigest, OperationId, RunId, TenantId, WorkspaceId};
 use larry_contracts::state::RunState;
 use larry_contracts::workspace::{
@@ -13,23 +17,24 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn scope(tenant: u8, workspace: u8) -> WorkspaceScope {
     WorkspaceScope::new(
-        TenantId::from_bytes([tenant; 16]),
-        WorkspaceId::from_bytes([workspace; 16]),
+        admitted(TenantId::from_bytes, [tenant; 16]),
+        admitted(WorkspaceId::from_bytes, [workspace; 16]),
     )
 }
 
 fn run(number: usize) -> RunId {
-    let mut bytes = [0; 16];
+    // A non-zero lead keeps run zero off the nil UUID and keeps the numeric order.
+    let mut bytes = [1; 16];
     let encoded = number.to_be_bytes();
     let offset = 8usize.saturating_sub(encoded.len());
     for (slot, byte) in bytes.iter_mut().skip(offset).zip(encoded) {
         *slot = byte;
     }
-    RunId::from_bytes(bytes)
+    admitted(RunId::from_bytes, bytes)
 }
 
 fn command(number: usize) -> CommandId {
-    CommandId::from_bytes(*run(number).as_bytes())
+    admitted(CommandId::from_bytes, *run(number).as_bytes())
 }
 
 fn version(revision: u64) -> WorkVersion {
@@ -80,7 +85,7 @@ impl MooWorkspaceAdapter for RecordingOwner {
         let mut receipt = ContinueReceipt::new(
             request,
             version,
-            OperationId::from_bytes(*request.command.as_bytes()),
+            admitted(OperationId::from_bytes, *request.command.as_bytes()),
         );
         if self.corrupt_receipt {
             receipt.request.scope = scope(9, 9);

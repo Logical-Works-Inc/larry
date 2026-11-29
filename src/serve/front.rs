@@ -143,7 +143,8 @@ fn ended<E: std::fmt::Display>(joined: Result<Closed, E>) -> Closed {
 }
 
 /// Takes `listener`'s connections and carries each to the plaintext `edge` until `closing`, then
-/// lets the open ones finish for [`Limits::drain`] and aborts the rest.
+/// lets the open ones finish for [`Limits::drain`] and aborts the rest. Each refused accept is
+/// `said` as one line.
 ///
 /// # Errors
 ///
@@ -154,6 +155,7 @@ pub(super) async fn serve(
     config: Arc<ServerConfig>,
     limits: Limits,
     closing: CancellationToken,
+    said: impl Fn(&lgwks_std::json::Value),
 ) -> io::Result<Tally> {
     listener.set_nonblocking(true)?;
     let listener = TcpListener::from_std(listener)?;
@@ -180,7 +182,7 @@ pub(super) async fn serve(
                 Err(cause) => {
                     tally.accept_failed = tally.accept_failed.saturating_add(1);
                     let line = lgwks_std::json::json!({ "tls_accept_failed": cause.to_string() });
-                    super::emit("accept", &line);
+                    said(&line);
                     clock.sleep(ACCEPT_BACKOFF).await;
                 }
             },

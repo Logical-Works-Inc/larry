@@ -14,12 +14,10 @@
 //! - **Records are bounded.** A record accepts at most
 //!   [`MAX_CAUSAL_PARENTS`] causal parents (Cell 05 resource bounds).
 
-use lgwks_std::hash;
-
 #[cfg(feature = "serde")]
 use crate::decode::{DecodeError, same_digest};
 use crate::error::{OrderingError, SequenceError};
-use crate::ids::{ContentDigest, RunId, TenantId};
+use crate::ids::{ContentDigest, DigestFormat, DigestKind, RunId, TenantId};
 
 #[cfg(feature = "serde")]
 use lgwks_std::json::serde::{Deserialize, Serialize};
@@ -212,13 +210,14 @@ impl TryFrom<EventFields> for Event {
     type Error = DecodeError;
 
     fn try_from(stored: EventFields) -> Result<Self, Self::Error> {
-        let event = Self::new(
+        let event = Self::built(
             stored.tenant,
             stored.run,
             stored.sequence,
             stored.causal_parents,
             stored.kind,
             stored.payload,
+            stored.payload_digest.format(),
         )?;
         same_digest(
             "event payload",
@@ -245,9 +244,30 @@ impl Event {
         tenant: TenantId,
         run: RunId,
         sequence: EventSequence,
+        causal_parents: Vec<CausalRef>,
+        kind: EventKind,
+        payload: Box<[u8]>,
+    ) -> Result<Self, OrderingError> {
+        Self::built(
+            tenant,
+            run,
+            sequence,
+            causal_parents,
+            kind,
+            payload,
+            DigestFormat::Framed,
+        )
+    }
+
+    /// [`Event::new`] with the payload digest computed under `format`.
+    fn built(
+        tenant: TenantId,
+        run: RunId,
+        sequence: EventSequence,
         mut causal_parents: Vec<CausalRef>,
         kind: EventKind,
         payload: Box<[u8]>,
+        format: DigestFormat,
     ) -> Result<Self, OrderingError> {
         causal_parents.sort_unstable();
         causal_parents.dedup();
@@ -257,10 +277,8 @@ impl Event {
                 max: MAX_CAUSAL_PARENTS,
             });
         }
-        let mut hasher = hash::Hasher::new();
-        hasher.update(&[kind.tag()]);
-        hasher.update(&payload);
-        let payload_digest = ContentDigest::from_blake3(hasher.finalize());
+        let payload_digest =
+            ContentDigest::derive(format, DigestKind::EventPayload, &[&[kind.tag()], &payload]);
         Ok(Self(EventFields {
             tenant,
             run,
@@ -318,13 +336,14 @@ impl Event {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::admitted::admitted;
 
     fn rid(byte: u8) -> RunId {
-        RunId::from_bytes([byte; 16])
+        admitted(RunId::from_bytes, [byte; 16])
     }
 
     fn tid() -> TenantId {
-        TenantId::from_bytes([0xEE; 16])
+        admitted(TenantId::from_bytes, [0xEE; 16])
     }
 
     fn causal(run: RunId, sequence: u64) -> CausalRef {

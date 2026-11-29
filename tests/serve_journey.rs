@@ -30,6 +30,9 @@ mod tls;
 #[path = "support/tls_client.rs"]
 mod tls_client;
 
+#[path = "serve_journey/events.rs"]
+mod events;
+
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};

@@ -11,14 +11,16 @@
 //! digests; the signal watcher re-reads the store on SIGHUP and swaps it. The
 //! edge has no TLS, so with a certificate the edge takes a loopback port of its
 //! own and [`front`] takes the public one; without one a bearer key is only ever
-//! served inside this host.
+//! served inside this host. What the host did is said and counted by `observe`
+//! (larry#727, ADR 0189).
 
 mod error;
 mod front;
+mod observe;
 mod tls;
 
 use std::collections::BTreeMap;
-use std::io::{self, Write as _};
+use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::sync::{Arc, RwLock};
 
@@ -27,9 +29,10 @@ use lgwks_bot::rt::edge::EdgeStop;
 use lgwks_bot::rt::sync::CancellationToken;
 use lgwks_std::hash::Digest;
 
-use crate::executor::{ExecError, state_ledger};
+use crate::executor::{ExecError, admit_name, state_ledger};
 
 pub use error::ServeError;
+use observe::{Observed, Refusal, Route};
 
 /// The variable naming the address `larry serve` binds.
 const ADDR_VAR: &str = "LARRY_SERVE_ADDR";
@@ -48,6 +51,9 @@ pub const HEALTH_PATH: &str = "/healthz";
 
 /// The path that answers who a key names.
 const WHOAMI_PATH: &str = "/whoami";
+
+/// The path that answers a tenant's own counts.
+const METRICS_PATH: &str = "/metrics";
 
 /// The app's name on the edge.
 const APP_NAME: &str = "larry";
@@ -186,10 +192,11 @@ impl Keys {
     /// The principal `token` names for `tenant`: the tenant, when the token hashes
     /// to [`Keys::stored`] in constant time and the tenant holds a key. The compare
     /// runs for an unknown tenant too, so the answer does not show which names hold
-    /// keys.
+    /// keys. A name that spells the nil or max UUID is no principal, whatever the
+    /// store holds for it (larry#480).
     fn admit(&self, tenant: &str, token: &str) -> Option<Principal> {
         let matched = lgwks_std::hash::blake3(token.as_bytes()).ct_eq(self.stored(tenant));
-        if matched && self.digests.contains_key(tenant) {
+        if matched && self.digests.contains_key(tenant) && admit_name(tenant).is_ok() {
             Principal::new(tenant)
         } else {
             None
@@ -222,13 +229,25 @@ fn reload(snapshot: &RwLock<Keys>, state: &str) -> Result<usize, ServeError> {
     outcome.map(|()| count)
 }
 
-/// Refuses a tenant name the edge would refuse, before any store is touched.
-fn check_tenant(name: &str) -> Result<(), ServeError> {
-    let valid = (1..=MAX_TENANT_BYTES).contains(&name.len())
+/// Whether `tenant` holds a key in the snapshot; a poisoned one holds none.
+fn keyed(snapshot: &RwLock<Keys>, tenant: &str) -> bool {
+    match snapshot.read() {
+        Ok(keys) => keys.digests.contains_key(tenant),
+        Err(std::sync::PoisonError { .. }) => false,
+    }
+}
+
+/// Whether `name` is a tenant name the edge reads.
+fn is_tenant(name: &str) -> bool {
+    (1..=MAX_TENANT_BYTES).contains(&name.len())
         && name
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
-    if valid {
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+/// Refuses a tenant name the edge would refuse, before any store is touched.
+fn check_tenant(name: &str) -> Result<(), ServeError> {
+    if is_tenant(name) {
         Ok(())
     } else {
         Err(ServeError::BadTenant {
@@ -243,6 +262,7 @@ fn check_tenant(name: &str) -> Result<(), ServeError> {
 /// # Errors
 ///
 /// [`ServeError::BadTenant`] for a name the edge would refuse,
+/// [`ServeError::ReservedTenant`] for one that spells the nil or max UUID,
 /// [`ServeError::Entropy`] when the OS has none, [`ServeError::KeysFull`] for a
 /// new tenant when the store holds [`MAX_TENANT_KEYS`] keys (a rotation still
 /// succeeds), and [`ServeError::Store`] when the store fails.
@@ -251,6 +271,9 @@ pub fn issue_key(
     tenant: &str,
 ) -> Result<String, ServeError> {
     check_tenant(tenant)?;
+    // Not part of `check_tenant`: a revoke must still remove a key an older
+    // build stored under such a name.
+    admit_name(tenant).map_err(|cause| ServeError::ReservedTenant { cause })?;
     let secret = lgwks_std::random::bytes::<KEY_BYTES>().map_err(ServeError::Entropy)?;
     let key = format!("{KEY_PREFIX}{}", lgwks_std::hex::encode(secret));
     let digest = lgwks_std::hash::blake3(key.as_bytes()).to_hex();
@@ -289,60 +312,48 @@ pub fn revoke_key(read: impl Fn(&str) -> Option<String>, tenant: &str) -> Result
 }
 
 /// The routes Larry serves, each a transition on its tenant's cell, behind the
-/// key check.
-fn app(snapshot: Arc<RwLock<Keys>>) -> App<()> {
+/// key check. The check tells `observed` of each refusal and each route of the
+/// request it answered.
+fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
+    let refusals = Arc::clone(observed);
+    let health = Arc::clone(observed);
+    let whoami = Arc::clone(observed);
+    let metrics = Arc::clone(observed);
     App::new(APP_NAME)
         .authenticate(move |tenant: &str, headers: &RequestHeaders<'_>| {
-            judge(&snapshot, tenant, headers.bearer()?)
-        })
-        .route(Method::GET, HEALTH_PATH, |_: &mut (), (): ()| {
-            vec![Effect::reply(200, HEALTH_BODY.as_bytes().to_vec())]
+            let bearer = headers.bearer();
+            let who = bearer.and_then(|token| judge(&snapshot, tenant, token));
+            if who.is_none() {
+                let why = Refusal::of(keyed(&snapshot, tenant), bearer.is_some());
+                refusals.refused(tenant, why);
+            }
+            who
         })
         .route_as(
             Method::GET,
+            HEALTH_PATH,
+            move |_: &mut (), who: &Principal, (): ()| {
+                health.served(who.as_str(), Route::Health);
+                vec![Effect::reply(200, HEALTH_BODY.as_bytes().to_vec())]
+            },
+        )
+        .route_as(
+            Method::GET,
             WHOAMI_PATH,
-            |_: &mut (), who: &Principal, (): ()| {
+            move |_: &mut (), who: &Principal, (): ()| {
+                whoami.served(who.as_str(), Route::Whoami);
                 let body = lgwks_std::json::json!({ "principal": who.as_str() });
                 vec![Effect::reply(200, body.to_string().into_bytes())]
             },
         )
-}
-
-/// The one line a reload prints on standard output: how many tenants hold a key
-/// now, or why none do.
-fn announce_reload(outcome: &Result<usize, ServeError>) {
-    let line = match *outcome {
-        Ok(count) => lgwks_std::json::json!({ "reloaded": true, "keyed_tenants": count }),
-        Err(ref cause) => lgwks_std::json::json!({
-            "reloaded": false,
-            "keyed_tenants": 0,
-            "refused": cause.to_string(),
-        }),
-    };
-    emit("reload", &line);
-}
-
-/// Prints one JSON `line` of the running host on standard output. A closed log
-/// pipe must not stop the server (larry#338), so a failed write is reported on
-/// standard error and the host keeps serving.
-fn emit(what: &str, line: &lgwks_std::json::Value) {
-    let mut out = io::stdout().lock();
-    if let Err(cause) = writeln!(out, "{line}").and_then(|()| out.flush()) {
-        report_line_fault(what, &cause);
-    }
-}
-
-/// Reports a line that could not be written on standard error, the operator's
-/// channel. A stderr that also fails leaves the trace as the one record, and the
-/// host keeps serving (larry#338).
-fn report_line_fault(what: &str, cause: &io::Error) {
-    let mut err = io::stderr().lock();
-    if let Err(second) = writeln!(
-        err,
-        "larry serve: {what} line could not be written: {cause}"
-    ) {
-        lgwks_std::trace::warn!(%second, %cause, what, "serve: no stream takes the line");
-    }
+        .route_as(
+            Method::GET,
+            METRICS_PATH,
+            move |_: &mut (), who: &Principal, (): ()| {
+                metrics.served(who.as_str(), Route::Metrics);
+                vec![Effect::reply(200, metrics.metrics(who.as_str()))]
+            },
+        )
 }
 
 /// The signals `larry serve` watches, registered before the serving line is
@@ -433,18 +444,20 @@ fn behind_front(
 
 /// `larry serve`: bind, register the stop and reload signals, `announce` the origin
 /// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
-/// and drain. Each SIGHUP re-reads the key store and prints one reload line. With a
-/// certificate the origin is `https` and a stop prints one line counting how the
-/// TLS connections ended.
+/// and drain. Each SIGHUP re-reads the key store and prints one reload line, and each
+/// refused bearer and answered route prints one event line. With a certificate the
+/// origin is `https` and a stop prints one line counting how the TLS connections ended.
 ///
 /// The signal watcher and the TLS front are scoped threads the scope joins before
-/// this returns, so no task outlives the serve.
+/// this returns. The line writer is joined too, unless its reader has stopped
+/// reading, when the process exit ends it.
 ///
 /// # Errors
 ///
 /// [`ServeError::Bind`], [`ServeError::Signal`], [`ServeError::Announce`] from
 /// `announce`, [`ServeError::Front`] from the TLS front, [`ServeError::Watcher`]
-/// when the watcher panicked, or [`ServeError::Host`] from the edge.
+/// when the watcher panicked, [`ServeError::Writer`] when the line writer cannot
+/// start or panicked, or [`ServeError::Host`] from the edge.
 pub fn run(
     settings: Settings,
     announce: impl FnOnce(&str, usize) -> io::Result<()>,
@@ -462,22 +475,25 @@ pub fn run(
         .map_err(ServeError::Announce)?;
     let state = settings.state;
     let snapshot = Arc::new(RwLock::new(settings.keys));
-    let app = app(Arc::clone(&snapshot));
+    let (observed, writer) = observe::start()?;
+    let app = app(Arc::clone(&snapshot), &observed);
     let stop = EdgeStop::new();
     let done = CancellationToken::new();
     let closing = CancellationToken::new();
-    std::thread::scope(|scope| {
+    let served = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
-            signals.wait(&done, || announce_reload(&reload(&snapshot, &state)));
+            signals.wait(&done, || observed.reloaded(&reload(&snapshot, &state)));
             closing.cancel();
             stop.stop();
         });
         let front = fronted.map(|(public, edge, config)| {
             let (closing, done) = (closing.clone(), done.clone());
+            let lines = Arc::clone(&observed);
             scope.spawn(move || {
                 let limits = front::Limits::SERVE;
+                let said = move |line: &lgwks_std::json::Value| lines.front(line);
                 let served = lgwks_bot::rt::runtime::block_on(front::serve(
-                    public, edge, config, limits, closing,
+                    public, edge, config, limits, closing, said,
                 ));
                 // A front that failed leaves no way in, so the host stops.
                 if served.is_err() {
@@ -498,10 +514,12 @@ pub fn run(
                 .map_err(|panic| io::Error::other(crate::panic_text(&*panic)))
                 .and_then(|served| served)
                 .map_err(ServeError::Front)?;
-            emit("tally", &tally.line());
+            observed.front(&tally.line());
         }
         served
-    })
+    });
+    let written = writer.finish(&observed);
+    served.and(written)
 }
 
 #[cfg(test)]
@@ -515,6 +533,7 @@ mod tests {
 
     use super::{
         ADDR_VAR, HEALTH_BODY, Keys, ServeError, Settings, app, check_tenant, default_addr, judge,
+        keyed, observe,
     };
 
     /// Keys for each of `names`, each holding `lk_<name>`.
@@ -616,6 +635,25 @@ mod tests {
         assert!(keys.admit("alpha", "").is_none(), "an empty key is refused");
     }
 
+    /// A key an older build stored under a name that spells the nil or max UUID
+    /// admits nobody, its own key included, while its neighbour is still admitted.
+    #[test]
+    fn a_stored_nil_tenant_key_admits_nobody() {
+        let nil = "00000000-0000-0000-0000-000000000000";
+        let max = "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF";
+        let keys = keys_for(&[nil, max, "alpha"]);
+        for reserved in [nil, max] {
+            assert!(
+                keys.admit(reserved, &format!("lk_{reserved}")).is_none(),
+                "{reserved}: a reserved name is no principal"
+            );
+        }
+        assert!(
+            keys.admit("alpha", "lk_alpha").is_some(),
+            "a neighbour is still admitted"
+        );
+    }
+
     #[test]
     fn sim_unknown_tenant_takes_the_compare_path_for_every_seed() -> Result<(), Box<dyn Error>> {
         let keys = keys_for(&["alpha", "beta", "gamma"]);
@@ -675,11 +713,28 @@ mod tests {
             judge(&snapshot, "alpha", "lk_alpha").is_none(),
             "a poisoned snapshot admits even the right key"
         );
+        assert!(
+            !keyed(&snapshot, "alpha"),
+            "and counts no refusal for the names it cannot read"
+        );
     }
 
     #[test]
-    fn the_app_passes_its_own_check() -> Result<(), lgwks_bot::app::AppError> {
-        app(Arc::new(RwLock::new(keys_for(&[])))).check()
+    fn the_app_passes_its_own_check_and_the_probes_are_not_counted() -> Result<(), Box<dyn Error>> {
+        let (observed, writer) = observe::start()?;
+        app(Arc::new(RwLock::new(keys_for(&[]))), &observed).check()?;
+        let counted: lgwks_std::json::Value =
+            lgwks_std::json::from_slice(&observed.metrics("app.probe"))?;
+        let answered = counted.get("served_total").ok_or("served counts")?;
+        for path in ["/healthz", "/whoami", "/metrics"] {
+            assert_eq!(
+                answered.get(path),
+                Some(&lgwks_std::json::Value::from(0)),
+                "the check's probe of {path} is no request"
+            );
+        }
+        writer.finish(&observed)?;
+        Ok(())
     }
 
     #[test]

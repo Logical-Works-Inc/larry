@@ -78,10 +78,11 @@ impl Host {
 
     /// Stops the host with SIGTERM and reads the line counting how its connections ended.
     fn stop(&mut self) -> Result<Value, Box<dyn Error>> {
+        self.serving.signal("TERM")?;
+        let line: Value = json::from_str(&self.serving.next_line()?)?;
         let (status, stderr) = self.serving.signal_and_wait("TERM")?;
         assert!(status.success(), "SIGTERM exits 0: {status}, {stderr}");
         assert!(stderr.is_empty(), "a clean stop prints no error: {stderr}");
-        let line: Value = json::from_str(&self.serving.next_line()?)?;
         Ok(line.get("tls").ok_or("a stop prints its tally")?.clone())
     }
 }
@@ -144,6 +145,12 @@ fn a_bearer_request_succeeds_over_tls_and_plaintext_on_that_port_fails() -> Test
         refused,
         (true, String::from("name yourself 401")),
         "a wrong key over TLS is refused as before"
+    );
+    let served: Value = json::from_str(&host.serving.next_raw_line()?)?;
+    assert_eq!(
+        served.get("event"),
+        Some(&Value::from("served")),
+        "a request over TLS is one event line, as in plaintext"
     );
     let tally = host.stop()?;
     assert_eq!(

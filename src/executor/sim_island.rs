@@ -20,6 +20,7 @@ use crate::executor::gate::{self, Subject, admit_and_run};
 use crate::executor::prepared::prepare;
 use crate::executor::receipt::Seal;
 use crate::executor::recovery::journal_path;
+use crate::executor::rlimit::CommandLimits;
 use crate::executor::run::{CommandResult, RunHooks, run_command};
 use crate::executor::session::run_session;
 use crate::executor::sim_tree::{
@@ -147,7 +148,7 @@ impl Rig {
             Duration::from_secs(60),
             &self.ledger,
             id,
-            RunHooks::new(&|| false, None),
+            RunHooks::new(&|| false, None, CommandLimits::SHIPPED),
         )
     }
 

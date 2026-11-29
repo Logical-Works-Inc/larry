@@ -624,6 +624,7 @@ fn a_stop_aborts_a_connection_that_outlives_the_drain() -> SimResult {
             Arc::clone(&ends.server),
             limits,
             closing.clone(),
+            |_: &lgwks_std::json::Value| {},
         );
         let held = async {
             let mut client = Client::new(&ends.client, TcpStream::connect(public).await?)?;

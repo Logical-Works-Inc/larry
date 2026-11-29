@@ -28,6 +28,7 @@ use lgwks_macros::Error;
 use lgwks_std::seeded::Seeded;
 
 use super::super::owner::TaskOwner;
+use crate::admitted::admitted;
 use crate::executor::fence_control::{FenceControl, read, report_line};
 use crate::executor::receipt::seeded_key;
 use crate::executor::{ExecError, Report};
@@ -131,20 +132,20 @@ fn denied_line(case: &Denial) -> Result<String, DenialSimError> {
         BudgetUnit::Requests,
         case.budget,
     );
-    let tenant = TenantId::from_bytes([9; 16]);
+    let tenant = admitted(TenantId::from_bytes, [9; 16]);
     let clock = Clock::virtual_at(Duration::from_secs(NOW));
     let mut runtime: Runtime<FoldProjection, _> = Runtime::new(settings, Unseen, clock)?;
     let proposal = WorkProposal::new(
-        RunId::from_bytes([9; 16]),
+        admitted(RunId::from_bytes, [9; 16]),
         tenant,
-        OperationId::from_bytes([9; 16]),
+        admitted(OperationId::from_bytes, [9; 16]),
         scopes(&[Scope::FileWrite]),
         1,
         case.unit,
         ReconciliationStrategy::RequiresHuman,
     );
     let command = Command::new(
-        CommandId::from_bytes([9; 16]),
+        admitted(CommandId::from_bytes, [9; 16]),
         tenant,
         Vec::new(),
         CommandContent::new(
@@ -159,7 +160,7 @@ fn denied_line(case: &Denial) -> Result<String, DenialSimError> {
         true,
         false,
     )
-    .authenticated(WorkerId::from_bytes([7; 16]));
+    .authenticated(admitted(WorkerId::from_bytes, [7; 16]));
     runtime.submit_protocol(&offer, command, None)?;
     let tick = runtime.tick()?;
     assert!(tick.authorized().is_empty(), "a denied command ran");
@@ -250,9 +251,9 @@ fn sim_every_recorded_denial_reason_is_one_named_line() -> TestResult {
 /// An intent the task owner is asked about, its identity drawn from one byte.
 fn intent(byte: u8, tenant: TenantId) -> EffectIntent {
     EffectIntent::new(
-        EffectId::from_bytes([byte; 16]),
-        OperationId::from_bytes([byte; 16]),
-        RunId::from_bytes([byte; 16]),
+        admitted(EffectId::from_bytes, [byte; 16]),
+        admitted(OperationId::from_bytes, [byte; 16]),
+        admitted(RunId::from_bytes, [byte; 16]),
         tenant,
         ReconciliationStrategy::RequiresHuman,
         SecurityEpoch::INITIAL,
@@ -278,7 +279,7 @@ fn body(succeeds: bool, runs: Rc<Cell<u32>>) -> impl FnOnce() -> Result<Report, 
 /// second run or an invented success (CWE-639, CWE-837, larry#76).
 #[test]
 fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResult {
-    let tenant = TenantId::from_bytes([4; 16]);
+    let tenant = admitted(TenantId::from_bytes, [4; 16]);
     let granted = Cap::new(String::from("larry.owner"));
     let proof = GrantSet::empty()
         .grant(granted.clone())
@@ -301,7 +302,7 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
         let unknown = EffectOutcome::Unknown { operation };
         assert_eq!(
             owner.dispatch_bound(
-                &intent(4, TenantId::from_bytes([5; 16])),
+                &intent(4, admitted(TenantId::from_bytes, [5; 16])),
                 &proof,
                 &required,
                 at
@@ -347,7 +348,7 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
 /// every call and nothing runs; it is never bound by its raw bytes (CWE-59, larry#496).
 #[test]
 fn an_unresolvable_repo_path_is_a_binding_error_and_nothing_runs() {
-    let tenant = TenantId::from_bytes([6; 16]);
+    let tenant = admitted(TenantId::from_bytes, [6; 16]);
     let runs = Rc::new(Cell::new(0_u32));
     let mut owner = TaskOwner {
         repo: Path::new("/larry/no/such/repository"),
