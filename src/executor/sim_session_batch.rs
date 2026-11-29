@@ -414,6 +414,7 @@ fn sim_a_batch_that_takes_no_step_counts_toward_the_refused_bound() -> TestResul
             assert_eq!(ran.ended.stop, Stop::EndTurn, "{case}");
             assert_eq!(ran.requests.len(), 5, "{case}");
             assert_eq!(ran.observer.started.len(), 4, "{case}");
+            assert_eq!(member(&ran, "/session/commands")?, &json!(4), "{case}");
         }
     }
     Ok(())
