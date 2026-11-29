@@ -11,12 +11,13 @@ use std::fs;
 use std::io::Write as _;
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use lgwks_std::json::{self, Value};
 
 use crate::larry_cli::{spawn_larry_args, stderr_of};
+use crate::larry_guard::Larry;
 use crate::origin::{TempDir, fixture};
 use crate::pty::Journey;
 use crate::sealed_report::{denial_lines, flag_of, report_of};
@@ -184,6 +185,60 @@ fn rank(sorted: &[Duration], per_cent: usize) -> f64 {
         Some(sample) => sample.as_secs_f64() * 1000.0,
         None => 0.0,
     }
+}
+
+/// The wrapper that leaves `larry` on a host that cannot confine its commands: macOS refuses a
+/// second Seatbelt profile, and Linux a seventeenth Landlock layer (landlock(7)).
+fn unconfinable() -> Vec<&'static str> {
+    if cfg!(target_os = "macos") {
+        return vec!["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"];
+    }
+    let layer = [
+        "/usr/bin/setpriv",
+        "--landlock-access",
+        "fs",
+        "--landlock-rule",
+        "path-beneath:execute,write-file,read-file,read-dir,remove-dir,remove-file,make-char,\
+make-dir,make-reg,make-sock,make-fifo,make-block,make-sym,refer,truncate:/",
+        "--",
+    ];
+    std::iter::repeat_n(layer, 16).flatten().collect()
+}
+
+/// On a host that cannot confine, the task is refused typed and its command never runs: no
+/// report is sealed and the file it would have written is not there.
+#[test]
+fn a_host_that_cannot_confine_refuses_typed_and_runs_nothing() -> Journey<()> {
+    let (state, origin) = fixture()?;
+    let outside = Outside::new()?;
+    let marker = outside.directory.path().join("ran");
+    let write = format!("printf ran > {}", marker.display());
+    let mut argv = unconfinable();
+    argv.extend([env!("CARGO_BIN_EXE_larry"), "exec"]);
+    let (program, arguments) = argv.split_first().ok_or("a wrapper")?;
+    let mut command = Command::new(program);
+    command
+        .args(arguments)
+        .env_clear()
+        .env("PATH", std::env::var("PATH")?)
+        .env("LARRY_STATE_DIR", state.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = Larry::spawn(&mut command)?;
+    let mut stdin = child.stdin.take().ok_or("a stdin")?;
+    stdin.write_all(task(origin.path(), &[&["sh", "-c", &write]], "").as_bytes())?;
+    drop(stdin);
+    let output = child.wait_with_output()?;
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(1), "a typed refusal: {stderr}");
+    assert!(
+        stderr.contains("the confinement does not hold on this host"),
+        "by name: {stderr}"
+    );
+    assert!(output.stdout.is_empty(), "nothing is sealed");
+    assert!(!marker.exists(), "the command never ran");
+    Ok(())
 }
 
 /// Only the operator's `LARRY_EXEC_OPEN=1` runs a command open and the report says so; any other
