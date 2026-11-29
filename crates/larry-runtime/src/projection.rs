@@ -26,6 +26,7 @@ use larry_contracts::replay::{EffectRequest, ReplayRecord};
 use larry_contracts::state::{RunState, transition};
 
 use crate::error::RuntimeError;
+use crate::journal::retired::Sealed;
 use crate::journal::{Journal, JournalEntry};
 use crate::payload::{
     CommandAcceptedPayload, CommandRefusal, CommandRefusedPayload, JournaledIntent, OutcomePayload,
@@ -85,7 +86,8 @@ pub trait ProjectionBackend {
     /// Same conditions as [`ProjectionBackend::rebuild`].
     fn apply(&mut self, event: &Event) -> Result<(), RuntimeError>;
 
-    /// The current state of `run`.
+    /// The current state of `run`; a retired run answers the state it ended
+    /// in (larry#489).
     fn run_state(&self, run: RunId) -> Option<RunState>;
 
     /// The tenant `run` was recorded under, as the *event* carried it.
@@ -229,6 +231,8 @@ impl RunView {
 pub struct FoldProjection {
     /// Run views keyed in deterministic identity order.
     runs: BTreeMap<RunId, RunView>,
+    /// What each retired run still answers; it holds no view (larry#489).
+    sealed: BTreeMap<RunId, Sealed>,
     /// The operation-to-run witness used by the tick's hot effect lookups.
     operation_runs: BTreeMap<OperationId, RunId>,
     /// Terminal receipts in recorded order.
@@ -261,6 +265,7 @@ impl FoldProjection {
     pub fn new(capacity: usize) -> Self {
         Self {
             runs: BTreeMap::new(),
+            sealed: BTreeMap::new(),
             operation_runs: BTreeMap::new(),
             receipts: Vec::new(),
             receipt_operations: BTreeSet::new(),
@@ -435,6 +440,16 @@ impl ProjectionBackend for FoldProjection {
         self.intents.clear();
         self.presented.clear();
         self.refusals.clear();
+        // Retired runs keep no entries, only what they still answer and what
+        // they spent (larry#489).
+        self.sealed.clone_from(journal.retired().runs());
+        self.reserved.extend(
+            journal
+                .retired()
+                .spent()
+                .iter()
+                .map(|(tenant, spent)| (*tenant, *spent)),
+        );
         for entry in journal.entries() {
             if let JournalEntry::Event(ref event) = *entry {
                 self.apply(event)?;
@@ -456,11 +471,17 @@ impl ProjectionBackend for FoldProjection {
     }
 
     fn run_state(&self, run: RunId) -> Option<RunState> {
-        self.runs.get(&run).map(|view| view.state)
+        match self.runs.get(&run) {
+            Some(view) => Some(view.state),
+            None => self.sealed.get(&run).map(|sealed| sealed.state),
+        }
     }
 
     fn run_tenant(&self, run: RunId) -> Option<TenantId> {
-        self.runs.get(&run).and_then(RunView::tenant)
+        match self.runs.get(&run) {
+            Some(view) => view.tenant,
+            None => self.sealed.get(&run).map(|sealed| sealed.tenant),
+        }
     }
 
     fn run_count(&self) -> usize {
