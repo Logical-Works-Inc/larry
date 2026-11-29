@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::mem::size_of;
 
+use larry_contracts::command::Command;
 use larry_contracts::event::CausalRef;
 use larry_contracts::ids::{ContentDigest, DigestKind, TenantId};
 use lgwks_macros::Error;
@@ -409,13 +410,24 @@ fn entry_digest(entry: &JournalEntry) -> ContentDigest {
 /// Conservatively includes the full decoded enum, parent storage and payload:
 /// what a page accounts and what the journal's byte quota counts.
 pub(crate) fn decoded_size(entry: &JournalEntry) -> usize {
-    let (payload, parents) = match *entry {
-        JournalEntry::Command(ref command) => (
-            command.content().payload().len(),
-            command.causal_parents().len(),
-        ),
-        JournalEntry::Event(ref event) => (event.payload().len(), event.causal_parents().len()),
-    };
+    match *entry {
+        JournalEntry::Command(ref command) => command_size(command),
+        JournalEntry::Event(ref event) => {
+            held_size(event.payload().len(), event.causal_parents().len())
+        }
+    }
+}
+
+/// [`decoded_size`] of the entry that would hold `command`.
+pub(crate) fn command_size(command: &Command) -> usize {
+    held_size(
+        command.content().payload().len(),
+        command.causal_parents().len(),
+    )
+}
+
+/// The decoded size of an entry holding `payload` bytes and `parents` parents.
+fn held_size(payload: usize, parents: usize) -> usize {
     size_of::<JournalEntry>()
         .saturating_add(size_of::<ConsumerRecord<'_>>())
         .saturating_add(payload)

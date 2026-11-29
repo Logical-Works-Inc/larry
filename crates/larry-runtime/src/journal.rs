@@ -45,9 +45,20 @@ use larry_contracts::error::CommandError;
 use larry_contracts::event::{Event, EventSequence, assign_sequence, validate_append};
 use larry_contracts::ids::{CommandId, RunId};
 
-use crate::consumer::decoded_size;
+use crate::consumer::{command_size, decoded_size};
 use crate::error::RuntimeError;
 use retired::Retired;
+
+/// The part of each ceiling new work leaves free, and where retiring starts.
+const WARNED: usize = 5;
+
+/// The part of each ceiling a run that starts leaves free.
+const STARTED: usize = 10;
+
+/// `most` less one `part`th of it.
+fn all_but(most: usize, part: usize) -> usize {
+    most.saturating_sub(most.div_euclid(part))
+}
 
 /// One recorded journal entry, in the order it was recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +99,9 @@ pub struct Journal {
     quota: usize,
     /// Set when an append was refused for room; a retirement clears it.
     starved: bool,
+    /// Set when a fact arrived that no admission has swept for yet: only a fact
+    /// can finish a run.
+    unswept: bool,
     /// What still refuses the runs whose entries left.
     retired: Retired,
     /// The file every entry reaches before the index, when opened durable.
@@ -117,6 +131,7 @@ impl Clone for Journal {
             bytes: self.bytes,
             quota: self.quota,
             starved: self.starved,
+            unswept: self.unswept,
             retired: self.retired.clone(),
             durable: None,
             refused: self.refused,
@@ -315,6 +330,7 @@ impl Journal {
             bytes: 0,
             quota: crate::MAX_JOURNAL_BYTES,
             starved: false,
+            unswept: false,
             retired: Retired::default(),
             durable: None,
             refused: false,
@@ -373,8 +389,54 @@ impl Journal {
     /// of either ceiling, where Cell 05 warns, or refused an append for room
     /// since its last retirement.
     pub(crate) fn is_pressed(&self) -> bool {
-        let warned = |used: usize, most: usize| used >= most.saturating_sub(most.div_euclid(5));
-        self.starved || warned(self.entries.len(), self.capacity) || warned(self.bytes, self.quota)
+        self.starved
+            || self.entries.len() >= all_but(self.capacity, WARNED)
+            || self.bytes >= all_but(self.quota, WARNED)
+    }
+
+    /// Takes `command` as new work only while a fifth of each ceiling stays free
+    /// for the facts that finish what is already admitted (Cell 05, larry#764).
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::JournalFull`] or [`RuntimeError::JournalBytesFull`],
+    /// naming the line of the reserve; the journal is then pressed.
+    pub(crate) fn admit_room(&mut self, command: &Command) -> Result<(), RuntimeError> {
+        let room = self.spare(command_size(command), WARNED);
+        self.starved = self.starved || room.is_err();
+        room
+    }
+
+    /// True once for each batch of facts: a refused admission retires finished
+    /// runs only when one could have finished since it last looked, so a caller
+    /// retrying against a full journal costs no walk of its history.
+    pub(crate) fn take_unswept(&mut self) -> bool {
+        std::mem::take(&mut self.unswept)
+    }
+
+    /// Whether a run may start: a tenth of each ceiling stays free for its facts
+    /// and those of the work already started (larry#764).
+    ///
+    /// # Errors
+    ///
+    /// As [`Journal::admit_room`].
+    pub(crate) fn start_room(&self) -> Result<(), RuntimeError> {
+        self.spare(0, STARTED)
+    }
+
+    /// Refused when one more entry of `bytes` bytes would leave less than one
+    /// `part`th of either ceiling free.
+    fn spare(&self, bytes: usize, part: usize) -> Result<(), RuntimeError> {
+        let entries = all_but(self.capacity, part);
+        if self.entries.len() >= entries {
+            return Err(RuntimeError::JournalFull { capacity: entries });
+        }
+        let limit = all_but(self.quota, part);
+        let needed = self.bytes.saturating_add(bytes);
+        if needed > limit {
+            return Err(RuntimeError::JournalBytesFull { limit, needed });
+        }
+        Ok(())
     }
 
     /// The number of recorded entries.
@@ -496,6 +558,7 @@ impl Journal {
         validate_append(self.last_sequence(run), event.sequence())?;
         let sequence = event.sequence();
         self.append_indexed(JournalEntry::Event(event))?;
+        self.unswept = true;
         self.last_sequence.insert(run, sequence);
         Ok(())
     }

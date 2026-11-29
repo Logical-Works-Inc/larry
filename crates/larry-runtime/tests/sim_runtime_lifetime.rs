@@ -9,6 +9,8 @@ mod support;
 
 #[path = "../../../tests/support/ps.rs"]
 mod ps;
+#[path = "sim_runtime_lifetime/quota.rs"]
+mod quota;
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -547,9 +549,11 @@ fn a_journal_at_its_byte_ceiling_refuses_typed() -> Sim {
                 Err(error) => break error,
             }
         };
+        // New work stops at four fifths of the quota (Cell 05).
+        let line = quota - quota.div_euclid(5);
         assert!(
             matches!(refusal, RuntimeError::JournalBytesFull { limit, needed }
-                if limit == quota && needed > quota),
+                if limit == line && needed > line),
             "seed {seed}: {refusal:?}"
         );
         let held = runtime.journal().len();
