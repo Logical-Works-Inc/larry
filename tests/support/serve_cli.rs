@@ -18,12 +18,11 @@ use std::time::Duration;
 use lgwks_deps::storefront::rusqlite;
 use lgwks_std::json::{self, Value};
 
-#[path = "temp_dir.rs"]
-mod temp_dir;
-pub(crate) use temp_dir::TempDir;
-
 use crate::coverage::forward;
 use crate::larry_guard::Larry;
+// Each test binary that includes this file declares `temp_dir` at its root, so the guard
+// is loaded once however many support files share it.
+pub(crate) use crate::temp_dir::TempDir;
 
 /// How long one exchange may take before the host is called broken: a bound on
 /// a hung host, never the pace of a working one. A serving line and every later

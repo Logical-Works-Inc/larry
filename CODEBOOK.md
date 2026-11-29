@@ -25,7 +25,7 @@ part, linked here. A seeded sim file is named in the row of the module it drives
 - [model](/docs/codebook/model.md)
 - [tui](/docs/codebook/tui.md): the terminal, its frame, the composer and its cursor, and sessions
 - [mcp and acp](/docs/codebook/mcp-acp.md)
-- [serve](/docs/codebook/serve.md)
+- [serve](/docs/codebook/serve.md): `larry serve`, its tenant keys and the tasks a tenant submits over HTTP
 - [eval](/docs/codebook/eval.md)
 - [governance](/docs/codebook/governance.md)
 - [mascot, mutants and rerank](/docs/codebook/tools.md)
