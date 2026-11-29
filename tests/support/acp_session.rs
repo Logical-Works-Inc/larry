@@ -47,6 +47,13 @@ pub(crate) fn agent(
     start(&operator(state, mock, policy))
 }
 
+/// [`agent`] under [`SESSION_POLICY`] on a route of the provider `kind`.
+pub(crate) fn on(state: &Path, mock: &Handle, kind: &str) -> Result<Agent, Box<dyn Error>> {
+    let mut env = operator(state, mock, Some(SESSION_POLICY));
+    env.push(("LARRY_MODEL_KIND", OsString::from(kind)));
+    start(&env)
+}
+
 /// Starts `larry acp` under exactly `env`.
 pub(crate) fn start(env: &[(&str, OsString)]) -> Result<Agent, Box<dyn Error>> {
     let pairs: Vec<(&str, &std::ffi::OsStr)> = env
