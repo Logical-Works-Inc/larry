@@ -19,6 +19,7 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::runtime::Runtime;
 
 use sim_kit::{Sim, replay, trace, work};
+use support::admitted::admitted;
 use support::{
     Client, TestRuntime, clock, command_id, operation, proposal, run, settings, submit, tenant,
 };
@@ -39,7 +40,7 @@ fn correction(who: TenantId, target: u8, index: usize, tag: u8) -> Sim<Command> 
         ReconciliationStrategy::RequiresHuman,
     );
     Ok(Command::new(
-        CommandId::from_bytes(id),
+        admitted(CommandId::from_bytes, id),
         who,
         Vec::new(),
         CommandContent::new(

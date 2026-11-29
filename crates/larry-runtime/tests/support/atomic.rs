@@ -4,8 +4,11 @@
 
 use std::time::{Duration, SystemTime};
 
+use super::admitted::admitted;
 use larry_contracts::authority::SecurityEpoch;
-use larry_contracts::binding::{BindingError, BindingField, EffectTarget, ResolvedEffect};
+use larry_contracts::binding::{
+    BindingError, BindingField, EffectTarget, PayloadHasher, ResolvedEffect,
+};
 use larry_contracts::effect::{EffectIntent, EffectOutcome};
 use larry_contracts::ids::{OperationId, TenantId, WorkerId};
 use larry_runtime::owner::{EffectOwner, validate_proof};
@@ -16,7 +19,7 @@ use lgwks_bot::kernel::gate::GrantSet;
 /// grant names, without sharing the grants themselves across tenants.
 #[must_use]
 pub(crate) fn holder() -> WorkerId {
-    WorkerId::from_bytes([42; 16])
+    admitted(WorkerId::from_bytes, [42; 16])
 }
 
 /// Seed-selected field with a separate oracle from the digest implementation.
@@ -46,12 +49,37 @@ pub(crate) fn resolved(seed: u64, changed: bool) -> Result<ResolvedEffect, Bindi
             original.as_slice()
         }
     };
-    let target = EffectTarget::new(bytes(0), bytes(1), bytes(2), bytes(3), bytes(4), bytes(5))?;
+    let payload = PayloadHasher::start().chunk(bytes(4))?.finish();
+    let target = EffectTarget::new(bytes(0), bytes(1), bytes(2), bytes(3), payload, bytes(5))?;
     Ok(ResolvedEffect::new(
         target,
         if changed && field == 6 { 2 } else { 1 },
         SecurityEpoch::new(u64::from(changed && field == 7)),
     ))
+}
+
+/// A payload far past the identity-field bound, read in pieces so the binding
+/// never takes the whole of it at once (larry#481).
+#[derive(Debug, Clone)]
+pub(crate) struct LargePayload {
+    /// The bytes the effect would send.
+    pub(crate) bytes: Vec<u8>,
+    /// Bytes of one read.
+    pub(crate) piece: usize,
+    /// The byte that differs from the swap observation on.
+    pub(crate) changed_at: usize,
+}
+
+impl LargePayload {
+    /// The identity of the payload as it stands, streamed one piece at a time.
+    fn resolved(&self) -> Result<ResolvedEffect, BindingError> {
+        let mut hasher = PayloadHasher::start();
+        for piece in self.bytes.chunks(self.piece.max(1)) {
+            hasher = hasher.chunk(piece)?;
+        }
+        let target = EffectTarget::new(b"large", b"", b"", b"", hasher.finish(), b"large")?;
+        Ok(ResolvedEffect::new(target, 1, SecurityEpoch::INITIAL))
+    }
 }
 
 /// A deterministic owner whose fourth observation is the atomic effect boundary.
@@ -65,6 +93,8 @@ pub(crate) struct AtomicOwner {
     pub(crate) observations: u64,
     /// Whether the effect's response is deliberately lost.
     pub(crate) lose_reply: bool,
+    /// The large payload this owner binds instead of its seeded fields.
+    pub(crate) large: Option<LargePayload>,
     /// Bounded by the runtime queue/workload in these tests; read through `executed`.
     executed: Vec<(TenantId, OperationId, ResolvedEffect)>,
 }
@@ -78,6 +108,7 @@ impl AtomicOwner {
             change_on,
             observations: 0,
             lose_reply: false,
+            large: None,
             executed: Vec::new(),
         }
     }
@@ -91,6 +122,14 @@ impl AtomicOwner {
     /// Atomically observes the same scripted state used by execution.
     fn observe(&mut self) -> Result<ResolvedEffect, BindingError> {
         self.observations = self.observations.saturating_add(1);
+        if let Some(large) = self.large.as_mut() {
+            if self.observations == self.change_on
+                && let Some(byte) = large.bytes.get_mut(large.changed_at)
+            {
+                *byte ^= 1;
+            }
+            return large.resolved();
+        }
         resolved(
             self.seed,
             self.change_on != 0 && self.observations >= self.change_on,
@@ -160,7 +199,7 @@ impl EffectOwner for AtomicOwner {
 
 #[cfg(test)]
 mod tests {
-    use super::{AtomicOwner, GrantSet, holder, resolved, swapped_field};
+    use super::{AtomicOwner, GrantSet, admitted, holder, resolved, swapped_field};
     use larry_contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
     use larry_contracts::binding::BindingError;
     use larry_contracts::effect::ReconciliationStrategy;
@@ -173,7 +212,7 @@ mod tests {
     /// stable resolved target and an owner that refuses an unbound dispatch.
     #[test]
     fn atomic_owner_fixtures_build_what_they_name() -> Result<(), Box<dyn std::error::Error>> {
-        assert_eq!(holder(), WorkerId::from_bytes([42; 16]));
+        assert_eq!(holder(), admitted(WorkerId::from_bytes, [42; 16]));
         assert_ne!(
             swapped_field(0),
             swapped_field(1),
@@ -186,17 +225,20 @@ mod tests {
             kept,
             "the swap changes the resolved identity"
         );
-        let operation = OperationId::from_bytes([1; 16]);
+        let operation = admitted(OperationId::from_bytes, [1; 16]);
         let body = WorkProposal::new(
-            RunId::from_bytes([1; 16]),
-            TenantId::from_bytes([1; 16]),
+            admitted(RunId::from_bytes, [1; 16]),
+            admitted(TenantId::from_bytes, [1; 16]),
             operation,
             [Scope::FileRead].into_iter().collect(),
             1,
             BudgetUnit::Requests,
             ReconciliationStrategy::Queryable,
         );
-        let intent = body.intent(TenantId::from_bytes([1; 16]), SecurityEpoch::INITIAL);
+        let intent = body.intent(
+            admitted(TenantId::from_bytes, [1; 16]),
+            SecurityEpoch::INITIAL,
+        );
         let mut owner = AtomicOwner::new(5, 0);
         let proof = GrantSet::empty().issue(&[])?;
         let at = SystemTime::UNIX_EPOCH
@@ -214,6 +256,18 @@ mod tests {
             "an unbound intent is refused, never dispatched"
         );
         assert!(owner.executed().is_empty(), "nothing was executed");
+        let mut large = AtomicOwner::new(5, 2);
+        large.large = Some(super::LargePayload {
+            bytes: vec![0; 3],
+            piece: 2,
+            changed_at: 1,
+        });
+        let shown = large.resolve(&intent)?;
+        assert_ne!(
+            large.resolve(&intent)?,
+            shown,
+            "the second observation sees the changed byte"
+        );
         assert_eq!(
             owner.deduplication_window(&intent),
             Some(Duration::MAX),

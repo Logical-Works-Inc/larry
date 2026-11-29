@@ -18,6 +18,7 @@ use super::{
     Confine, ConfineError, FILTER_FILE, Platform, Reach, SANDBOX_EXEC, SETPRIV, SETSID, netfilter,
     opted_out, supported, supported_with, text,
 };
+use crate::executor::rlimit::CommandLimits;
 use crate::executor::run::{Place, RunHooks, run_command};
 use crate::executor::sim_tree::{Scratch, path_env, scratch, tree_digest};
 use crate::executor::{ExecError, Ledger};
@@ -598,7 +599,7 @@ fn bench_confine_overhead_is_measured_against_the_unconfined_spawn() -> TestResu
                 Duration::from_secs(30),
                 &ledger,
                 &format!("bench-{sample}"),
-                RunHooks::new(&|| false, None),
+                RunHooks::new(&|| false, None, CommandLimits::SHIPPED),
             )?;
             assert_eq!(result.exit_code(), Some(0), "a sample did not run");
             // The run's own measured wall time, spawn to reaped group, in milliseconds.

@@ -25,6 +25,7 @@ use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::FoldProjection;
 use larry_runtime::runtime::{Runtime, RuntimeSettings, restore};
 use support::Client;
+use support::admitted::admitted;
 
 /// Concrete runtime, driven exclusively through public entrypoints.
 type Subject = Runtime<FoldProjection, ScriptedOwner>;
@@ -42,7 +43,7 @@ fn locked<T>(shared: &std::sync::Mutex<T>) -> TestResult<std::sync::MutexGuard<'
 
 /// Reproducible, portable tenant identity.
 fn tenant(value: u128) -> TenantId {
-    TenantId::from_bytes(value.to_be_bytes())
+    admitted(TenantId::from_bytes, value.to_be_bytes())
 }
 
 /// Pinned settings; steering needs no effect authority or owner interaction.
@@ -70,9 +71,9 @@ fn subject(journal: Option<Journal>) -> TestResult<Subject> {
 /// Steering records facts without authorizing an effect or reserving a run.
 fn command(identity: u128, scope: TenantId, padding: usize) -> TestResult<Command> {
     let body = WorkProposal::new(
-        RunId::from_bytes(*scope.as_bytes()),
+        admitted(RunId::from_bytes, *scope.as_bytes()),
         scope,
-        OperationId::from_bytes(identity.to_be_bytes()),
+        admitted(OperationId::from_bytes, identity.to_be_bytes()),
         Default::default(),
         0,
         BudgetUnit::Requests,
@@ -86,7 +87,7 @@ fn command(identity: u128, scope: TenantId, padding: usize) -> TestResult<Comman
             .insert("padding".to_owned(), "x".repeat(padding).into());
     }
     Ok(Command::new(
-        CommandId::from_bytes(identity.to_be_bytes()),
+        admitted(CommandId::from_bytes, identity.to_be_bytes()),
         scope,
         Vec::new(),
         CommandContent::new(
