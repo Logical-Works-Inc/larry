@@ -9,6 +9,7 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::ffi::OsStringExt;
 
 use super::acp_agent::{prompt, said};
 use super::acp_session::{SESSION_POLICY, agent, operator, scripted, start};
@@ -63,6 +64,28 @@ fn the_default_policy_refuses_a_session_and_runs_nothing() -> TestResult {
 fn a_session_without_net_egress_is_refused_before_the_model() -> TestResult {
     let policy = "file.read,file.write,process.spawn,model.invoke,model.command";
     refused(67, Some(policy), "net.egress")
+}
+
+/// A setting that is not text refuses every prompt and names the variable, never its value
+/// (larry#735, larry#213): the process still serves and exits cleanly.
+#[test]
+fn a_setting_that_is_not_text_refuses_the_prompt_and_names_it_never_its_value() -> TestResult {
+    let (state, work) = fixture()?;
+    let mut acp = start(&[
+        ("LARRY_STATE_DIR", state.path().as_os_str().to_owned()),
+        (
+            "LARRY_MODEL",
+            OsString::from_vec(b"hidden-\xff-model".to_vec()),
+        ),
+    ])?;
+    let session = acp.open(work.path())?;
+    let (notes, reply) = acp.call(&prompt(2, &session, "do it"))?;
+    assert_eq!(*reply.at("/result/stopReason")?, "refusal", "{reply}");
+    let told = said(&notes).ok_or("the person is told why")?;
+    assert!(told.contains("LARRY_MODEL"), "the variable: {told}");
+    assert!(!told.contains("hidden"), "never the value: {told}");
+    assert_eq!(acp.finish()?, Some(0), "end of input is a clean exit");
+    Ok(())
 }
 
 /// The route key, a token and the host's paths reach a session by its task, its

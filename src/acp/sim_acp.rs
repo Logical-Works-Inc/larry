@@ -29,6 +29,10 @@ use crate::sim_error::SimError;
 #[path = "sim_close.rs"]
 mod close;
 
+/// Refused requests, a lost ledger, torn input and a dead log (larry#735).
+#[path = "sim_faults.rs"]
+mod faults;
+
 /// A host that proves no container, as the sims serve it.
 pub(super) fn host() -> Host {
     Host {
