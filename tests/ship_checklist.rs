@@ -198,6 +198,18 @@ fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The floor decision is named with its own pull request (larry#711): its line holds three
+/// parts' pull requests, so the check above passes it beside another part's number.
+#[test]
+fn the_floor_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    assert!(
+        checklist.contains("(ADR 0185): PR #725,"),
+        "the ADR 0185 entry names PR #725"
+    );
+    Ok(())
+}
+
 #[test]
 fn an_adr_past_the_floor_with_no_line_is_named_and_an_older_one_is_not() {
     let sample = "- [x] #1 a fix (ADR 0092): PR #2. #3 another (ADR 0094).";
