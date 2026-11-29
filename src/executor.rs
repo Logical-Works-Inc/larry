@@ -2,6 +2,7 @@
 //! and the model step that writes a brief's files before acceptance (larry#123).
 
 mod author;
+mod body;
 mod ceiling;
 mod compact;
 mod confine;
@@ -16,6 +17,8 @@ mod keys;
 mod ledger;
 mod patch;
 mod prepared;
+mod proof;
+mod proof_run;
 mod receipt;
 mod recovery;
 mod redact;
@@ -50,14 +53,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) use author::is_writable_path;
+use body::run_task;
 use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
 pub(crate) use ledger::Ledger;
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
-use seal::{SealedRun, seal_run};
-use workspace::{Workspace, sweep};
+use workspace::sweep;
 pub(crate) use workspace::{hold_origin, origin_lock_path};
 
 use crate::faults::{Event as FaultEvent, Faults};
@@ -545,119 +548,6 @@ fn execute_prepared(
         ledger.keep_report(&task_id, &task_digest, report.bytes())?;
     }
     Ok(report)
-}
-
-/// The task body the gate authorizes: clones the repository at the base, has
-/// the model write the brief's files when the task carries one, runs each
-/// acceptance command in order, and returns the report with the staged diff,
-/// sealed under the tenant's key. It runs at most once, inside the
-/// gate's bound owner reach. A deadline spent before the clone refuses typed;
-/// after it seals a rejected report keeping every result, the cut command's
-/// with `timed_out: true`, and the spent deadline beside the results (larry#439).
-fn run_task(
-    task: &Task,
-    repository: &std::path::Path,
-    settings: &Settings,
-    task_id: &str,
-    limits: ceiling::Limits,
-    prepared: &Prepared,
-    watch: Watch<'_>,
-) -> Result<Report, ExecError> {
-    let ledger = &prepared.ledger;
-    let tenant_text = prepared.tenant_text.as_str();
-    let tenant_seal = prepared.seal();
-    // The digest names the same bytes admission checked, recomputed where the report seals them.
-    let task_digest = digest_hex(task.bytes());
-    // The one clock the deadline reads, anchored like every executor clock (larry#268).
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
-    let deadline = ceiling::Deadline::start(&clock, limits);
-    // A brief lets the model write the tree, so the command that runs next is model-chosen
-    // code; it runs confined to the workspace. `larry_submit_task` confines too, because a
-    // remote peer drives the run and no person watches a command (larry#324, ADR 0088).
-    let confined = task.confines_acceptance();
-    // A host that cannot confine refuses the task here, before the route, the clone or a
-    // command, with the typed refusal a terminal session already uses (larry#243).
-    if confined {
-        confine::supported(confine::Platform::host()).map_err(ExecError::Confine)?;
-    }
-    let step = author::model_step(task, settings, ledger, task_id)?;
-    deadline.cap(limits.timeout)?;
-    let mut workspace = Workspace::create(
-        &settings.state_dir,
-        repository,
-        task.base(),
-        task_id,
-        &settings.path,
-    )?;
-    workspace.faults = settings.faults().clone();
-    // The tenant's digest, the same text a route row is keyed by, names the
-    // cache partition so no two tenants share a prompt prefix (larry#230).
-    let partition = digest_hex(tenant_text.as_bytes());
-    let redactor = settings.redactor(ledger)?;
-    // A clone in progress finishes first; a cancel then stops the run before the model.
-    watch.check()?;
-    let mut authored = step
-        .map(|step| step.write(workspace.path(), &partition, &redactor, watch))
-        .transpose()?;
-    let confine = confined
-        .then(|| island::confine_over(confine::Platform::host(), settings, &workspace))
-        .transpose()?;
-    let mut seal = |results: Vec<lgwks_std::json::Value>, deadline_ms: Option<u64>| {
-        seal_run(
-            SealedRun {
-                task_id,
-                task_digest: &task_digest,
-                results,
-                authored: authored.take(),
-                workspace: &workspace,
-                base: task.base(),
-                deadline_ms,
-            },
-            tenant_seal.id,
-            tenant_seal.key,
-        )
-    };
-    let mut results = Vec::with_capacity(task.acceptance().len());
-    for argv in task.acceptance() {
-        // A command ends at its timeout, at the task's deadline, or when the run's owner
-        // cancels (larry#242, larry#439, larry#506).
-        watch.check()?;
-        let place = match confine {
-            Some(ref confine) => Place::Confined(confine),
-            None => Place::Open(workspace.path()),
-        };
-        // A deadline spent before the next command starts seals what the run leaves: nothing
-        // later starts, and the report keeps every result so far.
-        let (timeout, capped) = match deadline.cap(limits.timeout) {
-            Ok(next) => next,
-            Err(ExecError::DeadlinePassed { .. }) => {
-                return seal(results, Some(limits.deadline_ms));
-            }
-            Err(other) => return Err(other),
-        };
-        let result = run_command(
-            &task.argv_for(argv),
-            place,
-            &settings.path,
-            timeout,
-            ledger,
-            task_id,
-            RunHooks::new(watch.cancelled, None),
-        )?;
-        // A cancelled command's group is already reaped; a run cut short is never sealed.
-        if result.interrupted() {
-            return Err(ExecError::Cancelled);
-        }
-        // The group the deadline killed is already reaped: its result stays, the task ends
-        // sealed, and no later command starts.
-        let cut = deadline.after(capped, result.timed_out()).is_err();
-        results.push(result.into_json());
-        (watch.ran)(results.len(), task.acceptance().len());
-        if cut {
-            return seal(results, Some(limits.deadline_ms));
-        }
-    }
-    seal(results, None)
 }
 
 /// The BLAKE3 digest of `bytes`, as 64 hex characters.

@@ -13,7 +13,7 @@ mod score;
 mod set;
 
 use std::fs::{self, File};
-use std::io::{self, Write as _};
+use std::io::{self, Write};
 use std::num::TryFromIntError;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -25,6 +25,7 @@ use crate::executor::{
     SessionDoor, Settings, Stop, Task, execute_eval, run_command, run_session,
 };
 use crate::executor::{hold_origin, origin_lock_path};
+use crate::faults::{Fault, Faults};
 use crate::model::RouteError;
 pub(crate) use score::parse_price;
 use score::{Ending, Outcome, Spent, card};
@@ -93,15 +94,33 @@ pub enum EvalError {
         #[source]
         cause: Box<EvalError>,
     },
+    /// Every task was scored, but standard error refused the line naming an origin left
+    /// behind (larry#527): the card is whole and lists every such origin.
+    #[error(
+        "eval origin {} was kept ({refused}) and standard error refused its event: {cause}; the card lists it",
+        entry.display()
+    )]
+    Unreported {
+        /// The whole card, `unreported_origins` naming each origin.
+        card: Box<Scorecard>,
+        /// The first origin whose line was refused.
+        entry: PathBuf,
+        /// Why that origin could not be removed.
+        refused: io::Error,
+        /// Why its line was not written.
+        #[source]
+        cause: io::Error,
+    },
 }
 
 impl EvalError {
-    /// The partial card of an arm a fault stopped partway, `None` for a run that scored
-    /// nothing (larry#399).
+    /// The card kept beside a fault: the partial card of an arm stopped partway (larry#399),
+    /// or the whole card of one whose kept origin could not be named (larry#527). `None` for
+    /// a run that scored nothing.
     #[must_use]
     pub fn card(&self) -> Option<&Scorecard> {
         match *self {
-            Self::Stopped { ref card, .. } => Some(card),
+            Self::Stopped { ref card, .. } | Self::Unreported { ref card, .. } => Some(card),
             Self::Set(_)
             | Self::Price(_)
             | Self::ModelUnconfigured
@@ -123,13 +142,18 @@ struct Origin {
     lock: PathBuf,
     /// The held lock; the kernel releases it when this process dies.
     _held: File,
-    /// Whether `remove` ran, so `Drop` does not attempt the cleanup twice.
-    cleaned: bool,
 }
 
 impl Origin {
-    /// Writes `task`'s files into a fresh directory and commits them.
-    fn create(settings: &Settings, index: usize, task: &EvalTask) -> Result<Origin, EvalError> {
+    /// Writes `task`'s files into a fresh directory and commits them. A partial origin from
+    /// a refused write or seed is removed before the refusal is returned, and one that
+    /// cannot be removed is reported to `kept`.
+    fn create<W: Write>(
+        settings: &Settings,
+        index: usize,
+        task: &EvalTask,
+        kept: &mut KeptOrigins<W>,
+    ) -> Result<Origin, EvalError> {
         let failed = |cause: io::Error| EvalError::Origin {
             id: task.id.clone(),
             cause,
@@ -152,26 +176,37 @@ impl Origin {
             lock: origin_lock_path(&eval, &name),
             dir,
             _held: held,
-            cleaned: false,
+        };
+        match origin.fill(settings, task) {
+            Ok(()) => Ok(origin),
+            Err(cause) => {
+                kept.discard(origin);
+                Err(cause)
+            }
+        }
+    }
+
+    /// Writes `task`'s files into this origin and commits them.
+    fn fill(&self, settings: &Settings, task: &EvalTask) -> Result<(), EvalError> {
+        let failed = |cause: io::Error| EvalError::Origin {
+            id: task.id.clone(),
+            cause,
         };
         for file in &task.files {
-            let target = origin.dir.join(&file.0);
+            let target = self.dir.join(&file.0);
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(failed)?;
             }
             fs::write(&target, &file.1).map_err(failed)?;
         }
         settings
-            .seed_origin(&origin.dir)
+            .seed_origin(&self.dir)
             .map_err(|cause| EvalError::Exec {
                 id: task.id.clone(),
                 cause,
-            })?;
-        Ok(origin)
+            })
     }
-}
 
-impl Origin {
     /// Removes the origin directory and then its lock file, and releases the lock.
     /// Both removals are attempted; the first fault is the one reported, and a
     /// leftover directory is collected by the next run's sweep.
@@ -180,46 +215,117 @@ impl Origin {
     ///
     /// The directory or the lock file could not be removed for a reason other
     /// than already being gone.
-    fn remove(mut self) -> io::Result<()> {
-        self.cleaned = true;
-        self.cleanup()
-    }
-
-    /// Removes the directory and then its lock file; a name already gone has done its job.
-    fn cleanup(&self) -> io::Result<()> {
+    fn remove(self) -> io::Result<()> {
         let directory = absent_is_removed(fs::remove_dir_all(&self.dir));
         let lock = absent_is_removed(fs::remove_file(&self.lock));
-        directory?;
-        lock
+        directory.and(lock)
     }
 }
 
-impl Drop for Origin {
-    fn drop(&mut self) {
-        if self.cleaned {
+/// An origin left behind whose line the operator's channel refused.
+struct Unreported {
+    /// The origin.
+    entry: PathBuf,
+    /// Why it could not be removed.
+    refused: io::Error,
+    /// Why its line was not written.
+    unwritten: io::Error,
+}
+
+/// The origins one arm leaves behind (larry#343): each is one event on `faults`, whose
+/// operator's channel is `channel`, and a line the channel refuses is kept here so the card
+/// and the exit code still name its origin (larry#527). A task leaves at most one origin, so
+/// the list holds at most the set's tasks.
+struct KeptOrigins<W> {
+    /// The secondary-fault channel of the arm's state directory.
+    faults: Faults,
+    /// Where an unclaimed event is written.
+    channel: W,
+    /// The origins whose line was refused, in the order they were left.
+    unreported: Vec<Unreported>,
+}
+
+impl<W: Write> KeptOrigins<W> {
+    /// No origin left yet, reporting on `faults` to `channel`.
+    const fn new(faults: Faults, channel: W) -> Self {
+        Self {
+            faults,
+            channel,
+            unreported: Vec::new(),
+        }
+    }
+
+    /// Removes `origin`; one that cannot be removed is unlocked, so the next run's sweep
+    /// owns it, and is reported as left behind.
+    fn discard(&mut self, origin: Origin) {
+        let entry = origin.dir.clone();
+        let Err(refused) = origin.remove() else {
             return;
+        };
+        if let Err(unwritten) =
+            report_origin_kept(&self.faults, &mut self.channel, &entry, &refused)
+        {
+            self.unreported.push(Unreported {
+                entry,
+                refused,
+                unwritten,
+            });
         }
-        self.cleaned = true;
-        // A partial origin from a refused write or seed is removed here; anything this
-        // cannot remove is unlocked, so the next run's sweep owns it and reports it
-        // (larry#343).
-        if let Err(cause) = self.cleanup() {
-            report_origin_kept(&self.dir, &cause);
+    }
+
+    /// `card` naming every origin whose line was refused.
+    fn listed_on(&self, card: Scorecard) -> Scorecard {
+        let origins: Vec<_> = self
+            .unreported
+            .iter()
+            .map(|kept| {
+                lgwks_std::json::json!({
+                    "entry": format!("{}", kept.entry.display()),
+                    "refused": kept.refused.to_string(),
+                    "unwritten": kept.unwritten.to_string(),
+                })
+            })
+            .collect();
+        card.with_unreported(&origins)
+    }
+
+    /// The answer of an arm that scored every task: its card, or [`EvalError::Unreported`]
+    /// when a line was refused, which keeps that card.
+    fn finish(self, card: Scorecard) -> Result<Scorecard, EvalError> {
+        let card = self.listed_on(card);
+        match self.unreported.into_iter().next() {
+            None => Ok(card),
+            Some(first) => Err(EvalError::Unreported {
+                card: Box::new(card),
+                entry: first.entry,
+                refused: first.refused,
+                cause: first.unwritten,
+            }),
         }
     }
 }
 
-/// Reports an origin left for the next sweep as one typed JSON line on standard error, the
-/// operator's channel (larry#343).
-fn report_origin_kept(entry: &std::path::Path, cause: &io::Error) {
-    let event = lgwks_std::json::json!({
-        "sweep": "origin-kept",
-        "entry": format!("{}", entry.display()),
-        "refused": cause.to_string(),
-    });
-    let mut err = io::stderr().lock();
-    let written = writeln!(err, "{event}");
-    drop(written);
+/// Tells an origin left for the next sweep as one event on `faults`, whose operator's channel
+/// is `channel`.
+///
+/// # Errors
+///
+/// The channel's own refusal: the line is the operator's only sign of the origin, so it is
+/// never dropped (larry#527).
+fn report_origin_kept(
+    faults: &Faults,
+    channel: &mut impl Write,
+    entry: &std::path::Path,
+    refused: &io::Error,
+) -> io::Result<()> {
+    let kept = Fault::OriginKept {
+        entry: entry.to_path_buf(),
+        refused: refused.to_string(),
+    };
+    match faults.emit_to(channel, kept) {
+        None => Ok(()),
+        Some(unwritten) => Err(unwritten),
+    }
 }
 
 /// A removal of something that is already gone has done its job; any other fault stands.
@@ -263,19 +369,25 @@ fn tokens(report: &Report) -> Option<Spent> {
 
 /// Runs task `index` of the set and records how it ended, then removes its origin.
 /// The run's own failure is reported before a failure to remove the origin.
-fn run_one(settings: &Settings, index: usize, task: &EvalTask) -> Result<Outcome, EvalError> {
-    let origin = Origin::create(settings, index, task)?;
+fn run_one<W: Write>(
+    settings: &Settings,
+    index: usize,
+    task: &EvalTask,
+    kept: &mut KeptOrigins<W>,
+) -> Result<Outcome, EvalError> {
+    let origin = Origin::create(settings, index, task, kept)?;
     let ran = run_in(&origin, settings, task);
-    finish_origin(origin, ran)
+    finish_origin(origin, ran, kept)
 }
 
 /// Removes the origin, reporting a fault the next sweep owns, and returns the run's own
 /// result: a cleanup failure never aborts the arm (larry#343).
-fn finish_origin(origin: Origin, ran: Result<Outcome, EvalError>) -> Result<Outcome, EvalError> {
-    let entry = origin.dir.clone();
-    if let Err(cause) = origin.remove() {
-        report_origin_kept(&entry, &cause);
-    }
+fn finish_origin<W: Write>(
+    origin: Origin,
+    ran: Result<Outcome, EvalError>,
+    kept: &mut KeptOrigins<W>,
+) -> Result<Outcome, EvalError> {
+    kept.discard(origin);
     ran
 }
 
@@ -457,8 +569,9 @@ pub fn run(
         cause,
     })?;
     let mut outcomes = Vec::with_capacity(set.tasks.len());
+    let mut kept = KeptOrigins::new(settings.faults().clone(), io::stderr());
     for (index, task) in set.tasks.iter().enumerate() {
-        match run_one(settings, index, task) {
+        match run_one(settings, index, task, &mut kept) {
             Ok(outcome) => outcomes.push(outcome),
             Err(cause) => {
                 let partial = card(&set.name, route.model(), prices, &outcomes)
@@ -466,15 +579,17 @@ pub fn run(
                     .with_price_version(route.price_version())
                     .stopped(&task.id, &cause.to_string());
                 return Err(EvalError::Stopped {
-                    card: Box::new(partial),
+                    card: Box::new(kept.listed_on(partial)),
                     cause: Box::new(cause),
                 });
             }
         }
     }
-    Ok(card(&set.name, route.model(), prices, &outcomes)
-        .with_route(route.id())
-        .with_price_version(route.price_version()))
+    kept.finish(
+        card(&set.name, route.model(), prices, &outcomes)
+            .with_route(route.id())
+            .with_price_version(route.price_version()),
+    )
 }
 
 #[cfg(test)]

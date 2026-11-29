@@ -13,8 +13,9 @@
 //! dedup and terminal receipts.
 //!
 //! Wire note: serialized forms are transport data. C02 is a stateless
-//! contract layer and makes no claim about authenticated wire integrity;
-//! digest re-validation belongs to the reducer boundary, not to serde.
+//! contract layer and makes no claim about authenticated wire integrity:
+//! whoever can write a record can write a matching digest. A decode does
+//! derive each content digest again and refuses a mismatch (larry#478).
 
 use core::fmt;
 use core::str::FromStr;

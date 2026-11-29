@@ -14,7 +14,8 @@ use lgwks_std::seeded::{DrawError, Seeded};
 use super::score::{
     Ending, Outcome, PriceFault, Prices, Scorecard, Spent, card, parse_price, percentile, usd,
 };
-use super::{EvalPath, EvalTask, Origin, finish_origin, session_acceptance_passed};
+use super::{EvalPath, EvalTask, KeptOrigins, Origin, finish_origin, session_acceptance_passed};
+use crate::faults::Faults;
 use crate::sim_error::SimError;
 
 /// What every test returns.
@@ -607,7 +608,8 @@ fn a_partial_origin_removes_itself_when_creation_fails() -> TestResult {
         write: Vec::new(),
         acceptance: Vec::new(),
     };
-    match Origin::create(&settings, 0, &task) {
+    let mut kept = KeptOrigins::new(Faults::operator(None), Vec::new());
+    match Origin::create(&settings, 0, &task, &mut kept) {
         Err(super::EvalError::Origin { id, cause }) => {
             assert_eq!(id, "partial", "the refusal names its task");
             assert_eq!(cause.kind(), std::io::ErrorKind::AlreadyExists);
@@ -620,6 +622,7 @@ fn a_partial_origin_removes_itself_when_creation_fails() -> TestResult {
         std::fs::read_dir(&eval)?.next().is_none(),
         "the partial origin and its lock are gone"
     );
+    assert!(kept.channel.is_empty(), "nothing was left to report");
     Ok(())
 }
 
@@ -638,7 +641,6 @@ fn a_refused_origin_cleanup_keeps_the_arms_outcome() -> TestResult {
         dir: dir.clone(),
         lock,
         _held: held,
-        cleaned: false,
     };
     let outcome = Outcome {
         id: String::from("kept"),
@@ -647,10 +649,15 @@ fn a_refused_origin_cleanup_keeps_the_arms_outcome() -> TestResult {
         micros: 7,
         tokens: None,
     };
-    let finished = finish_origin(origin, Ok(outcome.clone()));
+    let mut kept = KeptOrigins::new(Faults::operator(None), Vec::new());
+    let finished = finish_origin(origin, Ok(outcome.clone()), &mut kept);
     assert!(
-        matches!(finished, Ok(ref kept) if *kept == outcome),
+        matches!(finished, Ok(ref stands) if *stands == outcome),
         "the arm's outcome stands"
+    );
+    assert!(
+        String::from_utf8(kept.channel)?.contains(r#""sweep":"origin-kept""#),
+        "the origin left behind is reported"
     );
     assert!(
         dir.exists(),
@@ -707,7 +714,6 @@ fn sim_session_acceptance_runs_the_verifier_in_the_session_origin() -> TestResul
         dir,
         lock: crate::executor::origin_lock_path(&eval, "origin-0"),
         _held: held,
-        cleaned: true,
     };
     let task = EvalTask {
         id: String::from("session-path"),
