@@ -20,6 +20,7 @@ mod prepared;
 mod receipt;
 mod recovery;
 mod redact;
+mod repo_identity;
 mod rlimit;
 mod route_select;
 pub mod routes;
@@ -33,6 +34,8 @@ mod sim_destination;
 mod sim_env;
 #[cfg(test)]
 pub(crate) mod sim_gateway;
+#[cfg(test)]
+mod sim_repo_identity;
 #[cfg(test)]
 mod sim_secondary;
 #[cfg(test)]
@@ -482,9 +485,8 @@ pub(crate) fn execute_eval(task: &Task, settings: &Settings) -> Result<Report, E
     // deadline past one is refused before the ledger opens (larry#439).
     let limits = settings.ceilings.limits(task, settings.timeout)?;
     let prepared = prepare(settings)?;
-    let repository = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
-    let watch = Watch::unwatched();
-    execute_prepared(task, settings, limits, &prepared, &repository, watch)
+    let repo = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
+    execute_prepared(task, settings, limits, &prepared, &repo, Watch::unwatched())
 }
 
 /// Executes after the caller has supplied a repository authorized for this route.
@@ -565,7 +567,6 @@ fn run_task(
     watch: Watch<'_>,
 ) -> Result<Report, ExecError> {
     let ledger = &prepared.ledger;
-    let tenant_text = prepared.tenant_text.as_str();
     let tenant_seal = prepared.seal();
     // The digest names the same bytes admission checked, recomputed where the report seals them.
     let task_digest = digest_hex(task.bytes());
@@ -593,7 +594,7 @@ fn run_task(
     workspace.faults = settings.faults().clone();
     // The tenant's digest, the same text a route row is keyed by, names the
     // cache partition so no two tenants share a prompt prefix (larry#230).
-    let partition = digest_hex(tenant_text.as_bytes());
+    let partition = digest_hex(prepared.tenant_text.as_bytes());
     let redactor = settings.redactor(ledger)?;
     // A clone in progress finishes first; a cancel then stops the run before the model.
     watch.check()?;

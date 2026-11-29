@@ -1,13 +1,13 @@
 //! Tenant-owned repository roots and policy rows in the executor ledger.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use larry_contracts::authority::Scope;
 use lgwks_deps::storefront::rusqlite::{self, OptionalExtension};
 
 use super::{ExecError, Ledger};
+use crate::executor::repo_identity;
 
 /// Schema of the durable per-tenant policy, version 6 (larry#207).
 pub(super) const POLICY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tenant_policies(tenant TEXT PRIMARY KEY, \
@@ -67,9 +67,17 @@ impl Ledger {
                 repo: root.display().to_string(),
             });
         }
-        let canonical = fs::canonicalize(root).map_err(|cause| ExecError::RepoRoot {
+        let refused = |cause| ExecError::RepoRoot {
             repo: root.to_path_buf(),
             cause,
+        };
+        let canonical = repo_identity::resolve(root).map_err(refused)?;
+        // A lossy copy would store another name than the one resolved (larry#496).
+        let stored = canonical.to_str().ok_or_else(|| {
+            refused(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "a repository root is stored as UTF-8 text",
+            ))
         })?;
         let written = self
             .conn
@@ -78,7 +86,7 @@ impl Ledger {
                  WHERE EXISTS (SELECT 1 FROM tenant_repo_roots WHERE tenant = ?1 AND root = ?2) \
                  OR (SELECT COUNT(*) FROM tenant_repo_roots WHERE tenant = ?1) < ?3 \
                  ON CONFLICT (tenant, root) DO UPDATE SET root = excluded.root",
-                rusqlite::params![tenant, canonical.to_string_lossy(), MAX_REPO_ROOTS_SQL],
+                rusqlite::params![tenant, stored, MAX_REPO_ROOTS_SQL],
             )
             .map_err(ExecError::Sql)?;
         if written == 0 {
@@ -106,11 +114,11 @@ impl Ledger {
                 repo: repo.to_path_buf(),
             });
         }
-        let canonical = fs::canonicalize(repo).map_err(|cause| ExecError::RepoPath {
+        let canonical = repo_identity::resolve(repo).map_err(|cause| ExecError::RepoPath {
             repo: repo.to_path_buf(),
             cause,
         })?;
-        let canonical_state = fs::canonicalize(state).map_err(ExecError::StateDir)?;
+        let canonical_state = repo_identity::resolve(state).map_err(ExecError::StateDir)?;
         if canonical.starts_with(&canonical_state) {
             return Err(ExecError::RepoInsideState { repo: canonical });
         }
@@ -140,11 +148,11 @@ impl Ledger {
     /// the evaluator's own `<state>/eval` directory. Public task execution
     /// still refuses every state-directory path (larry#207).
     pub(crate) fn authorized_eval_repo(state: &Path, repo: &Path) -> Result<PathBuf, ExecError> {
-        let repository = fs::canonicalize(repo).map_err(|cause| ExecError::RepoPath {
+        let repository = repo_identity::resolve(repo).map_err(|cause| ExecError::RepoPath {
             repo: repo.to_path_buf(),
             cause,
         })?;
-        let eval_root = fs::canonicalize(state.join("eval")).map_err(ExecError::StateDir)?;
+        let eval_root = repo_identity::resolve(&state.join("eval")).map_err(ExecError::StateDir)?;
         if !repository.starts_with(eval_root) {
             return Err(ExecError::RepoInsideState { repo: repository });
         }
