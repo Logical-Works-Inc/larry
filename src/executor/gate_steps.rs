@@ -1,10 +1,10 @@
 //! One external effect of a run is one gated effect on the run's runtime
 //! (larry#768): its own run id, display, intent, fence check and outcome in the
 //! journal. The task's own effect (the clone), each model call of its brief
-//! (larry#769), each acceptance command and the proof commands each go through
-//! [`Commands::effect`], so the work runs only inside the owner's bound reach for
-//! that operation, and a withdrawal between two effects stops the second before
-//! anything leaves or spawns.
+//! (larry#769), each acceptance command and each proof command (larry#770) goes
+//! through [`Commands::effect`], so the work runs only inside the owner's bound
+//! reach for that operation, and a withdrawal between two effects stops the second
+//! before anything leaves or spawns.
 
 use std::collections::BTreeSet;
 
@@ -82,19 +82,21 @@ impl Spec {
         }
     }
 
-    /// The proof commands, which come after the last of `commands` acceptance commands.
+    /// The proof command `name` (a "before" or "after" measure, a journey or the mutation
+    /// run), standing at `slot`.
     pub(in crate::executor) fn proof(
         task_id: &str,
-        commands: usize,
+        name: &str,
+        slot: Slot,
         scopes: BTreeSet<Scope>,
         bytes: Vec<u8>,
     ) -> Spec {
         Spec {
-            id: format!("{task_id}/proof"),
+            id: format!("{task_id}/proof/{name}"),
             scopes,
             adapter: b"larry.executor.proof/v1",
             bytes,
-            slot: Slot::Command(commands),
+            slot,
         }
     }
 }
