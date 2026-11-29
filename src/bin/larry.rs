@@ -33,6 +33,11 @@ use eval_cli::eval_once;
 mod floor_cli;
 use floor_cli::floor_run;
 
+/// `larry withdraw`, split out by responsibility (larry#772).
+#[path = "larry/withdraw_cli.rs"]
+mod withdraw_cli;
+use withdraw_cli::withdraw_run;
+
 /// `larry serve`, split out by responsibility with its keys and roots (ADR 0054).
 #[path = "larry/serve_cli.rs"]
 mod serve_cli;
@@ -120,7 +125,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 16] = [
+static COMMANDS: [Subcommand; 17] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -222,6 +227,12 @@ static COMMANDS: [Subcommand; 16] = [
         summary: "`floor <repo> [<mutants per 100 lines> <killed %> <journeys>]` shows or sets the proof floor",
         env: "LARRY_STATE_DIR, LARRY_TENANT",
         run: floor_run,
+    },
+    Subcommand {
+        name: "withdraw",
+        summary: "`withdraw [<task_id>]` lists your running tasks or withdraws one",
+        env: "LARRY_STATE_DIR, LARRY_TENANT",
+        run: withdraw_run,
     },
     Subcommand {
         name: "serve",

@@ -82,6 +82,7 @@ fn run_effects(seed: u64, withdrawn: Option<usize>) -> Result<Observed, SimError
             key: &prepared.seal_key,
         },
         clock: clock.clone(),
+        withdrawal: None,
     };
     admit_then(
         subject,
@@ -214,6 +215,7 @@ fn run_to_deadline(
         tenant: prepared.tenant,
         seal: prepared.seal(),
         clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+        withdrawal: None,
     };
     let subject = Subject {
         required: required_scopes(&task),
@@ -306,6 +308,7 @@ fn a_later_effect_is_refused_by_policy_and_never_run_twice() -> TestResult {
             key: &prepared.seal_key,
         },
         clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+        withdrawal: None,
     };
     admit_then(
         subject,

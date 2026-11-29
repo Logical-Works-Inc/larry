@@ -57,10 +57,11 @@ pub(super) struct Runner<'run> {
 
 impl Runner<'_> {
     /// Runs `argv` in `place` and returns its result, or `None` when the task's deadline was
-    /// spent before it could start. A cancelled run is [`ExecError::Cancelled`].
+    /// spent or the run withdrawn before it could start. A cancelled run is
+    /// [`ExecError::Cancelled`].
     fn run(&mut self, argv: &[String], place: Place<'_>) -> Result<Option<Value>, ExecError> {
         self.watch.check()?;
-        if self.spent {
+        if self.spent || self.ledger.run_withdrawn(self.tenant, self.task_id)? {
             return Ok(None);
         }
         let (timeout, capped) = match self.deadline.cap(self.limit) {
@@ -81,7 +82,7 @@ impl Runner<'_> {
             RunHooks::new(self.watch.cancelled, None, self.command_limits, self.tenant),
         )?;
         // A cancelled command's group is already reaped; a run cut short is never sealed.
-        if result.interrupted() {
+        if result.interrupted() && (self.watch.cancelled)() {
             return Err(ExecError::Cancelled);
         }
         self.spent = self.deadline.after(capped, result.timed_out()).is_err();
