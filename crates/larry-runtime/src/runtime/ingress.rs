@@ -85,7 +85,10 @@ where
             .proof()
             .map(|proof| self.principals.admit(proof, negotiated.tenant))
             .transpose()?;
-        if self.admitted.len() >= MAX_READY_WORK {
+        // A retry or a reuse of a used identity takes no place, so a full set
+        // answers it as at any other time and refuses only new work
+        // (larry#491).
+        if self.admitted.len() >= MAX_READY_WORK && self.needs_room(command.id())? {
             // A full set needs at least MAX_PROTOCOL_BACKOFF_TICKS ticks to
             // drain (asserted in `protocol`), so the capped delay is exact.
             return Err(ProtocolError::Overloaded {

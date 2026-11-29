@@ -17,6 +17,8 @@ use crate::model::is_route_id;
 const MAX_SERVERS: u32 = 16;
 /// Most bytes of one server's command.
 const MAX_COMMAND_BYTES: usize = 8 * 1024;
+/// What a list of no servers says.
+pub(super) const NONE_ADDED: &str = "no MCP servers; add one with `larry mcp add`";
 
 /// Why an MCP server was not added, listed or removed.
 #[derive(Debug, Error)]
@@ -95,7 +97,9 @@ pub fn run(
 }
 
 /// The store and the tenant text of the state directory `read` names.
-fn open(read: &impl Fn(&str) -> Option<String>) -> Result<(Ledger, String), ServerError> {
+pub(super) fn open(
+    read: &impl Fn(&str) -> Option<String>,
+) -> Result<(Ledger, String), ServerError> {
     let state = state_dir(read)?;
     let ledger = Ledger::open(&state)?;
     let (_tenant, text) = ledger.selected_tenant(&state, read)?;
@@ -166,7 +170,7 @@ fn print(read: &impl Fn(&str) -> Option<String>, out: &mut impl Write) -> Result
     let (ledger, tenant) = open(read)?;
     let servers = stored(&ledger, &tenant)?;
     if servers.is_empty() {
-        return say(out, "no MCP servers; add one with `larry mcp add`");
+        return say(out, NONE_ADDED);
     }
     for (name, command) in servers {
         let words: Vec<String> = command
@@ -179,7 +183,10 @@ fn print(read: &impl Fn(&str) -> Option<String>, out: &mut impl Write) -> Result
 }
 
 /// `tenant`'s servers and their commands, in name order.
-fn stored(ledger: &Ledger, tenant: &str) -> Result<Vec<(String, Vec<String>)>, ServerError> {
+pub(super) fn stored(
+    ledger: &Ledger,
+    tenant: &str,
+) -> Result<Vec<(String, Vec<String>)>, ServerError> {
     ledger
         .mcp_servers(tenant, MAX_SERVERS)?
         .into_iter()

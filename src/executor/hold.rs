@@ -10,7 +10,7 @@
 
 use std::io::{self, Write as _};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 
 use lgwks_bot::kernel::clock::Clock;
 use lgwks_std::json::Value;
@@ -27,11 +27,11 @@ const DASH: &str = "/bin/dash";
 const SH: &str = "/bin/sh";
 
 /// Reads the release word, sets the six limit words of `CommandLimits::gate_words` and only
-/// then becomes the command, whose own standard input is empty. End of file, a torn word or any
-/// other word runs nothing (exit 99), and a limit the shell could not set runs nothing either
-/// (exit 98): `cap` accepts a refused `ulimit` only when the host's hard limit is already at or
-/// under the value. Processes are set last, after the last fork. The names a stand-in shell
-/// would add to the environment are dropped.
+/// then becomes what it was held to run. End of file, a torn word or any other word runs
+/// nothing (exit 99), and a limit the shell could not set runs nothing either (exit 98): `cap`
+/// accepts a refused `ulimit` only when the host's hard limit is already at or under the value.
+/// Processes are set last, after the last fork. The names a stand-in shell would add to the
+/// environment are dropped.
 const GATE: &str = "IFS= read -r word && [ \"$word\" = go ] || exit 99; \
     cap() { ulimit \"$1\" \"$2\" 2>/dev/null && return 0; \
     h=$(ulimit -H \"$1\" 2>/dev/null) && [ \"$h\" != unlimited ] && [ \"$h\" -le \"$2\" ]; }; \
@@ -39,7 +39,11 @@ const GATE: &str = "IFS= read -r word && [ \"$word\" = go ] || exit 99; \
     cap -f \"$3\" && cap -n \"$4\" && { [ \"$5\" = - ] || cap -v \"$5\"; } && \
     { cap -u \"$6\" || cap -p \"$6\"; } || \
     { echo 'larry: a command limit could not be set' >&2; exit 98; }; \
-    shift 6; unset PWD OLDPWD SHLVL h word; exec \"$@\" </dev/null";
+    shift 6; unset PWD OLDPWD SHLVL h word; exec \"$@\"";
+
+/// What follows the gate of a command: its own standard input is empty. A server has none, and
+/// reads on from the gate's pipe (larry#685).
+const NO_INPUT: &str = " </dev/null";
 
 /// The name the gate shell carries as its `$0`.
 const NAME: &str = "larry-gate";
@@ -48,39 +52,41 @@ const NAME: &str = "larry-gate";
 const RELEASE: &[u8] = b"go\n";
 
 /// The command that runs `launch` held behind the gate, under `limits` once released. Its
-/// standard input is the gate.
-pub(super) fn held(launch: &[String], limits: CommandLimits) -> Command {
+/// standard input is the gate; `keeps_input` hands the rest of that pipe to what is launched.
+pub(super) fn held(launch: &[String], keeps_input: bool, limits: CommandLimits) -> Command {
     let shell = if Path::new(DASH).is_file() { DASH } else { SH };
+    let rest = if keeps_input { "" } else { NO_INPUT };
     let mut command = Command::new(shell);
     command
-        .args(["-c", GATE, NAME])
+        .args(["-c", &format!("{GATE}{rest}"), NAME])
         .args(limits.gate_words(holds_space_and_time()))
         .args(launch)
         .stdin(Stdio::piped());
     command
 }
 
-/// Lets the held `child` run and closes the gate.
-fn release(child: &mut Child) -> io::Result<()> {
+/// Lets the held `child` run and returns the gate's pipe, which closes when dropped.
+fn release(child: &mut Child) -> io::Result<ChildStdin> {
     let mut gate = child
         .stdin
         .take()
         .ok_or_else(|| io::Error::other("the command has no start gate left"))?;
-    gate.write_all(RELEASE)
+    gate.write_all(RELEASE)?;
+    Ok(gate)
 }
 
 /// Identifies the held leader of `pgid`, records it in the ledger under `tenant` and `task_id`,
-/// puts it in its cgroup and only then lets it run. A leader that cannot be identified, recorded or
-/// released is killed with its group, so what it was held to run never runs; the row of one
-/// that could not be released names a dead group, which the next start's reap drops, and its
-/// cgroup is removed.
+/// puts it in its cgroup and only then lets it run, returning its identity, the gate's pipe and
+/// its cgroup. A leader that cannot be identified, recorded or released is killed with its group,
+/// so what it was held to run never runs; the row of one that could not be released names a dead
+/// group, which the next start's reap drops, and its cgroup is removed.
 pub(super) fn track(
     clock: &Clock,
     child: &mut Child,
     pgid: i32,
     program: &str,
     (ledger, tenant, task_id, limits): (&Ledger, &str, &str, CommandLimits),
-) -> Result<(ProcessIdentity, Admitted), ExecError> {
+) -> Result<(ProcessIdentity, ChildStdin, Admitted), ExecError> {
     let identity = match identify_process(pgid) {
         Ok(Some(identity)) => identity,
         Ok(None) => {
@@ -101,7 +107,7 @@ pub(super) fn track(
     }
     let admitted = cgroup::admit(pgid, limits);
     match release(child) {
-        Ok(()) => Ok((identity, admitted)),
+        Ok(gate) => Ok((identity, gate, admitted)),
         Err(source) => {
             let error = abandon(clock, child, pgid, spawn_failure(program, source));
             // The leader is dead, so the slice empties and goes; one that stays is named.

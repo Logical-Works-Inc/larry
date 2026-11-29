@@ -24,9 +24,8 @@ use std::time::SystemTime;
 
 use larry_contracts::binding::{BindingError, BindingField};
 use larry_contracts::command::{Command, CommandAcceptance, CommandKind};
-use larry_contracts::effect::TerminalDisposition;
 use larry_contracts::event::EventKind;
-use larry_contracts::ids::{RunId, TenantId, WorkerId};
+use larry_contracts::ids::{CommandId, RunId, TenantId, WorkerId};
 use larry_contracts::state::{RunState, TransitionEvent};
 
 use super::instant::sample;
@@ -36,7 +35,7 @@ use crate::error::RuntimeError;
 use crate::journal::{Journal, JournalEntry};
 use crate::owner::EffectOwner;
 use crate::payload::{CommandAcceptedPayload, CommandRefusal, WorkProposal};
-use crate::projection::{EffectPhase, ProjectionBackend};
+use crate::projection::ProjectionBackend;
 use crate::{MAX_EFFECTS_PER_RUN, MAX_READY_WORK};
 
 #[cfg(test)]
@@ -199,6 +198,8 @@ where
         if self.journal.command(command.id()).is_none() {
             self.ensure_admitted_tenant(run, command.tenant())?;
             self.ensure_not_retired(run)?;
+        }
+        if self.needs_room(command.id())? {
             // The pending set is bounded twice: the whole set by
             // `MAX_READY_WORK`, and one tenant by its share of that bound, so a
             // tenant past its share is refused while another still admits
@@ -284,6 +285,13 @@ where
         Ok(())
     }
 
+    /// Whether `id` would take a place: neither the journal nor the rows of
+    /// retired runs hold it. The journal answers a used identity itself, with
+    /// the replay, the conflict or the retired run (larry#491).
+    pub(super) fn needs_room(&self, id: CommandId) -> Result<bool, RuntimeError> {
+        Ok(self.journal.command(id).is_none() && self.journal.retired().command(id)?.is_none())
+    }
+
     /// Refuses a command for a run the journal retired (larry#489).
     fn ensure_not_retired(&self, run: RunId) -> Result<(), RuntimeError> {
         if self.journal.retired().owner(run)?.is_some() {
@@ -306,21 +314,10 @@ where
     }
 
     /// Whether every effect of `run` has a definite disposition, so a
-    /// correction may be promoted without contradicting one in flight.
+    /// correction may be promoted without contradicting one in flight. Such an
+    /// effect has left the live table, so any entry of the run holds it back.
     fn settled(&self, run: RunId) -> bool {
-        self.live
-            .values()
-            .filter(|live| live.intent.run() == run)
-            .all(|live| {
-                matches!(
-                    self.projection.effect_phase(live.intent.operation()),
-                    Some(EffectPhase::Reconciled {
-                        disposition: TerminalDisposition::Succeeded
-                            | TerminalDisposition::Failed
-                            | TerminalDisposition::Compensated
-                    })
-                )
-            })
+        !self.live.values().any(|live| live.intent.run() == run)
     }
 
     /// Why `command` must wait, if it must: a correction its run is not
@@ -555,8 +552,10 @@ where
         // journal fold and the fence's revocation by name all key by it. A reuse
         // is refused before its run moves, so no transition is journaled for an
         // effect that never exists, and the refusal is recorded beside the
-        // durable acceptance so a restart reads it (larry#198, larry#371).
-        if self.live.contains_key(&proposal.operation())
+        // durable acceptance so a restart reads it (larry#198, larry#371). The
+        // fold answers, as a closed effect holds no live entry (larry#809), and
+        // the retired rows answer for runs that left the fold (larry#786).
+        if self.projection.effect_run(proposal.operation()).is_some()
             || self.journal.retired().reserved(proposal.operation())?
         {
             self.record_command_refused(
