@@ -96,10 +96,18 @@ impl RunLock {
         }
     }
 
-    /// `file` locked without waiting, or `None` when another process holds it.
+    /// `file` locked without waiting, or `None` when another process holds it. A lock won on a
+    /// file its holder has since removed holds nothing, because the next run makes a new file
+    /// at that path, so it is `None` too (larry#834).
     fn held(file: std::fs::File, path: PathBuf) -> std::io::Result<Option<Self>> {
         match file.try_lock() {
-            Ok(()) => Ok(Some(Self { file, path })),
+            Ok(()) => {
+                #[cfg(unix)]
+                if !still_named(&file, &path)? {
+                    return Ok(None);
+                }
+                Ok(Some(Self { file, path }))
+            }
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(error)) => Err(error),
         }
@@ -115,6 +123,18 @@ impl RunLock {
         };
         drop(self.file);
         removed
+    }
+}
+
+/// Whether `path` still names the file `file` holds open: same device, same inode.
+#[cfg(unix)]
+fn still_named(file: &std::fs::File, path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+    let open = file.metadata()?;
+    match std::fs::metadata(path) {
+        Ok(named) => Ok((named.dev(), named.ino()) == (open.dev(), open.ino())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

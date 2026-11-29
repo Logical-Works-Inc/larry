@@ -412,6 +412,8 @@ fn run_session_prepared(
         clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
         // A session is stopped by its own person, so none outside it withdraws it.
         withdrawal: None,
+        // It names no idempotency key, so no retry answers from a kept report.
+        record: None,
     };
     // The session's first effect: opened inside the gate, so a denied session copies nothing
     // and reads no skill.

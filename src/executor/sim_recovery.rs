@@ -63,6 +63,35 @@ fn settings() -> Result<(BTreeSet<Scope>, usize), ExecError> {
     Ok((scopes, capacity))
 }
 
+/// A retry opens the lock file just before its run removes it, then wins the lock on a file
+/// no path names (larry#834). The next run makes a new file there, so a lock won on the old
+/// one holds nothing. Whether that next run is already there is drawn from the seed.
+#[test]
+fn sim_a_lock_won_on_a_removed_file_is_not_held() -> TestResult {
+    let state = scratch_directory()?;
+    let mut seeded = Seeded::from_seed(SEEDS[1]);
+    for _ in 0..64 {
+        let id = format!("018f0000-0000-7000-8000-{:012x}", seeded.below(1 << 40)?);
+        let path = journal_path(&state, &id).with_extension("lock");
+        let first = RunLock::take(&state, &id)?.ok_or("the first take holds the lock")?;
+        let late = std::fs::OpenOptions::new().write(true).open(&path)?;
+        first.release()?;
+        let next = if seeded.below(2)? == 0 {
+            Some(RunLock::take(&state, &id)?.ok_or("the next run holds the new file")?)
+        } else {
+            None
+        };
+        assert!(
+            RunLock::held(late, path)?.is_none(),
+            "a lock on a removed file is not held"
+        );
+        if let Some(next) = next {
+            next.release()?;
+        }
+    }
+    Ok(())
+}
+
 /// The clock-fool and the pulled plug: an absent journal is not live, a journal
 /// whose lock this process holds is, and the same journal after the lock is
 /// released is not again. The lock, never a process id or a name, is the proof.

@@ -35,6 +35,7 @@ use larry_runtime::runtime::{RuntimeSettings, restore};
 use lgwks_bot::kernel::clock::Clock;
 
 use super::ExecError;
+use super::Ledger;
 use super::Report;
 use super::Settings;
 use super::Task;
@@ -373,6 +374,7 @@ pub(super) fn admit_and_run(
         clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
         // A session is stopped by its own person, so none outside it withdraws it.
         withdrawal: None,
+        record: None,
     };
     admit_then(subject, gate, run, |report, _| Ok(report))
 }
@@ -393,6 +395,19 @@ pub(super) struct Gate<'a> {
     pub(super) clock: Clock,
     /// The row a person withdraws this run by, `None` for a run nobody outside may.
     pub(super) withdrawal: Option<Withdrawal<'a>>,
+    /// Where a keyed run keeps its report, `None` for a run with no idempotency key.
+    pub(super) record: Option<Record<'a>>,
+}
+
+/// The store row of one keyed run, read and written only under the run's lock (larry#834).
+#[derive(Clone, Copy)]
+pub(super) struct Record<'a> {
+    /// The store holding the row.
+    pub(super) ledger: &'a Ledger,
+    /// The tenant that owns it, as every row carries it.
+    pub(super) tenant: &'a str,
+    /// The clock the row is aged by.
+    pub(super) clock: &'a Clock,
 }
 
 /// Admits `subject`, runs `run` as the run's first effect, then hands what it
@@ -409,6 +424,8 @@ pub(super) fn admit_then<'env, T: 'env>(
 
 /// [`admit_then`] for a terminal session, whose runtime holds room for each of its steps
 /// and model calls (larry#771).
+///
+/// A session names no idempotency key, so it keeps no keyed record.
 pub(super) fn admit_session<'env, T: 'env>(
     subject: Subject<'env>,
     gate: Gate<'_>,
@@ -419,9 +436,41 @@ pub(super) fn admit_session<'env, T: 'env>(
 }
 
 /// The admission both doors share, under the settings `sized` builds from the policy.
+///
+/// The run's liveness lock is taken first, before its journal exists, and released after the
+/// journal is gone, so no other executor's recovery opens this run's journal (larry#456) and
+/// nothing a retry answers from is read outside it (larry#834).
 fn admit<'env, T: 'env>(
     subject: Subject<'env>,
     gate: Gate<'_>,
+    sized: fn(&BTreeSet<Scope>) -> RuntimeSettings,
+    run: impl FnOnce() -> Result<T, ExecError> + 'env,
+    then: impl FnOnce(T, &mut steps::Commands<'env, '_>) -> Result<Report, ExecError>,
+) -> Result<Report, ExecError> {
+    let settings = gate.settings;
+    private_tree(&settings.state_dir, &[JOURNALS_DIR]).map_err(ExecError::Journals)?;
+    // `None` is a live run with this id.
+    let lock = RunLock::take(&settings.state_dir, gate.task_id)?;
+    let finished = under_lock(subject, gate, lock.is_some(), sized, run, then);
+    // A release fault never hides the task's own outcome: it fails a success, and beside a
+    // failure it is an event of its own (larry#515).
+    match (lock.map(RunLock::release), finished) {
+        (Some(Err(fault)), Ok(_)) => Err(fault),
+        (Some(Err(fault)), failed) => {
+            settings.faults().emit(Fault::LockKept {
+                refused: fault.to_string(),
+            });
+            failed
+        }
+        (_, finished) => finished,
+    }
+}
+
+/// [`admit`] under the run's lock; `locked` is whether this call holds it.
+fn under_lock<'env, T: 'env>(
+    subject: Subject<'env>,
+    gate: Gate<'_>,
+    locked: bool,
     sized: fn(&BTreeSet<Scope>) -> RuntimeSettings,
     run: impl FnOnce() -> Result<T, ExecError> + 'env,
     then: impl FnOnce(T, &mut steps::Commands<'env, '_>) -> Result<Report, ExecError>,
@@ -434,7 +483,18 @@ fn admit<'env, T: 'env>(
         seal,
         clock,
         withdrawal,
+        record,
     } = gate;
+    if let Some(record) = record {
+        // The claim was made before the lock: the first run may have ended in between, and it
+        // kept its report before it released the lock (larry#834).
+        if let Some(kept) = super::kept_report(record.ledger, settings, record.tenant, task_id)? {
+            return Ok(kept);
+        }
+        if !locked {
+            return Err(ExecError::StillRunning);
+        }
+    }
     if let Some(line) = recovered_evidence(&settings.state_dir, task_id)? {
         // This request was already dispatched once and its executor died inside
         // it. The journal it left is the evidence, recovered or refused; the retry
@@ -466,18 +526,13 @@ fn admit<'env, T: 'env>(
         epoch: run_settings.security_epoch,
         next: Rc::clone(&next),
     };
-    private_tree(&settings.state_dir, &[JOURNALS_DIR]).map_err(ExecError::Journals)?;
     let path = journal_path(&settings.state_dir, task_id);
     // A journal already here is a dead run's the recovery kept for a passing fault
     // (larry#394): this retry's failure must never remove that evidence.
     let leftover = path.try_exists().map_err(ExecError::Journals)?;
-    // The run's liveness lock, taken before its journal exists and released after the journal
-    // is gone, so no other executor's recovery opens this run's journal (larry#456). `None` is a
-    // live run with this id; its journal's own lock then refuses this open, as before.
-    let lock = RunLock::take(&settings.state_dir, task_id)?;
     // Listed only while this run holds its lock, so a listed task is a live one, and a retry
     // beside a live run never touches that run's row (larry#772).
-    let withdrawal = withdrawal.filter(|_| lock.is_some());
+    let withdrawal = withdrawal.filter(|_| locked);
     if let Some(row) = withdrawal {
         row.begin()?;
     }
@@ -514,34 +569,37 @@ fn admit<'env, T: 'env>(
         }
         Err(error) => Err(ExecError::Gate(error)),
     };
-    let finished = finish(settings.faults(), &path, outcome, leftover);
-    // A release fault never hides the task's own outcome: it fails a success, and beside a
-    // failure it is an event of its own (larry#515).
-    match (lock.map(RunLock::release), finished) {
-        (Some(Err(fault)), Ok(_)) => Err(fault),
-        (Some(Err(fault)), failed) => {
-            settings.faults().emit(Fault::LockKept {
-                refused: fault.to_string(),
-            });
-            failed
-        }
-        (_, finished) => finished,
-    }
+    // A keyed run's report is durable before the journal that proves the run is removed, so a
+    // kill or a full disk between the two never leaves a retry that may run again (larry#834).
+    let mut evidence = leftover;
+    let outcome = outcome.and_then(|report| {
+        let Some(record) = record else {
+            return Ok(report);
+        };
+        let of = (record.tenant, task_id, task_digest);
+        let kept = record
+            .ledger
+            .settle_report(of, false, Ok(report), record.clock.now());
+        evidence |= kept.is_err();
+        kept
+    });
+    finish(settings.faults(), &path, outcome, evidence)
 }
 
 /// Removes a returned task's journal: its record is now the sealed report the
 /// caller holds. A journal the store itself refused is kept, because what it
 /// holds is the only evidence of how far the task got, and the next start
-/// recovers it. A journal that was `leftover` before this run opened it is a dead run's
-/// evidence, and a failed retry keeps it whatever the failure (larry#394). A removal
-/// fault never hides the task's own failure: it is an event of its own (larry#515).
+/// recovers it. A journal is also `evidence` when a dead run left it before this
+/// one opened it, or when the store refused this run's report; a failure then
+/// keeps it whatever the failure (larry#394, larry#834). A removal fault never
+/// hides the task's own failure: it is an event of its own (larry#515).
 pub(super) fn finish(
     faults: &Faults,
     path: &Path,
     outcome: Result<Report, ExecError>,
-    leftover: bool,
+    evidence: bool,
 ) -> Result<Report, ExecError> {
-    let kept = (leftover && outcome.is_err())
+    let kept = (evidence && outcome.is_err())
         || matches!(
             outcome,
             Err(ExecError::Gate(
