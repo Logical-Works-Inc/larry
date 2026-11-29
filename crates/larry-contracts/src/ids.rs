@@ -32,6 +32,8 @@ use lgwks_std::id::Uuid;
 #[cfg(feature = "serde")]
 use lgwks_std::json::serde as lgwks_serde;
 #[cfg(feature = "serde")]
+use lgwks_std::json::serde::de::Visitor;
+#[cfg(feature = "serde")]
 use lgwks_std::json::serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::IdError;
@@ -125,11 +127,28 @@ macro_rules! define_id {
             where
                 D: Deserializer<'de>,
             {
-                let text = String::deserialize(deserializer)?;
-                text.parse().map_err(lgwks_serde::de::Error::custom)
+                deserializer.deserialize_str(ReadText(Self::from_str))
             }
         }
     };
+}
+
+/// Reads a value from the text the format lends, so a decode copies none of it:
+/// replay decodes ids and digests by the hundred thousand (larry#482).
+#[cfg(feature = "serde")]
+struct ReadText<T, E>(fn(&str) -> Result<T, E>);
+
+#[cfg(feature = "serde")]
+impl<T, E: fmt::Display> Visitor<'_> for ReadText<T, E> {
+    type Value = T;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a string")
+    }
+
+    fn visit_str<F: lgwks_serde::de::Error>(self, text: &str) -> Result<T, F> {
+        (self.0)(text).map_err(F::custom)
+    }
 }
 
 define_id!(
@@ -336,19 +355,24 @@ impl Serialize for ContentDigest {
 }
 
 #[cfg(feature = "serde")]
+impl ContentDigest {
+    /// The digest `text` writes: `v2:<hex>` framed, bare hex from before the frame.
+    fn read(text: &str) -> Result<Self, hash::DigestParseError> {
+        let (format, hex) = match text.strip_prefix(FRAMED_MARK) {
+            Some(hex) => (DigestFormat::Framed, hex),
+            None => (DigestFormat::Concatenated, text),
+        };
+        hash::Digest::from_hex(hex).map(|hash| Self { hash, format })
+    }
+}
+
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for ContentDigest {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        let text = String::deserialize(deserializer)?;
-        let (format, hex) = match text.strip_prefix(FRAMED_MARK) {
-            Some(hex) => (DigestFormat::Framed, hex),
-            None => (DigestFormat::Concatenated, text.as_str()),
-        };
-        hash::Digest::from_hex(hex)
-            .map(|hash| Self { hash, format })
-            .map_err(lgwks_serde::de::Error::custom)
+        deserializer.deserialize_str(ReadText(Self::read))
     }
 }
 

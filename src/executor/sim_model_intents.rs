@@ -23,7 +23,7 @@ use crate::executor::sim_tree::{Scratch, Shape, origin, path_env, scratch};
 use crate::executor::{Settings, Task, execute, identity};
 
 /// Seeds each simulation sweeps.
-const SEEDS: u64 = 4;
+pub(super) const SEEDS: u64 = 4;
 /// Tenants that run at once under each seed.
 const TENANTS: u64 = 3;
 
@@ -128,8 +128,51 @@ fn journal_in(journals: &std::path::Path) -> std::io::Result<Image> {
     Err(std::io::Error::from(std::io::ErrorKind::NotFound))
 }
 
+/// The state each effect of the journal at `path` restores to after one tick, named by what
+/// follows the task id in its own id (empty for the task's effect).
+pub(super) fn restored_states(
+    settings: &Settings,
+    repo: &std::path::Path,
+    path: &std::path::Path,
+    effects: &[String],
+) -> TestResult<Vec<Option<RunState>>> {
+    let task_id = path
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or("a task id")?;
+    let clock = larry_runtime::live_clock()?;
+    let runtime = with_expiry(task_settings(&settings.policy), lease_start(&clock)?)?;
+    let owner = TaskOwner {
+        repo,
+        tenant: crate::executor::prepared::prepare(settings)?.tenant,
+        epoch: runtime.security_epoch,
+        next: std::rc::Rc::default(),
+    };
+    let journal = settings.host_key()?.open(path, runtime.journal_capacity)?;
+    let mut restored = restore::<FoldProjection, _>(runtime, owner, clock, journal)?;
+    restored.tick()?;
+    let mut states = Vec::with_capacity(effects.len());
+    for effect in effects {
+        let id = format!("{task_id}{effect}");
+        states.push(restored.projection().run_state(identity::ids_of(&id)?.0));
+    }
+    Ok(states)
+}
+
+/// What `count` effects restore to when the journal was cut while the one at `cut` ran: the
+/// earlier ones completed, that one unknown and no later one.
+pub(super) fn cut_at(cut: usize, count: usize) -> Vec<Option<RunState>> {
+    (0..count)
+        .map(|at| match at.cmp(&cut) {
+            std::cmp::Ordering::Less => Some(RunState::Completed),
+            std::cmp::Ordering::Equal => Some(RunState::OutcomeUnknown),
+            std::cmp::Ordering::Greater => None,
+        })
+        .collect()
+}
+
 /// Runs `case` for every tenant of `seed` at once.
-fn tenants(seed: u64, case: impl Fn(u64) -> TestResult + Sync) -> TestResult {
+pub(super) fn tenants(seed: u64, case: impl Fn(u64) -> TestResult + Sync) -> TestResult {
     let case = &case;
     std::thread::scope(|owner| {
         let mut running = Vec::new();
@@ -232,49 +275,15 @@ fn sim_a_journal_cut_during_a_model_call_restores_its_finished_calls() -> TestRe
             std::fs::create_dir_all(&copy)?;
             let path = copy.join(&name);
             std::fs::write(&path, bytes)?;
-            let task_id = path
-                .file_stem()
-                .and_then(std::ffi::OsStr::to_str)
-                .ok_or("a task id")?
-                .to_owned();
-            let clock = larry_runtime::live_clock()?;
-            let settings = with_expiry(task_settings(&ran.settings.policy), lease_start(&clock)?)?;
-            let owner = TaskOwner {
-                repo: &ran.root,
-                tenant: crate::executor::prepared::prepare(&ran.settings)?.tenant,
-                epoch: settings.security_epoch,
-                next: std::rc::Rc::default(),
-            };
-            let journal = ran
-                .settings
-                .host_key()?
-                .open(&path, settings.journal_capacity)?;
-            let mut restored = restore::<FoldProjection, _>(settings, owner, clock, journal)?;
-            restored.tick()?;
-            let state_of = |id: &str| -> TestResult<Option<RunState>> {
-                Ok(restored.projection().run_state(identity::ids_of(id)?.0))
-            };
+            let mut effects = vec![String::new()];
+            effects.extend((0..files).map(|call| format!("/model/{call}")));
+            effects.push(String::from("/command/0"));
+            // The task's own effect stands before the calls, and the command after them.
+            let wanted = cut_at(cut.saturating_add(1), effects.len());
             assert_eq!(
-                state_of(&task_id)?,
-                Some(RunState::Completed),
-                "seed {drawn}"
-            );
-            for call in 0..files {
-                let wanted = match call.cmp(&cut) {
-                    std::cmp::Ordering::Less => Some(RunState::Completed),
-                    std::cmp::Ordering::Equal => Some(RunState::OutcomeUnknown),
-                    std::cmp::Ordering::Greater => None,
-                };
-                assert_eq!(
-                    state_of(&format!("{task_id}/model/{call}"))?,
-                    wanted,
-                    "seed {drawn}: call {call} of a cut at {cut}"
-                );
-            }
-            assert_eq!(
-                state_of(&format!("{task_id}/command/0"))?,
-                None,
-                "seed {drawn}"
+                restored_states(&ran.settings, &ran.root, &path, &effects)?,
+                wanted,
+                "seed {drawn}: a cut at call {cut} of {files}"
             );
             Ok(())
         })?;
@@ -282,15 +291,23 @@ fn sim_a_journal_cut_during_a_model_call_restores_its_finished_calls() -> TestRe
     Ok(())
 }
 
-/// The largest task a document may carry, 64 files, 16 commands and a proof, is admitted whole:
-/// the run's budget covers every one of its effects.
+/// The largest task a document may carry, 64 files, 16 commands, 8 numbers, 16 journeys and a
+/// mutation run, is admitted whole: the run's budget covers every one of its effects.
 #[test]
 fn sim_the_largest_brief_task_is_admitted_whole() -> TestResult {
     let commands = [r#"["true"]"#; 16].join(",");
-    let acceptance = format!(r#"[{commands}],"proof":{{"journeys":[["true"]]}}"#);
+    let number = r#"{"claim":"speed","name":"n","command":["true"]}"#;
+    let numbers = [number; 8].join(",");
+    let proof = format!(
+        r#"{{"journeys":[{commands}],"numbers":[{numbers}],"mutants":{{"command":["true"],"outcomes":"outcomes.json"}}}}"#
+    );
+    let acceptance = format!(r#"[{commands}],"proof":{proof}"#);
     let ran = run(1, 64, &acceptance, None, None)?;
     assert_eq!(ran.requests, 64, "{}", ran.report);
     assert_eq!(array(&ran.report, "authored")?.len(), 64);
+    let proven = ran.report.get("proof").ok_or("a proof member")?;
+    assert_eq!(array(proven, "journeys")?.len(), 16, "{proven}");
+    assert_eq!(array(proven, "numbers")?.len(), 8, "{proven}");
     assert_eq!(array(&ran.report, "results")?.len(), 16, "{}", ran.report);
     assert_eq!(
         ran.report.get("accepted").and_then(Value::as_bool),
