@@ -553,3 +553,24 @@ fn sim_eval_a_broken_state_directory_stops_before_the_first_task() -> TestResult
     );
     Ok(())
 }
+
+/// larry#782: a state directory and an `eval` area an earlier release left open to other users
+/// are narrowed to their owner before an origin is made in them (CWE-732).
+#[test]
+fn sim_eval_an_origin_area_left_open_is_narrowed() -> TestResult {
+    let host = std::env::var("PATH")?;
+    let held = crate::executor::sim_tree::scratch("larry-eval-open-area")?;
+    let state = held.join("state");
+    let eval = state.join("eval");
+    fs::create_dir_all(&eval)?;
+    for directory in [&state, &eval] {
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o777))?;
+    }
+    let configured = settings(&state, &host, &[])?;
+    create(&configured, 0, &task("narrowed"))?;
+    for directory in [&state, &eval] {
+        let mode = fs::metadata(directory)?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{} is open to others", directory.display());
+    }
+    Ok(())
+}
