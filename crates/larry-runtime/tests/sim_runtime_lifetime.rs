@@ -24,7 +24,9 @@ use larry_runtime::error::RuntimeError;
 use larry_runtime::journal::{Journal, JournalEntry, JournalKey};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
-use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersionRange};
+use larry_runtime::protocol::{
+    PrincipalIssuer, ProtocolCapability, ProtocolOffer, ProtocolVersionRange,
+};
 use larry_runtime::runtime::{Question, Runtime, RuntimeSettings, Subject, TickReport, restore};
 use support::admitted::admitted;
 use support::temp_dir::TempDir;
@@ -375,7 +377,11 @@ fn sim_a_retirement_leaves_open_work_retrying() -> Sim {
 }
 
 /// An `Ask` about the `index`th run's work, and the client with a human at it.
-fn question(holder: TenantId, index: u64) -> Sim<(ProtocolOffer, Command)> {
+fn question(
+    issuer: &PrincipalIssuer,
+    holder: TenantId,
+    index: u64,
+) -> Sim<(ProtocolOffer, Command)> {
     let subject = Subject::new(
         run_of(index),
         operation_of(index),
@@ -405,7 +411,7 @@ fn question(holder: TenantId, index: u64) -> Sim<(ProtocolOffer, Command)> {
         false,
         false,
     )
-    .authenticated(respondent);
+    .authenticated(issuer.authenticate(holder, respondent));
     let content = CommandContent::new(
         CommandKind::Ask,
         lgwks_std::json::to_vec(&body)?.into_boxed_slice(),
@@ -425,7 +431,8 @@ fn sim_a_run_with_a_pending_question_is_never_retired() -> Sim {
         let done = asked.saturating_add(1);
         let mut runtime: TestRuntime =
             Runtime::new(holding(2)?, succeeding(done..=done), clock()?)?;
-        let (human, ask) = question(holder, asked)?;
+        let issuer = runtime.principal_issuer()?;
+        let (human, ask) = question(&issuer, holder, asked)?;
         runtime.submit_protocol(&human, ask, None)?;
         runtime.tick()?;
         complete(&mut runtime, holder, done)?;

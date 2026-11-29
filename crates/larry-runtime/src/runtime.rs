@@ -89,6 +89,7 @@ use crate::journal::{Journal, JournalEntry};
 use crate::owner::EffectOwner;
 use crate::payload::OutcomePayload;
 use crate::projection::{EffectPhase, ProjectionBackend};
+use crate::protocol::Principals;
 
 /// What one tick did, in stage order.
 #[derive(Debug, Default)]
@@ -242,6 +243,9 @@ pub struct Runtime<P, O> {
     live: BTreeMap<OperationId, LiveEffect>,
     /// Monotonic logical tick number.
     tick_count: u64,
+    /// The proofs a principal must carry, and whether their issuer is out
+    /// (larry#488).
+    principals: Principals,
 }
 
 impl<P, O> Runtime<P, O>
@@ -281,6 +285,7 @@ where
             run_counts: BTreeMap::new(),
             live: BTreeMap::new(),
             tick_count: 0,
+            principals: Principals::default(),
         })
     }
 
@@ -752,5 +757,6 @@ where
         cancelling,
         live,
         tick_count: 0,
+        principals: Principals::default(),
     })
 }

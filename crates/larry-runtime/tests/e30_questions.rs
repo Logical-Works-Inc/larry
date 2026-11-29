@@ -23,7 +23,7 @@ use larry_runtime::journal::{Journal, JournalKey};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::protocol::{
-    ProtocolCapability, ProtocolError, ProtocolOffer, ProtocolVersionRange,
+    PrincipalIssuer, ProtocolCapability, ProtocolError, ProtocolOffer, ProtocolVersionRange,
 };
 use larry_runtime::runtime::{
     Answer, Decision, Question, QuestionError, Runtime, Subject, restore,
@@ -67,8 +67,8 @@ fn offer(
     )
 }
 
-/// A client with a human at it, authenticated as `principal`.
-fn human_as(tenant_id: TenantId, principal: WorkerId) -> ProtocolOffer {
+/// A client with a human at it, authenticated by `issuer` as `principal`.
+fn human_as(issuer: &PrincipalIssuer, tenant_id: TenantId, principal: WorkerId) -> ProtocolOffer {
     offer(
         tenant_id,
         &[
@@ -77,12 +77,12 @@ fn human_as(tenant_id: TenantId, principal: WorkerId) -> ProtocolOffer {
         ],
         false,
     )
-    .authenticated(principal)
+    .authenticated(issuer.authenticate(tenant_id, principal))
 }
 
-/// A client with a human at it, authenticated as `worker(1)`.
-fn human(tenant_id: TenantId) -> ProtocolOffer {
-    human_as(tenant_id, worker(1))
+/// A client with a human at it, authenticated by `issuer` as `worker(1)`.
+fn human(issuer: &PrincipalIssuer, tenant_id: TenantId) -> ProtocolOffer {
+    human_as(issuer, tenant_id, worker(1))
 }
 
 fn world(owner: ScriptedOwner) -> Result<(TestRuntime, Clock), Box<dyn std::error::Error>> {
@@ -205,6 +205,7 @@ fn refused(result: Result<(CommandAcceptance, u16), RuntimeError>) -> Option<Que
 fn e30_concurrent_questions_keep_exact_bindings_and_unrelated_waits() -> Outcome {
     let owner = ScriptedOwner::scripted([succeeded(operation(1))]);
     let (mut rt, _clock) = world(owner)?;
+    let issuer = rt.principal_issuer()?;
     let (t1, t2) = (tenant(1), tenant(2));
     let (r1, r2) = (worker(1), worker(2));
     let work_a = work(10, t1, run(1), 1, 1)?;
@@ -215,11 +216,12 @@ fn e30_concurrent_questions_keep_exact_bindings_and_unrelated_waits() -> Outcome
         subject_of(&work_b, run(2), 2),
         subject_of(&work_c, run(3), 1),
     );
-    rt.submit_protocol(&human(t1), ask(20, t1, sa, r1, OPEN_SECS)?, None)?;
-    rt.submit_protocol(&human(t1), ask(21, t1, sb, r2, OPEN_SECS)?, None)?;
-    rt.submit_protocol(&human(t2), ask(22, t2, sc, r1, OPEN_SECS)?, None)?;
-    for (offer_tenant, item) in [(t1, work_a), (t1, work_b), (t2, work_c)] {
-        rt.submit_protocol(&human(offer_tenant), item, None)?;
+    let (first, second) = (human(&issuer, t1), human(&issuer, t2));
+    rt.submit_protocol(&first, ask(20, t1, sa, r1, OPEN_SECS)?, None)?;
+    rt.submit_protocol(&first, ask(21, t1, sb, r2, OPEN_SECS)?, None)?;
+    rt.submit_protocol(&second, ask(22, t2, sc, r1, OPEN_SECS)?, None)?;
+    for (offer, item) in [(&first, work_a), (&first, work_b), (&second, work_c)] {
+        rt.submit_protocol(offer, item, None)?;
     }
     let held = rt.tick()?;
     assert!(
@@ -234,7 +236,7 @@ fn e30_concurrent_questions_keep_exact_bindings_and_unrelated_waits() -> Outcome
     let wrong_tenant = answer(32, t2, 20, r1, sa, approve_read())?;
     for misrouted in [wrong_respondent, wrong_effect] {
         assert_eq!(
-            refused(rt.submit_protocol(&human(t1), misrouted, None)),
+            refused(rt.submit_protocol(&first, misrouted, None)),
             Some(QuestionError::BindingMismatch {
                 question: command_id(20)
             })
@@ -242,12 +244,12 @@ fn e30_concurrent_questions_keep_exact_bindings_and_unrelated_waits() -> Outcome
     }
     // Another tenant cannot even reach the question: the run is tenant 1's.
     assert!(matches!(
-        rt.submit_protocol(&human(t2), wrong_tenant, None),
+        rt.submit_protocol(&second, wrong_tenant, None),
         Err(RuntimeError::RunTenantMismatch { .. })
     ));
     let outside = Decision::Approve([Scope::FileWrite].into_iter().collect());
     assert_eq!(
-        refused(rt.submit_protocol(&human(t1), answer(33, t1, 20, r1, sa, outside)?, None)),
+        refused(rt.submit_protocol(&first, answer(33, t1, 20, r1, sa, outside)?, None)),
         Some(QuestionError::ScopeOutsideQuestion {
             question: command_id(20),
             scope: Scope::FileWrite
@@ -259,11 +261,7 @@ fn e30_concurrent_questions_keep_exact_bindings_and_unrelated_waits() -> Outcome
         "a refused answer writes nothing"
     );
 
-    rt.submit_protocol(
-        &human(t1),
-        answer(34, t1, 20, r1, sa, approve_read())?,
-        None,
-    )?;
+    rt.submit_protocol(&first, answer(34, t1, 20, r1, sa, approve_read())?, None)?;
     let released = rt.tick()?;
     assert_eq!(
         released.authorized(),
@@ -276,18 +274,14 @@ fn e30_concurrent_questions_keep_exact_bindings_and_unrelated_waits() -> Outcome
         "the other wait and another tenant's same operation stay held"
     );
     assert_eq!(
-        refused(rt.submit_protocol(
-            &human(t1),
-            answer(35, t1, 20, r1, sa, Decision::Reject)?,
-            None
-        )),
+        refused(rt.submit_protocol(&first, answer(35, t1, 20, r1, sa, Decision::Reject)?, None)),
         Some(QuestionError::AlreadyAnswered {
             question: command_id(20)
         })
     );
 
     rt.submit_protocol(
-        &human_as(t1, r2),
+        &human_as(&issuer, t1, r2),
         answer(36, t1, 21, r2, sb, Decision::Reject)?,
         None,
     )?;
@@ -303,11 +297,7 @@ fn e30_concurrent_questions_keep_exact_bindings_and_unrelated_waits() -> Outcome
     );
     // Tenant 2's question was never touched by tenant 1's answers: it still
     // takes its own respondent's answer.
-    rt.submit_protocol(
-        &human(t2),
-        answer(37, t2, 22, r1, sc, Decision::Reject)?,
-        None,
-    )?;
+    rt.submit_protocol(&second, answer(37, t2, 22, r1, sc, Decision::Reject)?, None)?;
     Ok(())
 }
 
@@ -316,22 +306,23 @@ fn e30_concurrent_questions_keep_exact_bindings_and_unrelated_waits() -> Outcome
 #[test]
 fn e30_expiry_and_cancellation_never_become_consent() -> Outcome {
     let (mut rt, clock) = world(ScriptedOwner::new())?;
+    let issuer = rt.principal_issuer()?;
     let t1 = tenant(1);
     let r1 = worker(1);
     let late = work(10, t1, run(1), 1, 1)?;
     let gone = work(11, t1, run(2), 2, 1)?;
     let (sl, sg) = (subject_of(&late, run(1), 1), subject_of(&gone, run(2), 2));
-    rt.submit_protocol(&human(t1), ask(20, t1, sl, r1, 10)?, None)?;
-    rt.submit_protocol(&human(t1), ask(21, t1, sg, r1, OPEN_SECS)?, None)?;
-    rt.submit_protocol(&human(t1), late, None)?;
-    rt.submit_protocol(&human(t1), gone, None)?;
+    rt.submit_protocol(&human(&issuer, t1), ask(20, t1, sl, r1, 10)?, None)?;
+    rt.submit_protocol(&human(&issuer, t1), ask(21, t1, sg, r1, OPEN_SECS)?, None)?;
+    rt.submit_protocol(&human(&issuer, t1), late, None)?;
+    rt.submit_protocol(&human(&issuer, t1), gone, None)?;
     assert!(rt.tick()?.authorized().is_empty());
 
     clock.advance(Duration::from_secs(10))?;
     let before = rt.journal().len();
     assert_eq!(
         refused(rt.submit_protocol(
-            &human(t1),
+            &human(&issuer, t1),
             answer(30, t1, 20, r1, sl, approve_read())?,
             None
         )),
@@ -349,10 +340,10 @@ fn e30_expiry_and_cancellation_never_become_consent() -> Outcome {
         0,
         ReconciliationStrategy::Queryable,
     );
-    rt.submit_protocol(&human(t1), cancel(command_id(40), &stop)?, None)?;
+    rt.submit_protocol(&human(&issuer, t1), cancel(command_id(40), &stop)?, None)?;
     assert_eq!(
         refused(rt.submit_protocol(
-            &human(t1),
+            &human(&issuer, t1),
             answer(31, t1, 21, r1, sg, approve_read())?,
             None
         )),
@@ -386,6 +377,7 @@ fn e30_expiry_and_cancellation_never_become_consent() -> Outcome {
 #[test]
 fn e30_a_headless_client_is_refused_and_nothing_is_written() -> Outcome {
     let (mut rt, _clock) = world(ScriptedOwner::new())?;
+    let issuer = rt.principal_issuer()?;
     let t1 = tenant(1);
     let item = work(10, t1, run(1), 1, 1)?;
     let question = ask(20, t1, subject_of(&item, run(1), 1), worker(1), OPEN_SECS)?;
@@ -412,7 +404,7 @@ fn e30_a_headless_client_is_refused_and_nothing_is_written() -> Outcome {
     let subject = subject_of(&item, run(1), 1);
     assert_eq!(
         refused(rt.submit_protocol(
-            &human(t1),
+            &human(&issuer, t1),
             answer(30, t1, 20, worker(1), subject, approve_read())?,
             None
         )),
@@ -429,18 +421,19 @@ fn e30_a_headless_client_is_refused_and_nothing_is_written() -> Outcome {
 #[test]
 fn e30_an_approval_covers_only_its_exact_content() -> Outcome {
     let (mut rt, _clock) = world(ScriptedOwner::new())?;
+    let issuer = rt.principal_issuer()?;
     let t1 = tenant(1);
     let shown = work(10, t1, run(1), 1, 1)?;
     let swapped = work(11, t1, run(1), 1, 7)?;
     let subject = subject_of(&shown, run(1), 1);
     rt.submit_protocol(
-        &human(t1),
+        &human(&issuer, t1),
         ask(20, t1, subject, worker(1), OPEN_SECS)?,
         None,
     )?;
-    rt.submit_protocol(&human(t1), swapped, None)?;
+    rt.submit_protocol(&human(&issuer, t1), swapped, None)?;
     rt.submit_protocol(
-        &human(t1),
+        &human(&issuer, t1),
         answer(30, t1, 20, worker(1), subject, approve_read())?,
         None,
     )?;
@@ -464,6 +457,7 @@ fn e30_an_approval_covers_only_its_exact_content() -> Outcome {
 #[test]
 fn e30_pending_questions_refuse_past_their_bound_and_recover() -> Outcome {
     let (mut rt, _clock) = world(ScriptedOwner::new())?;
+    let issuer = rt.principal_issuer()?;
     let t1 = tenant(1);
     let mut asked = Vec::new();
     let mut refusal = None;
@@ -488,7 +482,7 @@ fn e30_pending_questions_refuse_past_their_bound_and_recover() -> Outcome {
             BTreeSet::new(),
         );
         let item = command(id, t1, CommandKind::Ask, &question)?;
-        match rt.submit_protocol(&human(t1), item.clone(), None) {
+        match rt.submit_protocol(&human(&issuer, t1), item.clone(), None) {
             Ok(_) => asked.push((id, subject)),
             Err(error) => {
                 refusal = Some((index, error, item));
@@ -511,11 +505,11 @@ fn e30_pending_questions_refuse_past_their_bound_and_recover() -> Outcome {
     let (first, subject) = asked.first().copied().ok_or("nothing asked")?;
     let reject = Answer::new(first, worker(1), subject, Decision::Reject);
     rt.submit_protocol(
-        &human(t1),
+        &human(&issuer, t1),
         command(command_id(253), t1, CommandKind::Answer, &reject)?,
         None,
     )?;
-    rt.submit_protocol(&human(t1), extra, None)?;
+    rt.submit_protocol(&human(&issuer, t1), extra, None)?;
     Ok(())
 }
 
@@ -526,6 +520,7 @@ fn e30_pending_questions_refuse_past_their_bound_and_recover() -> Outcome {
 #[test]
 fn e30_a_client_that_asks_and_answers_itself_is_refused_and_nothing_is_reserved() -> Outcome {
     let (mut rt, _clock) = world(ScriptedOwner::new())?;
+    let issuer = rt.principal_issuer()?;
     let t1 = tenant(1);
     let r1 = worker(1);
     let item = work(10, t1, run(1), 1, 1)?;
@@ -542,7 +537,7 @@ fn e30_a_client_that_asks_and_answers_itself_is_refused_and_nothing_is_reserved(
     );
     let asked = command(command_id(20), t1, CommandKind::Ask, &alone)?;
     assert_eq!(
-        refused(rt.submit_protocol(&human_as(t1, r1), asked, None)),
+        refused(rt.submit_protocol(&human_as(&issuer, t1, r1), asked, None)),
         Some(QuestionError::RequesterIsRespondent),
         "a question a client answers itself is refused typed"
     );
@@ -554,7 +549,7 @@ fn e30_a_client_that_asks_and_answers_itself_is_refused_and_nothing_is_reserved(
     );
     assert_eq!(
         refused(rt.submit_protocol(
-            &human_as(t1, r1),
+            &human_as(&issuer, t1, r1),
             answer(30, t1, 20, r1, subject, approve_read())?,
             None
         )),
@@ -568,14 +563,14 @@ fn e30_a_client_that_asks_and_answers_itself_is_refused_and_nothing_is_reserved(
     // A real question names another worker. An answer that declares that
     // respondent but arrives from the requester's principal counts for nothing.
     rt.submit_protocol(
-        &human_as(t1, r1),
+        &human_as(&issuer, t1, r1),
         ask(21, t1, subject, worker(2), OPEN_SECS)?,
         None,
     )?;
     let before = rt.journal().len();
     assert_eq!(
         refused(rt.submit_protocol(
-            &human_as(t1, r1),
+            &human_as(&issuer, t1, r1),
             answer(31, t1, 21, worker(2), subject, approve_read())?,
             None
         )),
@@ -598,19 +593,20 @@ fn e30_a_client_that_asks_and_answers_itself_is_refused_and_nothing_is_reserved(
 #[test]
 fn e30_an_approval_used_after_expiry_is_not_approved() -> Outcome {
     let (mut rt, clock) = world(ScriptedOwner::new())?;
+    let issuer = rt.principal_issuer()?;
     let t1 = tenant(1);
     let r1 = worker(1);
     let item = work(10, t1, run(1), 1, 1)?;
     let subject = subject_of(&item, run(1), 1);
-    rt.submit_protocol(&human(t1), ask(20, t1, subject, r1, 10)?, None)?;
-    rt.submit_protocol(&human(t1), item, None)?;
+    rt.submit_protocol(&human(&issuer, t1), ask(20, t1, subject, r1, 10)?, None)?;
+    rt.submit_protocol(&human(&issuer, t1), item, None)?;
     assert!(
         rt.tick()?.authorized().is_empty(),
         "the effect waits for its answer"
     );
     // The answer is taken before expiry...
     rt.submit_protocol(
-        &human(t1),
+        &human(&issuer, t1),
         answer(30, t1, 20, r1, subject, approve_read())?,
         None,
     )?;
@@ -642,7 +638,8 @@ fn e30_an_approval_used_after_expiry_is_not_approved() -> Outcome {
 fn sim_open_work_cost_scales_with_indexed_state() -> Outcome {
     let t1 = tenant(1);
     let mut rt = world(ScriptedOwner::scripted([succeeded(operation(1))]))?.0;
-    rt.submit_protocol(&human(t1), work(10, t1, run(1), 1, 1)?, None)?;
+    let issuer = rt.principal_issuer()?;
+    rt.submit_protocol(&human(&issuer, t1), work(10, t1, run(1), 1, 1)?, None)?;
 
     let report = rt.tick()?;
     assert_eq!(report.authorized(), &[operation(1)]);
@@ -692,12 +689,13 @@ fn sim_e30_a_question_and_its_answer_survive_a_crash() -> Outcome {
             let subject = subject_of(&item, run(1), 1);
             {
                 let mut first = reopen(&path, ScriptedOwner::new())?;
+                let issuer = first.principal_issuer()?;
                 first.submit_protocol(
-                    &human(t1),
+                    &human(&issuer, t1),
                     ask(20, t1, subject, worker(1), OPEN_SECS)?,
                     None,
                 )?;
-                first.submit_protocol(&human(t1), item, None)?;
+                first.submit_protocol(&human(&issuer, t1), item, None)?;
                 if seed % 2 == 1 {
                     assert!(
                         first.tick()?.authorized().is_empty(),
@@ -711,8 +709,9 @@ fn sim_e30_a_question_and_its_answer_survive_a_crash() -> Outcome {
                     second.tick()?.authorized().is_empty(),
                     "seed {seed}: a restart releases nothing"
                 );
+                let issuer = second.principal_issuer()?;
                 second.submit_protocol(
-                    &human(t1),
+                    &human(&issuer, t1),
                     answer(30, t1, 20, worker(1), subject, approve_read())?,
                     None,
                 )?;

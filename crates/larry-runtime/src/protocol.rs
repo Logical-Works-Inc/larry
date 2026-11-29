@@ -1,6 +1,7 @@
 //! Version and capability negotiation at the runtime ingress.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use larry_contracts::ids::{TenantId, WorkerId};
 use lgwks_macros::Error;
@@ -54,6 +55,94 @@ impl ProtocolVersionRange {
     }
 }
 
+/// What ties a proof to the runtime that issued it: two marks are the same only
+/// as clones of one allocation, so no caller can build a matching one.
+#[derive(Debug, Clone, Default)]
+struct Mark(Arc<()>);
+
+impl PartialEq for Mark {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Mark {}
+
+/// One runtime's authority to say who is speaking (larry#488, CWE-290).
+///
+/// [`Runtime::principal_issuer`](crate::runtime::Runtime::principal_issuer)
+/// hands it out once. Its holder is that runtime's authentication layer: it
+/// establishes who a client is and then mints the [`PrincipalProof`] the
+/// client's offer presents. It has no public constructor and no `Clone`.
+#[derive(Debug)]
+pub struct PrincipalIssuer(Mark);
+
+impl PrincipalIssuer {
+    /// The proof that the holder authenticated `worker` for `tenant`.
+    #[must_use]
+    pub fn authenticate(&self, tenant: TenantId, worker: WorkerId) -> PrincipalProof {
+        PrincipalProof {
+            mark: self.0.clone(),
+            tenant,
+            worker,
+        }
+    }
+}
+
+/// An authenticated worker of one tenant at one runtime. Only that runtime's
+/// [`PrincipalIssuer`] makes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrincipalProof {
+    /// The issuing runtime.
+    mark: Mark,
+    /// The tenant the worker was authenticated for.
+    tenant: TenantId,
+    /// The authenticated worker.
+    worker: WorkerId,
+}
+
+/// One runtime's side of its principal proofs: the mark they must carry and
+/// whether the issuer is out.
+#[derive(Debug, Default)]
+pub(crate) struct Principals {
+    /// What this runtime's proofs carry.
+    mark: Mark,
+    /// Whether the one issuer was handed out.
+    issued: bool,
+}
+
+impl Principals {
+    /// The one issuer.
+    ///
+    /// # Errors
+    ///
+    /// [`ProtocolError::IssuerTaken`] after the first call.
+    pub(crate) fn issue(&mut self) -> Result<PrincipalIssuer, ProtocolError> {
+        if self.issued {
+            return Err(ProtocolError::IssuerTaken);
+        }
+        self.issued = true;
+        Ok(PrincipalIssuer(self.mark.clone()))
+    }
+
+    /// The worker `proof` names, for a request of `tenant`.
+    ///
+    /// # Errors
+    ///
+    /// [`ProtocolError::ForeignPrincipal`] for a proof another runtime issued,
+    /// or one issued for another tenant.
+    pub(crate) fn admit(
+        &self,
+        proof: &PrincipalProof,
+        tenant: TenantId,
+    ) -> Result<WorkerId, ProtocolError> {
+        if proof.mark != self.mark || proof.tenant != tenant {
+            return Err(ProtocolError::ForeignPrincipal { tenant });
+        }
+        Ok(proof.worker)
+    }
+}
+
 /// Tenant-scoped protocol range and request requirements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProtocolOffer(
@@ -62,16 +151,16 @@ pub struct ProtocolOffer(
     BTreeSet<ProtocolCapability>,
     bool,
     bool,
-    Option<WorkerId>,
+    Option<PrincipalProof>,
 );
 
 impl ProtocolOffer {
     /// Creates a protocol offer for one tenant.
     ///
     /// The offer carries no principal until [`Self::authenticated`] sets one.
-    /// A client declares its capabilities; the host names the worker a question
-    /// is answered by, and an offer without one can never raise or answer a
-    /// question (E30, larry#331).
+    /// A client declares its capabilities; the host proves the worker a question
+    /// is answered by, and an offer without that proof can never raise or answer
+    /// a question (E30, larry#331).
     #[must_use]
     pub fn new(
         tenant_id: TenantId,
@@ -93,15 +182,28 @@ impl ProtocolOffer {
     /// Binds the host-authenticated principal this offer presents. Only this
     /// worker's answer counts, and a question a client asks can never be
     /// approved by its requester (E30, larry#331).
+    ///
+    /// It takes the proof the runtime's [`PrincipalIssuer`] minted, never a
+    /// bare id, so a caller that builds an offer cannot choose who it is
+    /// (larry#488):
+    ///
+    /// ```compile_fail
+    /// use larry_contracts::ids::WorkerId;
+    /// use larry_runtime::protocol::ProtocolOffer;
+    ///
+    /// fn name_myself(offer: ProtocolOffer, worker: WorkerId) -> ProtocolOffer {
+    ///     offer.authenticated(worker)
+    /// }
+    /// ```
     #[must_use]
-    pub fn authenticated(mut self, principal: WorkerId) -> Self {
-        self.5 = Some(principal);
+    pub fn authenticated(mut self, proof: PrincipalProof) -> Self {
+        self.5 = Some(proof);
         self
     }
 
-    /// The host-authenticated principal, when the host set one.
-    pub(crate) const fn principal(&self) -> Option<WorkerId> {
-        self.5
+    /// The principal proof, when the host bound one.
+    pub(crate) const fn proof(&self) -> Option<&PrincipalProof> {
+        self.5.as_ref()
     }
 }
 
@@ -117,7 +219,7 @@ impl ProtocolOffer {
     /// [`ProtocolError::NoPrincipal`] for an offer the host did not bind to a
     /// worker.
     pub(crate) fn serves_questions(&self) -> Result<(), ProtocolError> {
-        let &Self(_, _, ref capabilities, headless, _, principal) = self;
+        let &Self(_, _, ref capabilities, headless, _, ref principal) = self;
         if !capabilities.contains(&ProtocolCapability::HumanQuestion) {
             return Err(ProtocolError::CapabilityMissing {
                 capability: ProtocolCapability::HumanQuestion,
@@ -189,6 +291,20 @@ pub enum ProtocolError {
         "human question needs the host-authenticated principal; bind one with ProtocolOffer::authenticated"
     )]
     NoPrincipal,
+    /// The runtime's one principal issuer was already handed out.
+    #[error(
+        "the principal issuer was already taken; the host that took it authenticates every client of this runtime"
+    )]
+    IssuerTaken,
+    /// An offer's principal proof was issued by another runtime, or for
+    /// another tenant.
+    #[error(
+        "the principal proof was not issued by this runtime for tenant {tenant}; ask the holder of its issuer for one"
+    )]
+    ForeignPrincipal {
+        /// The tenant the request is made for.
+        tenant: TenantId,
+    },
     /// The offer and command belong to different tenants.
     #[error(
         "protocol offer is scoped to tenant {negotiated}, but command belongs to tenant {command}"
@@ -226,7 +342,7 @@ pub(crate) fn negotiate(
     offer: &ProtocolOffer,
     supported: ProtocolVersionRange,
 ) -> Result<NegotiatedProtocol, ProtocolError> {
-    let &ProtocolOffer(tenant_id, ref range, ref capabilities, headless, needs_answer, _) = offer;
+    let &ProtocolOffer(tenant_id, ref range, ref capabilities, headless, needs_answer, ..) = offer;
     let &ProtocolVersionRange(offered_min, offered_max) = range;
     let supported_min = supported.minimum();
     let supported_max = supported.maximum();

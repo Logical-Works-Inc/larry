@@ -86,6 +86,10 @@ pub(super) fn admitted_but_never_ticked(
     )?;
     let journal = HOST.open(&journal_path(state, id), run_settings.journal_capacity)?;
     let mut runtime = restore::<FoldProjection, _>(run_settings, Recovered, clock, journal)?;
+    let principal = runtime
+        .principal_issuer()
+        .map_err(RuntimeError::from)?
+        .authenticate(tenant, holder);
     let offer = ProtocolOffer::new(
         tenant,
         runtime.settings().protocol_range(),
@@ -93,7 +97,7 @@ pub(super) fn admitted_but_never_ticked(
         true,
         false,
     )
-    .authenticated(holder);
+    .authenticated(principal);
     runtime.submit_protocol(&offer, command, None)?;
     Ok(run_id)
 }
