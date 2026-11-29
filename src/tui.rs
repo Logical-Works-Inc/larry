@@ -411,6 +411,7 @@ fn drive(
                 }
                 Effect::Session(command) => store.command(app, command),
                 Effect::Export(target) => store.export(app, &target),
+                Effect::Skills(words) => store.skills(app, &words),
             }
         }
         if turn {

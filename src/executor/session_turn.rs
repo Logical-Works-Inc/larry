@@ -117,6 +117,9 @@ pub(super) struct Turn<'a> {
     pub(super) redactor: Redactor,
     /// The route's prompt template, which leads the system turn when it names one.
     pub(super) template: Option<&'a str>,
+    /// The skills the task turn carries ahead of the task, empty when none is on
+    /// (larry#795); they are redacted like any file the model is shown.
+    pub(super) skills: String,
     /// Who hears the session's progress.
     pub(super) observer: &'a mut dyn Observer,
 }
@@ -248,7 +251,8 @@ impl Turn<'_> {
         // The model works in `.`, wherever that is on this host, and the person's
         // words reach it with their keys masked (larry#589).
         let asked = self.redactor.masked(instruction);
-        let task = format!("Working directory: .\n\nTask:\n{asked}");
+        let skills = self.redactor.observed(&self.skills);
+        let task = format!("Working directory: .\n\n{skills}Task:\n{asked}");
         let native = self.client.native_tools();
         let system = self.system(native);
         let mut conversation = Conversation::new(&system, task, self.client.request_bound());

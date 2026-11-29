@@ -36,7 +36,7 @@ use super::worker::{Decision, Ended, Event};
 /// Most transcript entries kept; the oldest goes first.
 pub(crate) const MAX_ENTRIES: usize = 512;
 /// What `/help` prints.
-const HELP: [&str; 10] = [
+const HELP: [&str; 11] = [
     "Enter sends the task. Ctrl+J adds a new line. Enter while working queues the next turn (8).",
     "Larry asks before each command: y runs it, a runs it and stops asking, n declines.",
     "Esc stops a task. PgUp and PgDn scroll. Ctrl+C on an empty box quits.",
@@ -46,6 +46,7 @@ const HELP: [&str; 10] = [
     "/export [file] writes this session as Markdown here. /recap sums it up.",
     "/ps lists background commands with their last lines. /stop ends them.",
     "/init proposes an AGENTS.md for this folder as a diff; y writes it.",
+    "/skills lists the skills sent to the model; /skills off <name> and on <name> pick them.",
     "/quit leaves Larry; with background commands running it asks first.",
 ];
 /// One key, already read from the terminal.
@@ -125,6 +126,8 @@ pub(crate) enum Effect {
     Export(String),
     /// Propose an `AGENTS.md` for the folder (larry#684).
     Init,
+    /// List the skills, or turn one on or off, as these words say (larry#795).
+    Skills(String),
 }
 
 /// A command over the stored sessions (larry#256). Only an idle frame sends one.
@@ -153,6 +156,7 @@ fn driven(text: &str) -> Option<Effect> {
         "/rename" => Effect::Session(SessionCommand::Rename(rest)),
         "/export" => Effect::Export(rest),
         "/init" => Effect::Init,
+        "/skills" => Effect::Skills(rest),
         _ => return None,
     })
 }
