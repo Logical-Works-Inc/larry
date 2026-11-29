@@ -1,9 +1,10 @@
-//! Seeded simulations of the slash popup and the history walk (larry#784).
+//! Seeded simulations of the slash popup and the history walk (larry#784; larry#810, ADR 0222).
 //!
 //! Source: GNU Readline 8.2, "Commands For Manipulating The History" (`previous-history` and
-//! `next-history` walk every entered line) and its completion rule: a completed word is the
-//! word typed in full. Requirement: Enter after a completed popup row does what the typed
-//! command does, and Up and Down walk every history entry, slash commands included.
+//! `next-history` walk every entered line, and the line being typed is the newest of them) and
+//! its completion rule: a completed word is the word typed in full. Requirement: Enter after a
+//! completed popup row does what the typed command does, Up and Down walk every history entry,
+//! slash commands included, and Down past the newest gives the typed draft back.
 
 use lgwks_std::seeded::Seeded;
 
@@ -139,5 +140,71 @@ fn sim_tui_up_and_down_walk_history_through_slash_entries() -> Result<(), SimErr
         composer.down();
         assert_eq!(composer.text(), "", "seed {seed}: past the newest");
     }
+    Ok(())
+}
+
+/// What a draft is joined from: text, spaces, a newline, wide characters and slash words.
+const DRAFTS: [&str; 8] = [
+    "",
+    "fix",
+    " the build",
+    "/zz",
+    "é表",
+    "/st",
+    "line\n",
+    "x y",
+];
+
+/// One of `words`, drawn by `rng`.
+fn drawn(rng: &mut Seeded, words: &[&'static str]) -> Result<&'static str, SimError> {
+    words
+        .get(rng.index(words.len())?)
+        .copied()
+        .ok_or(SimError::Missing("a word"))
+}
+
+/// anxious user: for 512 seeds of one to six entries and a typed draft, any number of Ups and
+/// as many Downs leave the draft as it was typed, and an edit of a recalled entry becomes the
+/// draft the next walk gives back. Catches a draft the history writes over and never returns
+/// (larry#810).
+#[test]
+fn sim_tui_down_past_the_newest_entry_gives_the_draft_back() -> Result<(), SimError> {
+    let mut reached = 0_u64;
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let mut composer = Composer::default();
+        for _ in 0..=rng.below(5)? {
+            composer.insert(drawn(&mut rng, &ENTRIES)?);
+            composer.take();
+        }
+        let first = drawn(&mut rng, &DRAFTS)?;
+        let draft = format!("{first}{}", drawn(&mut rng, &DRAFTS)?);
+        composer.insert(&draft);
+        let walk = rng.below(14)?.saturating_add(1);
+
+        for _ in 0..walk {
+            composer.up();
+        }
+        reached = reached.saturating_add(u64::from(composer.text() != draft));
+        for _ in 0..walk {
+            composer.down();
+        }
+        assert_eq!(composer.text(), draft, "seed {seed}: {walk} up and down");
+
+        composer.up();
+        composer.insert(" now");
+        let edited = composer.text().to_owned();
+        composer.up();
+        composer.down();
+        assert_eq!(
+            composer.text(),
+            edited,
+            "seed {seed}: the edit is the draft"
+        );
+    }
+    assert!(
+        reached.saturating_mul(3) > SEEDS,
+        "only {reached} of {SEEDS} seeds reached the history"
+    );
     Ok(())
 }
