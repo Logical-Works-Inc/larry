@@ -4,7 +4,8 @@
 //! proved: a brief lets the model write the tree, so the acceptance command that runs next is
 //! model-chosen code; it runs behind the kernel confinement a terminal session uses, so a
 //! write outside the tree is refused, the origin stays byte-identical and the run seals as
-//! rejected. A task with no brief keeps today's open place.
+//! rejected. A task with no brief is confined too, and only `LARRY_EXEC_OPEN=1` opens it
+//! (larry#498).
 
 use std::ffi::OsStr;
 use std::fs;
@@ -138,8 +139,8 @@ fn confined_latency(state: &Path, origin: &Path, url: &str) -> TestResult {
 /// larry#324: a brief lets the model write the tree, so the acceptance command that runs next
 /// is model-chosen code. It runs behind the kernel confinement a terminal session uses
 /// (larry#243, ADR 0046): a write outside the tree is refused, the origin stays byte-identical
-/// and the run seals as rejected. A task with no brief keeps today's open place, since no model
-/// wrote anything and the caller's own command is the only one in the loop (ADR 0088).
+/// and the run seals as rejected. A task with no brief is refused the same write unless the
+/// operator opted out (larry#498).
 #[test]
 fn exec_runs_a_briefs_acceptance_confined_and_the_origin_stays_identical() -> TestResult {
     let (state, origin) = fixture()?;
@@ -163,8 +164,8 @@ fn exec_runs_a_briefs_acceptance_confined_and_the_origin_stays_identical() -> Te
         "the origin stays byte-identical"
     );
 
-    // A task with no brief keeps today's place: its command is the caller's own, with no model
-    // in the loop, and it still runs open (ADR 0088).
+    // A task with no brief runs the repository's own code, so it is confined too (larry#498):
+    // its write outside lands only under the operator's opt-out.
     let kept = outside.path().join("kept");
     let plain = task_json(
         origin.path(),
@@ -172,19 +173,23 @@ fn exec_runs_a_briefs_acceptance_confined_and_the_origin_stays_identical() -> Te
         &format!(r#"[["sh","-c","printf kept > {}"]]"#, kept.display()),
     );
     let report = report_of(&run_exec(state.path(), &plain, None)?)?;
+    assert!(!flag_of(&report, "accepted")?, "a refused write rejects");
+    assert!(!kept.exists(), "a no-brief command writes nothing outside");
+    let env = [
+        ("LARRY_STATE_DIR", state.path().as_os_str()),
+        ("LARRY_EXEC_OPEN", OsStr::new("1")),
+    ];
+    let opted = spawn_larry_args(&["exec"], &env, plain.as_bytes())?.wait_with_output()?;
+    let report = report_of(&opted)?;
     assert!(
         flag_of(&report, "accepted")?,
-        "a no-brief task's command still runs in today's place"
+        "the opted-out command runs open"
     );
-    assert_eq!(
-        number_of(result_at(&report, 0)?, "exit_code")?,
-        0,
-        "the no-brief command exits 0"
-    );
+    assert_eq!(number_of(result_at(&report, 0)?, "exit_code")?, 0);
     assert_eq!(
         fs::read_to_string(&kept)?,
         "kept",
-        "the no-brief command's write lands outside the tree, as it did before"
+        "the operator's opt-out lets the write land outside the tree"
     );
     Ok(())
 }
