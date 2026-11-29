@@ -25,11 +25,13 @@ const PINNED_SEEDS: u64 = 96;
 /// hold (larry#605), once for `/export` and `/recap` in the popup and `/help`
 /// (larry#609), once for the question's own view, which cuts a command by
 /// character and scrolls one too tall for the screen (larry#521), once for
-/// `/init` in the popup and `/help` (larry#684), and once for `/skills` in the
-/// popup and `/help` (larry#795): the heap assertions above, not this digest,
-/// carry the no-heap-text rule, so a paint feature moves this digest and names
-/// its issue here.
-const PINNED: &str = "2dbc846a39bbafbf18ace50c8d42418aa0eae1ddbd511c757185ee6ebf00dab1";
+/// `/init` in the popup and `/help` (larry#684), once for the composer's
+/// cursor, which now sits on the cell of its character, a wrapped one, a newline
+/// after a full row and a combining mark's included (larry#799), and once for
+/// `/skills` in the popup and `/help` (larry#795): the heap assertions above, not
+/// this digest, carry the no-heap-text rule, so a paint change moves this digest
+/// and names its issue here.
+const PINNED: &str = "362c690e1f61bdb812728aa0850cd5bcfd4b3dca0d2008b21b26d065bcff2794";
 
 /// One piece of a seeded line: its text, the columns it takes and whether a mark joins its cell.
 const PIECES: [(&str, usize, bool); 6] = [
