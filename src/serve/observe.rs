@@ -17,9 +17,8 @@
 //! the last [`RELOAD_ROOM`] places stay for reload lines. A stop waits
 //! [`DRAIN_GRACE`] for the queue and then leaves the writer to the process exit.
 //!
-//! The edge answers 400, 404, 405, 413, 431 and 503 itself and shows an app neither
-//! them nor a request's time, so they have no line here (larry#504,
-//! logicalworks-crates#1177).
+//! A submit's line carries the status the door answered with (larry#835). What the edge
+//! answers itself, such as 404, 405, 413 and 431, has no line here (larry#504).
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -30,6 +29,7 @@ use std::time::Duration;
 
 use lgwks_std::json::json;
 
+use super::submit::PATH as TASKS_PATH;
 use super::{HEALTH_PATH, MAX_TENANT_KEYS, METRICS_PATH, ServeError, WHOAMI_PATH, is_tenant};
 
 /// Event lines that may wait for the writer.
@@ -50,6 +50,8 @@ pub(super) enum Route {
     Whoami,
     /// The tenant's own counts.
     Metrics,
+    /// A submitted task.
+    Tasks,
 }
 
 impl Route {
@@ -59,6 +61,7 @@ impl Route {
             Self::Health => HEALTH_PATH,
             Self::Whoami => WHOAMI_PATH,
             Self::Metrics => METRICS_PATH,
+            Self::Tasks => TASKS_PATH,
         }
     }
 }
@@ -108,6 +111,8 @@ struct Tenant {
     whoami: u64,
     /// Metrics requests answered.
     metrics: u64,
+    /// Submits answered, whatever the status.
+    tasks: u64,
 }
 
 /// One line for the writer.
@@ -227,10 +232,10 @@ impl Observed {
         );
     }
 
-    /// One request `route` answered for `tenant`: counted, and one line. The app's
-    /// own check calls every handler with a name no tenant can hold; that is not a
-    /// request.
-    pub(super) fn served(&self, tenant: &str, route: Route) {
+    /// One request `route` answered for `tenant` with `status`: counted, and one line.
+    /// The app's own check calls every handler with a name no tenant can hold; that is
+    /// not a request.
+    pub(super) fn served(&self, tenant: &str, route: Route, status: u16) {
         if !is_tenant(tenant) {
             return;
         }
@@ -238,13 +243,14 @@ impl Observed {
             "event": "served",
             "tenant": tenant,
             "route": route.path(),
-            "status": 200,
+            "status": status,
         })
         .to_string();
         let slot: fn(&mut Tenant) -> &mut u64 = match route {
             Route::Health => |own| &mut own.health,
             Route::Whoami => |own| &mut own.whoami,
             Route::Metrics => |own| &mut own.metrics,
+            Route::Tasks => |own| &mut own.tasks,
         };
         let mut state = self.lock();
         self.count(&mut state, tenant, slot);
@@ -313,6 +319,7 @@ impl Observed {
                 HEALTH_PATH: own.health,
                 WHOAMI_PATH: own.whoami,
                 METRICS_PATH: own.metrics,
+                TASKS_PATH: own.tasks,
             },
             "reload_total": { "ok": state.reloads_ok, "failed": state.reloads_failed },
             "events_dropped_total": state.dropped,
@@ -349,7 +356,7 @@ fn write_lines(lines: Receiver<Line>, observed: &Observed, mut out: impl Write) 
 
 /// Says `what` on standard error, the operator's channel. A stderr that also failed
 /// leaves no channel to report on.
-fn report(what: &std::fmt::Arguments<'_>) {
+pub(super) fn report(what: &std::fmt::Arguments<'_>) {
     let mut err = io::stderr().lock();
     let written = writeln!(err, "larry serve: {what}");
     drop(written);
@@ -443,7 +450,7 @@ mod tests {
     fn a_full_queue_drops_event_lines_and_keeps_room_for_a_reload() -> Result<(), Box<dyn Error>> {
         let (observed, lines) = Observed::new(2, 8);
         for _ in 0..3 {
-            observed.served("acme", Route::Whoami);
+            observed.served("acme", Route::Whoami, 200);
         }
         assert_eq!(read(&observed, "acme", "events_dropped_total")?, 1);
         for _ in 0..RELOAD_ROOM {
@@ -472,7 +479,7 @@ mod tests {
     #[test]
     fn an_event_line_that_cannot_be_written_is_counted() -> Result<(), Box<dyn Error>> {
         let (observed, lines) = Observed::new(8, 8);
-        observed.served("acme", Route::Health);
+        observed.served("acme", Route::Health, 200);
         observed.refused("acme", Refusal::WrongKey);
         observed.close();
         write_lines(lines, &observed, Closed);
@@ -484,9 +491,9 @@ mod tests {
     fn a_tenant_past_the_room_is_not_counted_and_a_known_one_still_is() -> Result<(), Box<dyn Error>>
     {
         let (observed, _lines) = Observed::new(8, 1);
-        observed.served("acme", Route::Whoami);
-        observed.served("beta", Route::Whoami);
-        observed.served("acme", Route::Whoami);
+        observed.served("acme", Route::Whoami, 200);
+        observed.served("beta", Route::Whoami, 200);
+        observed.served("acme", Route::Whoami, 200);
         assert_eq!(observed.lock().tenants.len(), 1);
         let answers = read(&observed, "acme", "served_total")?;
         assert_eq!(answers.get("/whoami"), Some(&Value::from(2)));
