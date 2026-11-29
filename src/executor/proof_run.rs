@@ -15,6 +15,7 @@ use lgwks_macros::Error;
 use lgwks_std::json::{self, Value, json};
 
 use super::ceiling::Deadline;
+use super::rlimit::CommandLimits;
 use super::run::{Place, RunHooks, run_command};
 use super::task::{Mutation, Number, ProofPlan};
 use super::{ExecError, Ledger, Settings, Task, Watch};
@@ -44,6 +45,8 @@ pub(super) struct Runner<'run> {
     pub(super) deadline: &'run Deadline<'run>,
     /// The longest one command may run.
     pub(super) limit: Duration,
+    /// The tenant's limits row, which every proof command runs under (larry#499).
+    pub(super) command_limits: CommandLimits,
     /// Set once the deadline is spent: no later command starts.
     pub(super) spent: bool,
     /// The run's owner, whose cancel ends a proof command and seals nothing (larry#506).
@@ -73,7 +76,7 @@ impl Runner<'_> {
             timeout,
             self.ledger,
             self.task_id,
-            RunHooks::new(self.watch.cancelled, None),
+            RunHooks::new(self.watch.cancelled, None, self.command_limits),
         )?;
         // A cancelled command's group is already reaped; a run cut short is never sealed.
         if result.interrupted() {

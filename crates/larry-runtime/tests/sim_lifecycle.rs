@@ -22,6 +22,7 @@ use larry_runtime::runtime::{Runtime, TickReport};
 
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, reopen, replay, work};
+use support::admitted::admitted;
 use support::{
     Client, TestRuntime, assert_state, cancel, command_id, operation, proposal, run, runtime_with,
     settings, submit, succeeded, tenant, unknown,
@@ -327,7 +328,7 @@ fn sim_lifecycle_display_refused_for_fixture_owner() -> Outcome {
             crate::support::clock()?,
         )?;
         let body = read_work(11, 1, ReconciliationStrategy::Queryable);
-        let holder = WorkerId::from_bytes([7; 16]);
+        let holder = admitted(WorkerId::from_bytes, [7; 16]);
         let grants: &[Grant] = &[];
         assert!(
             matches!(

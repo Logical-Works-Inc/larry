@@ -17,6 +17,7 @@ use larry_runtime::runtime::restore;
 use larry_runtime::{FenceError, FenceRefusal, RevocationFence};
 
 use fence_kit::{open_retry_safe_effect, runtime_at, settings_at, work, work_in};
+use support::admitted::admitted;
 use support::{
     Client, TestRuntime, assert_state, command_id, operation, proposal, run, runtime, runtime_with,
     settings, succeeded, tenant,
@@ -539,7 +540,7 @@ fn the_host_control_surface_is_withdrawal_refresh_and_reading()
         "security epoch space is exhausted; it never wraps"
     );
     // The tenant and run of the frozen effect are untouched by any of this.
-    assert_eq!(TenantId::from_bytes([1; 16]), tenant(1));
-    assert_eq!(RunId::from_bytes([1; 16]), run(1));
+    assert_eq!(admitted(TenantId::from_bytes, [1; 16]), tenant(1));
+    assert_eq!(admitted(RunId::from_bytes, [1; 16]), run(1));
     Ok(())
 }

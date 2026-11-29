@@ -86,11 +86,12 @@ impl Ledger {
         // (larry#205, #534); the tenant key step appends as 10
         // (larry#211 part B) and the residency step as 11 (larry#203). The TUI
         // session table appends as 12 (larry#256), the model budgets as 13
-        // (larry#672) and the patch undo records as 14 (larry#640). Reports and
-        // live groups keep their shape here; their tenant columns land in part C.
+        // (larry#672), the patch undo records as 14 (larry#640) and the command
+        // limits as 15 (larry#499). Reports and live groups keep their shape
+        // here; their tenant columns land in part C.
         lgwks_deps::sqlite::migrate(
             &conn,
-            14,
+            15,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -106,6 +107,7 @@ impl Ledger {
                 sessions::SESSIONS_SCHEMA,
                 budgets::BUDGET_SCHEMA,
                 patches::PATCH_SCHEMA,
+                limits::LIMITS_SCHEMA,
             ],
         )
         .map_err(ExecError::Ledger)?;
@@ -370,6 +372,10 @@ impl Ledger {
         Ok(())
     }
 }
+
+/// The tenant's command limits row (larry#499), a child module so the connection stays private.
+#[path = "ledger_limits.rs"]
+pub(super) mod limits;
 
 /// The model budgets every door of the state directory spends from (larry#672).
 #[path = "ledger_budgets.rs"]

@@ -8,7 +8,7 @@ use lgwks_bot::app::AppError;
 use lgwks_macros::Error;
 use lgwks_std::hash::DigestParseError;
 
-use super::{ADDR_VAR, PLAINTEXT_OPT_IN, PLAINTEXT_VAR, default_addr};
+use super::{ADDR_VAR, default_addr};
 use crate::executor::ExecError;
 
 /// Why `larry serve` stopped other than by its signal; each variant keeps its
@@ -28,25 +28,13 @@ pub enum ServeError {
         #[source]
         cause: AddrParseError,
     },
-    /// The address is not loopback and [`PLAINTEXT_VAR`] does not opt in.
+    /// The address is not loopback, where a bearer key would go in clear.
     #[error(
-        "serve: {addr} is not loopback and the edge has no TLS; set {}={} to serve keys over plaintext",
-        PLAINTEXT_VAR,
-        PLAINTEXT_OPT_IN
+        "serve: {addr} is not loopback and the edge has no TLS; plaintext is served on loopback only, with no opt-in: bind a loopback address behind a TLS terminator on this host"
     )]
     Plaintext {
         /// The address asked for.
         addr: SocketAddr,
-    },
-    /// [`PLAINTEXT_VAR`] is set to something other than [`PLAINTEXT_OPT_IN`].
-    #[error(
-        "serve: {0}={value:?} is not {1:?}; unset it or set it to {1}",
-        PLAINTEXT_VAR,
-        PLAINTEXT_OPT_IN
-    )]
-    PlaintextFlag {
-        /// The value as it was set.
-        value: String,
     },
     /// The state directory's store, which holds the key digests, failed.
     #[error("serve: key store: {0}")]
@@ -56,6 +44,14 @@ pub enum ServeError {
     BadTenant {
         /// The name that was refused.
         value: String,
+    },
+    /// The tenant name spells the nil or max UUID, which names nobody
+    /// (larry#480).
+    #[error("serve: tenant name is refused: {cause}")]
+    ReservedTenant {
+        /// Which reserved value it spelt.
+        #[source]
+        cause: larry_contracts::error::IdError,
     },
     /// The OS refused entropy for a new key; there is no weaker fallback.
     #[error("serve: key entropy: {0}")]
@@ -124,4 +120,10 @@ pub enum ServeError {
     /// The app edge refused the app or failed while serving.
     #[error("serve: {0}")]
     Host(#[source] AppError),
+    /// The event line writer could not start, or panicked (larry#727).
+    #[error("serve: the event line writer failed: {cause}")]
+    Writer {
+        /// The operating system's refusal or the panic's message.
+        cause: String,
+    },
 }

@@ -1,15 +1,20 @@
 //! Cross-crate construction and canonical identity regression tests.
 
+#[path = "../../../tests/support/admitted.rs"]
+mod admitted;
+
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::time::SystemTime;
 
+use admitted::admitted;
 use larry_contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
 use larry_contracts::command::{CommandContent, CommandKind};
 use larry_contracts::effect::{
     EffectIntent, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
 };
 use larry_contracts::event::{CausalRef, Event, EventKind, EventSequence};
-use larry_contracts::ids::{ContentDigest, EffectId, OperationId, RunId, TenantId};
+use larry_contracts::ids::{ContentDigest, DigestKind, EffectId, OperationId, RunId, TenantId};
 use larry_contracts::replay::{
     BudgetSnapshot, CapabilitySnapshot, Decision, DenialReason, EffectRequest, PinnedInputs,
     PolicySnapshot, ReplayRecord, ValiditySnapshot, replay_log,
@@ -25,10 +30,13 @@ fn canonical_kind_tags_preserve_existing_command_and_event_digests()
     ] {
         let content = CommandContent::new(kind, Box::from(b"payload".as_slice()));
         assert_eq!(kind.tag(), tag, "command tags must remain stable");
-        assert_eq!(content.digest(), ContentDigest::over(&[&[tag], b"payload"]));
+        assert_eq!(
+            content.digest(),
+            ContentDigest::of(DigestKind::CommandContent, &[&[tag], b"payload"])
+        );
     }
-    let run = RunId::from_bytes([1; 16]);
-    let tenant = TenantId::from_bytes([2; 16]);
+    let run = admitted(RunId::from_bytes, [1; 16]);
+    let tenant = admitted(TenantId::from_bytes, [2; 16]);
     let parent = CausalRef::new(run, EventSequence::FIRST);
     assert_eq!(parent.run, run);
     assert_eq!(parent.sequence, EventSequence::FIRST);
@@ -53,19 +61,54 @@ fn canonical_kind_tags_preserve_existing_command_and_event_digests()
         assert_eq!(kind.tag(), tag, "event tags must remain stable");
         assert_eq!(
             event.payload_digest(),
-            ContentDigest::over(&[&[tag], b"payload"])
+            ContentDigest::of(DigestKind::EventPayload, &[&[tag], b"payload"])
         );
         assert_eq!(event.causal_parents(), &[parent]);
     }
     Ok(())
 }
 
+/// Writes what framing and the domain cost: BLAKE3 over a concatenated command content
+/// (the rule before larry#479) beside [`ContentDigest::of`] over the same two parts.
+/// Nothing is asserted on time; it writes nearest-rank percentiles of 1,000 batches of
+/// 100 digests.
+#[test]
+fn the_cost_of_a_framed_digest_is_reported_beside_the_old_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    const BATCH: u32 = 100;
+    let payload = vec![7_u8; 256];
+    let parts: [&[u8]; 2] = [&[CommandKind::Submit.tag()], &payload];
+    let timed = |digest: &dyn Fn() -> [u8; 32]| {
+        let mut samples = Vec::new();
+        for _ in 0..1_000 {
+            let started = std::time::Instant::now();
+            for _ in 0..BATCH {
+                std::hint::black_box(digest());
+            }
+            samples.push(started.elapsed().as_nanos());
+        }
+        samples.sort_unstable();
+        let at = |rank: usize| samples.get(rank).copied().ok_or("1,000 samples");
+        Ok::<_, &str>([at(499)?, at(949)?, at(989)?])
+    };
+    let before =
+        timed(&|| *lgwks_std::hash::blake3(&std::hint::black_box(parts).concat()).as_bytes())?;
+    let after = timed(&|| {
+        *ContentDigest::of(DigestKind::CommandContent, &std::hint::black_box(parts)).as_bytes()
+    })?;
+    writeln!(
+        std::io::stdout().lock(),
+        "{BATCH} 256-byte content digests, ns p50/p95/p99: before {before:?}, after {after:?}"
+    )?;
+    Ok(())
+}
+
 #[test]
 fn intent_construction_preserves_scope_and_receipt_identity() {
-    let operation = OperationId::from_bytes([3; 16]);
-    let run = RunId::from_bytes([1; 16]);
-    let tenant = TenantId::from_bytes([2; 16]);
-    let identity = EffectId::from_bytes([4; 16]);
+    let operation = admitted(OperationId::from_bytes, [3; 16]);
+    let run = admitted(RunId::from_bytes, [1; 16]);
+    let tenant = admitted(TenantId::from_bytes, [2; 16]);
+    let identity = admitted(EffectId::from_bytes, [4; 16]);
     let epoch = SecurityEpoch::new(9);
     let intent = EffectIntent::new(
         identity,
@@ -91,12 +134,15 @@ fn intent_construction_preserves_scope_and_receipt_identity() {
         assert_eq!(disposition.tag(), tag);
         assert_eq!(
             receipt.digest(),
-            ContentDigest::over(&[
-                operation.as_bytes(),
-                run.as_bytes(),
-                tenant.as_bytes(),
-                &[tag]
-            ])
+            ContentDigest::of(
+                DigestKind::TerminalReceipt,
+                &[
+                    operation.as_bytes(),
+                    run.as_bytes(),
+                    tenant.as_bytes(),
+                    &[tag]
+                ]
+            )
         );
     }
 }
@@ -105,7 +151,7 @@ fn intent_construction_preserves_scope_and_receipt_identity() {
 fn constructed_snapshots_still_deny_expired_authority_and_replay_divergence()
 -> Result<(), Box<dyn std::error::Error>> {
     let request = EffectRequest::new(
-        OperationId::from_bytes([3; 16]),
+        admitted(OperationId::from_bytes, [3; 16]),
         BTreeSet::from([Scope::FileRead]),
         1,
         BudgetUnit::Requests,

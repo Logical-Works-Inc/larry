@@ -30,7 +30,7 @@
 use crate::authority::SecurityEpoch;
 #[cfg(feature = "serde")]
 use crate::decode::{DecodeError, same_digest};
-use crate::ids::{ContentDigest, EffectId, OperationId, RunId, TenantId};
+use crate::ids::{ContentDigest, DigestFormat, DigestKind, EffectId, OperationId, RunId, TenantId};
 
 #[cfg(feature = "serde")]
 use lgwks_std::json::serde::{Deserialize, Serialize};
@@ -315,11 +315,12 @@ impl TryFrom<TerminalReceiptFields> for TerminalReceipt {
     type Error = DecodeError;
 
     fn try_from(stored: TerminalReceiptFields) -> Result<Self, Self::Error> {
-        let receipt = Self::publish(
+        let receipt = Self::built(
             stored.operation,
             stored.run,
             stored.tenant,
             stored.disposition,
+            stored.digest.format(),
         );
         same_digest("terminal receipt", stored.digest, receipt.digest())?;
         Ok(receipt)
@@ -339,12 +340,27 @@ impl TerminalReceipt {
         tenant: TenantId,
         disposition: TerminalDisposition,
     ) -> Self {
-        let digest = ContentDigest::over(&[
-            operation.as_bytes(),
-            run.as_bytes(),
-            tenant.as_bytes(),
-            &[disposition.tag()],
-        ]);
+        Self::built(operation, run, tenant, disposition, DigestFormat::Framed)
+    }
+
+    /// [`TerminalReceipt::publish`] with the digest computed under `format`.
+    fn built(
+        operation: OperationId,
+        run: RunId,
+        tenant: TenantId,
+        disposition: TerminalDisposition,
+        format: DigestFormat,
+    ) -> Self {
+        let digest = ContentDigest::derive(
+            format,
+            DigestKind::TerminalReceipt,
+            &[
+                operation.as_bytes(),
+                run.as_bytes(),
+                tenant.as_bytes(),
+                &[disposition.tag()],
+            ],
+        );
         Self(TerminalReceiptFields {
             operation,
             run,
@@ -437,22 +453,23 @@ impl SupersedingResolution {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::admitted::admitted;
 
     fn op(byte: u8) -> OperationId {
-        OperationId::from_bytes([byte; 16])
+        admitted(OperationId::from_bytes, [byte; 16])
     }
 
     fn run() -> RunId {
-        RunId::from_bytes([0x11; 16])
+        admitted(RunId::from_bytes, [0x11; 16])
     }
 
     fn tenant() -> TenantId {
-        TenantId::from_bytes([0x22; 16])
+        admitted(TenantId::from_bytes, [0x22; 16])
     }
 
     fn intent(strategy: ReconciliationStrategy) -> EffectIntent {
         EffectIntent {
-            id: EffectId::from_bytes([0x33; 16]),
+            id: admitted(EffectId::from_bytes, [0x33; 16]),
             operation: op(9),
             run: run(),
             tenant: tenant(),
