@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use larry_contracts::authority::{BudgetUnit, Scope};
 use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use larry_contracts::effect::{EffectOutcome, ReconciliationStrategy};
-use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId};
+use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
 use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
 use larry_contracts::state::RunState;
 use larry_runtime::error::RuntimeError;
@@ -21,7 +21,7 @@ use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::payload::WorkProposal;
 use larry_runtime::projection::{FoldProjection, ProjectionBackend};
 use larry_runtime::protocol::{
-    MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, ProtocolCapability, ProtocolOffer,
+    MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, PrincipalIssuer, ProtocolCapability, ProtocolOffer,
     ProtocolVersionRange,
 };
 use larry_runtime::runtime::{DisplayedEffect, Runtime, RuntimeSettings};
@@ -147,6 +147,26 @@ pub(crate) fn headless(tenant: TenantId) -> ProtocolOffer {
     )
 }
 
+/// The offer a client of `tenant` with a human at it presents: `issuer` proves
+/// the human is `principal` (larry#488).
+pub(crate) fn human_as(
+    issuer: &PrincipalIssuer,
+    tenant: TenantId,
+    principal: WorkerId,
+) -> ProtocolOffer {
+    ProtocolOffer::new(
+        tenant,
+        ProtocolVersionRange::new(MIN_PROTOCOL_VERSION, MAX_PROTOCOL_VERSION),
+        BTreeSet::from([
+            ProtocolCapability::SubmitCommand,
+            ProtocolCapability::HumanQuestion,
+        ]),
+        false,
+        false,
+    )
+    .authenticated(issuer.authenticate(tenant, principal))
+}
+
 /// A headless client of the runtime's one ingress, `submit_protocol`
 /// (larry#485).
 pub(crate) trait Client {
@@ -269,6 +289,24 @@ pub(crate) fn submit(
     command_of(CommandKind::Submit, id, body)
 }
 
+/// A `Submit` of one file read by tenant `byte`, on its own run and operation
+/// and under the command identity of `byte`.
+///
+/// # Errors
+///
+/// As [`submit`].
+pub(crate) fn file_read(byte: u8) -> Result<Command, Box<dyn std::error::Error>> {
+    let body = proposal(
+        run(byte),
+        tenant(byte),
+        operation(byte),
+        &[Scope::FileRead],
+        1,
+        ReconciliationStrategy::Queryable,
+    );
+    submit(command_id(byte), &body)
+}
+
 /// A `Cancel` command carrying `body`.
 ///
 /// # Errors
@@ -315,6 +353,13 @@ pub(crate) fn assert_state(
 #[test]
 fn fixture_contracts() -> Result<(), Box<dyn std::error::Error>> {
     let mut runtime = runtime()?;
+    let issuer = runtime.principal_issuer()?;
+    let worker = admitted(WorkerId::from_bytes, [1; 16]);
+    assert_ne!(
+        human_as(&issuer, tenant(1), worker),
+        headless(tenant(1)),
+        "a client with a human at it is not the headless one"
+    );
     let body = proposal(
         run(1),
         tenant(1),
@@ -332,6 +377,7 @@ fn fixture_contracts() -> Result<(), Box<dyn std::error::Error>> {
         submit(command_id(2), &body)?.content().kind(),
         CommandKind::Submit
     );
+    assert_eq!(file_read(2)?.id(), command_id(2));
     runtime.submit(command)?;
     let tick = runtime.tick()?;
     assert_eq!(tick.admitted(), &[command_id(1)]);
