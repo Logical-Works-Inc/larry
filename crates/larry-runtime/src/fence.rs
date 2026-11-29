@@ -253,9 +253,9 @@ pub enum FenceError {
     /// The fence was closed by an epoch past its space and takes no change.
     #[error("the fence is closed and takes no change")]
     Closed,
-    /// The broker does not hold the fence's environment, or refused it in a
-    /// way no path here produces (registered twice, or a refusal newer than
-    /// this build).
+    /// A read found no environment in the broker. A change the broker refused
+    /// for that, or for a reason this build does not classify, keeps the cause
+    /// in [`Self::Broker`] (ADR 0121).
     #[error("the broker does not hold the fence's environment")]
     Unowned,
     /// The broker returned a refusal this Larry version does not classify.
@@ -468,13 +468,19 @@ impl RevocationFence {
     /// [`FenceError::EpochExhausted`] for a report of `u64::MAX`, which has no
     /// generation: the fence closes rather than stand below what the source
     /// reported, and every later reach and authentication is refused.
-    /// [`FenceError::Closed`] once it is closed.
+    /// [`FenceError::Closed`] once it is closed, for another report of
+    /// `u64::MAX` too.
     pub fn authenticate(&mut self, reported: SecurityEpoch) -> Result<SecurityEpoch, FenceError> {
         let Some(at) = generation(reported) else {
+            let was_open = self.broker.is_open(ENVIRONMENT);
             self.broker
                 .close(ENVIRONMENT)
                 .map_err(|error| refused(&error))?;
-            return Err(FenceError::EpochExhausted);
+            return Err(if was_open {
+                FenceError::EpochExhausted
+            } else {
+                FenceError::Closed
+            });
         };
         let now = self
             .broker
@@ -582,6 +588,9 @@ mod attempt_zero_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod sim_broker;
 
 #[cfg(test)]
 mod tests;

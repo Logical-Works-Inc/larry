@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0177: a nil or max UUID names nothing"
+title: "ADR 0180: a nil or max UUID names nothing"
 description: "No Larry identifier holds the nil or max UUID: the id type refuses both typed at every door, and a tenant name that spells one is refused before any state changes."
-resource: /docs/adr/0177-a-nil-or-max-uuid-names-nothing.md
+resource: /docs/adr/0180-a-nil-or-max-uuid-names-nothing.md
 tags: [larry, adr, identity, tenant]
 generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: lgwks-box cargo nextest run and clippy, 2026-11-28}
