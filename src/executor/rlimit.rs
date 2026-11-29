@@ -43,11 +43,17 @@ pub(crate) enum Which {
     Memory,
     /// The cgroup's `pids.max`, the processes and threads of the whole command.
     Tasks,
+    /// The reports of keyed runs the store keeps for the tenant (larry#781).
+    ReportRows,
+    /// The bytes of those reports.
+    ReportMib,
+    /// The days one of them is kept, after which a retry of its key runs again.
+    ReportDays,
 }
 
 impl Which {
     /// Every limit, in the order the row holds them.
-    pub(super) const ALL: [Which; 7] = [
+    pub(super) const ALL: [Which; 10] = [
         Which::AddressSpace,
         Which::Cpu,
         Which::Processes,
@@ -55,6 +61,9 @@ impl Which {
         Which::FileSize,
         Which::Memory,
         Which::Tasks,
+        Which::ReportRows,
+        Which::ReportMib,
+        Which::ReportDays,
     ];
 
     /// The one spelling `larry limits`, the store's column and a report use, with the least
@@ -68,6 +77,9 @@ impl Which {
             Self::FileSize => ("file_size_mib", 1, 1_048_576),
             Self::Memory => ("memory_mib", 16, 1_048_576),
             Self::Tasks => ("tasks", 4, 1_000_000),
+            Self::ReportRows => ("report_rows", 1, 1_000_000),
+            Self::ReportMib => ("report_mib", 1, 1_048_576),
+            Self::ReportDays => ("report_days", 1, 36_500),
         }
     }
 
@@ -81,10 +93,11 @@ impl Which {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LimitError {
-    /// A word is not `name=value` over one of the seven names.
+    /// A word is not `name=value` over one of the ten names.
     #[error(
         "limit `{given}` is not name=value; the names are address_space_mib, cpu_seconds, \
-         processes, open_files, file_size_mib, memory_mib and tasks"
+         processes, open_files, file_size_mib, memory_mib, tasks, report_rows, report_mib \
+         and report_days"
     )]
     NoSuchLimit {
         /// The word as given.
@@ -124,24 +137,39 @@ pub enum LimitError {
     },
 }
 
-/// One tenant's row: what each command it runs may use, in `Which::ALL` order.
+/// One tenant's row: what each command it runs may use and what the store keeps for it, in
+/// `Which::ALL` order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CommandLimits {
     /// One value per limit.
-    values: [u64; 7],
+    values: [u64; 10],
 }
 
 impl CommandLimits {
     /// What a tenant's row holds until `larry limits` changes it: 8 GiB of address space,
     /// one hour of CPU, 8,192 processes, 4,096 open files, 4 GiB per file, 4 GiB of memory
-    /// and 4,096 tasks a command. An allocation or a file of 10 GiB is past it.
+    /// and 4,096 tasks a command; 100,000 kept reports of 4 GiB in all, each for 30 days.
+    /// An allocation or a file of 10 GiB is past it.
     pub(super) const SHIPPED: CommandLimits = CommandLimits {
-        values: [8_192, 3_600, 8_192, 4_096, 4_096, 4_096, 4_096],
+        values: [
+            8_192, 3_600, 8_192, 4_096, 4_096, 4_096, 4_096, 100_000, 4_096, 30,
+        ],
     };
 
     /// The value of one limit.
     pub(super) fn get(self, which: Which) -> u64 {
-        let [space, cpu, processes, files, file, memory, tasks] = self.values;
+        let [
+            space,
+            cpu,
+            processes,
+            files,
+            file,
+            memory,
+            tasks,
+            rows,
+            mib,
+            days,
+        ] = self.values;
         match which {
             Which::AddressSpace => space,
             Which::Cpu => cpu,
@@ -150,6 +178,9 @@ impl CommandLimits {
             Which::FileSize => file,
             Which::Memory => memory,
             Which::Tasks => tasks,
+            Which::ReportRows => rows,
+            Which::ReportMib => mib,
+            Which::ReportDays => days,
         }
     }
 

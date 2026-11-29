@@ -38,6 +38,7 @@ use exec_cli::{
     millis, number_of, percentile, report_of, result_at, run_exec, spawn_exec, spawn_exec_in,
     spawn_larry_args, task_json, text_of,
 };
+use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_std::json::{self, Value};
 
 /// Latency samples the keyed journey prints, as the other journeys print theirs.
@@ -468,6 +469,60 @@ fn a_keyed_retry_after_a_recovery_fault_runs_nothing_and_keeps_the_journal() -> 
             .first()
             .is_some_and(|line| line.contains("refused")),
         "the retry says the earlier run's journal was refused"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_run_killed_mid_command_holds_one_report_row_and_its_retry_fills_it() -> TestResult {
+    // larry#781. The row a keyed run will keep its report in is claimed before the run, so a
+    // kill -9 inside the command leaves it counted: another key is refused at the quota, the
+    // retry of the killed key fills that one row from the recovered journal, and the store
+    // is whole. Source: SQLite atomic commit; CWE-770.
+    let (state, origin) = fixture()?;
+    let env = [("LARRY_STATE_DIR", state.path().as_os_str())];
+    let limited = spawn_larry_args(&["limits", "report_rows=1"], &env, b"")?.wait_with_output()?;
+    assert_eq!(limited.status.code(), Some(0), "{limited:?}");
+    let scratch = TempDir::new()?;
+    let count = scratch.path().join("runs");
+    let document = killed_keyed_run(
+        state.path(),
+        origin.path(),
+        "held-1",
+        scratch.path(),
+        &count,
+    )?;
+
+    let other_count = scratch.path().join("other-runs");
+    let other = keyed_document(origin.path(), "other-1", &other_count);
+    assert_refused(&run_counted(state.path(), &other)?, "report_rows");
+    assert!(!other_count.exists(), "a refused run runs no command");
+
+    let retry = run_counted(state.path(), &document)?;
+    assert!(
+        !flag_of(&report_of(&retry)?, "accepted")?,
+        "a run nobody observed is never accepted"
+    );
+    assert_eq!(
+        run_counted(state.path(), &document)?.stdout,
+        retry.stdout,
+        "the filled row answers every later retry"
+    );
+    assert_eq!(fs::read_to_string(&count)?, "ran\n", "nothing ran again");
+
+    let store = Connection::open(state.path().join("executor.db"))?;
+    let whole: String = store.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    assert_eq!(whole, "ok", "the store restores whole after the kill");
+    let rows: (i64, i64) = store.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM reports WHERE tenant != ''",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    assert_eq!(rows.0, 1, "one row is claimed and filled, never two");
+    assert_eq!(
+        rows.1,
+        i64::try_from(retry.stdout.len())?.saturating_sub(1),
+        "the row counts the report's own bytes, the printed line less its newline"
     );
     Ok(())
 }
