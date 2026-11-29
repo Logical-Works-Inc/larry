@@ -200,6 +200,38 @@ fn sim_a_lost_exchange_is_typed_and_sends_nothing() -> Sim {
     Ok(())
 }
 
+/// The kept client holds the options of the first call, the route's key among them, so what an
+/// `Exchanges` prints under `{:?}` is its name alone, for every seeded key (CWE-532).
+#[test]
+fn sim_exchanges_print_no_route_key() -> Sim {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/v1", listener.local_addr()?);
+    let held = AtomicUsize::new(0);
+    std::thread::scope(|scope| -> Sim {
+        let (release, released) = sync_channel::<()>(1);
+        release.send(())?;
+        let (listener, count) = (&listener, &held);
+        let calls = usize::try_from(SEEDS)?;
+        let server = scope.spawn(move || gateway(listener, calls, count, &released));
+        for seed in 0..SEEDS {
+            let key = format!("sk-{:016x}", seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let exchanges = Exchanges::default();
+            let options = Options::default().header("Authorization", format!("Bearer {key}"));
+            let status = exchanges
+                .post(url.clone(), b"{}", options, None)
+                .map(|reply| reply.status());
+            assert_eq!(status, Ok(200), "seed {seed}: the key rode one call");
+            let printed = format!("{exchanges:?}");
+            assert_eq!(printed, "Exchanges { .. }", "seed {seed}");
+            assert!(!printed.contains(&key), "seed {seed}: {printed}");
+        }
+        server
+            .join()
+            .map_err(|panic| crate::panic_text(&*panic))??;
+        Ok(())
+    })
+}
+
 /// A call cancelled before it is sent costs nothing; one cancelled in flight is counted at its
 /// hold, so the next call finds the budget spent and a person's cancel never buys a free call.
 #[test]
