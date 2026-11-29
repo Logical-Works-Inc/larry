@@ -29,18 +29,27 @@ use std::error::Error;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
+use std::process::Output;
 use std::time::Instant;
 
 use exec_cli::deadline::await_fifo_writer;
 use exec_cli::{
     TempDir, TestResult, assert_refused, denial_lines, fixture, flag_of, live_group_pid, make_fifo,
-    millis, number_of, percentile, report_of, result_at, run_exec, spawn_exec, spawn_larry_args,
-    task_json, text_of,
+    millis, number_of, percentile, report_of, result_at, run_exec, spawn_exec, spawn_exec_in,
+    spawn_larry_args, task_json, text_of,
 };
 use lgwks_std::json::{self, Value};
 
 /// Latency samples the keyed journey prints, as the other journeys print theirs.
 const SAMPLES: usize = 32;
+
+/// Runs `larry exec` to its end under the operator's confinement opt-out. A journey that counts
+/// a command's runs in a file outside the workspace needs it for every run, retries included:
+/// a confined rerun would be refused that write and pass unseen (larry#498).
+fn run_counted(state: &Path, task: &str) -> Result<Output, Box<dyn Error>> {
+    let child = spawn_exec_in(Some(state), None, task, &[("LARRY_EXEC_OPEN", "1")])?;
+    Ok(child.wait_with_output()?)
+}
 
 /// Thirty-two executors start at once on one fresh state directory, eight times over: each
 /// start recovers the journals it finds while the others run, and no run's own journal may
@@ -133,10 +142,10 @@ fn the_same_task_with_its_idempotency_key_runs_its_command_once() -> TestResult 
     let count = marker.path().join("runs");
     let task = keyed_document(origin.path(), "retry-1", &count);
     let started = Instant::now();
-    let first = run_exec(state.path(), &task, None)?;
+    let first = run_counted(state.path(), &task)?;
     let first_run = started.elapsed();
     let retried = Instant::now();
-    let second = run_exec(state.path(), &task, None)?;
+    let second = run_counted(state.path(), &task)?;
     let retry_run = retried.elapsed();
     let first_report = report_of(&first)?;
     let second_report = report_of(&second)?;
@@ -198,7 +207,7 @@ fn the_same_task_with_its_idempotency_key_runs_its_command_once() -> TestResult 
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let timed = Instant::now();
-        let _report = report_of(&run_exec(state.path(), &task, None)?)?;
+        let _report = report_of(&run_counted(state.path(), &task)?)?;
         samples.push(timed.elapsed());
     }
     samples.sort();
@@ -225,8 +234,8 @@ fn a_task_without_a_key_runs_once_per_submission() -> TestResult {
     let count = marker.path().join("runs");
     let keyed = keyed_document(origin.path(), "", &count);
     let task = task_json(origin.path(), "HEAD", &acceptance_of(&keyed)?);
-    let first = report_of(&run_exec(state.path(), &task, None)?)?;
-    let second = report_of(&run_exec(state.path(), &task, None)?)?;
+    let first = report_of(&run_counted(state.path(), &task)?)?;
+    let second = report_of(&run_counted(state.path(), &task)?)?;
     assert_eq!(
         fs::read_to_string(&count)?,
         "ran\nran\n",
@@ -315,7 +324,7 @@ fn killed_keyed_run(
         )]],
     })
     .to_string();
-    let mut child = spawn_exec(Some(state), None, &document)?;
+    let mut child = spawn_exec_in(Some(state), None, &document, &[("LARRY_EXEC_OPEN", "1")])?;
     // The command writes its marker before it opens the fifo's read end, and the write end
     // opens only once that read end is open: the marker is on disk when this returns, and a
     // document the parser refuses fails this wait inside one deadline (larry#268).
@@ -396,7 +405,7 @@ fn a_keyed_retry_after_a_recovery_fault_runs_nothing_and_keeps_the_journal() -> 
     } = killed_in_a_fixture("fault-1")?;
     let journal = only_journal(state.path())?;
     fs::set_permissions(&journal, fs::Permissions::from_mode(0o000))?;
-    let faulted = run_exec(state.path(), &document, None)?;
+    let faulted = run_counted(state.path(), &document)?;
     fs::set_permissions(&journal, fs::Permissions::from_mode(0o600))?;
     assert_eq!(
         fs::read_to_string(&count)?,
@@ -413,7 +422,7 @@ fn a_keyed_retry_after_a_recovery_fault_runs_nothing_and_keeps_the_journal() -> 
         Some(0),
         "a retry that cannot read the evidence is never accepted"
     );
-    let retry = report_of(&run_exec(state.path(), &document, None)?)?;
+    let retry = report_of(&run_counted(state.path(), &document)?)?;
     assert_eq!(fs::read_to_string(&count)?, "ran\n", "nor after it clears");
     assert_eq!(
         only_journal(state.path())?,
@@ -443,7 +452,7 @@ fn a_keyed_retry_after_a_recovery_fault_runs_nothing_and_keeps_the_journal() -> 
     )?;
     let damaged_journal = only_journal(damaged_state.path())?;
     fs::write(&damaged_journal, b"not a journal")?;
-    let answered = report_of(&run_exec(damaged_state.path(), &damaged, None)?)?;
+    let answered = report_of(&run_counted(damaged_state.path(), &damaged)?)?;
     assert_eq!(
         fs::read_to_string(&damaged_count)?,
         "ran\n",
@@ -484,7 +493,7 @@ fn a_killed_run_with_a_key_answers_from_its_recovered_journal_and_runs_nothing()
         "the killed run leaves its journal"
     );
 
-    let retry = report_of(&run_exec(state.path(), &document, None)?)?;
+    let retry = report_of(&run_counted(state.path(), &document)?)?;
     assert_eq!(
         fs::read_to_string(&count)?,
         "ran\n",

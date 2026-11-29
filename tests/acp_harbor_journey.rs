@@ -44,6 +44,8 @@ mod mock_model;
 mod origin;
 #[path = "support/acp_tail.rs"]
 mod tail;
+#[path = "support/acp_tools.rs"]
+mod tool_calls;
 
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -140,54 +142,44 @@ fn rank(sorted: &[u128], per_cent: usize) -> TestResult<u128> {
     Ok(*sorted.get(at.saturating_sub(1)).ok_or("no samples")?)
 }
 
-/// The Harbor journey: the instruction runs as a session, the model's command
-/// writes the file, the verifier rewards it, and the sealed report verifies.
-#[test]
-fn a_harbor_task_runs_through_larry_acp_and_its_verifier_rewards_it() -> TestResult {
+/// One rewarded run of the Harbor task, as a journey reads it.
+struct HarborRun<'a> {
+    /// The gateway it ran against.
+    mock: &'a mock_model::Handle,
+    /// The session it ran as.
+    session: &'a str,
+    /// The task's instruction.
+    instruction: &'a str,
+    /// The updates the client was sent.
+    notes: &'a [Value],
+    /// How many times the person was asked.
+    asked: usize,
+    /// The sealed report.
+    report: &'a Value,
+}
+
+/// Runs the Harbor task [`SAMPLES`] times through the shipped `larry acp`
+/// against a mock that replies `replies`, and prints the `label` timing. Every
+/// run ends its turn, is rewarded, applies its change, seals a report that
+/// verifies and exits cleanly; `check` asserts what is the journey's own.
+fn harbor_runs(
+    label: &str,
+    replies: &[&str],
+    check: impl Fn(&HarborRun<'_>) -> TestResult,
+) -> TestResult {
     let mut micros = Vec::new();
     for seed in 0..SAMPLES {
         let (state, task) = fixture()?;
         let work = TempDir::new()?;
         let logs = TempDir::new()?;
         let instruction = harbor_task(task.path())?;
-        let replies = [
-            r#"{"command":"printf 'hello\n' > hello.txt"}"#,
-            "```json\n{\"done\":\"wrote hello.txt\"}\n```",
-        ];
-        mock_model::run(scripted(seed, &replies), |mock| -> TestResult {
+        mock_model::run(scripted(seed, replies), |mock| -> TestResult {
             let started = Instant::now();
             let mut acp = agent(state.path(), mock, Some(SESSION_POLICY))?;
             let session = acp.open(work.path())?;
             let (notes, reply) = acp.call(&prompt(2, &session, &instruction))?;
             micros.push(started.elapsed().as_micros());
             assert_eq!(*reply.at("/result/stopReason")?, "end_turn", "{reply}");
-            assert_eq!(
-                kinds(&notes),
-                [
-                    "tool_call",
-                    "tool_call_update",
-                    "agent_message_chunk",
-                    "agent_message_chunk"
-                ],
-                "one command, its result, the summary, the applied change"
-            );
-            assert_eq!(acp.asked.len(), 2, "the command, then the change");
-            let call = notes.first().ok_or("a first update")?.at("/params")?;
-            assert_eq!(
-                *call.at("/sessionId")?,
-                session.as_str(),
-                "the session's update"
-            );
-            assert_eq!(*call.at("/update/kind")?, "execute", "an execute call");
-            let result = notes.get(1).ok_or("a second update")?;
-            assert_eq!(*result.at("/params/update/status")?, "completed", "exit 0");
-            assert_eq!(said(&notes), Some("wrote hello.txt"), "the model's summary");
-            assert_eq!(mock.served(), 2, "two model calls");
-            let asked = message_text(mock.requests().first().ok_or("a first request")?, 1)?;
-            assert!(
-                asked.contains(instruction.trim()),
-                "the instruction reaches the model"
-            );
             assert_eq!(
                 reward(task.path(), work.path(), logs.path())?,
                 "1",
@@ -199,11 +191,6 @@ fn a_harbor_task_runs_through_larry_acp_and_its_verifier_rewards_it() -> TestRes
                 "end_turn",
                 "the report's stop"
             );
-            assert_eq!(
-                *report.at("/results/0/exit_code")?,
-                0,
-                "the command's record"
-            );
             assert_eq!(*report.at("/session/handoff")?, "applied", "{report}");
             let (code, verdict) = verify(state.path(), report)?;
             // A confined session seals the whole change it made; the task's own
@@ -214,6 +201,14 @@ fn a_harbor_task_runs_through_larry_acp_and_its_verifier_rewards_it() -> TestRes
                 report["task_id"],
                 "the verdict names the run"
             );
+            check(&HarborRun {
+                mock,
+                session: &session,
+                instruction: &instruction,
+                notes: &notes,
+                asked: acp.asked.len(),
+                report,
+            })?;
             assert_eq!(acp.finish()?, Some(0), "end of input is a clean exit");
             Ok(())
         })?;
@@ -221,12 +216,54 @@ fn a_harbor_task_runs_through_larry_acp_and_its_verifier_rewards_it() -> TestRes
     micros.sort_unstable();
     writeln!(
         std::io::stdout().lock(),
-        "larry acp harbor session ({SAMPLES} samples, spawn to stopReason): p50 {} us p95 {} us p99 {} us",
+        "larry acp {label} ({SAMPLES} samples, spawn to stopReason): p50 {} us p95 {} us p99 {} us",
         rank(&micros, 50)?,
         rank(&micros, 95)?,
         rank(&micros, 99)?
     )?;
     Ok(())
+}
+
+/// The Harbor journey: the instruction runs as a session, the model's command
+/// writes the file, the verifier rewards it, and the sealed report verifies.
+#[test]
+fn a_harbor_task_runs_through_larry_acp_and_its_verifier_rewards_it() -> TestResult {
+    let replies = [
+        r#"{"command":"printf 'hello\n' > hello.txt"}"#,
+        "```json\n{\"done\":\"wrote hello.txt\"}\n```",
+    ];
+    harbor_runs("harbor session", &replies, |run| {
+        let notes = run.notes;
+        assert_eq!(
+            kinds(notes),
+            [
+                "tool_call",
+                "tool_call_update",
+                "agent_message_chunk",
+                "agent_message_chunk"
+            ],
+            "one command, its result, the summary, the applied change"
+        );
+        assert_eq!(run.asked, 2, "the command, then the change");
+        let call = notes.first().ok_or("a first update")?.at("/params")?;
+        assert_eq!(*call.at("/sessionId")?, run.session, "the session's update");
+        assert_eq!(*call.at("/update/kind")?, "execute", "an execute call");
+        let result = notes.get(1).ok_or("a second update")?;
+        assert_eq!(*result.at("/params/update/status")?, "completed", "exit 0");
+        assert_eq!(said(notes), Some("wrote hello.txt"), "the model's summary");
+        assert_eq!(run.mock.served(), 2, "two model calls");
+        let asked = message_text(run.mock.requests().first().ok_or("a first request")?, 1)?;
+        assert!(
+            asked.contains(run.instruction.trim()),
+            "the instruction reaches the model"
+        );
+        assert_eq!(
+            *run.report.at("/results/0/exit_code")?,
+            0,
+            "the command's record"
+        );
+        Ok(())
+    })
 }
 
 /// 256 commands is the bound: the session ends `max_turn_requests` with 256
