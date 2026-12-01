@@ -1,11 +1,36 @@
 //! Line-oriented fixture driver, not the requested native AppCUI view.
-use larry_demo::{Demo, MAX_INPUT};
+use larry_demo::demo::{Demo, MAX_INPUT};
+use lgwks_macros::Error;
 use std::io::{self, BufRead, Read, Write};
 
+/// Why the fixture driver stopped; each variant keeps its cause, and the text of each is the
+/// line the driver printed before it had a type (larry#872).
+#[derive(Debug, Error)]
+enum DriverError {
+    /// The driver takes no command-line arguments.
+    #[error("no arguments supported; enter help on stdin")]
+    Arguments,
+    /// A command line past `MAX_INPUT` bytes.
+    #[error("DEMO command exceeds 4096 bytes")]
+    TooLong,
+    /// The read bound does not fit a `u64` on this target.
+    #[error("{0}")]
+    Bound(#[from] std::num::TryFromIntError),
+    /// A command line that is not UTF-8.
+    #[error("{0}")]
+    NotUtf8(#[from] std::str::Utf8Error),
+    /// The snapshot could not be serialized.
+    #[error("{0}")]
+    Snapshot(#[from] lgwks_std::json::Error),
+    /// Standard input, output or error failed.
+    #[error("{0}")]
+    Io(#[from] io::Error),
+}
+
 /// Runs the line-oriented fixture protocol over standard input and output.
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+fn run() -> Result<(), DriverError> {
     if std::env::args_os().len() != 1 {
-        return Err("no arguments supported; enter help on stdin".into());
+        return Err(DriverError::Arguments);
     }
     let mut demo = Demo::default();
     let mut input = io::stdin().lock();
@@ -29,7 +54,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             line.pop();
         }
         if line.len() > MAX_INPUT {
-            return Err("DEMO command exceeds 4096 bytes".into());
+            return Err(DriverError::TooLong);
         }
         let command = std::str::from_utf8(&line)?;
         match demo.command(command) {

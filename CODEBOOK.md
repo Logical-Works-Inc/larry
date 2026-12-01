@@ -29,5 +29,5 @@ part, linked here. A seeded sim file is named in the row of the module it drives
 - [eval](/docs/codebook/eval.md)
 - [governance](/docs/codebook/governance.md)
 - [mascot, mutants and rerank](/docs/codebook/tools.md)
-- [library root and binaries](/docs/codebook/launcher.md)
+- [library root and binaries](/docs/codebook/launcher.md): the root, the `demo` fixture module behind `larry-demo` (larry#872) and every binary
 - [shared test support](/docs/codebook/test-support.md)
