@@ -1,12 +1,14 @@
 [package]
-name = "larry-runtime"
-version = "0.1.0"
+name = "lgwks_larry_runtime"
+version = "0.0.3"
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-publish = false
 description = "The Larry runtime: bounded journal, deterministic tick, admission and authorization gate, effect lifecycle and replay (spec C02)."
+
+[lib]
+name = "larry_runtime"
 
 # Dependency law (contract/APPROVED.toml): the foundation is Rust `std` plus
 # exact-pinned `lgwks_*` crates.io releases. The `lgwks_*` edges are
@@ -17,7 +19,7 @@ description = "The Larry runtime: bounded journal, deterministic tick, admission
 # Errors derive `Display`, `Error` and `From` from the estate's `lgwks_macros::Error`
 # (larry#435); `thiserror` is not used.
 [dependencies]
-larry-contracts = { path = "../larry-contracts" }
+larry-contracts = { workspace = true }
 lgwks_macros = { workspace = true }
 # The tick's clock is lgwks_bot's declared clock (larry#74); Larry keeps no clock of its own.
 # `wire` carries `journal::RecordJournal`, the journal's file (larry#75, ADR 0023).
@@ -37,12 +39,13 @@ fixture = []
 # Tests-only edges. Both are already workspace foundation (std + exact-pinned
 # lgwks_* + the sibling contract crate); neither is a new third-party edge, so
 # the register is untouched.
-larry-contracts = { path = "../larry-contracts" }
+larry-contracts = { workspace = true }
 lgwks_bot = { workspace = true }
 lgwks_std = { workspace = true, features = ["json"] }
 # The crate itself with `fixture` on, so the integration tests can drive the
 # scripted owner; Cargo enables a dev-dependency's features for test targets only.
-larry-runtime = { path = ".", features = ["fixture"] }
+# A path-only dev-dependency is dropped from the published manifest.
+larry-runtime = { package = "lgwks_larry_runtime", path = ".", features = ["fixture"] }
 
 [lints]
 workspace = true

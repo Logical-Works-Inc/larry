@@ -109,8 +109,8 @@ fn every_hosted_lane_runs_its_tests_even_when_the_nextest_install_hangs() -> Che
     assert_lane(
         &sim,
         "e2e-journey",
-        "cargo nextest run --locked -p larry-demo --test e2e_journey",
-        "cargo test --locked -p larry-demo --test e2e_journey",
+        "cargo nextest run --locked -p lgwks_larry --test e2e_journey",
+        "cargo test --locked -p lgwks_larry --test e2e_journey",
     )?;
     // The test lane hung in the same download on PR #165's second run. Its
     // nextest line is the one `cargo local-ci` runs (governance_journey's

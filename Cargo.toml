@@ -1,13 +1,22 @@
 [package]
-name = "larry-demo"
-version = "0.2.0"
+# Published as `lgwks_larry` (larry#884, ADR 0242), below 1.0 by the Director's order; the library
+# keeps the name `larry_demo` below, so a consumer writes
+# `larry = { package = "lgwks_larry", version = "0.0.3" }` and imports `larry::embed`.
+name = "lgwks_larry"
+version = "0.0.3"
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
-publish = false
 default-run = "larry"
-description = "Larry, the always-on harness organ of Logic OS: executor, model client and MCP server"
+description = "Larry, the always-on harness organ of Logic OS: a terminal agent that asks before every step, its executor, model client and MCP server"
+keywords = ["agent", "terminal", "sandbox", "llm", "mcp"]
+categories = ["command-line-utilities", "development-tools"]
+# Only what builds the crate and its binaries: the docs, tests and repository tooling stay in git.
+include = ["/src/**", "/assets/**", "/build.rs", "/Cargo.toml", "/LICENSE", "/README.md"]
+
+[lib]
+name = "larry_demo"
 
 [workspace]
 # One repository, one workspace. `crates/larry-contracts` was previously the
@@ -29,9 +38,9 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-# Hippocratic License 3.0 (HL3-FULL) plus the Licensor's Part B, in /LICENSE.
-# Not an SPDX-listed license, hence the LicenseRef; publish = false everywhere.
-license = "LicenseRef-Larry-HL3-FULL"
+# Hippocratic License 3.0 (HL3-FULL) plus the Licensor's Part B, in /LICENSE. Not an SPDX-listed
+# license, so crates.io takes the file itself (larry#884, ADR 0242).
+license-file = "LICENSE"
 repository = "https://github.com/Logical-Works-Inc/larry"
 # The mandated compiler (Director 2026-11-23, larry#406, ADR 0097): every box
 # and every job builds with 1.100.0 (`rust-toolchain.toml`), so the floor is
@@ -74,12 +83,13 @@ lgwks_macros = { version = "=2.1.4", default-features = false }
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"] }  # gap: Logical-Works-Inc/logicalworks-crates#1113; licence OR misread: logicalworks-crates#1181
 # The runtime gate (larry#164): the executor submits every task through it, so
 # a task body runs only inside the runtime's authorized owner call.
-larry-runtime = { path = "crates/larry-runtime" }
+larry-runtime = { package = "lgwks_larry_runtime", path = "crates/larry-runtime", version = "=0.0.3" }
+larry-contracts = { package = "lgwks_larry_contracts", path = "crates/larry-contracts", version = "=0.0.3" }
 
 # The stricter of the two former lint sets, applied to the whole workspace.
 # A member opts in with `[lints] workspace = true`.
 [dependencies]
-larry-contracts = { path = "crates/larry-contracts" }
+larry-contracts = { workspace = true }
 larry-runtime = { workspace = true }
 lgwks_std = { workspace = true, features = ["json", "http", "process", "hash", "sign", "pattern", "fs-raw", "trace"] }
 # `fs-raw` (larry#359) is the estate's handle-relative `fs::capability::Dir`: the governance
@@ -128,6 +138,11 @@ rustix = { workspace = true, features = ["event", "stdio"] }  # gap: Logical-Wor
 # tokenizer encodes its prompts, both through the lgwks_deps storefront. Off by default, so the
 # default build, tests and every CI lane skip the engine; `larry-rerank` requires it.
 rerank = ["lgwks_deps/ml-candle", "lgwks_deps/ml-tokenizers"]
+
+# The demo fixture binary keeps its name now that the package is `lgwks_larry` (larry#872, larry#884).
+[[bin]]
+name = "larry-demo"
+path = "src/main.rs"
 
 [[bin]]
 name = "larry-rerank"

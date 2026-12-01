@@ -1,11 +1,14 @@
 [package]
-name = "larry-contracts"
-version = "0.1.0"
+name = "lgwks_larry_contracts"
+version = "0.0.3"
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 description = "Typed command/event/effect/terminal contracts and the finite run-state model for Larry (spec C02)."
+
+[lib]
+name = "larry_contracts"
 
 [features]
 default = ["serde"]

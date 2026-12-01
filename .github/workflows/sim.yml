@@ -82,6 +82,6 @@ jobs:
         with:
           tool: nextest@0.9.152
       - if: ${{ !github.event.repository.private && steps.nextest.outcome == 'success' }}
-        run: cargo nextest run --locked -p larry-demo --test e2e_journey
+        run: cargo nextest run --locked -p lgwks_larry --test e2e_journey
       - if: ${{ github.event.repository.private || steps.nextest.outcome != 'success' }}
-        run: cargo test --locked -p larry-demo --test e2e_journey
+        run: cargo test --locked -p lgwks_larry --test e2e_journey
