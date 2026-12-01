@@ -1,7 +1,8 @@
-//! The tool members of the chat-completions shape (ADR 0185) and of the
-//! Anthropic Messages shape (ADR 0196): the tools a request offers, the turns
-//! that carry a call and its result, and the calls a reply makes, whole or, for
-//! chat, in stream chunks. Pure functions over JSON.
+//! The tool members of the chat-completions shape (ADR 0185), of the Anthropic
+//! Messages shape (ADR 0196) and of the OpenAI Responses shape (larry#714, ADR
+//! 0238): the tools a request offers, the turns that carry a call and its result,
+//! and the calls a reply makes, whole or, for chat, in stream chunks. Pure
+//! functions over JSON.
 
 use std::collections::BTreeMap;
 
@@ -73,18 +74,28 @@ pub(super) fn called(choice: &Value) -> Called {
     made(calls.iter(), one_call)
 }
 
-/// What the call members `calls` add up to, each read by `read`: one member a
-/// call cannot be read from tears the whole reply.
+/// What the call members `calls` add up to, each read by `read`: more than
+/// [`MAX_CALLS`] members is too many, read or not, and one member a call cannot
+/// be read from tears the whole reply. No more than one past the bound is read.
 fn made<'v>(
-    calls: impl ExactSizeIterator<Item = &'v Value>,
+    calls: impl Iterator<Item = &'v Value>,
     read: fn(&Value) -> Option<ToolCall>,
 ) -> Called {
-    if calls.len() > MAX_CALLS {
-        return Called::TooMany;
+    let mut kept = Vec::new();
+    let mut torn = false;
+    for (at, member) in calls.enumerate() {
+        if at >= MAX_CALLS {
+            return Called::TooMany;
+        }
+        match read(member) {
+            Some(call) => kept.push(call),
+            None => torn = true,
+        }
     }
-    let Some(mut calls) = calls.map(read).collect::<Option<Vec<ToolCall>>>() else {
+    if torn {
         return Called::Torn;
-    };
+    }
+    let mut calls = kept;
     if calls.len() > 1 {
         return Called::Several(calls);
     }
@@ -181,6 +192,69 @@ fn one_use(block: &Value) -> Option<ToolCall> {
         id: text(block, &["id"])?.to_owned(),
         name: text(block, &["name"])?.to_owned(),
         arguments: block.get("input")?.to_string(),
+    })
+}
+
+/// The Responses `input` list of `turns` (larry#714): text turns keep their role,
+/// each call of the model is its own `function_call` item, and each result its
+/// `function_call_output` item under the call's id.
+pub(super) fn responses_turns(turns: &[Message]) -> Vec<Value> {
+    let mut list = Vec::with_capacity(turns.len());
+    for turn in turns {
+        match turn.link {
+            Link::Plain => {
+                list.push(json!({ "role": turn.role.as_str(), "content": turn.content }));
+            }
+            Link::Called(ref calls) => list.extend(calls.iter().map(|call| {
+                json!({
+                    "type": "function_call",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "arguments": call.arguments,
+                })
+            })),
+            Link::Answered(ref id) => list.push(json!({
+                "type": "function_call_output",
+                "call_id": id,
+                "output": turn.content,
+            })),
+        }
+    }
+    list
+}
+
+/// The Responses `tools` member: each of `tools` as a flat `function`.
+pub(super) fn declared_functions(tools: &[Tool]) -> Value {
+    Value::Array(
+        tools
+            .iter()
+            .map(|tool| {
+                json!({
+                    "type": "function",
+                    "name": tool.name,
+                    "description": tool.description,
+                    "parameters": tool.parameters,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// What a Responses reply's `function_call` output items call.
+pub(super) fn function_calls(outputs: &[Value]) -> Called {
+    let calls = outputs
+        .iter()
+        .filter(|output| text(output, &["type"]) == Some("function_call"));
+    made(calls, one_function_call)
+}
+
+/// One `function_call` item with its call id, name and arguments text, or
+/// `None` when one is missing.
+fn one_function_call(item: &Value) -> Option<ToolCall> {
+    Some(ToolCall {
+        id: text(item, &["call_id"])?.to_owned(),
+        name: text(item, &["name"])?.to_owned(),
+        arguments: text(item, &["arguments"])?.to_owned(),
     })
 }
 

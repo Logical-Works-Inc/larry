@@ -268,15 +268,11 @@ impl<'a> Turn<'a> {
         let asked = redactor.masked(instruction);
         let skills = redactor.observed(&skills);
         let task = format!("Working directory: .\n\n{skills}Task:\n{asked}");
-        let native = bench.client.native_tools();
-        let mut conversation = Conversation::new(
-            &system(template, native),
-            task,
-            bench.client.request_bound(),
-        );
-        if native {
-            conversation = conversation.offering(tools());
-        }
+        // Every kind's adapter speaks tools (ADR 0185, ADR 0196, ADR 0238); only a
+        // gateway that refuses them turns the session to the JSON protocol.
+        let mut conversation =
+            Conversation::new(&system(template, true), task, bench.client.request_bound())
+                .offering(tools());
         let mut turn = Loop {
             hands: Hands {
                 bench,

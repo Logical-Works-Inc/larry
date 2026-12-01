@@ -20,6 +20,10 @@ use super::{HOST_POLICY, Ran, member, session, session_in, session_of};
 #[path = "sim_session_tool_use.rs"]
 mod messages;
 
+/// The same sessions on an OpenAI Responses route (larry#714).
+#[path = "sim_session_responses.rs"]
+mod responses;
+
 /// Several calls in one reply (ADR 0203).
 #[path = "sim_session_batch.rs"]
 mod batch;
@@ -96,6 +100,46 @@ fn steps(seed: u64, before: &str) -> TestResult<Vec<Step>> {
         Step::new("patch", patch.clone(), "apply_patch", patch),
         Step::new("done", json!(summary), "done", json!({"summary": summary})),
     ])
+}
+
+/// The member `name` of the request at `at`.
+fn asked<'r>(ran: &'r Ran, at: usize, name: &str) -> Option<&'r Value> {
+    ran.requests.get(at)?.get(name)
+}
+
+/// The tools the first request of `native` offers, and the tools the first
+/// request of `chat` offers, each chat `function` rewritten by `shape` into the
+/// native kind's form: a native kind offers exactly the chat tools.
+fn offered_as(
+    native: &Ran,
+    chat: &Ran,
+    shape: impl Fn(&Value) -> Value,
+) -> TestResult<(Vec<Value>, Vec<Value>)> {
+    let offered = asked(native, 0, "tools")
+        .and_then(Value::as_array)
+        .ok_or("the request offers tools")?;
+    let chat_offered = asked(chat, 0, "tools")
+        .and_then(Value::as_array)
+        .ok_or("the chat request offers tools")?;
+    let want = chat_offered
+        .iter()
+        .filter_map(|tool| tool.get("function"))
+        .map(shape)
+        .collect();
+    Ok((offered.clone(), want))
+}
+
+/// One seeded session on a route of `kind` over a `notes.txt` holding `before`,
+/// the person approving every step: the run each protocol's twin test compares.
+fn seeded(kind: &str, label: &str, replies: Vec<Reply>, before: &str) -> TestResult<Ran> {
+    session_of(
+        kind,
+        label,
+        replies,
+        Scripted::new(vec![Approval::Run; 4]),
+        HOST_POLICY,
+        |work| Ok(std::fs::write(work.join("notes.txt"), before)?),
+    )
 }
 
 /// What of a sealed report both protocols must agree on: everything but the
@@ -543,38 +587,5 @@ fn sim_a_streamed_tool_call_is_gathered_and_bounded() -> TestResult {
             "function": {"name": "shell", "arguments": "{\"command\":\"true\"}"}}]))
     );
     assert_eq!(turn_text(&ran, 2, 4)?, "(too many calls in one reply)");
-    Ok(())
-}
-
-/// A route of a kind with no native tools sends none, keeps the JSON protocol
-/// and names it in the report.
-#[test]
-fn sim_a_route_without_native_tools_keeps_the_json_protocol() -> TestResult {
-    let said = Reply::Document(
-        json!({"status": "completed", "output": [{"type": "message", "content": [
-            {"type": "output_text", "text": "{\"done\":\"ok\"}"},
-        ]}]})
-        .to_string(),
-    );
-    let ran = session_of(
-        "openai-responses",
-        "sim-native-responses",
-        vec![said],
-        Scripted::new(Vec::new()),
-        HOST_POLICY,
-        |_| Ok(()),
-    )?;
-    assert!(
-        matches!(ran.ended.stop, Stop::EndTurn),
-        "{:?}",
-        ran.ended.stop
-    );
-    let request = ran.requests.first().ok_or("one request")?;
-    assert!(request.get("tools").is_none(), "{request}");
-    assert_eq!(
-        request.get("input").and_then(|input| input.get(0)),
-        Some(&json!({"role": "system", "content": SYSTEM}))
-    );
-    assert_eq!(member(&ran, "/session/protocol")?, &json!("json"));
     Ok(())
 }
