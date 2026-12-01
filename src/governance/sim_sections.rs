@@ -224,42 +224,67 @@ fn a_bump_that_misses_every_document_names_each_one_in_one_failure() {
     assert_eq!(loose.len(), 1, "a caret pin is no exact pin: {loose:#?}");
 }
 
-/// Whether `readme` installs `version`: exactly one line starts `cargo install --git`, and it
-/// names `--tag v<version>` followed by a space, so a longer tag with the same start never passes.
-fn installs(readme: &str, version: &str) -> bool {
+/// Whether `readme` installs `version` with `toolchain`: exactly one line starts `cargo ` and
+/// holds `install --git`, it starts `cargo +<toolchain> install --git `, and it names
+/// `--tag v<version>` followed by a space, so a longer tag with the same start never passes.
+fn installs(readme: &str, toolchain: &str, version: &str) -> bool {
+    let start = format!("cargo +{toolchain} install --git ");
     let wanted = format!("--tag v{version} ");
     let mut lines = readme
         .lines()
-        .filter(|line| line.starts_with("cargo install --git"));
-    lines.next().is_some_and(|line| line.contains(&wanted)) && lines.next().is_none()
+        .filter(|line| line.starts_with("cargo ") && line.contains("install --git"));
+    lines
+        .next()
+        .is_some_and(|line| line.starts_with(&start) && line.contains(&wanted))
+        && lines.next().is_none()
 }
 
-/// The README's `cargo install --git --tag` line
+/// The `channel` that `rust-toolchain.toml` pins, read from its one `channel = "..."` line.
+fn pinned_channel(toml: &str) -> Option<&str> {
+    let line = toml.lines().find(|line| line.starts_with("channel"))?;
+    let (_, rest) = line.split_once('"')?;
+    let (channel, _) = rest.split_once('"')?;
+    Some(channel)
+}
+
+/// The README's `cargo +<toolchain> install --git --tag` line
 /// (<https://doc.rust-lang.org/cargo/commands/cargo-install.html>) names the package version,
-/// the one `larry mcp` reports as its `serverInfo` version. Source: larry#856, where the package
-/// still said 0.1.0 after 300 merged pull requests and nothing tied the two together.
+/// the one `larry mcp` reports as its `serverInfo` version, and the compiler
+/// `rust-toolchain.toml` pins, since `cargo install --git` never reads that file
+/// (<https://rust-lang.github.io/rustup/overrides.html>). Source: larry#856, where the package
+/// still said 0.1.0 after 300 merged pull requests, and larry#858, where the plain line failed
+/// in 3.7 s on a box whose default compiler is older than 1.100.
 #[test]
 fn the_readme_installs_the_tag_of_this_version() -> SimResult {
     let version = env!("CARGO_PKG_VERSION");
-    let readme = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"),
-    )?;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let readme = std::fs::read_to_string(root.join("README.md"))?;
+    let toml = std::fs::read_to_string(root.join("rust-toolchain.toml"))?;
+    let toolchain = pinned_channel(&toml).ok_or("rust-toolchain.toml pins no channel")?;
     assert!(
-        installs(&readme, version),
-        "README.md must hold one `cargo install --git` line, naming --tag v{version}"
+        installs(&readme, toolchain, version),
+        "README.md must hold one `cargo +{toolchain} install --git` line, naming --tag v{version}"
     );
-    let line = "cargo install --git u --tag v1.2.3 --locked\n";
-    assert!(installs(line, "1.2.3"), "the one line passes");
+    assert_eq!(pinned_channel("channel = \"9.8.7\"\n"), Some("9.8.7"));
+    assert_eq!(pinned_channel("profile = \"minimal\"\n"), None);
+    let line = "cargo +9.8.7 install --git u --tag v1.2.3 --locked\n";
+    assert!(installs(line, "9.8.7", "1.2.3"), "the one line passes");
     for (broken, why) in [
         (line.replace("v1.2.3", "v1.2.4"), "another tag"),
         (line.replace("v1.2.3", "v1.2.30"), "a longer tag"),
+        (line.replace("+9.8.7", "+9.8.6"), "another toolchain"),
+        (line.replace("+9.8.7 ", ""), "no toolchain"),
         (format!("{line}{line}"), "two lines"),
         (
-            String::from("run `cargo install --git u --tag v1.2.3 `\n"),
+            format!("{line}cargo install --git u --tag v1.2.3 --locked\n"),
+            "a second, plain line",
+        ),
+        (
+            String::from("run `cargo +9.8.7 install --git u --tag v1.2.3 `\n"),
             "no install line",
         ),
     ] {
-        assert!(!installs(&broken, "1.2.3"), "{why} fails");
+        assert!(!installs(&broken, "9.8.7", "1.2.3"), "{why} fails");
     }
     Ok(())
 }

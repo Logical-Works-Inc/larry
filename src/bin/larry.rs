@@ -38,7 +38,7 @@ use floor_cli::floor_run;
 mod withdraw_cli;
 use withdraw_cli::withdraw_run;
 
-/// `larry code`, the code mode sandbox from a shell (larry#828, ADR 0228).
+/// `larry code`, the code mode sandbox from a shell (larry#828, ADR 0232).
 #[path = "larry/code_cli.rs"]
 mod code_cli;
 use code_cli::code_run;
@@ -123,7 +123,7 @@ const ACP_ENV: &str = concat!(executor_env!(), ", LARRY_ACP_PERMISSION_MS");
 
 /// The variables `larry model` reads: one gateway, one key, the retry knobs, the
 /// tenant budgets and the price overrides a route without a table is priced from.
-const MODEL_ENV: &str = "LARRY_POLICY, LARRY_MODEL_URL,LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_TEMPERATURE, LARRY_MODEL_RESIDENCY, LARRY_MODEL_TIMEOUT_MS, LARRY_MODEL_ATTEMPTS, LARRY_MODEL_BACKOFF_MS, LARRY_MODEL_DEADLINE_MS, LARRY_MODEL_TOKEN_BUDGET, LARRY_MODEL_MICRO_DOLLAR_BUDGET, LARRY_MODEL_PRICE_IN_MICROS, LARRY_MODEL_PRICE_OUT_MICROS, LARRY_MODEL_RESOLVE";
+const MODEL_ENV: &str = "LARRY_POLICY, LARRY_MODEL_URL, LARRY_MODEL, LARRY_MODEL_KEY, LARRY_MODEL_TEMPERATURE, LARRY_MODEL_RESIDENCY, LARRY_MODEL_TIMEOUT_MS, LARRY_MODEL_ATTEMPTS, LARRY_MODEL_BACKOFF_MS, LARRY_MODEL_DEADLINE_MS, LARRY_MODEL_TOKEN_BUDGET, LARRY_MODEL_MICRO_DOLLAR_BUDGET, LARRY_MODEL_PRICE_IN_MICROS, LARRY_MODEL_PRICE_OUT_MICROS, LARRY_MODEL_RESOLVE";
 
 /// The phrase a command that reads no variable of its own prints.
 const NO_ENV: &str = "none";
