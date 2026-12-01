@@ -24,9 +24,10 @@ const MAX_TOOL_NAME_BYTES: usize = 64;
 
 /// Each offered tool: its name, the reply key its call says, and the argument
 /// member that holds that key's value, `None` when the arguments are the value.
-const CALLS: [(&str, &str, Option<&str>); 5] = [
+const CALLS: [(&str, &str, Option<&str>); 6] = [
     ("shell", "command", Some("command")),
     ("read", "read", Some("path")),
+    ("read_output", "read_output", None),
     ("edit", "edit", None),
     ("apply_patch", "patch", None),
     ("done", "done", Some("summary")),
@@ -43,6 +44,15 @@ pub(crate) enum Reply {
     Read {
         /// The repo-relative path to read.
         path: String,
+    },
+    /// Show a range of a command output the session kept whole under its ref (larry#272).
+    ReadOutput {
+        /// The ref the output's status line named.
+        reference: String,
+        /// The first byte of the range.
+        offset: usize,
+        /// The bytes asked for, at most the range bound.
+        length: usize,
     },
     /// Apply one anchored edit to a file of the working directory.
     Edit(Edit),
@@ -78,6 +88,8 @@ pub(crate) enum ReplyFault {
     EditShape,
     /// The patch is not an object of `text` and the `expect_digests` object.
     PatchShape,
+    /// The `read_output` is not exactly a `ref` string and whole `offset` and `length`.
+    ReadOutputShape,
     /// The reply made more than [`MAX_CALLS`] calls.
     ManyCalls,
     /// The calls of one reply do not each have an id of their own and a tool
@@ -104,7 +116,7 @@ impl fmt::Display for ReplyFault {
             Self::NotJson(ref cause) => write!(out, "the reply is not JSON ({cause})"),
             Self::NotAnObject => out.write_str("the reply is not a JSON object"),
             Self::Keys => out.write_str(
-                "the object must hold exactly one key, command, done, read, edit or patch",
+                "the object must hold exactly one key, command, done, read, read_output, edit or patch",
             ),
             Self::NotAString => out.write_str("the value must be a string"),
             Self::EmptyCommand => out.write_str("the command is empty"),
@@ -120,6 +132,9 @@ impl fmt::Display for ReplyFault {
             Self::PatchShape => {
                 out.write_str("the patch must hold exactly text and the expect_digests object")
             }
+            Self::ReadOutputShape => out.write_str(
+                "read_output must hold exactly ref, a string, and offset and length, whole numbers",
+            ),
             Self::ManyCalls => {
                 write!(out, "the reply made more than {MAX_CALLS} calls; none ran")
             }
@@ -127,9 +142,8 @@ impl fmt::Display for ReplyFault {
                 out.write_str("the calls of one reply need distinct ids and tool names; none ran")
             }
             Self::TornCall => out.write_str("the call lacks an id, a name or its arguments text"),
-            Self::UnknownTool => {
-                out.write_str("the tool is not shell, read, edit, apply_patch or done")
-            }
+            Self::UnknownTool => out
+                .write_str("the tool is not shell, read, read_output, edit, apply_patch or done"),
             Self::Arguments => {
                 out.write_str("the arguments must be an object holding exactly the tool's member")
             }
@@ -223,10 +237,34 @@ pub(crate) fn parse_reply(text: &str) -> Result<Reply, ReplyFault> {
     step_of(key, field)
 }
 
+/// Parses a `read_output` value: a bounded `ref` string and whole `offset` and `length`.
+fn parse_read_output(field: &Value) -> Result<Reply, ReplyFault> {
+    let object = field
+        .as_object()
+        .filter(|object| object.len() == 3)
+        .ok_or(ReplyFault::ReadOutputShape)?;
+    let reference = bounded(object.get("ref").ok_or(ReplyFault::ReadOutputShape)?)?;
+    let number = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_u64)
+            .and_then(|number| usize::try_from(number).ok())
+            .ok_or(ReplyFault::ReadOutputShape)
+    };
+    Ok(Reply::ReadOutput {
+        reference: reference.to_owned(),
+        offset: number("offset")?,
+        length: number("length")?,
+    })
+}
+
 /// The step a reply's key and value, or a tool call's arguments, say.
 fn step_of(name: &str, field: &Value) -> Result<Reply, ReplyFault> {
     if name == "edit" {
         return parse_edit(field);
+    }
+    if name == "read_output" {
+        return parse_read_output(field);
     }
     if name == "patch" {
         return parse_patch(field);
@@ -340,6 +378,7 @@ fn parse_call(call: &ToolCall) -> Result<Reply, ReplyFault> {
 /// The function tools a session offers, one for each [`Reply`].
 pub(crate) fn tools() -> Vec<Tool> {
     let text = |about: &str| json!({"type": "string", "description": about});
+    let whole = |about: &str| json!({"type": "integer", "minimum": 0, "description": about});
     let tool = |name, description, properties: Value| {
         let required: Vec<Value> = properties
             .as_object()
@@ -371,6 +410,11 @@ pub(crate) fn tools() -> Vec<Tool> {
             "read",
             "See one file of the working directory and its digest.",
             json!({"path": text("The repo-relative path.")}),
+        ),
+        tool(
+            "read_output",
+            "See a byte range of a command output that was cut; its status line names the ref.",
+            json!({"ref": text("The ref."), "offset": whole("The first byte."), "length": whole("Bytes, at most 8192.")}),
         ),
         tool(
             "edit",

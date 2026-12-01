@@ -12,6 +12,7 @@ use lgwks_std::json::{Value, json};
 use super::super::ExecError;
 use super::super::compact::Answer;
 use super::super::edit::{Edit, EditError, FileView, apply_edit, read_file};
+use super::super::outputs::Outputs;
 use super::super::patch::{FileReceipt, Patch, Undo, apply_patch};
 use super::super::redact::Redactor;
 use super::super::run::{
@@ -34,6 +35,8 @@ pub(super) struct Hands<'a> {
     pub(super) redactor: Rc<Redactor>,
     /// Who hears the session's progress, borrowed only for the length of one call.
     pub(super) observer: Rc<RefCell<&'a mut dyn Observer>>,
+    /// Each cut output kept whole, redacted, under its ref (larry#272).
+    pub(super) outputs: Rc<RefCell<Outputs>>,
 }
 
 /// The status line the model is shown for one clipped command result.
@@ -141,15 +144,26 @@ impl Hands<'_> {
         let result = result?;
         // The model's view is redacted from the whole capture and cut after, so
         // a cut never leaves part of a key; the report keeps the real bytes.
-        let shown = result
+        let redacted = result
             .clone()
-            .rewritten(|stream| self.redactor.observed(stream))
-            .clipped()?;
+            .rewritten(|stream| self.redactor.observed(stream));
+        let whole = streams(&redacted);
+        let shown = redacted.clipped()?;
         let result = result.clipped()?;
+        let mut said = status(&shown);
+        // A cut output is kept whole under its ref, so the model reads its middle with
+        // read_output instead of running the command again (larry#272).
+        if shown.truncated() {
+            let bytes = whole.len();
+            let reference = self.outputs.borrow_mut().keep(whole);
+            said = format!(
+                "{said}; the whole output, {bytes} bytes, is kept as ref {reference}: read_output shows any range"
+            );
+        }
         let answer = Answer::Observed {
             step,
             command,
-            status: status(&shown),
+            status: said,
             output: Some(streams(&shown)),
         };
         self.observer
@@ -182,6 +196,53 @@ impl Hands<'_> {
         });
         let refused = json!({"step": step, "kind": "read", "path": path});
         self.close(step, command, outcome, refused)
+    }
+
+    /// Shows a range of an output this session kept whole, or the typed refusal. The
+    /// report keeps the ref and the range asked, never the text.
+    pub(super) fn run_read_output(
+        &self,
+        step: usize,
+        reference: &str,
+        offset: usize,
+        length: usize,
+    ) -> Closed {
+        let command = format!("read_output {reference} {offset}+{length}");
+        self.observer.borrow_mut().started(step, &command);
+        let mut record = json!({"step": step, "kind": "read_output", "ref": reference,
+                                "offset": offset, "length": length});
+        let (status, output, passed) = match self.outputs.borrow().range(reference, offset, length)
+        {
+            Ok(shown) => ("read", shown, true),
+            Err(refusal) => {
+                if let Some(object) = record.as_object_mut() {
+                    object.insert(String::from("refusal"), json!(refusal.to_string()));
+                }
+                ("refused", refusal.to_string(), false)
+            }
+        };
+        (record, self.answered(step, command, status, output, passed))
+    }
+
+    /// The answer a closed step shows the model; the observer hears the step end once.
+    fn answered(
+        &self,
+        step: usize,
+        command: String,
+        status: &str,
+        output: String,
+        passed: bool,
+    ) -> Answer {
+        let answer = Answer::Observed {
+            step,
+            command,
+            status: status.to_owned(),
+            output: Some(output),
+        };
+        self.observer
+            .borrow_mut()
+            .finished(step, &answer.text(), passed);
+        answer
     }
 
     /// Applies one approved edit to the session tree and shows the model the
@@ -259,15 +320,7 @@ impl Hands<'_> {
                 (refused, "refused", self.redactor.observed(&refusal))
             }
         };
-        let answer = Answer::Observed {
-            step,
-            command,
-            status: status.to_owned(),
-            output: Some(output),
-        };
-        self.observer
-            .borrow_mut()
-            .finished(step, &answer.text(), passed);
-        (record, answer)
+        let closed = self.answered(step, command, status, output, passed);
+        (record, closed)
     }
 }
