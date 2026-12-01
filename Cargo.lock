@@ -1564,46 +1564,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "larry-contracts"
-version = "0.1.0"
-dependencies = [
- "lgwks_bot",
- "lgwks_macros",
- "lgwks_std",
-]
-
-[[package]]
-name = "larry-demo"
-version = "0.2.0"
-dependencies = [
- "crossterm",
- "larry-contracts",
- "larry-runtime",
- "lgwks_ast",
- "lgwks_bot",
- "lgwks_deps",
- "lgwks_macros",
- "lgwks_std",
- "rustix",
- "rustls",
- "ruzstd",
- "unicode-width",
- "wasmi",
-]
-
-[[package]]
-name = "larry-runtime"
-version = "0.1.0"
-dependencies = [
- "larry-contracts",
- "larry-runtime",
- "lgwks_bot",
- "lgwks_deps",
- "lgwks_macros",
- "lgwks_std",
-]
-
-[[package]]
 name = "lgwks_ast"
 version = "6.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1646,6 +1606,46 @@ dependencies = [
  "rusqlite",
  "tokenizers",
  "tokio",
+]
+
+[[package]]
+name = "lgwks_larry"
+version = "0.0.3"
+dependencies = [
+ "crossterm",
+ "lgwks_ast",
+ "lgwks_bot",
+ "lgwks_deps",
+ "lgwks_larry_contracts",
+ "lgwks_larry_runtime",
+ "lgwks_macros",
+ "lgwks_std",
+ "rustix",
+ "rustls",
+ "ruzstd",
+ "unicode-width",
+ "wasmi",
+]
+
+[[package]]
+name = "lgwks_larry_contracts"
+version = "0.0.3"
+dependencies = [
+ "lgwks_bot",
+ "lgwks_macros",
+ "lgwks_std",
+]
+
+[[package]]
+name = "lgwks_larry_runtime"
+version = "0.0.3"
+dependencies = [
+ "lgwks_bot",
+ "lgwks_deps",
+ "lgwks_larry_contracts",
+ "lgwks_larry_runtime",
+ "lgwks_macros",
+ "lgwks_std",
 ]
 
 [[package]]

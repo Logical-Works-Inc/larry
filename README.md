@@ -54,7 +54,7 @@ expiry is never consent.
   - `larry limits`, `larry floor` and `larry withdraw`: a tenant's command limits (ADR 0181), the proof floor
     of a repository (ADR 0215), and its running tasks, one of which it can withdraw (ADR 0221).
   - `larry code` runs one stdin program in the code mode sandbox (ADR 0232); `larry model` one completion (`net.egress`).
-  - `larry run <instruction>`: a session with no screen, JSON lines out, `y` on stdin runs; `larry::embed::run` (ADR 0241).
+  - `larry run <instruction>`: no screen, JSON lines out, `y` on stdin runs; embed: `larry::embed::run` (ADR 0241, 0242).
   - `larry route`: `add`, `list`, `remove`, `default` and `resolve` the routes a tenant owns: where its model
     calls go, which `LARRY_KEY_<TAG>_*` variable holds the key, and the country where the provider processes the
     data (ADR 0039, ADR 0085).
@@ -73,8 +73,8 @@ expiry is never consent.
 ## Install
 
 ```sh
-rustup toolchain install 1.100.0 --profile minimal  # cargo install --git never reads rust-toolchain.toml
-cargo +1.100.0 install --git https://github.com/Logical-Works-Inc/larry --tag v0.2.0 --locked
+rustup toolchain install 1.100.0 --profile minimal  # or: cargo +1.100.0 install lgwks_larry --version 0.0.3 --locked
+cargo +1.100.0 install --git https://github.com/Logical-Works-Inc/larry --tag v0.0.3 --locked  # never reads rust-toolchain.toml
 ```
 `larry mcp` reads `LARRY_STATE_DIR` and a route: add one per tenant, for example a local 9router gateway.
 A route names the variable that holds its key: `LARRY_KEY_<TAG>_<NAME>`, where `<TAG>` is your state
