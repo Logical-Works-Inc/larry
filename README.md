@@ -5,10 +5,10 @@ description: Larry, the agent harness from Logical Works that asks before it act
 resource: /README.md
 tags: [larry, specification, agent-runtime]
 generated: {by: claude-code, at: 2026-11-09}
-verified: {by: claude-code, method: repository read and src/bin/larry.rs subcommands 2026-11-09; not runtime verification}
+verified: {by: claude-code, method: read against the COMMANDS table in src/bin/larry.rs and the codebook parts, 2026-11-30; not runtime verification}
 status: public-alpha
-stale_after: 2026-12-09
-sources: [Director orders 2026-09-15 to 2026-11-09]
+stale_after: 2026-12-30
+sources: [Director orders 2026-09-15 to 2026-11-30, src/bin/larry.rs, larry#858]
 ---
 
 # Larry
@@ -31,8 +31,10 @@ expiry is never consent.
 - `crates/larry-contracts`: the pure typed contracts (commands, events, effects, authority, replay).
 - `crates/larry-runtime`: the headless journal-authoritative runtime on `lgwks_bot` (clock, journal file, fence,
   gate, retry), with falsifier and seeded simulation suites.
-- `larry`: the workspace demo (fixture data; nothing executes), and the executor's doors:
-  - `larry mcp`: a stateless MCP 2026-07-28 server. Its `larry_submit_task` tool runs a typed task through the
+- `larry`: with no word, the terminal frontend. It runs real sessions, asks before every command and runs
+  each command in a confined copy of the folder (ADR 0045, ADR 0182). `larry help` lists every word below:
+  - `larry mcp`: a stateless MCP 2026-07-28 server; `larry mcp add|list|remove` keep the servers a session may
+    start (ADR 0200). Its `larry_submit_task` tool runs a typed task through the
     executor and reports success only when the sealed run is accepted (ADR 0008).
   - `larry acp`: an Agent Client Protocol agent, the way Harbor runs Terminal-Bench 2.0. Each prompt is a terminal
     session that asks the client before every step, under a `LARRY_POLICY` naming `net.egress` (ADR 0151). Its
@@ -48,7 +50,10 @@ expiry is never consent.
     `LARRY_EXEC_MAX_TIMEOUT_MS`, `LARRY_EXEC_MAX_DEADLINE_MS`, `LARRY_EXEC_SHELLS` and `LARRY_EXEC_BASES`.
     A task past one is refused with nothing cloned (ADR 0111). Each command runs confined with no network.
     A task asks with `"network": true`, under `net.egress`. `LARRY_EXEC_OPEN=1` runs it open (ADR 0182).
-  - `larry verify` and `larry key`: check a sealed receipt offline (ADR 0006).
+  - `larry verify` and `larry key`: check a sealed receipt offline; `larry key rotate` rotates the key (ADR 0006).
+  - `larry limits`, `larry floor` and `larry withdraw`: a tenant's command limits (ADR 0181), the proof floor
+    of a repository (ADR 0215), and its running tasks, one of which it can withdraw (ADR 0221).
+  - `larry code`: runs one program from stdin in the bounded code mode sandbox (ADR 0232).
   - `larry model`: sends one completion through the configured gateway, if the policy holds `net.egress`.
   - `larry route`: `add`, `list`, `remove`, `default` and `resolve` the routes a tenant owns: where its model
     calls go, which `LARRY_KEY_<TAG>_*` variable holds the key, and the country where the provider processes the
@@ -57,17 +62,19 @@ expiry is never consent.
     Set `LARRY_EVAL_PRICE_IN` and `_OUT`, and `_CACHED` and `_CACHE_WRITE` for cache rates (ADR 0043).
   - `larry serve`: the HTTP host on `LARRY_SERVE_ADDR` (default `127.0.0.1:8787`) over `LARRY_STATE_DIR`;
     `larry serve key <tenant>` prints a tenant's bearer key once, `GET /healthz` is open liveness,
-    `GET /t/{tenant}/healthz` the keyed tenant probe, and SIGTERM drains it. With `LARRY_SERVE_TLS_CERT` and
+    `GET /t/{tenant}/healthz` the keyed tenant probe, `POST /t/{tenant}/tasks` runs a task (ADR 0228),
+    `/t/{tenant}/receipts` lists and reads its sealed reports (ADR 0237), and SIGTERM drains it. With `LARRY_SERVE_TLS_CERT` and
     `LARRY_SERVE_TLS_KEY` naming PEM files it serves TLS only; without them every non-loopback bind is refused.
     `larry serve revoke <tenant>` revokes a key, and startup refuses past 65,536 keys (ADR 0021, ADR 0022,
     ADR 0040, ADR 0188, ADR 0192).
-  - `larry governance`, `larry tracker` and `larry mascot`: the repository's own document, tracker and
-    mascot checks (ADR 0010, ADR 0014).
+  - `larry governance`, `larry tracker`, `larry mascot` and `larry mutants`: the repository's own document,
+    tracker, mascot and mutation verdict checks (ADR 0010, ADR 0014, ADR 0098).
 
 ## Install
 
 ```sh
-cargo install --git https://github.com/Logical-Works-Inc/larry --tag v0.2.0 --locked
+rustup toolchain install 1.100.0 --profile minimal  # cargo install --git never reads rust-toolchain.toml
+cargo +1.100.0 install --git https://github.com/Logical-Works-Inc/larry --tag v0.2.0 --locked
 ```
 `larry mcp` reads `LARRY_STATE_DIR` and a route: add one per tenant, for example a local 9router gateway.
 A route names the variable that holds its key: `LARRY_KEY_<TAG>_<NAME>`, where `<TAG>` is your state
@@ -84,10 +91,9 @@ export LARRY_KEY_1A2B3C4D5E6F7A8B_ROUTER=<your key>
 The key is never stored. Or export `LARRY_MODEL_URL`, `LARRY_MODEL` and `LARRY_MODEL_KEY` together as the
 route `env`. With neither, a task with a goal is refused as `executor_not_connected`.
 
-Start with the [product plan](/docs/product/README.md), the [specification index](index.md), the
-[visual specification](specification.md) and the [source review](research-ledger.md). Working rules are in
-[AGENTS.md](AGENTS.md) and [GOVERNANCE.md](GOVERNANCE.md); runtime rules with their tests are in INVARIANTS.md;
-accepted directions up to 2026-10-13 are in [log.md](log.md). The structure map lives under [docs/](/docs/README.md).
+Start with the [product plan](/docs/product/README.md), the [specification index](index.md) and
+[specification.md](specification.md). Rules: [AGENTS.md](AGENTS.md), [GOVERNANCE.md](GOVERNANCE.md), INVARIANTS.md
+(with tests), [log.md](log.md) (to 2026-10-13); map under [docs/](/docs/README.md), sources in [research-ledger.md](research-ledger.md).
 
 ## License
 
@@ -97,17 +103,12 @@ stalkerware and coercive control, impersonation, the practices banned by Article
 targeting, unconsented sensitive inference, spending past a principal's budget and stripping Larry's
 authority, journal and receipt safeguards; they apply Canadian law. This is not an open source license.
 
-## Try the workspace demo
+## Try it
 
-```sh
-cargo run --locked --bin larry
-```
-Start on the Kanban board. Click a card, press its number, or select it and press Enter to open work and
-request Continue. Escape returns Home with the draft intact. Chat occupies its own pane; Tab and `/files`,
-`/agents`, `/changes` expose context. `/next` and `/inspect` exercise synthetic changes. `/continue` uses the
-typed owner boundary; `/fixture-continue` only releases a demo feedback hold. `t` on Home or `/truth` in work
-explains every simulation. Ctrl-C quits. Notes are unsent and session-only; no model is connected, so nothing
-starts. The [workspace ADRs](/docs/workspace-experience.md) record the integration path.
+Add a route as above, then run `cargo run --locked --bin larry` in a folder. Type a task and press Enter.
+Larry asks before each command; answer `y`, `a` (always) or `n`. The folder changes only after you say yes to
+the final diff. `/help` lists the slash commands; Esc stops the running command; Ctrl-C quits.
+`cargo run --locked --bin larry-demo` is the old JSON fixture driver: synthetic data, nothing runs (larry#147).
 
 ## Checks
 
