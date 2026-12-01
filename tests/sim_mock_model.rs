@@ -431,10 +431,25 @@ fn sim_hostile_requests_get_typed_refusals() -> TestResult {
         assert_eq!(
             status(&post_raw(
                 "/v1/chat/completions",
-                b"{\"model\":\"m\",\"messages\":[{}],\"stream\":true}"
+                b"{\"model\":\"m\",\"messages\":[],\"stream\":true}"
             ))?,
             400,
-            "streaming is not offered"
+            "a streamed request is judged as a whole one is"
+        );
+        // A streamed request gets its reply as events (larry#508).
+        let streamed = parse(&exchange_for(
+            addr,
+            &post_raw(
+                "/v1/chat/completions",
+                b"{\"model\":\"m\",\"messages\":[{}],\"stream\":true}",
+            ),
+            PATIENT,
+        )?)?;
+        assert_eq!(streamed.status, 200, "streaming is offered");
+        assert_eq!(streamed.header("content-type"), Some("text/event-stream"));
+        assert!(
+            streamed.body.ends_with(b"data: [DONE]\n\n"),
+            "a chat stream ends with [DONE]"
         );
         assert_eq!(
             status(b"POST /v1/chat/completions HTTP/1.1\r\n\r\n")?,

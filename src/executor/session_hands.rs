@@ -100,9 +100,16 @@ impl Hands<'_> {
     /// (larry#522).
     pub(super) fn send(&self, request: &Request) -> Result<Completion, ExecError> {
         let interrupts = || self.observer.borrow().interrupts_call();
+        // The model's text reaches the person as it lands, any key in it masked; the model
+        // was never shown one (larry#589), so this is the second fence (larry#508).
+        let mut heard = |said: &str| {
+            self.observer
+                .borrow_mut()
+                .drafted(&self.redactor.masked(said));
+        };
         self.bench
             .client
-            .send_unless(request, Some(&interrupts))
+            .send_heard(request, Some(&interrupts), &mut heard)
             .map_err(ExecError::Call)
     }
 

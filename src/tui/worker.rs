@@ -139,6 +139,8 @@ pub(crate) enum Event {
     },
     /// A message for the person: the summary, or why the session stopped.
     Said(String),
+    /// A piece of the text the model is writing (larry#508).
+    Draft(String),
     /// The session ended with this change in its copy of the folder; the frame answers
     /// with [`Worker::decide`]: [`Decision::Run`] applies it, anything else discards it.
     Review(Vec<String>),
@@ -252,6 +254,15 @@ impl Observer for Relay {
 
     fn message(&mut self, text: &str) {
         self.send(Event::Said(text.to_owned()));
+    }
+
+    /// Never blocks the model call: a full frame sheds the piece, a gone one cancels.
+    fn drafted(&mut self, text: &str) {
+        if let Err(TrySendError::Disconnected(_)) =
+            self.events.try_send(Event::Draft(text.to_owned()))
+        {
+            self.cancel.store(true, Ordering::Release);
+        }
     }
 
     /// Always asks, even after "always": a change to the person's own folder is never
@@ -536,6 +547,26 @@ mod tests {
             always,
         };
         (relay, events)
+    }
+
+    /// A draft never blocks the model call (larry#508): a full frame sheds it and the session
+    /// goes on; a frame that is gone cancels the session, so no call streams to nobody.
+    /// Source: a bounded channel's `try_send` (CWE-400, no unbounded wait on a reader).
+    #[test]
+    fn a_draft_to_a_gone_frame_cancels_and_a_full_one_sheds() {
+        let (mut full, events) = relay(None, false, false);
+        for at in 0..8 {
+            full.drafted(&format!("piece {at}"));
+        }
+        assert!(
+            !full.cancelled(),
+            "a full frame sheds a draft, never cancels"
+        );
+        assert_eq!(events.try_iter().count(), 4, "the frame holds its bound");
+        let (mut gone, events) = relay(None, false, false);
+        drop(events);
+        gone.drafted("piece");
+        assert!(gone.cancelled(), "a frame that is gone cancels the session");
     }
 
     /// Live output uses the worker's 64-event bound without blocking its command: the 65th

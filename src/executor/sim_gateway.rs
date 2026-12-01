@@ -11,6 +11,8 @@ use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use lgwks_std::json::{self, Value, json};
 
@@ -80,6 +82,59 @@ pub(crate) enum Reply {
     },
     /// The gateway reads the request and hangs up without a byte.
     Dropped,
+    /// A 200 `text/event-stream` whose body is these server-sent event blocks, in order
+    /// (larry#508). With a `hold`, the gateway sends the first block and waits for the
+    /// person to hear it before it sends the rest.
+    Events {
+        /// Each block whole, its blank line included.
+        events: Vec<String>,
+        /// What the rest waits on.
+        hold: Option<Arc<Hold>>,
+    },
+}
+
+/// How long a held stream waits for its first block to be heard before it sends the rest
+/// anyway: a fail-safe that turns a client that never streams into a failed assertion,
+/// never a hang. A stream heard in time is released at once, so no pass waits on it.
+const HOLD_BOUND: Duration = Duration::from_secs(10);
+
+/// The rest of a held stream waits here until the person heard its first block.
+#[derive(Debug, Default)]
+pub(crate) struct Hold {
+    /// Set once the person heard the first block.
+    heard: Mutex<bool>,
+    /// Woken when it is set.
+    woke: Condvar,
+    /// Whether the gateway was released by that hearing rather than by [`HOLD_BOUND`].
+    released: AtomicBool,
+}
+
+impl Hold {
+    /// The person heard the stream's first block.
+    pub(crate) fn heard(&self) {
+        if let Ok(mut heard) = self.heard.lock() {
+            *heard = true;
+            self.woke.notify_all();
+        }
+    }
+
+    /// Whether the rest of the stream was sent only after its first block was heard.
+    pub(crate) fn first_was_heard(&self) -> bool {
+        self.released.load(Ordering::SeqCst)
+    }
+
+    /// Waits until the first block is heard, at most [`HOLD_BOUND`].
+    fn wait(&self) {
+        let Ok(heard) = self.heard.lock() else {
+            return;
+        };
+        if let Ok((heard, _)) = self
+            .woke
+            .wait_timeout_while(heard, HOLD_BOUND, |heard| !*heard)
+        {
+            self.released.store(*heard, Ordering::SeqCst);
+        }
+    }
 }
 
 impl From<&str> for Reply {
@@ -299,6 +354,13 @@ fn respond(stream: &TcpStream, reply: &Reply, read: impl FnOnce()) -> io::Result
         Reply::Document(ref document) => (200, document.clone()),
         Reply::Refused { status, ref body } => (status, body.clone()),
         Reply::Dropped => return Ok(request),
+        Reply::Events {
+            ref events,
+            ref hold,
+        } => {
+            stream_events(stream, events, hold.as_deref())?;
+            return Ok(request);
+        }
     };
     let mut stream = stream.try_clone()?;
     write!(
@@ -308,6 +370,26 @@ fn respond(stream: &TcpStream, reply: &Reply, read: impl FnOnce()) -> io::Result
     )?;
     stream.flush()?;
     Ok(request)
+}
+
+/// Answers with `events` as a server-sent stream whose end is the closed connection, the
+/// first block flushed alone and, under `hold`, the rest sent once it was heard.
+fn stream_events(stream: &TcpStream, events: &[String], hold: Option<&Hold>) -> io::Result<()> {
+    let mut stream = stream.try_clone()?;
+    write!(
+        stream,
+        "HTTP/1.1 200 Scripted\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+    )?;
+    for (at, event) in events.iter().enumerate() {
+        stream.write_all(event.as_bytes())?;
+        stream.flush()?;
+        if at == 0
+            && let Some(hold) = hold
+        {
+            hold.wait();
+        }
+    }
+    Ok(())
 }
 
 /// When a scripted person cancels the run.
@@ -321,6 +403,8 @@ pub(in crate::executor) enum Cancel {
     OnApprove,
     /// While a command is starting, so the cancel lands mid-command.
     OnStart,
+    /// On hearing the model's first draft, so the cancel lands mid-reply (larry#508).
+    OnDraft,
 }
 
 /// The person's answers, scripted: each approval is spent in order, every
@@ -337,6 +421,10 @@ pub(in crate::executor) struct Scripted {
     pub(in crate::executor) messages: Vec<String>,
     /// Every step that started, as it was described.
     pub(in crate::executor) started: Vec<String>,
+    /// The model's text as it was heard while it wrote, one entry a draft (larry#508).
+    pub(in crate::executor) drafts: Vec<String>,
+    /// The held stream the first draft releases.
+    hold: Option<Arc<Hold>>,
     /// When this person cancels.
     cancel: Cancel,
     /// How often the session has asked whether the run is cancelled.
@@ -359,10 +447,18 @@ impl Scripted {
             observations: Vec::new(),
             messages: Vec::new(),
             started: Vec::new(),
+            drafts: Vec::new(),
+            hold: None,
             cancel,
             asks: Cell::new(0),
             cancelled: false,
         }
+    }
+
+    /// This person, whose first heard draft releases `hold`.
+    pub(in crate::executor) fn holding(mut self, hold: Arc<Hold>) -> Self {
+        self.hold = Some(hold);
+        self
     }
 }
 
@@ -393,6 +489,16 @@ impl Observer for Scripted {
 
     fn message(&mut self, text: &str) {
         self.messages.push(text.to_owned());
+    }
+
+    fn drafted(&mut self, text: &str) {
+        self.drafts.push(text.to_owned());
+        if self.cancel == Cancel::OnDraft {
+            self.cancelled = true;
+        }
+        if let Some(ref hold) = self.hold {
+            hold.heard();
+        }
     }
 
     fn cancelled(&self) -> bool {

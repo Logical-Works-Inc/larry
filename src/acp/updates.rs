@@ -156,6 +156,15 @@ impl<W: Write> Observer for Updates<'_, W> {
         }));
     }
 
+    /// The model's text as it writes it (larry#508): a thought, since the reply is judged
+    /// only once whole, and the summary still arrives as the agent's message.
+    fn drafted(&mut self, text: &str) {
+        self.update(&json!({
+            "sessionUpdate": "agent_thought_chunk",
+            "content": { "type": "text", "text": text }
+        }));
+    }
+
     /// What became of a confined session's change.
     fn handed(&mut self, line: &str, _applied: bool) {
         self.message(line);

@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use lgwks_bot::kernel::clock::Clock;
 use lgwks_std::http::{BodyPolicy, Error as HttpError, FailureKind, Options, RedirectPolicy};
+use lgwks_std::json::Value;
 
 use super::config::ModelConfig;
-use super::exchange::{Cancel, Exchanges};
+use super::exchange::{Cancel, Exchanges, Heard};
 use super::pacing::{self, Jitter};
 use super::route::Kind;
+use super::stream::{self, Gather};
 use super::wire;
 use super::{
     Completion, Limiter, MAX_MESSAGES, MAX_REPLY_BYTES, Message, ModelError, RouteError, Tool,
@@ -39,6 +41,8 @@ pub(crate) struct Request {
     messages: usize,
     /// Whether it offers tools, so its reply may call one.
     offered: bool,
+    /// Whether it asks the gateway to stream its reply (larry#508).
+    streamed: bool,
 }
 
 impl Request {
@@ -167,21 +171,33 @@ impl ModelClient {
         self.encode_offering(messages, &[])
     }
 
-    /// [`ModelClient::encode`] offering `tools` in the route's shape; a caller
-    /// passes none for a route [`ModelClient::native_tools`] refuses.
+    /// [`ModelClient::encode`] offering `tools` in the route's shape.
     pub(crate) fn encode_offering(&self, messages: &[Message], tools: &[Tool]) -> Request {
-        let offered = !tools.is_empty();
+        self.encoded(messages, tools, false)
+    }
+
+    /// [`ModelClient::encode_offering`] asking the gateway to stream its reply, with the
+    /// route kind's prompt-cache hints (larry#508): what a terminal session sends, so the
+    /// person sees the model write and each turn reads the turns before it from the cache.
+    pub(crate) fn encode_heard(&self, messages: &[Message], tools: &[Tool]) -> Request {
+        self.encoded(messages, tools, true)
+    }
+
+    /// The request for `messages` offering `tools`, streamed or not.
+    fn encoded(&self, messages: &[Message], tools: &[Tool], streamed: bool) -> Request {
         let kind = self.config.kind();
         let (model, temperature) = (self.config.model(), self.config.temperature());
-        let body = if offered {
-            wire::tool_request_body(kind, model, temperature, messages, tools)
+        let object = wire::members(kind, model, temperature, messages, tools);
+        let body = if streamed {
+            stream::heard(kind, object, &stream::cache_key(&self.tenant, &self.route))
         } else {
-            wire::request_body(kind, model, temperature, messages)
+            Value::Object(object).to_string().into_bytes()
         };
         Request {
             body,
             messages: messages.len(),
-            offered,
+            offered: !tools.is_empty(),
+            streamed,
         }
     }
 
@@ -205,6 +221,22 @@ impl ModelClient {
         &self,
         request: &Request,
         cancel: Option<Cancel<'_>>,
+    ) -> Result<Completion, ModelError> {
+        self.send_heard(request, cancel, &mut |_| {})
+    }
+
+    /// [`ModelClient::send_unless`] that hands `heard` the text the model writes as each
+    /// piece of a streamed reply lands (larry#508); a reply that is not streamed hands it
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`ModelClient::send_unless`].
+    pub(crate) fn send_heard(
+        &self,
+        request: &Request,
+        cancel: Option<Cancel<'_>>,
+        heard: &mut dyn FnMut(&str),
     ) -> Result<Completion, ModelError> {
         if !self.within_bounds(request) {
             return Err(ModelError::BodyTooLarge);
@@ -236,7 +268,7 @@ impl ModelClient {
             reserve_tokens,
             reserve_micros,
         )?;
-        let completion = match self.with_retry(request, cancel) {
+        let completion = match self.with_retry(request, cancel, heard) {
             Ok(completion) => completion,
             Err(refusal) => {
                 // A cancelled call may already be billed upstream, so it settles at its hold,
@@ -312,12 +344,13 @@ impl ModelClient {
         &self,
         request: &Request,
         cancel: Option<Cancel<'_>>,
+        heard: &mut dyn FnMut(&str),
     ) -> Result<Completion, ModelError> {
         let policy = self.config.retry();
         let started = self.clock.now();
         let mut failures: u32 = 0;
         loop {
-            let refusal = match self.attempt(request, cancel) {
+            let refusal = match self.attempt(request, cancel, heard) {
                 Ok(completion) => return Ok(completion),
                 Err(refusal) => refusal,
             };
@@ -350,6 +383,7 @@ impl ModelClient {
         &self,
         request: &Request,
         cancel: Option<Cancel<'_>>,
+        heard: &mut dyn FnMut(&str),
     ) -> Result<Completion, ModelError> {
         // `timeout` bounds each phase; `deadline` bounds the whole exchange, so a
         // gateway trickling bytes cannot hold one attempt past the configured bound.
@@ -376,23 +410,76 @@ impl ModelClient {
             }
         }
         let url = format!("{}{}", self.config.base_url(), kind.path());
+        if request.streamed {
+            return self.attempt_streamed(url, request, options, cancel, heard);
+        }
         let response = self.exchanges.post(url, &request.body, options, cancel)?;
-        if !(200..300).contains(&response.status()) {
-            let retry_after = response
-                .headers()
+        self.answered(
+            request,
+            response.status(),
+            response.headers(),
+            response.body(),
+        )
+    }
+
+    /// One streamed exchange: each event is gathered as it lands and its text handed to
+    /// `heard`, then the gathered reply is judged as a whole one is. A gateway that answers
+    /// a streamed request with one document is read as before.
+    fn attempt_streamed(
+        &self,
+        url: String,
+        request: &Request,
+        options: Options,
+        cancel: Option<Cancel<'_>>,
+        heard: &mut dyn FnMut(&str),
+    ) -> Result<Completion, ModelError> {
+        let mut gather = Gather::new(self.config.kind());
+        let mut head = None;
+        let mut whole = None;
+        self.exchanges
+            .post_streamed(url, &request.body, options, cancel, &mut |message| {
+                match message {
+                    Heard::Head { status, headers } => head = Some((status, headers)),
+                    Heard::Body(body) => whole = Some(body),
+                    Heard::Event(data) => {
+                        let said = gather.event(&data)?;
+                        if !said.is_empty() {
+                            heard(&said);
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+        let (status, headers) = head.ok_or_else(|| ModelError::ExchangeLost {
+            reason: String::from("the stream ended before its status"),
+        })?;
+        let body = match whole {
+            Some(body) => body,
+            None => gather.finish()?,
+        };
+        self.answered(request, status, &headers, &body)
+    }
+
+    /// The completion an answer of `status` with `headers` and `body` gives `request`.
+    fn answered(
+        &self,
+        request: &Request,
+        status: u16,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<Completion, ModelError> {
+        let kind = self.config.kind();
+        if !(200..300).contains(&status) {
+            let retry_after = headers
                 .iter()
                 .find(|header| header.0.eq_ignore_ascii_case("retry-after"))
                 .and_then(|header| pacing::retry_after(&header.1, self.clock.now()));
-            return Err(wire::status_error(
-                response.status(),
-                retry_after,
-                response.body(),
-            ));
+            return Err(wire::status_error(status, retry_after, body));
         }
         if request.offered {
-            wire::parse_called(kind, response.body())
+            wire::parse_called(kind, body)
         } else {
-            wire::parse_completion(kind, response.body())
+            wire::parse_completion(kind, body)
         }
     }
 }

@@ -2,8 +2,9 @@
 //! benchmarks of the model client (#83), the MCP server (#84) and the harness
 //! benchmark (#72), so none of them makes a paid model call.
 //!
-//! `POST /v1/chat/completions`, `/v1/messages` and `/v1/responses` (JSON,
-//! non-streaming: the forge client sends no `stream` key, and `"stream": true` is refused with a 400). One seed fixes
+//! `POST /v1/chat/completions`, `/v1/messages` and `/v1/responses` (JSON; a body with
+//! `"stream": true`, as every session request is (larry#508), gets the same reply as its
+//! path's server-sent events, and a fault that breaks the bytes stays a whole body). One seed fixes
 //! every response: the reply for request number `n` is a pure function of the
 //! seed, `n` and the request body, so the same seed and the same request
 //! sequence give byte-identical responses and the same trace hash. The trace
@@ -38,6 +39,8 @@ use crate::http_wire::{Refusal, Request, read_request, render};
 
 #[path = "mock_replies.rs"]
 mod replies;
+#[path = "mock_stream.rs"]
+mod stream;
 
 use replies::{completion, with_cache_usage, with_choice, without_finish, without_usage};
 
@@ -351,9 +354,7 @@ impl State {
         let Ok(body) = json::from_slice::<Value>(&request.body) else {
             return reject(400, "request body is not JSON");
         };
-        if body.get("stream").and_then(Value::as_bool) == Some(true) {
-            return reject(400, "streaming is not supported");
-        }
+        let streamed = body.get("stream").and_then(Value::as_bool) == Some(true);
         let scripted = self.config.contents.get(usize::try_from(index)?);
         let validated = match request.path.as_str() {
             "/v1/chat/completions" => chat_fields(&body),
@@ -373,7 +374,19 @@ impl State {
         } else {
             good
         };
-        apply(fault, &request.path, good)
+        let planned = apply(fault, &request.path, good)?;
+        let whole_only = matches!(
+            fault,
+            Some(Fault::MalformedJson | Fault::TruncatedBody | Fault::PaddedDone)
+        );
+        if !streamed || whole_only || planned.status != 200 {
+            return Ok(planned);
+        }
+        let headers = vec![("Content-Type", String::from(stream::EVENT_STREAM))];
+        Ok(Planned {
+            delayed: planned.delayed,
+            ..Planned::whole(200, headers, stream::events(&request.path, &planned.body)?)
+        })
     }
 
     /// Take the next index, plan the reply, and chain both into the trace.

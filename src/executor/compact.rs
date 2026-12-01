@@ -362,9 +362,10 @@ impl Conversation {
         })
     }
 
-    /// The next request as `client` encodes it now.
+    /// The next request as `client` encodes it now, streamed with its cache hints
+    /// (larry#508): the bytes measured are the bytes sent.
     fn encoded(&self, client: &ModelClient) -> Request {
-        client.encode_offering(&self.render(), &self.tools)
+        client.encode_heard(&self.render(), &self.tools)
     }
 
     /// The report object for what compaction did.
