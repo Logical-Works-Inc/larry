@@ -88,6 +88,13 @@ pub(crate) enum Fault {
         /// The refusal.
         refused: String,
     },
+    /// A session's checkpoint before a step was not written; the session went on, and the
+    /// checkpoint before it is the one a resume finds (larry#886).
+    #[error("a session checkpoint was not written: {refused}")]
+    CheckpointUnwritten {
+        /// The refusal.
+        refused: String,
+    },
 }
 
 impl Fault {
@@ -130,6 +137,9 @@ impl Fault {
             }
             Self::ReplyUnencodable { ref refused } => {
                 json!({ "mcp": "reply_unencodable", "refused": refused })
+            }
+            Self::CheckpointUnwritten { ref refused } => {
+                json!({ "session": "checkpoint_unwritten", "refused": refused })
             }
         }
     }

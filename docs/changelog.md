@@ -15,6 +15,14 @@ sources: [larry#714, larry#508, larry#272, larry#882, larry#884, larry#889]
 
 Newest first. Each entry says what you will notice, then where it came from.
 
+## Unreleased
+
+- A session writes a checkpoint before every step: the steps that ran, its copy's base commit and
+  tree, and its whole conversation with the pinned facts. `larry task` lists them; `larry task <id>`
+  shows one. A `larry run` killed with SIGKILL keeps every step before the ask it was killed at.
+  Each step costs one SQLite write (9.6 ms p50 at 1 MiB) and one `git write-tree` in the copy
+  (27 ms p50 over 1,034 files). Resume from it is next: #887. (#886, ADR 0244)
+
 ## 0.0.3 (2026-12-01): Larry on crates.io, and embeddable
 
 The first release on crates.io. The version restarts below 1.0 by the Director's order; it follows
@@ -65,6 +73,7 @@ the git tag `v0.2.0`.
 
 - Alpha. No security guarantee. Interfaces and stored data change without notice.
 - A stopped session cannot resume yet. Checkpoint and resume is #302 (#886, #887, #888).
+  Unreleased: the checkpoint itself (#886).
 
 ## 0.2.0 (2026-11-29)
 

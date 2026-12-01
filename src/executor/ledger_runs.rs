@@ -148,8 +148,8 @@ impl Ledger {
 }
 
 /// The store of the state directory `read` names with the selected tenant, or `None` where no
-/// run ever made a store: a question about running tasks never creates one.
-fn existing(
+/// run ever made a store: a question about running tasks or checkpoints never creates one.
+pub(super) fn existing(
     read: &impl Fn(&str) -> Option<String>,
 ) -> Result<Option<(Ledger, std::path::PathBuf, String)>, ExecError> {
     let state = state_dir(read)?;

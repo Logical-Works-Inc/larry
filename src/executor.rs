@@ -66,6 +66,7 @@ pub(crate) use author::is_writable_path;
 use body::{TaskRun, finish_task, prepare_task};
 use larry_contracts::authority::Scope;
 use larry_contracts::ids::TenantId;
+pub use ledger::checkpoints::{task_checkpoint, task_checkpoints};
 pub use ledger::limits::command_limits;
 use ledger::reports::Claim;
 pub(crate) use ledger::reports::Kept;

@@ -131,10 +131,11 @@ impl Ledger {
         // and the added MCP servers as 17 (larry#685). The tenant columns of
         // reports and live groups and the report quota entries append as 18
         // (larry#781), the proof floors as 19 (larry#711), the running tasks as
-        // 20 (larry#772) and the skills turned off as 21 (larry#795).
+        // 20 (larry#772), the skills turned off as 21 (larry#795) and the
+        // session checkpoints as 22 (larry#886).
         lgwks_deps::sqlite::migrate(
             &conn,
-            21,
+            22,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -157,6 +158,7 @@ impl Ledger {
                 floor::FLOOR_SCHEMA,
                 runs::RUNNING_SCHEMA,
                 skills_off::SKILLS_SCHEMA,
+                checkpoints::CHECKPOINT_SCHEMA,
             ],
         )
         .map_err(ExecError::Ledger)?;
@@ -422,6 +424,10 @@ mod floor;
 /// The running tasks a person may withdraw from outside them (larry#772).
 #[path = "ledger_runs.rs"]
 pub(super) mod runs;
+
+/// Each session's checkpoint before every step (larry#886).
+#[path = "ledger_checkpoints.rs"]
+pub(super) mod checkpoints;
 
 /// The stored default tenant and the tenant selection (larry#211 part B), a child
 /// module so the connection stays private.

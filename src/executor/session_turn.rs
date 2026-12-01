@@ -30,6 +30,9 @@ use super::digest_hex;
 use super::edit::Edit;
 use super::gate::steps::{Commands, Reach, Spec};
 use super::island::{Island, Outcome as Offered};
+use super::ledger::checkpoints::{
+    Checkpoint, CheckpointError, MAX_CHECKPOINT_BYTES, MAX_CHECKPOINTS,
+};
 use super::outputs::Outputs;
 use super::patch::Patch;
 use super::redact::Redactor;
@@ -38,6 +41,7 @@ use super::run::Place;
 use super::session::reply::{Heard, Member, Reply, heard, tools};
 use super::session::{Approval, Observer, Stop};
 use super::workspace::Diff;
+use crate::faults::Fault;
 use crate::model::{Completion, ModelClient, ModelError, Usage};
 
 /// What each effect of a session does (larry#771).
@@ -202,6 +206,8 @@ struct Loop<'a, 'fence, F> {
     calls: usize,
     /// The line of the effect the gate refused.
     denied: Option<String>,
+    /// The copy the session works in, whose base and tree each checkpoint names.
+    island: Option<&'a Island>,
 }
 
 /// What the model is shown for a call of a batch that ran nothing, as step
@@ -287,6 +293,7 @@ impl<'a> Turn<'a> {
             tally: Tally::default(),
             calls: 0,
             denied: None,
+            island,
         };
         let mut usage = Vec::new();
         let mut stop = turn.converse(&mut conversation, &mut usage)?;
@@ -323,6 +330,7 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
     ) -> Result<Stop, ExecError> {
         let mut refused = 0_usize;
         loop {
+            self.checkpoint(conversation, refused);
             if self.tally.step().saturating_add(self.tally.declined) >= MAX_STEPS {
                 return Ok(Stop::MaxTurnRequests);
             }
@@ -387,6 +395,53 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
                     conversation.push(kept, Answer::Refused { fault });
                 }
             }
+        }
+    }
+
+    /// Writes the session's checkpoint before its next step (larry#886): the steps that ran,
+    /// the copy's base and tree, and the state a resume needs, with `refused` replies in a row
+    /// still open. A refused write is a secondary fault and the session goes on: the
+    /// checkpoint before it stays the one a resume finds.
+    fn checkpoint(&self, conversation: &Conversation, refused: usize) {
+        let bench = self.hands.bench;
+        let tally = &self.tally;
+        let tree = self
+            .island
+            .map(Island::tree_id)
+            .transpose()
+            .map_err(CheckpointError::Tree);
+        let written = tree.and_then(|tree| {
+            let row = Checkpoint {
+                tenant: bench.tenant,
+                task_id: bench.task_id,
+                step: tally.step(),
+                base: self.island.map(Island::base),
+                tree: tree.flatten(),
+                state: json!({
+                    "step": tally.step(),
+                    "declined": tally.declined,
+                    "reads": tally.reads,
+                    "edits": tally.edits,
+                    "interrupted": tally.interrupted,
+                    "refused": refused,
+                    "calls": self.calls,
+                    "results": tally.results,
+                    "changes": tally.changes,
+                    "conversation": conversation.checkpoint(),
+                }),
+            };
+            bench
+                .ledger
+                .checkpoint_save(&row, MAX_CHECKPOINTS, MAX_CHECKPOINT_BYTES)
+        });
+        // The fault channel carries text, as every secondary fault does: the typed cause is
+        // spelt once, here, at the boundary.
+        if let Err(cause) = written {
+            let refused = format!("{cause}");
+            bench
+                .settings
+                .faults()
+                .emit(Fault::CheckpointUnwritten { refused });
         }
     }
 

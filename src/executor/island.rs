@@ -209,6 +209,16 @@ impl Island {
         self.workspace.diff(&self.base)
     }
 
+    /// The base commit the session's change is against.
+    pub(crate) fn base(&self) -> &str {
+        &self.base
+    }
+
+    /// The git tree the copy holds now, `None` once the commands removed it (larry#886).
+    pub(crate) fn tree_id(&self) -> Result<Option<String>, ExecError> {
+        self.workspace.tree_id()
+    }
+
     /// The report's `session.isolation` member.
     pub(crate) fn describe(&self) -> Value {
         json!({

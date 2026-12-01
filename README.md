@@ -51,8 +51,8 @@ expiry is never consent.
     A task past one is refused with nothing cloned (ADR 0111). Each command runs confined with no network.
     A task asks with `"network": true`, under `net.egress`. `LARRY_EXEC_OPEN=1` runs it open (ADR 0182).
   - `larry verify` and `larry key`: check a sealed receipt offline; `larry key rotate` rotates the key (ADR 0006).
-  - `larry limits`, `larry floor` and `larry withdraw`: a tenant's command limits (ADR 0181), the proof floor
-    of a repository (ADR 0215), and its running tasks, one of which it can withdraw (ADR 0221).
+  - `larry limits`, `larry floor`, `larry withdraw` and `larry task`: a tenant's command limits (ADR 0181), the
+    proof floor of a repository (ADR 0215), its running tasks (ADR 0221), each session's step checkpoint (ADR 0244).
   - `larry code` runs one stdin program in the code mode sandbox (ADR 0232); `larry model` one completion (`net.egress`).
   - `larry run <instruction>`: no screen, JSON lines out, `y` on stdin runs; embed: `larry::embed::run` (ADR 0241, 0242).
   - `larry route`: `add`, `list`, `remove`, `default` and `resolve` the routes a tenant owns: where its model

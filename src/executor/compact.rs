@@ -367,6 +367,10 @@ impl Exchange {
     }
 }
 
+/// The conversation as a checkpoint holds it (larry#886), a child so it reads the fields.
+#[path = "compact_checkpoint.rs"]
+mod checkpoint;
+
 /// What auto-compaction did in one session; sealed in its report.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Tally {
