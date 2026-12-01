@@ -10,7 +10,7 @@
 //! instruction is refused before any model call.
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -25,24 +25,16 @@ use crate::origin::{TempDir, fixture};
 /// What `larry run` needs: the confined workspace's scopes and the model.
 const RUN_POLICY: &str = "file.read,file.write,process.spawn,model.invoke,net.egress";
 
-/// Runs `larry run <args>` in `work` under `state` and `mock`, with `input` on stdin.
-fn larry_run(
-    state: &Path,
-    work: &Path,
-    mock: &Handle,
-    args: &[&str],
-    input: &str,
-) -> TestResult<Output> {
-    // The journal key lives under HOME, which must sit outside the state directory.
-    let home = TempDir::new()?;
+/// `larry <args>` in `work` under `state` and `mock`, its journal key under `home`, every
+/// stream piped.
+fn larry(state: &Path, work: &Path, mock: &Handle, home: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
     command
-        .arg("run")
         .args(args)
         .current_dir(work)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .env("HOME", home.path())
+        .env("HOME", home)
         .env("LARRY_STATE_DIR", state)
         .env("LARRY_POLICY", RUN_POLICY)
         .env("LARRY_MODEL_URL", format!("http://{}/v1", mock.addr()))
@@ -53,6 +45,21 @@ fn larry_run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     crate::coverage::forward(&mut command);
+    command
+}
+
+/// Runs `larry run <args>` in `work` under `state` and `mock`, with `input` on stdin.
+fn larry_run(
+    state: &Path,
+    work: &Path,
+    mock: &Handle,
+    args: &[&str],
+    input: &str,
+) -> TestResult<Output> {
+    // The journal key lives under HOME, which must sit outside the state directory.
+    let home = TempDir::new()?;
+    let mut command = larry(state, work, mock, home.path(), &["run"]);
+    command.args(args);
     let mut child = command.spawn()?;
     child
         .stdin
@@ -174,6 +181,83 @@ fn three_unreadable_replies_end_as_a_refusal_with_its_reason() -> TestResult {
     assert_eq!(*last.at("/stop")?, "refusal", "{last}");
     let reason = last.at("/refusal")?.as_str().ok_or("a refusal reason")?;
     assert!(!reason.is_empty(), "{last}");
+    Ok(())
+}
+
+/// A `larry run` killed with SIGKILL while it asks its second step leaves the checkpoint of
+/// the first (larry#886): `larry task` lists it with the copy's base commit and tree, and
+/// `larry task <id>` shows the step that ran and its exit status. Nothing reached the folder.
+/// Source: SIGKILL cannot be caught (POSIX `signal.h`), so only what was durable before it
+/// survives.
+#[test]
+fn a_run_killed_at_its_second_ask_leaves_the_checkpoint_of_the_first() -> TestResult {
+    let (state, work) = fixture()?;
+    let replies = [
+        r#"{"command":"printf hi > out.txt"}"#,
+        r#"{"command":"printf two > two.txt"}"#,
+        r#"{"done":"never reached"}"#,
+    ];
+    let home = TempDir::new()?;
+    mock_model::run(scripted(11, &replies), |mock| -> TestResult {
+        let mut command = larry(
+            state.path(),
+            work.path(),
+            mock,
+            home.path(),
+            &["run", "two"],
+        );
+        let mut child = command.spawn()?;
+        let mut answers = child.stdin.take().ok_or("the child's stdin")?;
+        let stdout = BufReader::new(child.stdout.take().ok_or("the child's stdout")?);
+        let mut asked = 0_usize;
+        for line in stdout.lines() {
+            let line: Value = json::from_str(&line?)?;
+            if line.get("event").and_then(Value::as_str) != Some("approve") {
+                continue;
+            }
+            asked = asked.saturating_add(1);
+            if asked == 2 {
+                break;
+            }
+            answers.write_all(b"y\n")?;
+            answers.flush()?;
+        }
+        assert_eq!(asked, 2, "the run asked its second step");
+        child.kill()?;
+        child.wait()?;
+        Ok(())
+    })?;
+    let task = |args: &[&str]| -> TestResult<Value> {
+        mock_model::run(scripted(12, &[]), |mock| -> TestResult<Value> {
+            let mut args = args.to_vec();
+            args.insert(0, "task");
+            let output = larry(state.path(), work.path(), mock, home.path(), &args).output()?;
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(0), "{stderr}");
+            Ok(json::from_str(String::from_utf8(output.stdout)?.trim())?)
+        })
+    };
+    let listed = task(&[])?;
+    let held = listed.at("/checkpoints")?.as_array().ok_or("a list")?;
+    assert_eq!(held.len(), 1, "{listed}");
+    let row = held.first().ok_or("one checkpoint")?;
+    assert_eq!(*row.at("/step")?, 1, "{row}");
+    for name in ["/base", "/tree"] {
+        let id = row.at(name)?.as_str().ok_or("a git id")?;
+        assert!(
+            id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{name}: {row}"
+        );
+    }
+    let task_id = row.at("/task_id")?.as_str().ok_or("a task id")?;
+    let whole = task(&[task_id])?;
+    let answer = whole.at("/state/conversation/exchanges/0/answers/0")?;
+    assert_eq!(*answer.at("/command")?, "printf hi > out.txt", "{whole}");
+    assert_eq!(*answer.at("/status")?, "exit status 0", "{whole}");
+    assert!(
+        !work.path().join("out.txt").exists(),
+        "nothing reached the folder"
+    );
     Ok(())
 }
 

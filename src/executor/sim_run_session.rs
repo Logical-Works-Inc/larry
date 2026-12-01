@@ -29,6 +29,10 @@ mod tools;
 #[path = "sim_session_intents.rs"]
 mod intents;
 
+/// The checkpoint row a session leaves at every step (larry#886).
+#[path = "sim_checkpoint.rs"]
+mod checkpoint;
+
 /// Every scope a terminal session on the host needs.
 const HOST_POLICY: &str =
     "file.read,file.write,process.spawn,model.invoke,model.command,net.egress";
@@ -71,6 +75,8 @@ struct Ran {
     observer: Scripted,
     /// Every request the gateway answered.
     requests: Vec<Value>,
+    /// The state directory it ran over, removed with the value.
+    state: super::super::sim_tree::Scratch,
 }
 
 /// Runs one host session of `replies`, the person answering as `observer`,
@@ -118,6 +124,7 @@ fn session_of(
         ended,
         observer,
         requests,
+        state,
     })
 }
 

@@ -555,6 +555,19 @@ impl Workspace {
         Ok(String::from_utf8_lossy(&out).trim().to_owned())
     }
 
+    /// The id of the git tree the work tree holds now, everything in it staged first, so a
+    /// checkpoint names the exact files its step left (larry#886). `None` when the commands
+    /// removed the work tree. Staging is what the final diff does too, so it changes nothing
+    /// that diff sees.
+    pub(crate) fn tree_id(&self) -> Result<Option<String>, ExecError> {
+        if !self.path().is_dir() {
+            return Ok(None);
+        }
+        super::require(self.bound(&[OsStr::new("add"), OsStr::new("-A")])?, "add")?;
+        let out = super::require(self.bound(&[OsStr::new("write-tree")])?, "write-tree")?;
+        Ok(Some(String::from_utf8_lossy(&out).trim().to_owned()))
+    }
+
     /// The workspace's own temporary directory, outside the work tree so a command's
     /// scratch files never enter the diff.
     pub(crate) fn scratch(&self) -> PathBuf {

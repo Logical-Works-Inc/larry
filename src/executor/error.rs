@@ -242,6 +242,15 @@ pub enum ExecError {
     /// empty state directory create nothing and mint nothing (larry#211).
     #[error("exec state store is missing; run a task in LARRY_STATE_DIR first")]
     NoStore,
+    /// A session checkpoint's stored state does not read back as JSON (larry#886).
+    #[error("exec checkpoint of task {task_id} is damaged: {cause}")]
+    CheckpointDamaged {
+        /// The task whose row does not read back.
+        task_id: String,
+        /// The JSON refusal.
+        #[source]
+        cause: lgwks_std::json::Error,
+    },
     /// The stored tenant id is not 32 hex characters.
     #[error("exec stored tenant id is not 32 hex characters: {0}")]
     BadTenantId(#[source] lgwks_std::hex::DecodeError),

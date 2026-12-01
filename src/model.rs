@@ -459,6 +459,11 @@ impl Message {
         }
     }
 
+    /// The turn's text, as a session's checkpoint holds it (larry#886).
+    pub(crate) fn text(&self) -> &str {
+        &self.content
+    }
+
     /// The assistant turn that made `calls`.
     pub(crate) fn called(calls: Vec<ToolCall>) -> Self {
         Self {

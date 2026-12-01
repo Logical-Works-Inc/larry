@@ -110,6 +110,7 @@ Both doors read the environment, like every Larry door.
 - A session takes at most its step bound, then stops as `max_turn_requests`.
 - Three replies Larry cannot read stop it as `refusal`.
 - The change offered to `apply` is at most 1 MiB. A larger change is never applied.
+- Before each step Larry writes a checkpoint; `larry task [<task_id>]` lists or shows it (ADR 0244).
 - Confinement: macOS `sandbox-exec`; Linux Landlock and seccomp through `setpriv`. A host that cannot
   confine refuses and runs nothing.
 
