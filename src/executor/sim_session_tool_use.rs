@@ -13,7 +13,7 @@ use super::super::super::super::session_turn::{SYSTEM, SYSTEM_TOOLS};
 use super::super::super::super::sim_gateway::{Reply, Scripted, TestResult};
 use super::super::super::{Approval, Stop};
 use super::super::{HOST_POLICY, Ran, member, session_of};
-use super::{call, sealed, steps};
+use super::{asked, call, offered_as, sealed, seeded, steps};
 
 /// A 200 Messages reply holding `content` and stopping for `stop`.
 pub(super) fn message(content: &Value, stop: &str) -> Reply {
@@ -45,11 +45,6 @@ fn messages_session(label: &str, replies: Vec<Reply>, observer: Scripted) -> Tes
     )
 }
 
-/// The member `name` of the request at `at`.
-fn asked<'r>(ran: &'r Ran, at: usize, name: &str) -> Option<&'r Value> {
-    ran.requests.get(at)?.get(name)
-}
-
 /// The turns of the request at `at`.
 fn turns(ran: &Ran, at: usize) -> TestResult<&Vec<Value>> {
     Ok(asked(ran, at, "messages")
@@ -78,18 +73,8 @@ fn sim_tool_use_replies_seal_the_same_receipt_as_the_openai_calls() -> TestResul
             content.push(block(&format!("toolu_{at}"), step.tool, &step.arguments));
             messages.push(message(&Value::Array(content), "tool_use"));
         }
-        let run = |kind: &str, replies: Vec<Reply>| {
-            session_of(
-                kind,
-                "sim-tool-use-same",
-                replies,
-                Scripted::new(vec![Approval::Run; 4]),
-                HOST_POLICY,
-                |work| Ok(std::fs::write(work.join("notes.txt"), &before)?),
-            )
-        };
-        let native = run("anthropic-messages", messages)?;
-        let openai = run("openai-chat", chat)?;
+        let native = seeded("anthropic-messages", "sim-tool-use-same", messages, &before)?;
+        let openai = seeded("openai-chat", "sim-tool-use-same", chat, &before)?;
         assert_eq!(
             sealed(&native)?,
             sealed(&openai)?,
@@ -106,22 +91,12 @@ fn sim_tool_use_replies_seal_the_same_receipt_as_the_openai_calls() -> TestResul
         assert_eq!(member(&native, "/session/edits")?, &json!(2));
         assert_eq!(member(&native, "/session/protocol")?, &json!("tools"));
 
-        let offered = asked(&native, 0, "tools")
-            .and_then(Value::as_array)
-            .ok_or("the request offers tools")?;
-        let chat_offered = asked(&openai, 0, "tools")
-            .and_then(Value::as_array)
-            .ok_or("the chat request offers tools")?;
-        let want: Vec<Value> = chat_offered
-            .iter()
-            .filter_map(|tool| tool.get("function"))
-            .map(|function| {
-                json!({"name": function.get("name"), "description": function.get("description"),
-                       "input_schema": function.get("parameters")})
-            })
-            .collect();
+        let (offered, want) = offered_as(&native, &openai, |function| {
+            json!({"name": function.get("name"), "description": function.get("description"),
+                   "input_schema": function.get("parameters")})
+        })?;
         assert_eq!(want.len(), 5);
-        assert_eq!(offered, &want, "seed {seed}: the same five tools");
+        assert_eq!(offered, want, "seed {seed}: the same five tools");
         assert!(asked(&native, 0, "tool_choice").is_none());
         assert_eq!(asked(&native, 0, "system"), Some(&json!(SYSTEM_TOOLS)));
         assert!(asked(&native, 0, "max_tokens").is_some());
