@@ -32,6 +32,10 @@ mod stream;
 #[path = "sim_session_batch.rs"]
 mod batch;
 
+/// A cut output read back by its ref (larry#272).
+#[path = "sim_session_outputs.rs"]
+mod outputs;
+
 /// One step of a session, as the JSON protocol says it and as a tool call does.
 struct Step {
     /// The JSON protocol's reply.
@@ -248,7 +252,17 @@ fn sim_native_tool_calls_seal_the_same_receipt_as_the_json_path() -> TestResult 
             .iter()
             .filter_map(|tool| tool.get("function")?.get("name")?.as_str())
             .collect();
-        assert_eq!(offered, ["shell", "read", "edit", "apply_patch", "done"]);
+        assert_eq!(
+            offered,
+            [
+                "shell",
+                "read",
+                "read_output",
+                "edit",
+                "apply_patch",
+                "done"
+            ]
+        );
         let second = native.requests.get(1).ok_or("a second request")?;
         let turns = second
             .get("messages")
@@ -330,7 +344,7 @@ fn sim_a_malformed_tool_call_is_refused_and_runs_nothing() -> TestResult {
         ),
         (
             completion(&[("rm", String::from("{}"))], "tool_calls"),
-            "the tool is not shell, read, edit, apply_patch or done",
+            "the tool is not shell, read, read_output, edit, apply_patch or done",
         ),
         (
             completion(

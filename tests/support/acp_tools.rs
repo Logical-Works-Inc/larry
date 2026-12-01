@@ -136,6 +136,20 @@ const REPLIES: [&str; 3] = [
     "call:done {\"summary\":\"wrote hello.txt\"}",
 ];
 
+/// Every tool a session offers, in order (larry#272 added `read_output`).
+const TOOLS: [&str; 6] = [
+    "shell",
+    "read",
+    "read_output",
+    "edit",
+    "apply_patch",
+    "done",
+];
+
+/// What the model is told after it calls a tool no session offers.
+const UNKNOWN_TOOL: &str = "Your reply was refused: the tool is not shell, read, read_output, \
+                            edit, apply_patch or done. Call a tool.";
+
 /// The same journey on an Anthropic Messages route (larry#713): the tools go
 /// with `input_schema`, a `tool_use` block runs, its `tool_result` answers it by
 /// id, and the report names the protocol.
@@ -155,14 +169,10 @@ fn a_harbor_task_driven_by_tool_use_is_rewarded_and_names_its_protocol() -> Test
             .filter(|tool| tool.get("input_schema").is_some())
             .filter_map(|tool| tool.get("name")?.as_str())
             .collect();
-        assert_eq!(names, ["shell", "read", "edit", "apply_patch", "done"]);
+        assert_eq!(names, TOOLS);
         assert!(first.get("tool_choice").is_none(), "several are allowed");
         let last = json::from_slice::<Value>(requests.get(2).ok_or("a last request")?)?;
-        assert_eq!(
-            *last.at("/messages/2/content")?,
-            "Your reply was refused: the tool is not shell, read, edit, apply_patch or done. \
-             Call a tool."
-        );
+        assert_eq!(*last.at("/messages/2/content")?, UNKNOWN_TOOL);
         for (at, name) in ["shell", "read"].into_iter().enumerate() {
             let used = last.at(&format!("/messages/3/content/{at}"))?;
             assert_eq!(*used.at("/name")?, name, "{last}");
@@ -200,15 +210,14 @@ fn a_harbor_task_driven_by_tool_calls_is_rewarded_and_names_its_protocol() -> Te
             .iter()
             .filter_map(|tool| tool.get("function")?.get("name")?.as_str())
             .collect();
-        assert_eq!(names, ["shell", "read", "edit", "apply_patch", "done"]);
+        assert_eq!(names, TOOLS);
         assert!(
             offered.get("parallel_tool_calls").is_none(),
             "several are allowed"
         );
         assert_eq!(
             message_text(requests.get(1).ok_or("a second request")?, 3)?,
-            "Your reply was refused: the tool is not shell, read, edit, apply_patch or done. \
-             Call a tool."
+            UNKNOWN_TOOL
         );
         let last = json::from_slice::<Value>(requests.get(2).ok_or("a last request")?)?;
         for (at, answered, name) in [(0, 5, "shell"), (1, 6, "read")] {

@@ -30,6 +30,7 @@ use super::digest_hex;
 use super::edit::Edit;
 use super::gate::steps::{Commands, Reach, Spec};
 use super::island::{Island, Outcome as Offered};
+use super::outputs::Outputs;
 use super::patch::Patch;
 use super::redact::Redactor;
 use super::rlimit::CommandLimits;
@@ -53,10 +54,10 @@ const MAX_STEPS: usize = 256;
 const MAX_REFUSED: usize = 3;
 
 /// The standing instruction of every session.
-pub(super) const SYSTEM: &str = "You are Larry, a terminal agent. You work in the directory named below. Reply with exactly one JSON object and nothing else: {\"command\": \"<one shell command>\"} runs it with sh -c in that directory and shows you its exit status and output; {\"read\": \"<repo-relative path>\"} shows you that file and its digest; {\"edit\": {\"path\": \"<repo-relative path>\", \"old\": \"<text in the file>\", \"new\": \"<its replacement>\", \"expect_digest\": \"<the digest your last read or edit of the file showed>\"}} replaces the one place old matches, and is refused when the digest is stale or the match is missing or ambiguous; {\"patch\": {\"text\": \"<a patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections>\", \"expect_digests\": {\"<path you update or delete>\": \"<its digest>\"}}} changes up to 16 files, all or none; {\"done\": \"<one-line summary>\"} ends the task. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves. Send one object per reply.";
+pub(super) const SYSTEM: &str = "You are Larry, a terminal agent. You work in the directory named below. Reply with exactly one JSON object and nothing else: {\"command\": \"<one shell command>\"} runs it with sh -c in that directory and shows you its exit status and output; {\"read\": \"<repo-relative path>\"} shows you that file and its digest; {\"edit\": {\"path\": \"<repo-relative path>\", \"old\": \"<text in the file>\", \"new\": \"<its replacement>\", \"expect_digest\": \"<the digest your last read or edit of the file showed>\"}} replaces the one place old matches, and is refused when the digest is stale or the match is missing or ambiguous; {\"patch\": {\"text\": \"<a patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections>\", \"expect_digests\": {\"<path you update or delete>\": \"<its digest>\"}}} changes up to 16 files, all or none; {\"read_output\": {\"ref\": \"<the ref a cut output's status named>\", \"offset\": <first byte>, \"length\": <bytes, at most 8192>}} shows that range of the whole output without running the command again; {\"done\": \"<one-line summary>\"} ends the task. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves. Send one object per reply.";
 
 /// The standing instruction of a session that offers its steps as tools.
-pub(super) const SYSTEM_TOOLS: &str = "You are Larry, a terminal agent. You work in the directory named below. Call a tool in every reply: shell runs a command, read shows a file and its digest, edit and apply_patch change files, done ends the task. One reply may call up to 16 tools; they run in order. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves.";
+pub(super) const SYSTEM_TOOLS: &str = "You are Larry, a terminal agent. You work in the directory named below. Call a tool in every reply: shell runs a command, read shows a file and its digest, read_output shows a range of a cut output by its ref, edit and apply_patch change files, done ends the task. One reply may call up to 16 tools; they run in order. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves.";
 
 /// What a `done` that follows a declined or refused call of its reply is
 /// answered, so the model reads that result before it ends the task.
@@ -278,6 +279,7 @@ impl<'a> Turn<'a> {
                 bench,
                 redactor: Rc::new(redactor),
                 observer: Rc::new(RefCell::new(observer)),
+                outputs: Rc::new(RefCell::new(Outputs::default())),
             },
             session,
             template,
@@ -479,6 +481,16 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
                     Ok(hands.run_read(step, command, &path))
                 })?;
                 Ok(self.recorded(ran, |tally| &mut tally.reads))
+            }
+            // Output this session already took and showed in part: no new effect, so no
+            // question and no gate (larry#272, ADR 0240). It counts as a read and a step.
+            Reply::ReadOutput {
+                reference,
+                offset,
+                length,
+            } => {
+                let closed = self.hands.run_read_output(step, &reference, offset, length);
+                Ok(self.recorded(Ok(closed), |tally| &mut tally.reads))
             }
             Reply::Edit(edit) => {
                 let summary = proposal(&edit);

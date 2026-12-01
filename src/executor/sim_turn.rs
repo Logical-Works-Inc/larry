@@ -243,11 +243,11 @@ fn sim_a_refused_reply_tells_the_model_its_exact_fault() -> TestResult<()> {
         ("[\"ls\"]", "the reply is not a JSON object"),
         (
             "{\"command\":\"a\",\"done\":\"b\"}",
-            "the object must hold exactly one key, command, done, read, edit or patch",
+            "the object must hold exactly one key, command, done, read, read_output, edit or patch",
         ),
         (
             "{\"run\":\"ls\"}",
-            "the object must hold exactly one key, command, done, read, edit or patch",
+            "the object must hold exactly one key, command, done, read, read_output, edit or patch",
         ),
         ("{\"command\":7}", "the value must be a string"),
         ("{\"command\":\"  \"}", "the command is empty"),

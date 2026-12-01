@@ -56,13 +56,21 @@ fn sim_a_command_printing_a_mebibyte_then_an_error_shows_the_error_to_the_model(
         } else {
             (stream.as_str(), "")
         };
-        let shown = format!(
-            "exit status {exit} (a stream over 8192 bytes was cut in the middle)\nstdout:\n{out}\nstderr:\n{err}"
-        );
+        let shown = format!("stdout:\n{out}\nstderr:\n{err}");
+        let said = message(&driven.requests, 1, 3)?;
+        let (status, streams) = said.split_once('\n').ok_or("a status line")?;
         assert_eq!(
-            message(&driven.requests, 1, 3)?,
-            shown,
+            streams, shown,
             "seed {seed}: the model is shown the head, the count and the tail"
+        );
+        // The whole output is kept under its ref for `read_output` (larry#272).
+        let cut_status = format!(
+            "exit status {exit} (a stream over 8192 bytes was cut in the middle); the whole output, "
+        );
+        assert!(status.starts_with(&cut_status), "seed {seed}: {status}");
+        assert!(
+            status.contains(" bytes, is kept as ref "),
+            "seed {seed}: {status}"
         );
         assert_eq!(
             driven.observer.passed,

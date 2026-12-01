@@ -602,3 +602,7 @@ fn sim_a_kept_call_counts_its_name_and_arguments() -> TestResult {
     }
     Ok(())
 }
+
+/// The pinned block's sims (larry#272, ADR 0240).
+#[path = "sim_pins.rs"]
+mod pins;

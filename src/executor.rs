@@ -22,6 +22,7 @@ mod keys;
 mod ledger;
 pub(crate) mod mcp_probe;
 pub mod mcp_servers;
+mod outputs;
 mod patch;
 mod prepared;
 mod proof;

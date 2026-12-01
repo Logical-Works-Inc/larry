@@ -48,12 +48,19 @@ fn a_session_command_that_fails_at_its_tail_shows_the_model_the_error() -> TestR
             let (_, reply) = acp.call(&prompt(2, &session, "run the build"))?;
             assert_eq!(*reply.at("/result/stopReason")?, "end_turn", "{reply}");
             let second = mock.requests().get(1).cloned().ok_or("a second request")?;
+            let said = message_text(&second, 3)?;
+            let (status, streams) = said.split_once('\n').ok_or("a status line")?;
             assert_eq!(
-                message_text(&second, 3)?,
-                format!(
-                    "exit status 1 (a stream over 8192 bytes was cut in the middle)\nstdout:\n{shown}\nstderr:\n"
-                ),
+                streams,
+                format!("stdout:\n{shown}\nstderr:\n"),
                 "seed {seed}: the model sees both ends and the count between them"
+            );
+            // The whole output is kept under its ref for `read_output` (larry#272).
+            assert!(
+                status.starts_with(
+                    "exit status 1 (a stream over 8192 bytes was cut in the middle); the whole output, "
+                ) && status.contains(" bytes, is kept as ref "),
+                "seed {seed}: {status}"
             );
             let report = reply.at("/result/_meta/larry/report")?;
             assert_eq!(

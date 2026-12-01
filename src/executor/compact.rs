@@ -46,6 +46,10 @@ const LOW_TURNS: usize = 2 * LOW_EXCHANGES;
 const MAX_RECORD_LINES: usize = 64;
 /// Bytes of a command or a refusal one record line keeps.
 const RECORD_TEXT_BYTES: usize = 160;
+/// Most changed files the pinned block names; older ones are counted (larry#272).
+const MAX_PINNED_PATHS: usize = 32;
+/// Most open failures the pinned block names, newest kept.
+const MAX_OPEN_FAILURES: usize = 8;
 /// Most times one session shrinks its window after a gateway refusal.
 pub(super) const MAX_SHRINKS: usize = 8;
 /// The JSON two turns add to a request around their text, rounded up:
@@ -208,6 +212,116 @@ fn one_line(text: &str) -> String {
     line
 }
 
+/// Whether a command's status says it passed: `Some(true)` at exit status 0, `Some(false)`
+/// at any other exit, a timeout or a signal, `None` for a step that is not a check (a read,
+/// an edit, a person's interrupt).
+fn check_passed(status: &str) -> Option<bool> {
+    if let Some(rest) = status.strip_prefix("exit status ") {
+        let code: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        return Some(code == "0");
+    }
+    (status.starts_with("timed out") || status.starts_with("ended by a signal")).then_some(false)
+}
+
+/// Facts compaction never drops (larry#272, ADR 0240): the files the session changed,
+/// the last check that passed and the checks still failing. The goal is the task turn,
+/// which never changes. Each list keeps its bound; the record turn carries the block.
+#[derive(Debug, Default)]
+struct Pins {
+    /// Changed paths, oldest first, each once.
+    changed: VecDeque<String>,
+    /// Changed paths let go past [`MAX_PINNED_PATHS`].
+    unlisted: usize,
+    /// The record line of the last check that passed.
+    passed: Option<String>,
+    /// Each failing command and its record line, oldest first.
+    failing: VecDeque<(String, String)>,
+}
+
+impl Pins {
+    /// Notes what `answer` changes in the pinned facts.
+    fn note(&mut self, answer: &Answer) {
+        let Answer::Observed {
+            ref command,
+            ref status,
+            ref output,
+            ..
+        } = *answer
+        else {
+            return;
+        };
+        match status.as_str() {
+            "edited" => {
+                if let Some(path) = command.strip_prefix("edit ") {
+                    self.changed_path(path);
+                }
+            }
+            "patched" => {
+                let lines = output.iter().flat_map(|shown| shown.lines());
+                for path in lines
+                    .filter_map(|line| line.split_once(' '))
+                    .map(|cut| cut.0)
+                {
+                    self.changed_path(path);
+                }
+            }
+            _ => {
+                let Some(passed) = check_passed(status) else {
+                    return;
+                };
+                // A command's newest run is its only state: a pass closes its failure.
+                self.failing.retain(|open| open.0 != *command);
+                let line = one_line(&answer.record_line());
+                if passed {
+                    self.passed = Some(line);
+                } else {
+                    self.failing.push_back((command.clone(), line));
+                    if self.failing.len() > MAX_OPEN_FAILURES {
+                        self.failing.pop_front();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Names `path` as changed, newest last.
+    fn changed_path(&mut self, path: &str) {
+        let path = one_line(path);
+        self.changed.retain(|held| *held != path);
+        self.changed.push_back(path);
+        if self.changed.len() > MAX_PINNED_PATHS {
+            self.changed.pop_front();
+            self.unlisted = self.unlisted.saturating_add(1);
+        }
+    }
+
+    /// The pinned block's text, `None` while nothing is pinned.
+    fn text(&self) -> Option<String> {
+        let mut lines = Vec::new();
+        if !self.changed.is_empty() {
+            let named = Vec::from(self.changed.clone()).join(", ");
+            lines.push(match self.unlisted {
+                0 => format!("files changed: {named}"),
+                more => format!("files changed: {named} (and {more} more)"),
+            });
+        }
+        if let Some(ref passed) = self.passed {
+            lines.push(format!("last passing check: {passed}"));
+        }
+        for open in &self.failing {
+            lines.push(format!("open failure: {}", open.1));
+        }
+        if lines.is_empty() {
+            return None;
+        }
+        lines.insert(
+            0,
+            String::from("Pinned facts, kept through every compaction:"),
+        );
+        Some(lines.join("\n"))
+    }
+}
+
 /// One model reply as the conversation keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Said {
@@ -300,6 +414,8 @@ pub(super) struct Conversation {
     tools: Vec<Tool>,
     /// What compaction did.
     tally: Tally,
+    /// The facts no compaction drops (larry#272).
+    pins: Pins,
 }
 
 impl Conversation {
@@ -315,6 +431,7 @@ impl Conversation {
             window,
             tools: Vec::new(),
             tally: Tally::default(),
+            pins: Pins::default(),
         }
     }
 
@@ -349,6 +466,9 @@ impl Conversation {
 
     /// Appends `reply` and the turns that answered its calls, one for each in order.
     pub(super) fn push_batch(&mut self, reply: impl Into<Said>, answers: Vec<Answer>) {
+        for answer in &answers {
+            self.pins.note(answer);
+        }
         self.exchanges.push_back(Exchange {
             reply: reply.into(),
             answers,
@@ -530,6 +650,8 @@ impl Conversation {
             lines.push(format!("({unlisted} earlier steps are not listed)"));
         }
         lines.extend(self.record.iter().cloned());
+        // The pinned block follows the lines, outside what the record bound drops.
+        lines.extend(self.pins.text());
         lines.join("\n")
     }
 

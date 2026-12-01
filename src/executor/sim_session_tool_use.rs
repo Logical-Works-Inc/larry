@@ -95,8 +95,8 @@ fn sim_tool_use_replies_seal_the_same_receipt_as_the_openai_calls() -> TestResul
             json!({"name": function.get("name"), "description": function.get("description"),
                    "input_schema": function.get("parameters")})
         })?;
-        assert_eq!(want.len(), 5);
-        assert_eq!(offered, want, "seed {seed}: the same five tools");
+        assert_eq!(want.len(), 6);
+        assert_eq!(offered, want, "seed {seed}: the same six tools");
         assert!(asked(&native, 0, "tool_choice").is_none());
         assert_eq!(
             asked(&native, 0, "system").map(unmarked),
@@ -157,7 +157,7 @@ fn sim_a_malformed_tool_use_is_refused_and_runs_nothing() -> TestResult {
         (message(&json!([]), "tool_use"), torn),
         (
             used("rm", &json!({})),
-            "the tool is not shell, read, edit, apply_patch or done",
+            "the tool is not shell, read, read_output, edit, apply_patch or done",
         ),
         (
             message(
