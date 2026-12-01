@@ -30,6 +30,8 @@ validated by the same structural gate as the root documents.
 | [/docs/evaluation/README.md](/docs/evaluation/README.md) | Evaluation portfolio, lanes and falsifier organization | D15/D34/D41, Cell 09/10 |
 | [/docs/product/README.md](/docs/product/README.md) | Product plan v2: tracks against Copilot, Muse, Duet, Dots and Harness², reconciled with the estate 2026-11-03 | None; order of work only |
 | [/docs/product/SHIP.md](/docs/product/SHIP.md) | Ship checklist: every remaining PR in order with its proof, ticked by the PR that ships it | None; state of work only |
+| [/docs/embedding.md](/docs/embedding.md) | Embed Larry: `embed::run` and its `Host`, and the `larry run` line protocol | ADR 0241, ADR 0242 |
+| [/docs/changelog.md](/docs/changelog.md) | What each release changes, newest first | The issues each entry names |
 | `/docs/adr/` | Architecture decision records, numbered from 0001, one decision each (Status, Context, Decision, Consequences) | The IDs each record names |
 | `/docs/specification/`, `/docs/log/`, `/docs/research-ledger/` | The parts of /specification.md, /log.md and /research-ledger.md, read as one document each (ADR 0015) | The index document |
 | `/docs/codebook/` | The parts of /CODEBOOK.md, one per organ, read as one document with it (ADR 0205) | /CODEBOOK.md |

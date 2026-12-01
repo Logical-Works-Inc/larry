@@ -93,7 +93,7 @@ pub enum MascotError {
         #[source]
         cause: io::Error,
     },
-    /// The committed SVG is past [`MAX_SVG_BYTES`].
+    /// The committed SVG is past `MAX_SVG_BYTES`.
     #[error("mascot: {} exceeds {} bytes", __field_0.display(), MAX_SVG_BYTES)]
     TooLarge(PathBuf),
     /// `--check` found the committed SVG differs from the render.

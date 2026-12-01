@@ -143,7 +143,7 @@ pub enum Rejected {
     /// The change list is exhausted, or the scenario is empty.
     #[error("EndOfFixture; DEMO state unchanged")]
     EndOfFixture,
-    /// The session already holds [`MAX_NOTES`] notes.
+    /// The session already holds `MAX_NOTES` notes.
     #[error("NoteBound; DEMO state unchanged")]
     NoteBound,
     /// `feedback` carried no text.

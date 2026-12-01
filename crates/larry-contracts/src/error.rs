@@ -120,7 +120,7 @@ pub enum OrderingError {
 
 /// Why a command submission or duplicate-suppression check failed.
 ///
-/// Same [`CommandId`](crate::ids::CommandId) with identical content is
+/// Same [`CommandId`] with identical content is
 /// idempotent replay; the same ID with any different content is a typed
 /// error and is never silently accepted (Cell 04 ordering).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

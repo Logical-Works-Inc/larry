@@ -29,7 +29,7 @@
 //!
 //! Stage 2 reserves, then reaches the owner, and the reach is the only way
 //! anything leaves this process. Both lifecycle paths — a first dispatch and
-//! a retry — funnel through [`Runtime::reach_owner`], so the freshness fence
+//! a retry — funnel through `Runtime::reach_owner`, so the freshness fence
 //! (R87, D48, E71) has exactly one enforcement point and exactly one place
 //! to audit. It gates *mutating* reaches and only mutating reaches: a status
 //! query is how an effect that was already dispatched when revocation landed
@@ -379,7 +379,7 @@ where
     ///
     /// The journal is the whole state, so holding it is holding the runtime.
     /// A journal from [`Journal::open`] keeps its file and anything staged
-    /// since the last tick; [`Journal::sync`] puts that in the file
+    /// since the last tick; `Journal::sync` puts that in the file
     /// (larry#75). A memory-only journal moves between two in-memory values
     /// and claims nothing about surviving a process.
     #[must_use]

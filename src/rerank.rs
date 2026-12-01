@@ -82,11 +82,11 @@ pub enum RerankError {
         /// Why it did not parse.
         cause: ParseIntError,
     },
-    /// The query is empty or past [`MAX_QUERY_BYTES`].
+    /// The query is empty or past `MAX_QUERY_BYTES`.
     Query,
-    /// The candidate input is past [`MAX_INPUT_BYTES`].
+    /// The candidate input is past `MAX_INPUT_BYTES`.
     InputTooLarge,
-    /// Fewer than one or more than [`MAX_CANDIDATES`] candidates.
+    /// Fewer than one or more than `MAX_CANDIDATES` candidates.
     Count,
     /// A candidate line is not UTF-8.
     NotUtf8(Utf8Error),
@@ -96,7 +96,7 @@ pub enum RerankError {
     NotObject,
     /// A candidate's `id` or `text` is missing, empty or not a string.
     Fields,
-    /// A candidate's text is past [`MAX_CANDIDATE_BYTES`].
+    /// A candidate's text is past `MAX_CANDIDATE_BYTES`.
     TextTooLarge,
     /// Two candidates share an `id`.
     Duplicate,

@@ -8,7 +8,7 @@
 //! record is what makes the decision replayable later — a decision recorded
 //! without its inputs is not replayable, only assertable.
 //!
-//! A decision is taken once, but the effect is reached later. [`Proof`] is the
+//! A decision is taken once, but the effect is reached later. `Proof` is the
 //! estate's `cap::Auth` issued for the pinned validity lease (larry#77): every
 //! mutating reach presents it, and it lapses on the runtime clock at
 //! `valid_until`, so a grant that held at admission cannot still be relied on
@@ -32,7 +32,7 @@ use crate::error::RuntimeError;
 /// # Errors
 ///
 /// Returns [`RuntimeError::Denied`] carrying the deterministic first-failing
-/// [`DenialReason`](larry_contracts::replay::DenialReason). The check order
+/// [`DenialReason`]. The check order
 /// is fixed by the contract reducer (validity, policy, capability, budget),
 /// so the recorded reason is itself reproducible.
 pub fn authorize(pinned: &PinnedInputs) -> Result<ReplayRecord, RuntimeError> {

@@ -2,9 +2,9 @@
 //!
 //! `.github/workflows/mutants-verdict.yml` runs it on `workflow_run` from a build of the default
 //! branch, so a pull request that edits `mutants.yml`, its jobs or its floor is still judged by
-//! main's code and main's settings. What the judged run produced is data ([`read`]), and
+//! main's code and main's settings. What the judged run produced is data (`read`), and
 //! anything missing, malformed, unexpected or not matching the plan is a typed refusal, never a
-//! pass. A download cut at one page of artifacts is completed first ([`fetch`], larry#463).
+//! pass. A download cut at one page of artifacts is completed first (`fetch`, larry#463).
 //! Source: GitHub Security Lab, "Keeping your GitHub Actions and workflows secure Part 1:
 //! Preventing pwn requests" (2021); CWE-829.
 

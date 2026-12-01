@@ -17,7 +17,7 @@ use crate::executor::ExecError;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum ServeError {
-    /// [`ADDR_VAR`] is not an IP address and port.
+    /// `LARRY_SERVE_ADDR` is not an IP address and port.
     #[error(
         "serve: {ADDR_VAR}={value:?} is not an IP address and port such as {}: {cause}",
         default_addr()

@@ -134,7 +134,7 @@ fn every_adr_since_the_ticking_rule_is_named_on_its_line() -> TestResult {
     let missing = unnamed(&checklist, &numbers);
     assert!(
         missing.is_empty(),
-        "{SHIP} names no line for ADR {missing:?}"
+        "{SHIP} names no line for ADR {missing:?}: add it to the line of the issue it shipped"
     );
     Ok(())
 }
