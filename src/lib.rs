@@ -14,6 +14,7 @@ pub mod acp;
 pub(crate) mod admitted;
 pub mod demo;
 mod diff_lines;
+pub mod embed;
 pub mod eval;
 pub mod executor;
 mod faults;

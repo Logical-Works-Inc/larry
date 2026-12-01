@@ -151,7 +151,8 @@ fn sim_confine_macos_refuses_a_signal_outside_the_group() -> TestResult {
     // The command still signals its own group: a shell may end its own child.
     let own = run_confined(
         &confine,
-        &shell("/bin/yes > /dev/null & stop=$!; kill -TERM $stop && echo group-ok"),
+        // `yes` lives in /usr/bin: macOS 27 ships no /bin/yes.
+        &shell("/usr/bin/yes > /dev/null & stop=$!; kill -TERM $stop && echo group-ok"),
         &path,
         &tmp,
     )?;

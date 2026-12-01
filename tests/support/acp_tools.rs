@@ -13,6 +13,11 @@ use super::{
     mock_model, prompt, said, scripted,
 };
 
+/// The same session through the headless `larry run` door (larry#882); the name holds
+/// `run_cli` and `embed`, so the mutation gate's near scope of each reaches these journeys.
+#[path = "../acp_harbor_journey/headless_run.rs"]
+mod run_cli_embed;
+
 /// The 20,480 bytes of the file a session writes in one patch (larry#716): 640
 /// lines of 32 bytes each, quoted so the wire has to escape them.
 fn large_file() -> String {
