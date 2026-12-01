@@ -175,6 +175,10 @@ pub(crate) trait Observer {
     /// A message for the person: the model's summary or the reason the session stopped.
     /// An observer with nobody to tell leaves this alone.
     fn message(&mut self, _text: &str) {}
+    /// A piece of the text the model is writing, as its streamed reply lands (larry#508).
+    /// It is a draft: the step the reply takes is judged only once the reply is whole. An
+    /// observer with nobody to show it leaves this alone.
+    fn drafted(&mut self, _text: &str) {}
     /// Whether the client has cancelled the session. An observer nobody can stop
     /// leaves this alone, which never stops the session early.
     fn cancelled(&self) -> bool {

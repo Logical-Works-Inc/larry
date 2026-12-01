@@ -20,6 +20,7 @@ mod pacing;
 mod route;
 mod route_transport;
 mod select;
+mod stream;
 mod wire;
 use std::num::{ParseFloatError, ParseIntError};
 use std::str::Utf8Error;
@@ -149,6 +150,13 @@ pub enum ModelError {
         /// The reply line the chunk is on, from 1.
         line: usize,
         /// The column of the chunk's payload where the JSON reader refused it.
+        column: usize,
+    },
+    /// A tool input a streamed Messages reply sent in pieces is not JSON once joined, so the
+    /// call it carried is not the model's (larry#508).
+    #[error("malformed model reply: a streamed tool input is not JSON (column {column})")]
+    StreamedInput {
+        /// The column of the joined input where the JSON reader refused it.
         column: usize,
     },
     /// A reply body is not JSON, so the content it carried is lost. The reader

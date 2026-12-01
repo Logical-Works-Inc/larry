@@ -47,6 +47,8 @@ pub(crate) struct View<'frame> {
     pub now: Duration,
     /// A one-line hint over the footer until the next key.
     pub hint: &'frame Option<String>,
+    /// The tail of what the model is writing now (larry#508).
+    pub draft: &'frame str,
     /// Frames painted since the frame started (larry#325).
     pub frames: &'frame Cell<u64>,
     /// The frame that painted the question now asked, `None` until one carries it.
@@ -124,7 +126,15 @@ impl View<'_> {
         let running = format!(" ({elapsed} • esc to interrupt)");
         let (label, tail) = match self.phase {
             &Phase::Idle | &Phase::Asking(..) => return None,
-            &Phase::Working(None) => (String::from("Working"), running),
+            &Phase::Working(None) => match self
+                .draft
+                .lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+            {
+                Some(line) => (format!("Writing {}", line.trim()), running),
+                None => (String::from("Working"), running),
+            },
             &Phase::Working(Some(ref command)) => {
                 let first = first_line(command);
                 (format!("Running {first}"), running)

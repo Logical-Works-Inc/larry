@@ -45,7 +45,7 @@ rust-version = "1.100"
 # `default-features` when the workspace declaration omits it, so leaving it
 # out would silently keep defaults on. Select only the capabilities used by
 # each member.
-lgwks_std = { version = "=5.1.0", default-features = false }
+lgwks_std = { version = "=5.2.0", default-features = false }
 # The runtime's owner (larry#68). Defaults off; each member names its features. larry-runtime
 # takes `wire`. The larry package takes `edge` (the `lgwks_bot::app` HTTP edge of `larry serve`,
 # ADR 0021), which pulls `script` and with it the ECS world, and `signal` for its drain. 10.1.0

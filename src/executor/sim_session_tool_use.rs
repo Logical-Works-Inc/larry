@@ -13,7 +13,7 @@ use super::super::super::super::session_turn::{SYSTEM, SYSTEM_TOOLS};
 use super::super::super::super::sim_gateway::{Reply, Scripted, TestResult};
 use super::super::super::{Approval, Stop};
 use super::super::{HOST_POLICY, Ran, member, session_of};
-use super::{asked, call, offered_as, sealed, seeded, steps};
+use super::{asked, call, offered_as, sealed, seeded, steps, unmarked};
 
 /// A 200 Messages reply holding `content` and stopping for `stop`.
 pub(super) fn message(content: &Value, stop: &str) -> Reply {
@@ -98,7 +98,10 @@ fn sim_tool_use_replies_seal_the_same_receipt_as_the_openai_calls() -> TestResul
         assert_eq!(want.len(), 5);
         assert_eq!(offered, want, "seed {seed}: the same five tools");
         assert!(asked(&native, 0, "tool_choice").is_none());
-        assert_eq!(asked(&native, 0, "system"), Some(&json!(SYSTEM_TOOLS)));
+        assert_eq!(
+            asked(&native, 0, "system").map(unmarked),
+            Some(json!(SYSTEM_TOOLS))
+        );
         assert!(asked(&native, 0, "max_tokens").is_some());
         assert!(asked(&native, 0, "parallel_tool_calls").is_none());
 
@@ -112,8 +115,8 @@ fn sim_tool_use_replies_seal_the_same_receipt_as_the_openai_calls() -> TestResul
             "seed {seed}: the model's own call"
         );
         assert_eq!(
-            history.get(2),
-            Some(&json!({"role": "user", "content": [{"type": "tool_result",
+            history.get(2).map(unmarked),
+            Some(json!({"role": "user", "content": [{"type": "tool_result",
                 "tool_use_id": "toolu_0", "content": native.observer.observations.first()}]})),
             "seed {seed}: answered under its id"
         );
@@ -195,7 +198,7 @@ fn sim_a_malformed_tool_use_is_refused_and_runs_nothing() -> TestResult {
         assert!(ran.observer.started.is_empty(), "{fault}: nothing started");
         assert_eq!(member(&ran, "/results")?, &json!([]), "{fault}");
         assert_eq!(member(&ran, "/changes")?, &json!([]), "{fault}");
-        let history = turns(&ran, 1)?;
+        let history: Vec<Value> = turns(&ran, 1)?.iter().map(unmarked).collect();
         let text = |at: usize| {
             history
                 .get(at)
@@ -259,6 +262,6 @@ fn sim_a_cut_tool_use_ends_and_a_refusing_messages_gateway_keeps_json() -> TestR
     assert!(asked(&ran, 0, "tools").is_some(), "tools are offered first");
     assert!(asked(&ran, 1, "tools").is_none(), "then none");
     assert!(asked(&ran, 1, "tool_choice").is_none());
-    assert_eq!(asked(&ran, 1, "system"), Some(&json!(SYSTEM)));
+    assert_eq!(asked(&ran, 1, "system").map(unmarked), Some(json!(SYSTEM)));
     Ok(())
 }

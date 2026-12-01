@@ -24,6 +24,10 @@ mod messages;
 #[path = "sim_session_responses.rs"]
 mod responses;
 
+/// The same sessions with every reply streamed (larry#508).
+#[path = "sim_session_stream.rs"]
+mod stream;
+
 /// Several calls in one reply (ADR 0203).
 #[path = "sim_session_batch.rs"]
 mod batch;
@@ -107,6 +111,32 @@ fn asked<'r>(ran: &'r Ran, at: usize, name: &str) -> Option<&'r Value> {
     ran.requests.get(at)?.get(name)
 }
 
+/// `value` as the model reads it, the prompt-cache hints aside (larry#508, ADR 0239): no
+/// `cache_control` member, and a text the hints made one marked block its string again.
+/// The streamed sims assert the hints themselves.
+fn unmarked(value: &Value) -> Value {
+    match *value {
+        Value::Array(ref items) => {
+            if let (1, Some(block)) = (items.len(), items.first().and_then(Value::as_object))
+                && block.get("type").and_then(Value::as_str) == Some("text")
+                && block.contains_key("cache_control")
+                && let Some(text) = block.get("text")
+            {
+                return text.clone();
+            }
+            Value::Array(items.iter().map(unmarked).collect())
+        }
+        Value::Object(ref members) => Value::Object(
+            members
+                .iter()
+                .filter(|&(name, _)| name != "cache_control")
+                .map(|(name, item)| (name.to_owned(), unmarked(item)))
+                .collect(),
+        ),
+        ref other => other.clone(),
+    }
+}
+
 /// The tools the first request of `native` offers, and the tools the first
 /// request of `chat` offers, each chat `function` rewritten by `shape` into the
 /// native kind's form: a native kind offers exactly the chat tools.
@@ -126,7 +156,7 @@ fn offered_as(
         .filter_map(|tool| tool.get("function"))
         .map(shape)
         .collect();
-    Ok((offered.clone(), want))
+    Ok((offered.iter().map(unmarked).collect(), want))
 }
 
 /// One seeded session on a route of `kind` over a `notes.txt` holding `before`,

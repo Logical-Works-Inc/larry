@@ -153,7 +153,13 @@ pub(crate) fn render(
     close: bool,
 ) -> Vec<u8> {
     let mut lines = vec![format!("HTTP/1.1 {status} {}", reason(status))];
-    lines.push(String::from("Content-Type: application/json"));
+    // A caller that names its own type, as a streamed answer does (larry#508), keeps it.
+    if !headers
+        .iter()
+        .any(|header| header.0.eq_ignore_ascii_case("content-type"))
+    {
+        lines.push(String::from("Content-Type: application/json"));
+    }
     lines.push(format!("Content-Length: {declared_len}"));
     if close {
         lines.push(String::from("Connection: close"));

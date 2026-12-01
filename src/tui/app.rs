@@ -35,6 +35,10 @@ use super::worker::{Decision, Ended, Event};
 
 /// Most transcript entries kept; the oldest goes first.
 pub(crate) const MAX_ENTRIES: usize = 512;
+
+/// The characters of the model's draft the frame keeps: more than a status row shows, so
+/// the newest line is always whole, and never the whole reply (larry#508).
+const DRAFT_TAIL: usize = 512;
 /// What `/help` prints.
 const HELP: [&str; 12] = [
     "Enter sends the task. Ctrl+J adds a new line. Enter while working queues the next turn (8).",
@@ -211,6 +215,8 @@ pub(crate) struct App {
     pub(super) quitting: bool,
     /// The session's last message, shown as its summary or its refusal.
     said: Option<String>,
+    /// The tail of what the model is writing now, at most [`DRAFT_TAIL`] characters (larry#508).
+    draft: String,
     /// A one-line hint over the footer until the next key.
     pub(super) hint: Option<String>,
     /// The artifact pane's state: the task's output, diff and receipt (larry#244).
@@ -251,6 +257,7 @@ impl App {
             always: false,
             quitting: false,
             said: None,
+            draft: String::new(),
             hint: None,
             pane: Pane::new(),
             frames: Cell::new(0),
@@ -280,9 +287,25 @@ impl App {
             started: self.started,
             now: self.now,
             hint: &self.hint,
+            draft: &self.draft,
             frames: &self.frames,
             painted: &self.painted,
             reading: &self.reading,
+        }
+    }
+
+    /// Adds `piece` to the model's draft, keeping its last [`DRAFT_TAIL`] characters.
+    fn drafting(&mut self, piece: &str) {
+        self.draft.push_str(piece);
+        // The start of the last DRAFT_TAIL characters, when there are more than that.
+        let kept = self
+            .draft
+            .char_indices()
+            .rev()
+            .nth(DRAFT_TAIL.saturating_sub(1))
+            .map(|(at, _)| at);
+        if let Some(at) = kept {
+            self.draft.drain(..at);
         }
     }
 
@@ -376,7 +399,12 @@ impl App {
 
     /// One session event.
     fn event(&mut self, event: Event) -> Vec<Effect> {
+        if !matches!(event, Event::Draft(_)) {
+            // A step, a question or an end follows the reply the draft was.
+            self.draft.clear();
+        }
         match event {
+            Event::Draft(piece) => self.drafting(&piece),
             Event::Ask(command) => self.asking(Some(command)),
             Event::Started(command) => {
                 self.pane.started(&command);

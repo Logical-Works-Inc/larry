@@ -19,21 +19,46 @@ mod tools;
 /// which the client enforces before any byte is sent (larry#205).
 const ADAPTER_MAX_TOKENS: u32 = 8192;
 
-/// Serialize a non-streaming request for `kind`. Every shape names the pinned
-/// model; `stream` is never sent. A `Value` always renders, so this cannot
-/// fail. The temperature rides along only when the route pins one: a model
-/// that rejects the field answers with a 4xx, which is terminal (larry#205).
+/// A plain request for `kind` as the sims read it: [`members`] offering no tool, never
+/// streamed. Every shape names the pinned model. The temperature rides along only when the
+/// route pins one: a model that rejects the field answers with a 4xx, which is terminal
+/// (larry#205). The client builds every body it sends from [`members`] (larry#508).
+#[cfg(test)]
 pub(super) fn request_body(
     kind: Kind,
     model: &str,
     temperature: Option<f64>,
     messages: &[Message],
 ) -> Vec<u8> {
-    match kind {
-        Kind::OpenAiChat => openai_body(model, temperature, messages),
-        Kind::AnthropicMessages => anthropic_body(model, temperature, messages),
-        Kind::OpenAiResponses => responses_body(model, temperature, messages),
+    Value::Object(members(kind, model, temperature, messages, &[]))
+        .to_string()
+        .into_bytes()
+}
+
+/// The members of a request of `kind`, offering `offered` as tools in the kind's shape when
+/// there are any (ADR 0185, ADR 0196, ADR 0238): what a plain, a tool and a streamed
+/// request (larry#508) all start from.
+pub(super) fn members(
+    kind: Kind,
+    model: &str,
+    temperature: Option<f64>,
+    messages: &[Message],
+    offered: &[Tool],
+) -> Map {
+    let mut object = match kind {
+        Kind::OpenAiChat => openai_members(model, temperature, messages),
+        Kind::AnthropicMessages => anthropic_members(model, temperature, messages),
+        Kind::OpenAiResponses => responses_members(model, temperature, messages),
+    };
+    if !offered.is_empty() {
+        let declared = match kind {
+            Kind::OpenAiChat => tools::declared(offered),
+            Kind::AnthropicMessages => tools::declared_inputs(offered),
+            Kind::OpenAiResponses => tools::declared_functions(offered),
+        };
+        object.insert(String::from("tools"), declared);
     }
+    object
 }
 
 /// The members every request body carries: the pinned model, and the
@@ -47,14 +72,8 @@ fn body_base(model: &str, temperature: Option<f64>) -> Map {
     object
 }
 
-/// The OpenAI chat-completions shape: model, messages and the temperature when pinned.
-fn openai_body(model: &str, temperature: Option<f64>, messages: &[Message]) -> Vec<u8> {
-    Value::Object(openai_members(model, temperature, messages))
-        .to_string()
-        .into_bytes()
-}
-
-/// The members of a chat-completions request.
+/// The members of a chat-completions request: model, messages and the temperature when
+/// pinned.
 fn openai_members(model: &str, temperature: Option<f64>, messages: &[Message]) -> Map {
     let turns: Vec<Value> = messages.iter().map(tools::chat_turn).collect();
     let mut object = body_base(model, temperature);
@@ -62,44 +81,8 @@ fn openai_members(model: &str, temperature: Option<f64>, messages: &[Message]) -
     object
 }
 
-/// A request of `kind` that offers `offered` as tools, a reply free to call
-/// several (ADR 0203); each kind names them in its own shape (larry#714).
-pub(super) fn tool_request_body(
-    kind: Kind,
-    model: &str,
-    temperature: Option<f64>,
-    messages: &[Message],
-    offered: &[Tool],
-) -> Vec<u8> {
-    let object = match kind {
-        Kind::OpenAiChat => {
-            let mut object = openai_members(model, temperature, messages);
-            object.insert(String::from("tools"), tools::declared(offered));
-            object
-        }
-        Kind::AnthropicMessages => {
-            let mut object = anthropic_members(model, temperature, messages);
-            object.insert(String::from("tools"), tools::declared_inputs(offered));
-            object
-        }
-        Kind::OpenAiResponses => {
-            let mut object = responses_members(model, temperature, messages);
-            object.insert(String::from("tools"), tools::declared_functions(offered));
-            object
-        }
-    };
-    Value::Object(object).to_string().into_bytes()
-}
-
-/// The Anthropic Messages shape: system turns ride as `system`, the rest as
-/// `messages`, and `max_tokens` is always present because the API requires it.
-fn anthropic_body(model: &str, temperature: Option<f64>, messages: &[Message]) -> Vec<u8> {
-    Value::Object(anthropic_members(model, temperature, messages))
-        .to_string()
-        .into_bytes()
-}
-
-/// The members of an Anthropic Messages request.
+/// The members of an Anthropic Messages request: system turns ride as `system`, the rest
+/// as `messages`, and `max_tokens` is always present because the API requires it.
 fn anthropic_members(model: &str, temperature: Option<f64>, messages: &[Message]) -> Map {
     let system: Vec<&str> = messages
         .iter()
@@ -120,16 +103,9 @@ fn anthropic_members(model: &str, temperature: Option<f64>, messages: &[Message]
     object
 }
 
-/// The OpenAI Responses shape: the turns ride as `input`, with the same roles
-/// the chat shape uses.
-fn responses_body(model: &str, temperature: Option<f64>, messages: &[Message]) -> Vec<u8> {
-    Value::Object(responses_members(model, temperature, messages))
-        .to_string()
-        .into_bytes()
-}
-
-/// The members of a Responses request: a call and its result ride as their own
-/// `function_call` and `function_call_output` items (larry#714).
+/// The members of an OpenAI Responses request: the turns ride as `input` with the roles the
+/// chat shape uses, and a call and its result as their own `function_call` and
+/// `function_call_output` items (larry#714).
 fn responses_members(model: &str, temperature: Option<f64>, messages: &[Message]) -> Map {
     let mut object = body_base(model, temperature);
     object.insert(

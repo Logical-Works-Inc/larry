@@ -57,6 +57,9 @@ pub(crate) struct Agent {
     pub(crate) answers: VecDeque<Answer>,
     /// Every permission request the agent sent, in order.
     pub(crate) asked: Vec<Value>,
+    /// The text of every `agent_thought_chunk`, in order: what the model wrote as it streamed
+    /// (larry#508), kept apart so a journey's step sequence reads as it did.
+    pub(crate) drafts: Vec<String>,
 }
 
 impl Agent {
@@ -84,6 +87,7 @@ impl Agent {
             log,
             answers: VecDeque::new(),
             asked: Vec::new(),
+            drafts: Vec::new(),
         })
     }
 
@@ -98,7 +102,8 @@ impl Agent {
     }
 
     /// Reads one message; end of output is an error. A permission request is
-    /// answered from [`Self::answers`], kept in [`Self::asked`] and read past.
+    /// answered from [`Self::answers`], kept in [`Self::asked`] and read past; a draft is
+    /// kept in [`Self::drafts`] and read past.
     pub(crate) fn recv(&mut self) -> TestResult<Value> {
         loop {
             let mut line = String::new();
@@ -106,6 +111,15 @@ impl Agent {
                 return Err("larry acp closed its output".into());
             }
             let message: Value = json::from_str(&line)?;
+            let update = message
+                .member("/params/update/sessionUpdate")
+                .and_then(Value::as_str);
+            if update == Some("agent_thought_chunk") {
+                let text = message.at("/params/update/content/text")?.as_str();
+                self.drafts
+                    .push(text.ok_or("a draft carries text")?.to_owned());
+                continue;
+            }
             if message.get("method").and_then(Value::as_str) != Some("session/request_permission") {
                 return Ok(message);
             }

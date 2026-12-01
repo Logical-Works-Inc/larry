@@ -46,6 +46,8 @@ mod larry_guard;
 mod mock_model;
 #[path = "support/origin.rs"]
 mod origin;
+#[path = "support/acp_stream.rs"]
+mod stream;
 #[path = "support/acp_tail.rs"]
 mod tail;
 #[path = "support/acp_tools.rs"]

@@ -26,6 +26,33 @@ fn asked(command: &str, width: usize, height: usize) -> App {
     app
 }
 
+/// The frame keeps the last 512 characters of what the model is writing, whole characters
+/// to the byte, and a step clears it (larry#508). Seeded pieces of two-byte and one-byte
+/// characters land one at a time; the oracle is the tail of the text written here.
+/// Source: CWE-770 (a bounded buffer) and UTF-8 boundaries (RFC 3629).
+#[test]
+fn sim_the_draft_keeps_its_last_characters_whole() {
+    for seed in 0..SEEDS {
+        let mut app = App::new(header(), Vec::new(), 80, 24);
+        let mut written = String::new();
+        let pieces = 40_u64.saturating_add(seed % 60);
+        for at in 0..pieces {
+            let piece = if (at ^ seed) % 3 == 0 {
+                "é".repeat(7)
+            } else {
+                format!("w{at} ")
+            };
+            written.push_str(&piece);
+            app.handle(Input::Worker(Event::Draft(piece)));
+            let all: Vec<char> = written.chars().collect();
+            let tail: String = all.iter().skip(all.len().saturating_sub(512)).collect();
+            assert_eq!(app.view().draft, tail.as_str(), "seed {seed} piece {at}");
+        }
+        app.handle(Input::Worker(Event::Said(String::from("next"))));
+        assert_eq!(app.view().draft, "", "seed {seed}: a step clears the draft");
+    }
+}
+
 /// The command of [`ROWS`] rows, each naming itself.
 fn tall() -> String {
     (1..=ROWS)

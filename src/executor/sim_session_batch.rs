@@ -12,7 +12,7 @@ use super::super::super::super::sim_gateway::{Cancel, Reply, Scripted, TestResul
 use super::super::super::{Approval, Stop};
 use super::super::{HOST_POLICY, Ran, member, session_of};
 use super::messages::{block, message};
-use super::{completion, turns};
+use super::{completion, turns, unmarked};
 
 /// The route kinds that speak tools.
 const KINDS: [&str; 2] = ["openai-chat", "anthropic-messages"];
@@ -332,10 +332,12 @@ fn sim_a_batch_that_cannot_be_answered_runs_nothing() -> TestResult {
             assert!(ran.observer.started.is_empty(), "{kind} {fault}");
             assert!(called(&ran, 1)?.is_empty(), "{kind} {fault}: no call kept");
             let last = turns(&ran, 1)?.last().ok_or("a last turn")?;
-            let told = last.get("content").and_then(Value::as_str);
+            let told = last.get("content").map(unmarked);
             assert_eq!(
                 told,
-                Some(format!("Your reply was refused: {fault}. Call a tool.").as_str()),
+                Some(json!(format!(
+                    "Your reply was refused: {fault}. Call a tool."
+                ))),
                 "{kind}"
             );
         }

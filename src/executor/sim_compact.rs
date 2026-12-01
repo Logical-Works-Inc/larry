@@ -253,16 +253,16 @@ fn every_compaction_bound_is_exact() -> TestResult {
     let model = client(1_048_576)?;
     let mut task = String::from("task");
     for _ in 0..3 {
-        let len = model
-            .encode(&Conversation::new(SYSTEM, task.clone(), 1).render())
+        let len = Conversation::new(SYSTEM, task.clone(), 1)
+            .encoded(&model)
             .bytes();
         if len.rem_euclid(3) == 0 {
             break;
         }
         task.push('x');
     }
-    let len = model
-        .encode(&Conversation::new(SYSTEM, task.clone(), 1).render())
+    let len = Conversation::new(SYSTEM, task.clone(), 1)
+        .encoded(&model)
         .bytes();
     assert_eq!(len.rem_euclid(3), 0, "a request length divisible by 3");
     let window = len.div_euclid(3).saturating_mul(4);
@@ -365,7 +365,7 @@ fn refusals(count: usize, fault: &str) -> Conversation {
 fn every_compaction_stage_re_measures_until_its_target() -> TestResult {
     let model = client(1_048_576)?;
     let mut exact = observations(3);
-    let len = model.encode(&exact.render()).bytes();
+    let len = exact.encoded(&model).bytes();
     assert_eq!(exact.compact(&model, len).bytes(), len, "at its target");
     let tally = exact.tally;
     assert_eq!(
@@ -375,7 +375,7 @@ fn every_compaction_stage_re_measures_until_its_target() -> TestResult {
     );
 
     let mut folds = refusals(10, "x");
-    let target = model.encode(&folds.render()).bytes().saturating_sub(1);
+    let target = folds.encoded(&model).bytes().saturating_sub(1);
     let left = folds.compact(&model, target).bytes();
     assert!(left <= target, "{left} over {target}");
     assert!(folds.tally.folded > 0, "it folded");
@@ -386,7 +386,7 @@ fn every_compaction_stage_re_measures_until_its_target() -> TestResult {
     );
 
     let mut full = refusals(super::MAX_EXCHANGES, "x");
-    let over = model.encode(&full.render()).bytes().saturating_sub(10);
+    let over = full.encoded(&model).bytes().saturating_sub(10);
     full.compact(&model, over);
     assert!(
         full.exchanges.len() > super::LOW_EXCHANGES,
@@ -397,7 +397,7 @@ fn every_compaction_stage_re_measures_until_its_target() -> TestResult {
     let mut lines = refusals(MAX_RECORD_LINES.saturating_add(1), "x");
     lines.fold(usize::MAX);
     assert_eq!(lines.record.len(), lines.tally.folded, "every fold listed");
-    let whole = model.encode(&lines.render()).bytes();
+    let whole = lines.encoded(&model).bytes();
     let first = lines.record.front().ok_or("a record line to forget")?.len();
     let target = whole.saturating_sub(first.saturating_add(1));
     let left = lines.compact(&model, target).bytes();
@@ -456,7 +456,7 @@ fn sim_compaction_request_bytes_p50_p95_p99() -> TestResult {
     let model = client(1_048_576)?;
     let mut conversation = Conversation::new(SYSTEM, String::from("task"), model.request_bound());
     let head = conversation.head.clone();
-    let base = model.encode(&head).bytes();
+    let base = model.encode_heard(&head, &[]).bytes();
     let (mut sizes, mut sent, mut whole, mut whole_bytes) = (Vec::new(), 0_usize, base, 0_usize);
     for index in 0..256_usize {
         let len = conversation.prepare(&model)?.bytes();
@@ -474,7 +474,7 @@ fn sim_compaction_request_bytes_p50_p95_p99() -> TestResult {
         let mut pair = head.to_vec();
         pair.push(Message::new(Role::Assistant, reply.clone()));
         pair.push(Message::new(Role::User, answer.text()));
-        whole = whole.saturating_add(model.encode(&pair).bytes().saturating_sub(base));
+        whole = whole.saturating_add(model.encode_heard(&pair, &[]).bytes().saturating_sub(base));
         conversation.push(reply, answer);
     }
     sizes.sort_unstable();
