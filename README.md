@@ -53,8 +53,8 @@ expiry is never consent.
   - `larry verify` and `larry key`: check a sealed receipt offline; `larry key rotate` rotates the key (ADR 0006).
   - `larry limits`, `larry floor` and `larry withdraw`: a tenant's command limits (ADR 0181), the proof floor
     of a repository (ADR 0215), and its running tasks, one of which it can withdraw (ADR 0221).
-  - `larry code`: runs one program from stdin in the bounded code mode sandbox (ADR 0232).
-  - `larry model`: sends one completion through the configured gateway, if the policy holds `net.egress`.
+  - `larry code` runs one stdin program in the code mode sandbox (ADR 0232); `larry model` one completion (`net.egress`).
+  - `larry run <instruction>`: a session with no screen, JSON lines out, `y` on stdin runs; `larry::embed::run` (ADR 0241).
   - `larry route`: `add`, `list`, `remove`, `default` and `resolve` the routes a tenant owns: where its model
     calls go, which `LARRY_KEY_<TAG>_*` variable holds the key, and the country where the provider processes the
     data (ADR 0039, ADR 0085).

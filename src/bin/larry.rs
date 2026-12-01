@@ -43,6 +43,11 @@ use withdraw_cli::withdraw_run;
 mod code_cli;
 use code_cli::code_run;
 
+/// `larry run`, the headless session built on `larry_demo::embed` (larry#882, ADR 0241).
+#[path = "larry/run_cli.rs"]
+mod run_cli;
+use run_cli::run_run;
+
 /// `larry serve`, split out by responsibility with its keys and roots (ADR 0054).
 #[path = "larry/serve_cli.rs"]
 mod serve_cli;
@@ -130,7 +135,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 18] = [
+static COMMANDS: [Subcommand; 19] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -156,6 +161,12 @@ static COMMANDS: [Subcommand; 18] = [
                 larry_demo::acp::serve(stdin, io::stdout().lock()),
             )
         },
+    },
+    Subcommand {
+        name: "run",
+        summary: "`run <instruction>` runs a headless session here: JSON lines out, each ask answered y on stdin",
+        env: EXECUTOR_ENV,
+        run: run_run,
     },
     Subcommand {
         name: "model",
