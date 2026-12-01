@@ -7,7 +7,7 @@
 mod json_at;
 use json_at::At;
 
-use larry_demo::{Demo, MAX_INPUT, Rejected};
+use larry_demo::demo::{Demo, MAX_INPUT, Rejected};
 use lgwks_std::json::{self, Value};
 
 /// Read the public snapshot, propagating either serialization failure.
