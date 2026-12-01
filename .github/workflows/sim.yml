@@ -52,9 +52,9 @@ jobs:
         with:
           tool: nextest@0.9.152
       - if: ${{ !github.event.repository.private && steps.nextest.outcome == 'success' }}
-        run: cargo nextest run --locked -p larry-runtime -E 'binary(/^sim_/)'
+        run: cargo nextest run --locked -p lgwks_larry_runtime -E 'binary(/^sim_/)'
       - if: ${{ github.event.repository.private || steps.nextest.outcome != 'success' }}
-        run: cargo test --locked -p larry-runtime --test 'sim_*'
+        run: cargo test --locked -p lgwks_larry_runtime --test 'sim_*'
 
   # The shipped `larry` binary driven through a real terminal by
   # `tests/e2e_journey.rs`: every slash command a user types, exit 0 asserted.
