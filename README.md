@@ -91,6 +91,13 @@ export LARRY_KEY_1A2B3C4D5E6F7A8B_ROUTER=<your key>
 The key is never stored. Or export `LARRY_MODEL_URL`, `LARRY_MODEL` and `LARRY_MODEL_KEY` together as the
 route `env`. With neither, a task with a goal is refused as `executor_not_connected`.
 
+## Embed it
+
+Add `larry = { package = "lgwks_larry", version = "0.0.3" }`, implement `larry::embed::Host` (only `approve` is
+required) and call `larry::embed::run`. Each step runs in a confined copy, and the folder changes only when your
+host says yes. Read [Embed Larry](/docs/embedding.md); it also has the `larry run` line protocol for any other
+language. What each release changes: [the changelog](/docs/changelog.md).
+
 Start with the [product plan](/docs/product/README.md), the [specification index](index.md) and
 [specification.md](specification.md). Rules: [AGENTS.md](AGENTS.md), [GOVERNANCE.md](GOVERNANCE.md), INVARIANTS.md
 (with tests), [log.md](log.md) (to 2026-10-13); map under [docs/](/docs/README.md), sources in [research-ledger.md](research-ledger.md).
@@ -109,12 +116,4 @@ Add a route as above, then run `cargo run --locked --bin larry` in a folder. Typ
 Larry asks before each command; answer `y`, `a` (always) or `n`. The folder changes only after you say yes to
 the final diff. `/help` lists the slash commands; Esc stops the running command; Ctrl-C quits.
 `cargo run --locked --bin larry-demo` is the old JSON fixture driver: synthetic data, nothing runs (larry#147).
-
-## Checks
-
-```sh
-cargo build --bins --locked
-cargo nextest run --workspace --locked
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo fmt --all -- --check
-```
+The checks a change must pass are in [AGENTS.md](AGENTS.md), under Gates.

@@ -18,7 +18,7 @@
 //! larry#764).
 //!
 //! A journal opened with [`Journal::open`] is durable (larry#75): each entry
-//! the index takes is staged, and [`Journal::sync`] puts every staged entry in
+//! the index takes is staged, and `Journal::sync` puts every staged entry in
 //! its `lgwks_bot::kernel::journal::RecordJournal` file in one write and one sync. The
 //! runtime syncs before every owner reach and before every tick returns, so no
 //! fact an owner or a caller saw is ever missing from the file; the next open
@@ -567,7 +567,7 @@ impl Journal {
     /// the append would exceed the ceiling,
     /// [`RuntimeError::JournalBytesFull`] when it would pass the byte quota,
     /// and the refusal of
-    /// [`Journal::sync`] while an earlier sync is refused (larry#209). A
+    /// `Journal::sync` while an earlier sync is refused (larry#209). A
     /// refused call moves nothing, not even for a retry of a journaled command.
     pub fn accept_command(&mut self, command: Command) -> Result<CommandAcceptance, RuntimeError> {
         self.accept_presented(command, None)

@@ -1,0 +1,72 @@
+---
+type: Changelog
+title: Larry changelog
+description: What each Larry release changes for a person, an embedder and an operator, newest first.
+resource: /docs/changelog.md
+tags: [larry, changelog, release]
+generated: {by: claude-code, at: 2026-12-01}
+verified: {by: claude-code, method: git log v0.2.0..v0.0.3 and each PR's proof, 2026-12-01}
+status: public-alpha
+stale_after: 2027-03-01
+sources: [larry#714, larry#508, larry#272, larry#882, larry#884, larry#889]
+---
+
+# Changelog
+
+Newest first. Each entry says what you will notice, then where it came from.
+
+## 0.0.3 (2026-12-01): Larry on crates.io, and embeddable
+
+The first release on crates.io. The version restarts below 1.0 by the Director's order; it follows
+the git tag `v0.2.0`.
+
+### Install and embed
+
+- `cargo +1.100.0 install lgwks_larry --version 0.0.3 --locked` installs `larry`, `larry-demo` and
+  `larry-local-ci`. The binary names did not change.
+- A Rust product embeds a session: `larry = { package = "lgwks_larry", version = "0.0.3" }`, one
+  `Host` trait, one call to `larry::embed::run`. Read [Embed Larry](/docs/embedding.md). (#882, ADR 0241)
+- The three packages are `lgwks_larry`, `lgwks_larry_contracts` and `lgwks_larry_runtime`. The
+  library names stay `larry_demo`, `larry_contracts` and `larry_runtime`. (#884, ADR 0242)
+
+### New
+
+- `larry run <instruction>`: a session with no screen. One JSON line per event on stdout; answer each
+  ask with `y` on stdin. The folder changes only on a `y` to the final change. Exit 0 only on
+  `end_turn`. (#882)
+- Replies stream. You see the model write before its step runs, in the terminal, over ACP as
+  `agent_thought_chunk`, and over `larry run` as `drafted`. Each provider's prompt-cache hints go with
+  the request. (#508, ADR 0239)
+- A long command output is no longer lost. Larry shows the model the head and the tail, keeps the
+  whole output (64 MiB per session) under a ref, and the new `read_output` tool reads any range of
+  it. Compaction keeps a pinned block: files changed, the last passing check, open failures. (#272,
+  ADR 0240)
+- An `openai-responses` route takes native tool calls (`function_call` and `function_call_output`).
+  All three provider kinds now take tool calls. (#714, ADR 0238)
+
+### Measured
+
+- A failing row in the middle of a long log: found in 3 of 3 live runs after #272, 0 of 3 before.
+- `larry run` live against a 9router route: exit 0, 3 to 4 s, peak RSS 10.0 to 14.6 MiB.
+- `lgwks_larry` from crates.io: installed into an empty root and drove a live session to `end_turn`.
+
+### Fixed
+
+- `sim_confine_macos_refuses_a_signal_outside_the_group` ran `/bin/yes`, which macOS 27 does not
+  ship. It runs `/usr/bin/yes`.
+
+### Upgrade notes
+
+- Scripts that name the package (`-p larry-demo`, `-p larry-runtime`) now name `-p lgwks_larry` and
+  `-p lgwks_larry_runtime`. Code that imports `larry_demo` changes nothing.
+- The session offers six tools now: `shell`, `read`, `read_output`, `edit`, `apply_patch`, `done`.
+
+### Known issues
+
+- Alpha. No security guarantee. Interfaces and stored data change without notice.
+- A stopped session cannot resume yet. Checkpoint and resume is #302 (#886, #887, #888).
+
+## 0.2.0 (2026-11-29)
+
+Git tag only. Install with `cargo +1.100.0 install --git https://github.com/Logical-Works-Inc/larry
+--tag v0.2.0 --locked`. The README install line names the pinned compiler (#858).

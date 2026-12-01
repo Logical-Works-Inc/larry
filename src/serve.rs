@@ -10,7 +10,7 @@
 //! the stop. The authenticator does no I/O, so it reads a snapshot of the
 //! digests; the signal watcher re-reads the store on SIGHUP and swaps it. The
 //! edge has no TLS, so with a certificate the edge takes a loopback port of its
-//! own and [`front`] takes the public one; without one a bearer key is only ever
+//! own and `front` takes the public one; without one a bearer key is only ever
 //! served inside this host. What the host did is said and counted by `observe`
 //! (larry#727, ADR 0189), which `App::observe` tells of every answer the edge
 //! writes (larry#504).
@@ -92,8 +92,8 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Settings from `read` (the process environment in the binary): [`ADDR_VAR`]
-    /// when set, else loopback on [`DEFAULT_PORT`]; the certificate and key when
+    /// Settings from `read` (the process environment in the binary): `LARRY_SERVE_ADDR`
+    /// when set, else loopback on port 8787; the certificate and key when
     /// set, and without them a loopback address only; then the key digests in
     /// `LARRY_STATE_DIR`'s store.
     ///
@@ -268,7 +268,7 @@ fn check_tenant(name: &str) -> Result<(), ServeError> {
 /// [`ServeError::BadTenant`] for a name the edge would refuse,
 /// [`ServeError::ReservedTenant`] for one that spells the nil or max UUID,
 /// [`ServeError::Entropy`] when the OS has none, [`ServeError::KeysFull`] for a
-/// new tenant when the store holds [`MAX_TENANT_KEYS`] keys (a rotation still
+/// new tenant when the store holds 65,536 keys (a rotation still
 /// succeeds), and [`ServeError::Store`] when the store fails.
 pub fn issue_key(
     read: impl Fn(&str) -> Option<String>,

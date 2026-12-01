@@ -6,6 +6,46 @@
 //!
 //! The crate's session observer stays private: the host sees a small, stable surface, and
 //! the session's internals can change without breaking an embedder.
+//!
+//! # Example
+//!
+//! A host that lets the model read files and nothing else, and keeps the folder unchanged.
+//! The package is `lgwks_larry`; name it `larry` in your manifest:
+//! `larry = { package = "lgwks_larry", version = "0.0.3" }`.
+//!
+//! ```no_run
+//! # use larry_demo as larry;
+//! use larry::embed::{self, Event, Host};
+//! use larry::executor::{ExecError, Settings, process_env};
+//!
+//! /// Says yes to reads only, and writes down how each step ended.
+//! struct ReadOnly {
+//!     ended: Vec<(usize, bool)>,
+//! }
+//!
+//! impl Host for ReadOnly {
+//!     fn approve(&mut self, _step: usize, command: &str) -> bool {
+//!         command.starts_with("read ")
+//!     }
+//!     fn event(&mut self, event: Event<'_>) {
+//!         if let Event::Finished { step, passed, .. } = event {
+//!             self.ended.push((step, passed));
+//!         }
+//!     }
+//! }
+//!
+//! fn main() -> Result<(), ExecError> {
+//!     let settings = Settings::from_env(process_env()?)?;
+//!     let folder = std::env::current_dir().map_err(ExecError::Input)?;
+//!     let mut host = ReadOnly { ended: Vec::new() };
+//!     let outcome = embed::run("Summarize README.md", &folder, &settings, &mut host)?;
+//!     // `end_turn`, `max_turn_requests`, `refusal` or `cancelled`; the report is sealed.
+//!     assert!(matches!(outcome.stop, "end_turn" | "max_turn_requests" | "refusal" | "cancelled"));
+//!     Ok(())
+//! }
+//! ```
+//!
+//! The guide for embedders, with the `larry run` line protocol, is `docs/embedding.md`.
 
 use std::path::Path;
 

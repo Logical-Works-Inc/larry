@@ -5,11 +5,11 @@
 //! One full-screen frame on the alternate screen: a phone-shaped chat column on
 //! the left runs real terminal sessions (`executor::run_session`) and asks the
 //! person before every command; the rest of a wide screen is kept for artifacts.
-//! The machine in [`app`] holds all state and reads no clock; this driver owns
+//! The machine in `app` holds all state and reads no clock; this driver owns
 //! the terminal (raw mode, bracketed paste, the alternate screen, restored on
-//! every exit path by [`Terminal`]'s drop), ends on SIGTERM, SIGHUP or the end of
-//! input ([`stop`]), feeds it keys, sizes, ticks and the session's events, and
-//! writes only the cells each frame changed ([`buffer`]).
+//! every exit path by `Terminal`'s drop), ends on SIGTERM, SIGHUP or the end of
+//! input (`stop`), feeds it keys, sizes, ticks and the session's events, and
+//! writes only the cells each frame changed (`buffer`).
 
 mod app;
 mod ask;

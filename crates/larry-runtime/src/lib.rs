@@ -17,7 +17,7 @@
 //!    authorization.** The intent is written to the journal before the owner
 //!    is called, and it carries the pinned authorization inputs, so a crash
 //!    inside the dispatch window leaves the effect reading as *reserved* —
-//!    "may have happened" — never as a non-event. [`EventKind`] has no
+//!    "may have happened" — never as a non-event. `EventKind` has no
 //!    "dispatched" variant and this crate does not invent one.
 //! 3. **Replay is bit-identical (R71, E55).** Every recorded authorization
 //!    carries its own pinned snapshots, so
