@@ -12,3 +12,15 @@ governance-latency = { max-threads = 1 }
 [[profile.default.overrides]]
 filter = "test(governance_check_latency_and_peak_rss_stay_in_budget)"
 test-group = "governance-latency"
+
+# Each test here took 9 s or more under the full suite's load (larry#415), so it starts first and
+# finishes under the short tests; before, the 100,000-run runtime sims started last. Toronto, 8
+# cores: 103.7 s and 104.1 s without, 92.2 s and 91.5 s with. Raising every 3 s test as well ran
+# 134 s: the heavy tests oversubscribed the cores together.
+[[profile.default.overrides]]
+filter = """test(/hundred_thousand|ten_thousand|open_work_benchmark|sim_code_sandbox_holds_every_bound|\
+stalled_log_reader|sim_each_forged_record_class|sim_each_reload_prints_one_line|\
+duplicate_behind_a_full_pending_set|refuses_a_new_tenant_at_the_cap|thousand_asks_at_once|\
+past_its_step_bound|marks_the_hung_one_down|init_reports_p50|sim_exec_gate_matches_the_scope_rule|\
+tick_with_cancelling_runs|wider_byte_quota|sim_same_seed_same_route_trace_hash/)"""
+priority = 100
