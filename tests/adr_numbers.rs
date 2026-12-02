@@ -10,6 +10,9 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "support/governed_whole.rs"]
+mod governed_whole;
+
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -152,15 +155,18 @@ fn every_adr_number_names_one_document() -> TestResult {
         .filter_map(|adr| adr_number(&adr.0).map(str::to_owned))
         .collect();
     let mut missing = Vec::new();
-    let mut governed = codebook(root)?;
-    governed.push(root.join("INVARIANTS.md"));
-    // The ship checklist too: this decision moved from 0192 to 0195 (larry#755).
-    governed.push(root.join("docs/product/SHIP.md"));
-    for document in governed {
-        let text = fs::read_to_string(&document)?;
+    let mut governed = Vec::new();
+    for document in codebook(root)? {
+        governed.push((
+            document.display().to_string(),
+            fs::read_to_string(&document)?,
+        ));
+    }
+    governed.extend(split_documents(root)?);
+    for (document, text) in governed {
         for number in citations(&text) {
             if !held.contains(&number) {
-                missing.push(format!("{} cites ADR {number}", document.display()));
+                missing.push(format!("{document} cites ADR {number}"));
             }
         }
     }
@@ -218,6 +224,22 @@ fn a_proof_floor_citation_names_the_decision_by_its_held_number() -> TestResult 
     cited_by_held_number("-a-repo-sets-a-proof-floor.md", &["larry#711, ADR "])
 }
 
+/// The invariants and the ship checklist, each read whole: its index, then its parts, every rule
+/// and line joined with its continuations (larry#871), named by its index.
+fn split_documents(root: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+    Ok(vec![
+        (
+            String::from("INVARIANTS.md"),
+            governed_whole::whole(root, "INVARIANTS.md", "docs/invariants")?,
+        ),
+        // The ship checklist too: this decision moved from 0192 to 0195 (larry#755).
+        (
+            String::from("docs/product/SHIP.md"),
+            governed_whole::whole(root, "docs/product/SHIP.md", "docs/product/ship")?,
+        ),
+    ])
+}
+
 /// Fails when a source, the codebook or the invariants cite the decision in the file ending
 /// in `slug`, as one of `prefixes` and a number, by a number that file does not hold.
 fn cited_by_held_number(slug: &str, prefixes: &[&str]) -> TestResult {
@@ -227,16 +249,20 @@ fn cited_by_held_number(slug: &str, prefixes: &[&str]) -> TestResult {
         .find(|adr| adr.0.ends_with(slug))
         .and_then(|adr| adr_number(&adr.0).map(str::to_owned))
         .ok_or("no decision under that slug")?;
-    let mut documents = sources(root)?;
-    documents.extend(codebook(root)?);
-    documents.push(root.join("INVARIANTS.md"));
+    let mut documents = Vec::new();
+    for document in sources(root)?.into_iter().chain(codebook(root)?) {
+        documents.push((
+            document.display().to_string(),
+            fs::read_to_string(&document)?,
+        ));
+    }
+    documents.extend(split_documents(root)?);
     let mut stale = Vec::new();
-    for document in documents {
-        let text = fs::read_to_string(&document)?;
+    for (document, text) in documents {
         for prefix in prefixes {
             for after in text.split(prefix).skip(1) {
                 if !after.starts_with(held.as_str()) {
-                    stale.push(format!("{} after {prefix}", document.display()));
+                    stale.push(format!("{document} after {prefix}"));
                 }
             }
         }

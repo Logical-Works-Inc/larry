@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::documents::{Documents, MAX_DOCUMENT_BYTES};
-use super::markdown::{self, FIELDS, MAX_LINES};
+use super::markdown::{self, FIELDS, MAX_LINES, MAX_WIDTH};
 use super::patterns::{INVENTORIES, Patterns};
 use super::sim_support::{
     SimError, SimResult, append, assert_refused, count_of, docs_tree, each_seed, errors_of, loaded,
@@ -343,6 +343,58 @@ fn sim_the_line_law_holds_at_its_boundary_for_every_document() -> SimResult {
         assert!(
             errors.contains(&expected),
             "seed {seed}: expected {expected:?} in {errors:?}"
+        );
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// The width law (larry#871): a line of exactly `MAX_WIDTH` characters passes, one more is
+/// refused with its document, line and width, counted in characters, not bytes; a line inside a
+/// fence is code and passes at any width. Source: the 120-line law met by packing, 9,138
+/// characters on one INVARIANTS.md line.
+#[test]
+fn sim_a_governed_line_past_400_characters_is_refused() -> SimResult {
+    let base = loaded()?;
+    let mut names = Vec::new();
+    for name in names_of(&base) {
+        if text_of(&base, &name)?.lines().count().saturating_add(3) <= MAX_LINES {
+            names.push(name);
+        }
+    }
+    each_seed(SEEDS, |seed| {
+        let mut rng = Seeded::from_seed(seed);
+        let name = pick(&mut rng, &names)?.clone();
+        let text = text_of(&base, &name)?;
+        let line = text.lines().count().saturating_add(1);
+        // Some characters are two bytes, so a byte count would refuse the line at its bound.
+        let accents = rng.index(MAX_WIDTH)?;
+        let wide = |width: usize| {
+            let mut line = "é".repeat(accents);
+            line.push_str(&"x".repeat(width.saturating_sub(accents)));
+            line
+        };
+        let mut documents = base.clone();
+        documents.set(&name, format!("{text}{}\n", wide(MAX_WIDTH)));
+        let errors = errors_of(&documents)?;
+        assert!(
+            errors.is_empty(),
+            "seed {seed}: {name} at {MAX_WIDTH} passes: {errors:?}"
+        );
+        documents.set(
+            &name,
+            format!("{text}{}\n", wide(MAX_WIDTH.saturating_add(1))),
+        );
+        let expected = format!(
+            "{name}:{line}: {} characters, over the {MAX_WIDTH}-character line width",
+            MAX_WIDTH.saturating_add(1)
+        );
+        assert_eq!(errors_of(&documents)?, [expected], "seed {seed}");
+        documents.set(&name, format!("{text}```text\n{}\n```\n", "x".repeat(1000)));
+        let errors = errors_of(&documents)?;
+        assert!(
+            errors.is_empty(),
+            "seed {seed}: fenced code passes: {errors:?}"
         );
         Ok(())
     })?;

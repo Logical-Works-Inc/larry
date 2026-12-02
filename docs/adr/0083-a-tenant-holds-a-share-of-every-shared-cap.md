@@ -5,7 +5,7 @@ description: Why the run table, the pending set and the pending questions are di
 resource: /docs/adr/0083-a-tenant-holds-a-share-of-every-shared-cap.md
 tags: [larry, adr, runtime, multitenant, capacity]
 generated: {by: claude-code, at: 2026-11-21}
-verified: {by: claude-code, method: tests/sim_tenant_caps.rs's sim_a_tenant_at_its_share_refuses_and_another_tenant_still_admits_runs_and_asks, sim_a_sealed_terminal_run_leaves_the_table_and_frees_its_slot, sim_three_tenants_at_one_share_hold_the_global_question_bound, sim_three_tenants_at_one_share_hold_the_global_run_bound and sim_an_evicted_runs_owner_still_refuses_a_foreign_tenant red before the change and green after, with executor::gate::tests::task_settings_name_the_tenants_the_executor_serves, 2026-11-21}
+verified: {by: claude-code, method: the five sims in tests/sim_tenant_caps.rs red before the change and green after, with executor::gate::tests::task_settings_name_the_tenants_the_executor_serves, 2026-11-21}
 status: accepted
 stale_after: 2027-02-21
 sources: [larry#333, larry#295, larry#321, /INVARIANTS.md]

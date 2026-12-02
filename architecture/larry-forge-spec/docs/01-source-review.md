@@ -22,7 +22,8 @@ This review covers architectural seams, not every bug. The purpose is to identif
 
 The supported CLI and TUI route through `forge-cli`. The TUI delegates to the same `execute_with_config_forwarded` run pipeline. That pipeline calls `setup_execution`, constructs a `HarnessRuntime`, loads memory, snapshots the working tree, races the run against interruption, applies post-run gates and persists a final audit result.
 
-The important problem is not that this path is necessarily wrong. It is that its runtime construction still goes through `forge-harness/src/builder.rs`, whose first line marks it deprecated and says new code should land in `crates/forge-runtime`. A replacement architecture can therefore exist while the actual product route still executes the legacy semantic owner. Larry must make **real-route reachability** an architecture acceptance gate.
+The important problem is not that this path is necessarily wrong. It is that its runtime construction still goes through `forge-harness/src/builder.rs`, whose first line marks it deprecated and says new code should land in `crates/forge-runtime`.
+A replacement architecture can therefore exist while the actual product route still executes the legacy semantic owner. Larry must make **real-route reachability** an architecture acceptance gate.
 
 ### Churn prevention
 
