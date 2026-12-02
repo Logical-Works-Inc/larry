@@ -14,8 +14,18 @@ use std::path::Path;
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The checklist, relative to the repository root.
+#[path = "support/governed_whole.rs"]
+mod governed_whole;
+
+/// The checklist's index, relative to the repository root.
 const SHIP: &str = "docs/product/SHIP.md";
+/// The directory of the checklist's parts, one per section (larry#871).
+const SHIP_PARTS: &str = "docs/product/ship";
+
+/// The whole checklist: the index, then every part, each line joined with its continuations.
+fn checklist() -> Result<String, Box<dyn Error>> {
+    governed_whole::whole(Path::new(env!("CARGO_MANIFEST_DIR")), SHIP, SHIP_PARTS)
+}
 /// The heading word of the sweep section.
 const SWEEP: &str = "Sweep #200";
 /// More bytes than this in the checklist is refused before it is read.
@@ -47,7 +57,7 @@ fn the_sweep_section_names_each_open_lines_proof() -> TestResult {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP);
     let bytes = fs::metadata(&path)?.len();
     assert!(bytes <= MAX_SHIP_BYTES, "{SHIP} is {bytes} bytes");
-    let checklist = fs::read_to_string(&path)?;
+    let checklist = checklist()?;
     let lines = section(&checklist, SWEEP);
     let review = lines.iter().find(|line| line.contains("#321"));
     assert!(
@@ -66,7 +76,7 @@ fn the_sweep_section_names_each_open_lines_proof() -> TestResult {
 /// #423 and file new work under its epics, so no second order competes with it.
 #[test]
 fn the_ship_steps_pick_from_the_work_graph() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     let steps: Vec<&str> = checklist
         .lines()
         .skip_while(|line| !line.starts_with("## How a session ships"))
@@ -113,7 +123,7 @@ fn unnamed(checklist: &str, numbers: &[u32]) -> Vec<u32> {
 #[test]
 fn every_adr_since_the_ticking_rule_is_named_on_its_line() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let checklist = fs::read_to_string(root.join(SHIP))?;
+    let checklist = checklist()?;
     let mut numbers = Vec::new();
     for entry in fs::read_dir(root.join("docs/adr"))? {
         assert!(
@@ -143,7 +153,7 @@ fn every_adr_since_the_ticking_rule_is_named_on_its_line() -> TestResult {
 /// written before the pull request existed, and the one predicted belongs to another change.
 #[test]
 fn the_retry_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0158): PR #666,"),
         "the ADR 0158 entry names PR #666"
@@ -155,7 +165,7 @@ fn the_retry_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// number, 0221, went to larry#772, which merged first.
 #[test]
 fn the_closed_effect_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0224): PR #819,"),
         "the ADR 0224 entry names PR #819"
@@ -167,7 +177,7 @@ fn the_closed_effect_line_names_the_pull_request_that_shipped_it() -> TestResult
 /// predicted before the pull request existed went to another change.
 #[test]
 fn the_connection_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0172): PR #699,"),
         "the ADR 0172 entry names PR #699"
@@ -179,7 +189,7 @@ fn the_connection_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// went to another change that merged before it, and two decisions never share a number.
 #[test]
 fn the_load_total_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0178): PR #693,"),
         "the ADR 0178 entry names PR #693"
@@ -191,7 +201,7 @@ fn the_load_total_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// taken only after `main` and every open pull request were read.
 #[test]
 fn the_no_scope_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0175): PR #702,"),
         "the ADR 0175 entry names PR #702"
@@ -203,7 +213,7 @@ fn the_no_scope_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// taken past the ones open pull requests already held.
 #[test]
 fn the_confinement_default_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0182): PR #723,"),
         "the ADR 0182 entry names PR #723"
@@ -214,7 +224,7 @@ fn the_confinement_default_line_names_the_pull_request_that_shipped_it() -> Test
 /// The decode decision is ticked with its own pull request (larry#478).
 #[test]
 fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0177): PR #718,"),
         "the ADR 0177 entry names PR #718"
@@ -226,7 +236,7 @@ fn the_decode_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// parts' pull requests, so the check above passes it beside another part's number.
 #[test]
 fn the_floor_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0215): PR #725,"),
         "the ADR 0215 entry names PR #725"
@@ -238,7 +248,7 @@ fn the_floor_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// predicted before the pull request existed went to another change.
 #[test]
 fn the_receipt_seed_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0198): PR #777,"),
         "the ADR 0198 entry names PR #777"
@@ -250,7 +260,7 @@ fn the_receipt_seed_line_names_the_pull_request_that_shipped_it() -> TestResult 
 /// went to another change that merged before it, and two decisions never share a number.
 #[test]
 fn the_init_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0180): PR #707,"),
         "the ADR 0180 entry names PR #707"
@@ -261,7 +271,7 @@ fn the_init_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// The `/init` manifest commands are ticked with their own pull request (larry#705).
 #[test]
 fn the_init_commands_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(larry#705, ADR 0180): PR #717,"),
         "the larry#705 entry names PR #717"
@@ -272,7 +282,7 @@ fn the_init_commands_line_names_the_pull_request_that_shipped_it() -> TestResult
 /// The TLS decision is ticked with its own pull request (larry#505).
 #[test]
 fn the_tls_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0192): PR #762,"),
         "the ADR 0192 entry names PR #762"
@@ -284,7 +294,7 @@ fn the_tls_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// number was taken past the ones open pull requests already held.
 #[test]
 fn the_principal_proof_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0206): PR #788,"),
         "the ADR 0206 entry names PR #788"
@@ -296,7 +306,7 @@ fn the_principal_proof_line_names_the_pull_request_that_shipped_it() -> TestResu
 /// to another change that merged before it, and two decisions never share a number.
 #[test]
 fn the_codebook_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0205): PR #773,"),
         "the ADR 0205 entry names PR #773"
@@ -308,7 +318,7 @@ fn the_codebook_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// were held by open pull requests, and two decisions never share a number.
 #[test]
 fn the_state_tree_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0212): PR #802,"),
         "the ADR 0212 entry names PR #802"
@@ -320,7 +330,7 @@ fn the_state_tree_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// were held by `main` and open pull requests, and two decisions never share a number.
 #[test]
 fn the_drift_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0223): PR #822,"),
         "the ADR 0223 entry names PR #822"
@@ -332,7 +342,7 @@ fn the_drift_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// were held by open pull requests, and two decisions never share a number.
 #[test]
 fn the_withdraw_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0221): PR #821,"),
         "the ADR 0221 entry names PR #821"
@@ -344,7 +354,7 @@ fn the_withdraw_line_names_the_pull_request_that_shipped_it() -> TestResult {
 /// held by `main` and open pull requests, and two decisions never share a number.
 #[test]
 fn the_serve_count_line_names_the_pull_request_that_shipped_it() -> TestResult {
-    let checklist = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(SHIP))?;
+    let checklist = checklist()?;
     assert!(
         checklist.contains("(ADR 0231): PR #845,"),
         "the ADR 0231 entry names PR #845"

@@ -349,7 +349,7 @@ mod tests {
                 .iter()
                 .all(|name| name.starts_with("docs/"))
         );
-        assert_eq!(top_level().len(), 8);
+        assert_eq!(top_level().len(), 9);
 
         let scratch = Scratch::new("helper-roundtrip")?;
         scratch.write("nested/file.txt", b"hello")?;

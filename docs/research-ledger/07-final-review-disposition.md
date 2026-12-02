@@ -17,6 +17,17 @@ sources:
   - https://modelcontextprotocol.io/specification/latest
   - https://a2a-protocol.org/latest/
 ---
+### 2026-09-17 file-specific excellence record
+
+Requirements R79–R96; axes: frontier, hyperscale, idiomatic Rust obligations,
+generalized, decoupled, ephemeral, portable, multi-tenant and performance.
+Predicted outcome: weaker models and hostile content can reduce task completion
+but cannot exceed protected authority or information-flow contracts. Required
+verification: E63–E80, including independent mutation oracles, exact artifact
+identity, 11 planned crash/recovery cases, physical Ryzen profiles, full tenant
+and fleet workloads and the human-friction study. All runtime claims remain NOT
+RUN; this edit adds traceable requirements, decisions and falsifiers only.
+
 ## Final-review disposition
 
 R44–R70 and D25–D35 specify the previously implicit operational boundaries. The
