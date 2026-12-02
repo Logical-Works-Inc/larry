@@ -105,7 +105,7 @@ fn settle_leftovers(settings: &Settings, ledger: &Ledger, host: &HostKey) -> Res
     }
     // A journal kept for the next start may still be unkeyed, so the adoption
     // goes on until a recovery keeps none.
-    if recovery::recover(faults, state, policy, &key)?
+    if recovery::recover(faults, state, policy, &key, ledger)?
         .kept
         .is_empty()
     {

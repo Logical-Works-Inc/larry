@@ -668,10 +668,10 @@ fn sim_a_row_stored_before_the_binding_is_refused_at_resolve() -> TestResult {
 }
 
 /// Hyperscale and the neighbour: 8 threads at once, each adding 16 routes of its
-/// own ids, a seeded half of them naming an honest `LARRY_KEY_T<n>` variable and
+/// own ids, a seeded half of them naming a valid `LARRY_KEY_T<n>` variable and
 /// the rest naming a process secret or the bare prefix. The plan is drawn before
 /// any thread starts; every add is answered as the reference says, and the
-/// table ends holding exactly the honest ids and no secret's name. Bug caught: a
+/// table ends holding exactly the valid ids and no secret's name. Bug caught: a
 /// check done after the write, or a shared scratch that lets a hostile add leave
 /// a row behind.
 #[test]

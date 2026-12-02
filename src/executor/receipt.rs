@@ -45,7 +45,7 @@ pub(crate) const KEY_ID: &str = "kid";
 /// Largest report `verify` reads, in bytes (256 MiB). A report holds at most 16
 /// commands with 1 MiB of stdout and 1 MiB of stderr each, plus a 1 MiB diff:
 /// 33 MiB of text. JSON spends at most six bytes on one control byte, so the
-/// largest honest report is under 199 MiB.
+/// largest valid report is under 199 MiB.
 pub const MAX_REPORT_BYTES: usize = 268_435_456;
 
 /// Largest `receipt` member, in canonical bytes. One names an algorithm, a key, a key id and a

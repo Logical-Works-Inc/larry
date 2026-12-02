@@ -1,9 +1,6 @@
-//! What `larry serve` says it did (larry#727, larry#504): one JSON line on
-//! standard output and one count for each refused bearer and each answer the app
-//! edge writes, a count for each reload, the counts a tenant reads about itself
-//! and the host's totals.
-//!
-//! The operator of `larry serve` owns these:
+//! What `larry serve` says it did (larry#727, larry#504): one JSON line on standard output and
+//! one count for each refused bearer and each answer the app edge writes, a count for each
+//! reload, the counts a tenant reads about itself and the host's totals. The operator owns:
 //!
 //! | Metric | Unit | Alert |
 //! |---|---|---|
@@ -15,21 +12,19 @@
 //! | `reload_total` | SIGHUP reloads, by result | any `failed` |
 //! | `events_dropped_total` | event lines not written | over 0 |
 //!
-//! `App::observe` tells of every answer on one thread of the edge's own, after the
-//! caller may have it. A refused bearer and a route's own answer have their line
-//! from the authenticator and the handler, so only the other answers get an
-//! `answered` line. A submit and a receipt ask are two of those others: the door
-//! counts each and its `answered` line carries the status the client got, the edge's
-//! own included (larry#835, larry#836, larry#504). The host's totals are one `request_totals` line on each
-//! reload and at the stop; a tenant's metrics count only the answers the edge
-//! admitted it for.
+//! `App::observe` tells of every answer on one thread of the edge's own, after the caller may
+//! have it. A refused bearer and a route's own answer have their line from the authenticator
+//! and the handler, so only the other answers get an `answered` line. A submit and a receipt
+//! ask are two of those: the door counts each and its `answered` line carries the status the
+//! client got, the edge's own included (larry#835, larry#836, larry#504). The host's totals are
+//! one `request_totals` line on each reload and at the stop; a tenant's metrics count only the
+//! answers the edge admitted it for.
 //!
-//! The authenticator, the handlers, the door and the observer do no I/O: each takes
-//! one short lock, counts and queues its line, and one named thread writes the lines.
-//! A log reader that stops reading fills the queue; further event lines are dropped
-//! and counted, and the last [`RELOAD_ROOM`] places stay for reload and host lines. A
-//! stop waits [`DRAIN_GRACE`] for the queue and then leaves the writer to the
-//! process exit.
+//! The authenticator, the handlers, the door and the observer do no I/O: each takes one short
+//! lock, counts and queues its line, and one named thread writes the lines. When the log
+//! reader stops reading the queue fills; further event lines are dropped and counted, and the
+//! last [`RELOAD_ROOM`] places stay for reload and host lines. A stop waits [`DRAIN_GRACE`]
+//! for the queue, then leaves the writer to the process exit.
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};

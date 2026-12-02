@@ -1,6 +1,5 @@
-//! Requirement, decision, falsifier, cell and axis inventory checks, ported from the Python
-//! `inspect_inventories`, `traceability_errors` and the inventory half of `validate`. Each
-//! inventory must be contiguous from its first ID, meet its minimum count and carry no duplicate.
+//! Requirement, decision, falsifier, cell and axis inventory checks. Each inventory must be
+//! contiguous from its first ID, meet its minimum count and carry no duplicate.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,7 +8,7 @@ use super::patterns::{INVENTORIES, Patterns};
 
 /// The counts and the defined IDs of every inventory.
 pub(crate) struct Inventories {
-    /// Count of matches per label, in the Python insertion order the log check walks.
+    /// Count of matches per label, in the insertion order the log check walks.
     pub(crate) counts: Vec<(&'static str, usize)>,
     /// Defined IDs per prefix.
     defined: BTreeMap<&'static str, BTreeSet<String>>,

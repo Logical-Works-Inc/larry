@@ -295,7 +295,8 @@ pub trait MooWorkspaceAdapter {
     ) -> Result<ContinueOutcome, WorkspaceError>;
 }
 
-/// Honest disconnected boundary used until the real owner adapter is ready.
+/// The Moo adapter with no owner connected: it answers every request as
+/// `AwaitingDependency` and admits nothing.
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct MissingMooAdapter;

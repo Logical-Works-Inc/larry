@@ -1,9 +1,7 @@
 //! Seeded controls of `larry-rerank` without the model: each seed draws candidate sets, faults,
 //! bounds, receipt paths and engine scores, and the real parser, admission, ranking and receipt
-//! writer run against them with a seeded stand-in scorer. They port the four candidate controls
-//! of `tests/test_rerank_local.py` (larry#150) at seeded inputs instead of one fixed line, and
-//! add the bounds, ranking and receipt rules the Python suite never exercised. Source: the Python
-//! tool's messages, RFC 8259 (JSON text), POSIX `O_EXCL`. Requirement: every legal request ranks
+//! writer run against them with a seeded scorer double (larry#150). Source: RFC 8259 (JSON
+//! text), POSIX `O_EXCL`. Requirement: every legal request ranks
 //! like the reference and leaves a receipt `larry governance` admits; every illegal one is
 //! refused with its exact message and writes nothing.
 

@@ -37,6 +37,10 @@ use crate::faults::Faults;
 mod keyed;
 use keyed::{HOST, admitted_but_never_ticked, recover};
 
+/// The recovery window under journals that keep failing (larry#866).
+#[path = "sim_recovery/sim_window.rs"]
+mod window;
+
 /// What every simulation here returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

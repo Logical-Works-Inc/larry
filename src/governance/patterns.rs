@@ -1,5 +1,5 @@
 //! The governance regular expressions, compiled once per check, matched with CPython `re`
-//! semantics. Each pattern ports a Python `re` call of the checker larry#53 replaced.
+//! semantics (larry#53).
 //!
 //! Python's `\w` is `str.isalnum()` or `_`, its `\s` is `str.isspace()`; Rust's `\w` adds the
 //! combining marks and connector punctuation and drops the `No` numerals, and its `\s` lacks
@@ -30,7 +30,7 @@ pub(crate) struct Inventory {
     row: &'static str,
 }
 
-/// The five inventories, in the Python order.
+/// The five inventories, in report order.
 pub(crate) const INVENTORIES: [Inventory; 5] = [
     Inventory {
         prefix: "R",

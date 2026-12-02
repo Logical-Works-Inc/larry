@@ -3,8 +3,7 @@
 //! and trust that the gate changed nothing. Every run drives the shipped binary on a temporary
 //! copy of the governed files, from that copy's own directory, with a cleared environment.
 //!
-//! Source: the Python gate these replace (`tools/check_governance.py`, its CLI contract and
-//! messages), POSIX `rename(2)` atomicity for the killed write, and NIST/SEMATECH 7.2.6.2
+//! Source: POSIX `rename(2)` atomicity for the killed write, and NIST/SEMATECH 7.2.6.2
 //! (nearest-rank percentiles) for the latency figures. Requirement: a governed tree passes and
 //! prints its counts; a broken one fails with every error on stderr; the report digests exactly
 //! the governed documents; a stale page is refused until regenerated; a kill -9 mid-write
@@ -686,7 +685,7 @@ fn local_ci_runs_the_rust_gate_and_no_python_governance_lane() -> TestResult {
             !line.contains("check_governance") && !line.contains("generate.py"),
             "no Python governance lane: {line}"
         );
-        // larry#53's proof: local CI runs no Python at all once steps 2 and 3 land.
+        // larry#53: local CI runs no Python at all.
         assert!(
             !line.starts_with("python") && !line.contains(".py"),
             "no lane runs Python: {line}"

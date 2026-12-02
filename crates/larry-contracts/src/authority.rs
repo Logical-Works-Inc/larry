@@ -38,24 +38,17 @@ pub const MAX_DELEGATION_DEPTH: u8 = 3;
 
 /// A monotone generation of the authority state (R87, D48, E71).
 ///
-/// The epoch is revocation's **linearization point**. Everything admitted
-/// while the authority stood at epoch `N` belongs to generation `N`; moving
-/// the fence to a later epoch withdraws all of it at one total-order point,
-/// with no per-effect reconciliation and no window in which two effects
-/// admitted either side of the change can be compared as if they were the
-/// same decision.
+/// The epoch is revocation's linearization point. Everything admitted while the authority
+/// stood at epoch `N` belongs to generation `N`; moving the fence to a later epoch withdraws
+/// all of it at one total-order point, with no per-effect reconciliation.
 ///
-/// The type is deliberately *monotone*. It has no decrement, no arithmetic
-/// and no constructor that lowers a fence — the only movement this type
-/// offers is [`SecurityEpoch::successor`] and [`SecurityEpoch::later_of`],
-/// both of which only ever go up. That is the whole anti-replay rule for
-/// the epoch: a replayed old device, grant or policy snapshot reports an
-/// epoch the fence has already passed, and is absorbed rather than obeyed,
-/// so stale evidence can never independently authorize execution (E71).
+/// The type is monotone: no decrement, no arithmetic, no constructor that lowers a fence.
+/// [`SecurityEpoch::successor`] and [`SecurityEpoch::later_of`] only go up, so a replayed
+/// device, grant or policy snapshot reports an epoch the fence has passed and is absorbed,
+/// never obeyed (E71).
 ///
-/// The number is not a version and not a clock. It carries no unit, it moves
-/// only by explicit host action, and it never moves because time passed —
-/// which is precisely why a rolled-back clock extends nothing.
+/// The number is not a version and not a clock: it moves only by explicit host action, so a
+/// rolled-back clock extends nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(crate = "lgwks_std::json::serde"))]
@@ -119,9 +112,9 @@ impl fmt::Display for SecurityEpoch {
 
 /// One capability the estate can grant.
 ///
-/// The taxonomy is a design placeholder pending the Secure-Authority
-/// schema (D07: RBAC for administration plus resource/action/context
-/// capabilities for execution). It is an exhaustive enum, not a string.
+/// Secure-Authority owns the capability schema (D07: RBAC for administration plus
+/// resource/action/context capabilities for execution). This enum is Larry's typed,
+/// non-exhaustive view of it, not a string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]

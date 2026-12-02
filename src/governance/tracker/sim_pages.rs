@@ -1,7 +1,7 @@
 //! Adversarial controls of the tracker render, write and drift report (larry#554): hostile data,
 //! templates and pages, and counts at the edges of their types.
-//! Source: the Python generator the tracker replaced, CWE-59 and CWE-400. Requirement: every
-//! failure names its file, and the drift report names the exact mismatch.
+//! Source: CWE-59 and CWE-400. Requirement: every failure names its file, and the drift report
+//! names the exact mismatch.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt as _, symlink};

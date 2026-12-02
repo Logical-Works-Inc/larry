@@ -34,6 +34,7 @@ use lgwks_bot::kernel::journal::JournalError;
 use super::ExecError;
 use super::gate::{lease_start, session_settings, with_expiry};
 use super::journal_key::HostKey;
+use super::ledger::Ledger;
 use crate::faults::{Fault, Faults};
 
 /// The directory under the state directory that holds the task journals.
@@ -44,8 +45,8 @@ const JOURNAL_EXT: &str = "journal";
 const RECOVERED_EXT: &str = "recovered";
 /// The extension a journal whose bytes the store refused is kept under.
 const REFUSED_EXT: &str = "refused";
-/// The most journals one start recovers, in name order; the rest wait for the
-/// next start, so a backlog never stalls a task without bound.
+/// The most journals one start recovers, fewest failed attempts first; the rest
+/// wait for the next start, so a backlog never stalls a task without bound.
 const MAX_RECOVERED: usize = 1024;
 
 /// The extension of a run's liveness lock (larry#456).
@@ -391,7 +392,9 @@ impl Recovery {
 }
 
 /// Recovers every task journal a killed executor left under `state`, at most
-/// [`MAX_RECOVERED`] in name order.
+/// [`MAX_RECOVERED`], ordered by the failed attempts `ledger` records and then by name: a
+/// journal kept for a passing fault waits behind every one tried fewer times, so kept ones
+/// never fill the window ahead of a fresh one and take turns among themselves (larry#866).
 ///
 /// A journal another executor still holds is skipped: its lock is the proof
 /// it is live. A recovered journal is kept as `<task>.recovered`; one whose
@@ -405,12 +408,13 @@ impl Recovery {
 /// # Errors
 ///
 /// [`ExecError::Journals`] when the directory cannot be listed or a journal
-/// cannot be renamed.
+/// cannot be renamed, and the ledger's error when the attempts cannot be read or written.
 pub(super) fn recover(
     faults: &Faults,
     state: &Path,
     policy: &BTreeSet<Scope>,
     key: &HostKey,
+    ledger: &Ledger,
 ) -> Result<Recovery, ExecError> {
     let mut recovery = Recovery::default();
     let listing = match std::fs::read_dir(state.join(JOURNALS_DIR)) {
@@ -424,8 +428,57 @@ pub(super) fn recover(
     // The recovery's own open is the liveness proof, so a lock another executor
     // takes between the listing and the open is still respected.
     paths.retain(|path| path.extension() == Some(OsStr::new(JOURNAL_EXT)));
-    paths.sort();
+    let attempts = ledger.recovery_attempts()?;
+    // A journal never tried has no row, and `None` sorts first.
+    paths.sort_by_cached_key(|path| {
+        let tried = task_of(path).and_then(|task| attempts.get(&task).copied());
+        (tried, path.clone())
+    });
     paths.truncate(MAX_RECOVERED);
+    sweep_window(&mut recovery, faults, paths, policy, key)?;
+    note_attempts(&recovery, state, ledger, attempts.into_keys())?;
+    Ok(recovery)
+}
+
+/// The task a journal path names, as the ledger keys it.
+fn task_of(path: &Path) -> Option<String> {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+}
+
+/// Records one sweep in `ledger`: each journal it kept counts one more attempt, and each task
+/// of `recorded` whose journal is gone (set aside, or settled since) loses its row.
+fn note_attempts(
+    recovery: &Recovery,
+    state: &Path,
+    ledger: &Ledger,
+    recorded: impl Iterator<Item = String>,
+) -> Result<(), ExecError> {
+    let kept: Vec<String> = recovery
+        .kept
+        .iter()
+        .filter_map(|kept| task_of(&kept.path))
+        .collect();
+    let mut gone = Vec::new();
+    for task in recorded {
+        if !journal_path(state, &task)
+            .try_exists()
+            .map_err(ExecError::Journals)?
+        {
+            gone.push(task);
+        }
+    }
+    ledger.note_recovery(&kept, &gone)
+}
+
+/// Recovers each journal of one start's window, in its order.
+fn sweep_window(
+    recovery: &mut Recovery,
+    faults: &Faults,
+    paths: Vec<PathBuf>,
+    policy: &BTreeSet<Scope>,
+    key: &HostKey,
+) -> Result<(), ExecError> {
     for path in paths {
         // A live run holds its lock for its whole life; one that finished removed its journal
         // before its lock, so a journal gone once the lock is held settled on its own (larry#456).
@@ -440,7 +493,7 @@ pub(super) fn recover(
             }
         };
         if !path.try_exists().map_err(ExecError::Journals)?
-            || !set_aside(&mut recovery, faults, path, policy, key)?
+            || !set_aside(recovery, faults, path, policy, key)?
         {
             continue;
         }
@@ -450,7 +503,7 @@ pub(super) fn recover(
         }
         recovery.set_aside = recovery.set_aside.saturating_add(1);
     }
-    Ok(recovery)
+    Ok(())
 }
 
 /// Recovers the one journal `task_id` left, on a host whose sweep ran at an earlier start: a

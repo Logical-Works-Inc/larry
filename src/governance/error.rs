@@ -1,5 +1,5 @@
 //! Why `larry governance` could not check at all: each refusal is a typed variant, printed as the
-//! text the Python checker raised for the same case, so the one-error report keeps its wording.
+//! the one error line of the report.
 
 use std::io;
 

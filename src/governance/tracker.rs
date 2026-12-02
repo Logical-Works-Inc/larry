@@ -1,6 +1,6 @@
 //! The progress tracker: `tools/tracker/tracker.json` rendered into `template.html` as
-//! `index.html`, byte-identical to the Python generator it replaced, and the drift checks the
-//! governance gate runs on it. Writes are atomic, so a killed write leaves the previous whole page.
+//! `index.html`, and the drift checks the governance gate runs on it. Writes are atomic, so a
+//! killed write leaves the previous whole page.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -274,7 +274,7 @@ fn spec_rows(spec: &str, patterns: &Patterns, row: &lgwks_std::pattern::Regex) -
     found
 }
 
-/// `[item.get("id") for item in data.get(key, [])]`, each id as its Python `repr` so a string
+/// The `id` of each item under `key`, each as its CPython `repr` so a string
 /// id compares by value and any other id (`None`, a number) can never equal a declared one.
 fn ids_of(data: &Value, key: &str, patterns: &Patterns) -> Vec<String> {
     let Some(items) = data.get(key).and_then(Value::as_array) else {
@@ -298,7 +298,7 @@ fn or_none(items: &[String]) -> String {
     }
 }
 
-/// `total == count` as Python compares a `json.load` value with an `int`: an integer or an
+/// `total == count` as CPython compares a `json.load` value with an `int`: an integer or an
 /// integral float equal to `count`. A boolean is not a count here (ADR 0010).
 fn counts_equal(total: Option<&Value>, count: usize) -> bool {
     let Some(value) = total else {

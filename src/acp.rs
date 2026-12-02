@@ -2,32 +2,29 @@
 //! surface Harbor's generic `acp` agent runs Terminal-Bench 2.0 tasks through,
 //! beside Claude Code, Codex CLI and OpenHands, with no Python anywhere.
 //!
-//! Written from the Agent Client Protocol, protocol version 1: `initialize`
-//! (version negotiation and capabilities), `session/new` (an absolute `cwd`, the
-//! `mcpServers` list, a unique session id), `session/prompt` (content blocks in,
-//! `session/update` notifications out, one `stopReason` back), the
-//! `session/cancel` notification and `session/close` (`sessionCapabilities.close`,
-//! stabilized 2026-04-23), which stops the session's prompts and frees its slot. A prompt runs one terminal session
-//! (`executor::run_session`): every command is a `tool_call` of kind `execute`
-//! and its `tool_call_update`, the model's summary is an `agent_message_chunk`,
-//! and the result's `_meta.larry.report` is the sealed report `larry verify` checks.
+//! The Agent Client Protocol, version 1: `initialize` (version negotiation and capabilities),
+//! `session/new` (an absolute `cwd`, the `mcpServers` list, a unique session id),
+//! `session/prompt` (content blocks in, `session/update` notifications out, one `stopReason`
+//! back), the `session/cancel` notification and `session/close`
+//! (`sessionCapabilities.close`), which stops the session's prompts and frees its slot. A
+//! prompt runs one terminal session (`executor::run_session`): every command is a `tool_call`
+//! of kind `execute` and its `tool_call_update`, the model's summary is an
+//! `agent_message_chunk`, and the result's `_meta.larry.report` is the sealed report
+//! `larry verify` checks.
 //!
 //! Nothing runs before the client answers `session/request_permission` (larry#507,
-//! `permission`). A command runs on this host only where the host proves a
-//! container; otherwise it runs in a confined copy of the session's directory,
-//! and the change reaches the directory only after a second ask.
+//! `permission`). A command runs on this host only where the host proves a container;
+//! otherwise it runs in a confined copy of the session's directory, and the change reaches the
+//! directory only after a second ask.
 //!
-//! Larry connects to none of the `mcpServers` a client names and advertises no
-//! authentication method, no `loadSession`, and no image or audio input. Framing
-//! and envelope checks are `larry mcp`'s own (`mcp::wire`). A reader thread holds
-//! the input so a `session/cancel` lands while a prompt runs: it numbers each
-//! prompt and binds a cancel to the prompt it follows, so a queued prompt never
-//! clears a running one's cancel, and it logs one line on standard error, which
-//! ACP leaves to the agent. End of input, or a reply that cannot be written,
-//! abandons every live session so a client that dies stops its runs (larry#338).
-//! The inbox between the two holds at most 64 frames, so a client that floods
-//! while a prompt runs waits on its own pipe; a process holds at most 16 open sessions, and a
-//! closed session holds none (larry#411).
+//! Larry connects to none of the `mcpServers` a client names and advertises no authentication
+//! method, no `loadSession`, and no image or audio input. Framing and envelope checks are
+//! `larry mcp`'s own (`mcp::wire`). A reader thread holds the input so a `session/cancel`
+//! lands while a prompt runs: it numbers each prompt and binds a cancel to the prompt it
+//! follows, and logs one line on standard error. End of input, or a reply that cannot be
+//! written, abandons every live session (larry#338). The inbox holds at most 64 frames, so a
+//! flooding client waits on its own pipe; a process holds at most 16 open sessions
+//! (larry#411).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};

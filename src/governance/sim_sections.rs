@@ -1,8 +1,8 @@
 //! Adversarial controls of the pieces `validate` reads a section with (larry#554): the heading
 //! search, the execution section and its allocation, the crash plan and the report body.
-//! Source: GOVERNANCE.md, "What the executable gates check", and the Python checker larry#53
-//! replaced. Requirement: a lookalike heading, a second crash line, a repeated case or an
-//! unknown case is read exactly as the checker names it.
+//! Source: GOVERNANCE.md, "What the executable gates check" (larry#53). Requirement: a lookalike
+//! heading, a second crash line, a repeated case or an unknown case is read exactly as the
+//! checker names it.
 
 use std::collections::BTreeSet;
 

@@ -1,37 +1,31 @@
-//! A terminal session (larry#93): the model works in one directory by choosing
-//! one step per reply, until it says it is done. This is what a
-//! Terminal-Bench task asks of an agent, and what `larry acp` runs for Harbor.
+//! A terminal session (larry#93): the model works in one directory, choosing one step per
+//! reply until it says it is done; what a Terminal-Bench task asks of an agent, and what
+//! `larry acp` runs for Harbor.
 //!
-//! The session passes the executor's admission gate, like every task: its setup, each
-//! model call, each approved step and the apply of its change are each one displayed
-//! `WorkProposal` and effect on the session's runtime (larry#771, ADR 0201). Run on the host (`larry acp`) it needs every executor
-//! scope, `model.command` among them, which no default policy holds, so it runs
-//! only where an operator has granted it, as for a Harbor task container that
-//! isolates the commands. Run isolated (the terminal frontend, larry#243) every
-//! command runs in a confined copy of the folder (`super::island`), and the
-//! folder changes only when the person approves the diff the session ends with;
-//! the default policy suffices. Either way the model is told its directory is
-//! `.`, and what it observes passes `super::redact` first (larry#589).
-//! Each reply is one step: on a route that takes function tools one call of
-//! `shell`, `read`, `edit`, `apply_patch` or `done` (ADR 0185), otherwise
-//! exactly one JSON object: `{"command": "<sh -c text>"}`,
+//! The session passes the executor's admission gate: its setup, each model call, each approved
+//! step and the apply of its change are each one displayed `WorkProposal` and effect on the
+//! session's runtime (larry#771, ADR 0201). On the host (`larry acp`) it needs every executor
+//! scope, `model.command` among them, which no default policy holds, so it runs only where an
+//! operator granted it (a Harbor task container isolates the commands). Isolated (the terminal
+//! frontend, larry#243) every command runs in a confined copy of the folder (`super::island`),
+//! the folder changes only when the person approves the closing diff, and the default policy
+//! suffices. The model is told its directory is `.`, and what it observes passes
+//! `super::redact` first (larry#589).
+//!
+//! Each reply is one step: on a route with function tools one call of `shell`, `read`, `edit`,
+//! `apply_patch` or `done` (ADR 0185), otherwise one JSON object: `{"command": "<sh -c text>"}`,
 //! `{"read": "<path>"}`, `{"edit": {"path", "old", "new", "expect_digest"}}`,
-//! `{"patch": {"text", "expect_digests"}}` or `{"done": "<summary>"}`. The
-//! report's `session.protocol` names which.
-//! Each command runs in its own process group under the
-//! executor's timeout, tracked in the ledger so a kill -9 is reaped by the next
-//! start; the model sees the exit status and, of each stream, the first 2 KiB
-//! and the last 6 KiB with the count cut between them (larry#512). A read shows
-//! the file's BLAKE3 digest and its first 4 KiB (larry#586). An edit applies
-//! only to the file that still has that digest (larry#606).
-//! Auto-compaction (`super::compact`, larry#235) keeps every request inside the
-//! model's window, so the length of the conversation never stops a session. The
-//! loop (`super::session_turn`) stops at the model's `done`, at 256 steps, at
-//! three refused replies in a row, at a model refusal, or at a cancellation
-//! checked before every model call and every step and polled while a command
-//! runs: the person's cancel kills the running command's process group and the
-//! report counts it interrupted (larry#242). The sealed report records every
-//! command in `results`, every read and edit in `changes`, and what compaction did.
+//! `{"patch": {"text", "expect_digests"}}` or `{"done": "<summary>"}`; the report's
+//! `session.protocol` names which. Each command runs in its own process group under the
+//! executor's timeout, tracked in the ledger so the next start reaps it after a kill -9; the
+//! model sees the exit status and each stream's first 2 KiB and last 6 KiB (larry#512). A read
+//! shows the file's BLAKE3 digest and first 4 KiB (larry#586); an edit applies only to a file
+//! that still has that digest (larry#606). Auto-compaction (`super::compact`, larry#235) keeps
+//! each request inside the model's window. The loop (`super::session_turn`) stops at `done`, at
+//! 256 steps, at three refused replies in a row, at a model refusal, or at a cancellation
+//! (checked before every model call and step, polled while a command runs, killing its process
+//! group and counted interrupted, larry#242). The sealed report records every command in
+//! `results`, every read and edit in `changes`, and what compaction did.
 
 use std::cell::OnceCell;
 use std::path::Path;
