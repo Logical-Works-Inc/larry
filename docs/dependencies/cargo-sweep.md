@@ -31,7 +31,8 @@ owns nothing; any other crate only with a `gap` issue on its manifest line. Labe
 | `rmcp =3.8.0` (`server`, `transport-io`), deps at `opt-level 3` | 62 | 69.5 s | 545 MB | resolves |
 | Larry's estate set + `lgwks_bot =7.1.1` (`edge`, `script`), 2026-11-08; Larry ships on 8.2.0 | 220 (111 without) | 35.8 s (22.7 s) | 1.08 GB | resolves; `edge` alone compiles from 8.0.1 |
 | Historical larry#88 branch on `lgwks_bot =8.0.1` (`edge`, `signal`), `cargo build --bins`, load 10.4, 2026-11-09 | 225 | 45.97 s | 998 MB | historical, not the shipped pin set |
-| Larry's branch for larry#293 on `lgwks_ast =6.0.3` (`lang-rust`), `env -u CARGO_BUILD_BUILD_DIR cargo build --bins --locked --target-dir <fresh>`, 2026-11-17; the tree without the edge measured 230.8 s on 214 crates the same day | 228 (214 without) | 406.7 s, load 5.75 to 10.55 on 4 cores (73% CPU) | 598 MB | resolves; `larry governance`'s temp-path rule p50 279.5 ms, p95 282.8 ms, p99 356.1 ms per check over the root's `src` and `tests` (ADR 0061) |
+| Larry's branch for larry#293 on `lgwks_ast =6.0.3` (`lang-rust`), `env -u CARGO_BUILD_BUILD_DIR cargo build --bins --locked --target-dir <fresh>`, 2026-11-17; | 228 (214 without) | 406.7 s, load 5.75 to 10.55 on 4 cores (73% CPU) | 598 MB | resolves; `larry governance`'s temp-path rule p50 279.5 ms, p95 282.8 ms, |
+| the tree without the edge measured 230.8 s on 214 crates the same day |  |  |  | p99 356.1 ms per check over the root's `src` and `tests` (ADR 0061) |
 | Larry shipped pins 5.0.0 / 10.0.3 / 6.1.1 / 8.0.0, fresh target on Toronto, 2026-11-26 | 217 | 124.94 s | 666.4 MiB (682,440 KiB) | resolves; `lgwks-box` cache enabled |
 | Larry shipped pins 5.1.0 / 10.0.3 / 6.1.1 / 8.0.0 (larry#510, ADR 0170), fresh target on Toronto, 2026-11-28 | 217 | 515.95 s at load 27 on 8 cores, not comparable with the row above | 1,322 MiB (1,353,936 KiB) | resolves; the lock moves `lgwks_std` and `ureq` (3.5.2) and adds no crate |
 
@@ -66,12 +67,15 @@ printed `elapsed_seconds=124.94 peak_rss_kib=682440` on Toronto with the box cac
 | Row-level tenancy | **planned (#89)**: Loco `multi-tenancy`, Postgres RLS backstop | developer discipline alone |
 | MCP stdio (Face 3) | forge-mcp server ported onto `lgwks_std::json` | `rmcp`: 62 crates for JSON-RPC we own |
 | MCP remote, Streamable HTTP and OAuth (Face 2) | `rmcp` | stdio port: carries no transport or OAuth |
-| Sandboxed execution | Nova (crates#846); code mode (a program the model wrote, larry#828, ADR 0232): `wasmi` over the pinned quickjs-ng module and `ruzstd`, gap crates#1183, +10 crates, cold +45.3 s and +2.3 s | forge stations: interim, Apple `container` only; for code mode `rquickjs` (its interrupt misses long built-ins), `boa_engine` (memory growth aborts), `wasmtime` (111 crates, 1.8 s start) |
+| Sandboxed execution | Nova (crates#846); code mode (a program the model wrote, larry#828, ADR 0232): `wasmi` over the pinned quickjs-ng module and `ruzstd`, gap crates#1183, +10 crates, | forge stations: interim, Apple `container` only; for code mode `rquickjs` (its interrupt misses long built-ins), `boa_engine` (memory growth aborts), |
+|  | cold +45.3 s and +2.3 s | `wasmtime` (111 crates, 1.8 s start) |
 | Terminal commands, interim kernel confinement (larry#243, ADR 0046) | host `sandbox-exec` (macOS), `setpriv --landlock` (Linux), gap crates#1075 | host-wide `model.command`: refused |
 | Executor process groups, orphan reaping (larry#85) | `lgwks_std::process` | processkit: kill-on-drop dies with its owner under kill -9 |
 | Workspace directory mode reset before removal (larry#334, #366) | `lgwks_std::fs::capability::Dir` holds the walk; `rustix` =1.1.6 `openat`/`chmodat` until the estate adds a mode-reset call, gap crates#1113 | `std::fs::set_permissions` by path: follows a link swapped in after the check (CWE-367, CWE-59) |
-| Executor ledger of live groups (larry#85); answers of retired runs in `larry-runtime` (larry#786, ADR 0220: that crate goes from 41 to 47 crates, cold build 289.8 s to 303.7 s, median of 3, Oracle, load 9 to 14) | `lgwks_deps` `sqlite` | a pid file: no start instant, so a reused pid reads as live; answers in memory: grow with every run; `RecordJournal::continue_with`: keeps every superseded file (crates#1180) |
-| Typed errors | the estate's `lgwks_macros::Error` derive (`Display`, `Error`, `From`; a `#[from]` or `#[source]` field is the source, lgwks_ast 6.1.1 `error_derive/parse.rs`), on every error type since larry#435; `RouteError`, `RerankError` (an `Option` source) and `mutants::Fault` (a source inside a non-`Error` field) keep hand-written impls | `thiserror` (removed larry#339: its gap #842 closed) |
+| Executor ledger of live groups (larry#85); answers of retired runs in `larry-runtime` (larry#786, ADR 0220: that crate goes from 41 to 47 crates, cold build 289.8 s to 303.7 s, | `lgwks_deps` `sqlite` | a pid file: no start instant, so a reused pid reads as live; answers in memory: grow with every run; |
+| median of 3, Oracle, load 9 to 14) |  | `RecordJournal::continue_with`: keeps every superseded file (crates#1180) |
+| Typed errors | the estate's `lgwks_macros::Error` derive (`Display`, `Error`, `From`; a `#[from]` or `#[source]` field is the source, lgwks_ast 6.1.1 `error_derive/parse.rs`), on every error type since larry#435; | `thiserror` (removed larry#339: its gap #842 closed) |
+|  | `RouteError`, `RerankError` (an `Option` source) and `mutants::Fault` (a source inside a non-`Error` field) keep hand-written impls |  |
 | Memory, durable product state | Logical-DB | any substitute store: refused |
 
 Gap issues (logicalworks-crates): #848 web layer; #849 SQLite lane; #850 remote MCP; #846 Nova; #1113 mode
@@ -110,11 +114,4 @@ Model held constant, harness the only variable. Reported: pass rate, cost per ac
 p50/p95/p99, peak RSS, approvals seen, and receipt completeness, which only Larry can score. Built against a
 seeded mock model endpoint first; scored runs need model spend (larry#72).
 
-## Nine axes
-
-Frontier: each row names the alternative it beat. Hyperscale: Loco payload and timeout limits over the
-runtime's bounds; 10,000 req/s target with p50/p95/p99. Idiomatic: typed errors, no lint lowered.
-Generalized: one engine per binary, Postgres through the same sqlx path. Decoupled: one owner per row.
-Ephemeral: Loco state is rebuildable; the journal is the record. Portable: pure-Rust estate edges; bundled
-SQLite. Multi-tenant: tenant from authenticated data, run-table tenant check, RLS backstop. Fastest:
-measured above; every new edge re-measured in its own PR.
+The nine axes this sweep is judged on are in [its axes page](/docs/dependencies/cargo-sweep-axes.md).

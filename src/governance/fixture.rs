@@ -32,6 +32,9 @@ requirements, decisions, falsifiers, cells and axes.\n";
 /// The codebook index; its rows live in its part under `docs/codebook/` (larry#763).
 const CODEBOOK: &str = "# Larry codebook\n\nOne part per organ, [serve](/docs/codebook/serve.md) \
 first.\n";
+/// The invariants index; its rules live in its part under `docs/invariants/` (larry#871).
+const INVARIANTS: &str = "# Larry invariants\n\nOne part per organ, \
+[general](/docs/invariants/general.md) first.\n";
 /// The tracker template; the page is its render, which the caller writes.
 const TEMPLATE: &str = "<!doctype html>\n<script>const tracker = __TRACKER_DATA__;</script>\n";
 
@@ -54,8 +57,8 @@ pub(crate) fn governed(root: &Path, retained: &Path) -> io::Result<()> {
     write(root, "tools/tracker/template.html", TEMPLATE)
 }
 
-/// The eight top-level documents, in the checker's load order.
-fn documents() -> [(&'static str, String); 8] {
+/// The nine top-level documents, in the checker's load order.
+fn documents() -> [(&'static str, String); 9] {
     [
         (
             "README.md",
@@ -86,6 +89,7 @@ fn documents() -> [(&'static str, String); 8] {
         ("log.md", document("log", LOG)),
         ("specification.md", document("specification", SPECIFICATION)),
         ("CODEBOOK.md", document("codebook", CODEBOOK)),
+        ("INVARIANTS.md", document("invariants", INVARIANTS)),
     ]
 }
 
@@ -97,6 +101,13 @@ fn parts() -> Vec<(String, String)> {
             document(
                 "serve",
                 "# Larry codebook: serve\n\n| `serve` | The host |\n",
+            ),
+        ),
+        (
+            String::from("docs/invariants/general.md"),
+            document(
+                "general",
+                "# Larry invariants: general\n\n- A fixture rule. Why: the gate reads it.\n",
             ),
         ),
         (

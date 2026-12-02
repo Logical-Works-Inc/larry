@@ -10,9 +10,18 @@ use lgwks_std::hash;
 use super::sim_support::Scratch;
 use super::{check, fixture, tracker};
 
+#[path = "../../tests/support/governed_whole.rs"]
+mod governed_whole;
+
 /// The repository root, the directory this crate is built from.
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The whole ship checklist: its index, then each part, every line joined with its
+/// continuations (larry#871).
+fn ship_checklist() -> Result<String, Box<dyn std::error::Error>> {
+    governed_whole::whole(root(), "docs/product/SHIP.md", "docs/product/ship")
 }
 
 /// The product's retained receipts: the checker's one home for the pinned receipt identity.
@@ -441,7 +450,7 @@ fn section<'text>(checklist: &'text str, title: &str) -> Vec<&'text str> {
 /// the TUI line first and ticked, the Mac app before the phone apps, and every open line its proof.
 #[test]
 fn the_ship_checklist_keeps_the_frontend_order() -> Result<(), Box<dyn std::error::Error>> {
-    let checklist = std::fs::read_to_string(root().join("docs/product/SHIP.md"))?;
+    let checklist = ship_checklist()?;
     let lines = section(&checklist, "Human frontend");
     let at = |needle: &str| lines.iter().position(|line| line.contains(needle));
     assert!(
@@ -635,7 +644,7 @@ fn the_cargo_sweep_names_every_locked_estate_release() -> Result<(), Box<dyn std
     }
     let plan = std::fs::read_to_string(root().join("docs").join("product").join("README.md"))?;
     let manifest = std::fs::read_to_string(root().join("Cargo.toml"))?;
-    let ship = std::fs::read_to_string(root().join("docs").join("product").join("SHIP.md"))?;
+    let ship = ship_checklist()?;
     let missing = missing_estate_pins(&lock, &sweep, &plan, &manifest, &ship);
     assert!(
         missing.is_empty(),

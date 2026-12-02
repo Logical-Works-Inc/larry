@@ -19,7 +19,8 @@ This package refines Larry PR #1 with source-grounded implementation contracts i
 
 ## The finding that determines the rest
 
-In the inspected Forge snapshot, the CLI/TUI run path still builds `HarnessRuntime` from a file explicitly marked deprecated. The newer `RunCoordinator` path exists separately, with a `printf` execution backend and output-string protocol decisions. A replacement's type names, documentation and local tests therefore cannot establish that users execute through its intended semantics. The source evidence and limits are in `docs/01-source-review.md`.
+In the inspected Forge snapshot, the CLI/TUI run path still builds `HarnessRuntime` from a file explicitly marked deprecated. The newer `RunCoordinator` path exists separately, with a `printf` execution backend and output-string protocol decisions.
+A replacement's type names, documentation and local tests therefore cannot establish that users execute through its intended semantics. The source evidence and limits are in `docs/01-source-review.md`.
 
 The proposed remedy is not another broad framework. Freeze owner boundaries, request/effect identity, atomic admission, resource conservation, cancellation settlement, evidence semantics and change compatibility. Require every replacement to reach the real user route and pass the counterexample that motivated it.
 

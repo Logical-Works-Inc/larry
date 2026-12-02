@@ -26,6 +26,10 @@ pub(crate) const FIELDS: [&str; 10] = [
 /// enforced here since larry#155 split every document past it.
 pub(crate) const MAX_LINES: usize = 120;
 
+/// The most characters a governed line holds outside fenced code, so the line law is never met
+/// by packing many rules onto one line (larry#871).
+pub(crate) const MAX_WIDTH: usize = 400;
+
 /// The heading IDs of each document a fragment link has named so far, computed once per check.
 pub(crate) type HeadingCache = BTreeMap<String, BTreeSet<String>>;
 
@@ -107,6 +111,9 @@ fn frontmatter_field(line: &str) -> Option<(&str, &str)> {
 pub(crate) struct Structure {
     /// Lines outside every fenced code block.
     visible: Vec<String>,
+    /// Each visible line wider than `MAX_WIDTH` characters: its 1-based number and its width;
+    /// a fenced line is code and passes at any width (larry#871).
+    wide: Vec<(usize, usize)>,
     /// The first token of each opening fence's info string, `""` when none.
     languages: Vec<String>,
     /// Fence errors, in report order.
@@ -132,10 +139,15 @@ pub(crate) fn markdown_structure(text: &str, patterns: &Patterns) -> Structure {
     let mut visible = Vec::new();
     let mut languages = Vec::new();
     let mut errors = Vec::new();
+    let mut wide = Vec::new();
     let mut opened: Option<(char, usize)> = None;
-    for line in pystr::splitlines(text) {
+    for (index, line) in pystr::splitlines(text).into_iter().enumerate() {
         let Some((marker, suffix)) = patterns.fence_parts(line) else {
             if opened.is_none() {
+                let width = line.chars().count();
+                if width > MAX_WIDTH {
+                    wide.push((index.saturating_add(1), width));
+                }
                 visible.push(String::from(line));
             }
             continue;
@@ -164,6 +176,7 @@ pub(crate) fn markdown_structure(text: &str, patterns: &Patterns) -> Structure {
     }
     Structure {
         visible,
+        wide,
         languages,
         errors,
     }
@@ -189,6 +202,9 @@ pub(crate) fn document_errors(
         ));
     }
     let structure = markdown_structure(text, patterns);
+    errors.extend(structure.wide.iter().map(|&(line, width)| {
+        format!("{name}:{line}: {width} characters, over the {MAX_WIDTH}-character line width")
+    }));
     errors.extend(
         structure
             .errors
