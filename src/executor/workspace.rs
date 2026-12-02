@@ -188,11 +188,15 @@ impl Workspace {
     }
 
     /// Streams git's staged diff against `base` into a sink. The diff is never buffered whole,
-    /// and git's stderr is kept to `STDERR_LIMIT` bytes and drained past it.
+    /// and git's stderr is kept to `STDERR_LIMIT` bytes and drained past it. `--binary` carries
+    /// each binary file whole: without it a binary file is one "Binary files differ" line that
+    /// `git apply` refuses, and the atomic apply drops every other file of the change with it
+    /// (larry#904).
     fn stream_diff(&self, base: &str) -> Result<Diff, ExecError> {
         let mut command = self.bound_command(&[
             OsStr::new("diff"),
             OsStr::new("--cached"),
+            OsStr::new("--binary"),
             OsStr::new("--no-color"),
             OsStr::new("--no-ext-diff"),
             OsStr::new(base),

@@ -450,6 +450,66 @@ fn sim_snapshot_folder_config_cannot_run_a_program() -> TestResult {
     Ok(())
 }
 
+/// `words` seeded 64-bit words from `state` (a PCG step), led by a NUL so git classes the file as
+/// binary; `state` moves on, so each call draws new bytes.
+fn binary_bytes(state: &mut u64, words: usize) -> Vec<u8> {
+    let mut bytes = vec![0_u8, 0xff];
+    for _ in 0..words {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        bytes.extend_from_slice(&state.to_le_bytes());
+    }
+    bytes
+}
+
+/// A change that holds binary files goes back whole: a new binary file the commands made (the
+/// `__pycache__` a test run leaves), a binary file they rewrote and a text edit all land in the
+/// folder byte for byte. Without the binary payload in the sealed diff, git refuses the hunk and
+/// the atomic apply drops the text edit with it (larry#904, git-diff(1) `--binary`).
+#[test]
+fn sim_a_change_with_binary_files_goes_back_whole() -> TestResult {
+    let path = path_env()?;
+    for seed in 0..SEEDS {
+        let mut draw = seed;
+        let (root, state) = (scratch("binary-origin")?, scratch("binary-state")?);
+        std::fs::write(root.join("solve.py"), "def solve():\n    pass\n")?;
+        std::fs::write(root.join("logo.bin"), binary_bytes(&mut draw, 8))?;
+        let (workspace, _) = Workspace::snapshot(&state, &root, "binary", &path)?;
+        let tree = workspace.path();
+        std::fs::write(tree.join("solve.py"), "def solve():\n    return 42\n")?;
+        let logo = binary_bytes(&mut draw, 12);
+        std::fs::write(tree.join("logo.bin"), &logo)?;
+        std::fs::create_dir_all(tree.join("__pycache__"))?;
+        let cache = binary_bytes(&mut draw, 64);
+        std::fs::write(tree.join("__pycache__").join("solve.pyc"), &cache)?;
+        let diff = workspace
+            .diff(&workspace.head()?)?
+            .ok_or("the work tree is gone")?;
+        let tag = format!("seed {seed}");
+        assert!(!diff.truncated, "{tag}: the change is under the bound");
+        workspace
+            .apply(&root, &diff)
+            .map_err(|fault| format!("{tag}: the change was not applied: {fault}"))?;
+        assert_eq!(
+            std::fs::read_to_string(root.join("solve.py"))?,
+            "def solve():\n    return 42\n",
+            "{tag}: the text edit landed"
+        );
+        assert_eq!(
+            std::fs::read(root.join("logo.bin"))?,
+            logo,
+            "{tag}: rewritten binary"
+        );
+        assert_eq!(
+            std::fs::read(root.join("__pycache__").join("solve.pyc"))?,
+            cache,
+            "{tag}: new binary"
+        );
+    }
+    Ok(())
+}
+
 /// A repository git cannot read is refused with git's own refusal; it is not walked, which
 /// would copy the build output its ignore rules hide.
 #[test]
