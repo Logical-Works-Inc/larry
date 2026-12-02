@@ -23,9 +23,10 @@ use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapsh
 use crate::error::RuntimeError;
 use crate::protocol::{MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, ProtocolVersionRange};
 use crate::{
-    DEFAULT_ADMISSION_LEASE, DEFAULT_JOURNAL_BYTES, MAX_ADMISSION_LEASE, MAX_DISPLAY_GRANTS,
-    MAX_JOURNAL_BYTES, MAX_JOURNAL_CAPACITY, MAX_JOURNAL_ENTRIES, MAX_PENDING_QUESTIONS,
-    MAX_RUN_CAPACITY, MAX_RUNS_PER_TICK, MAX_SKEW_BOUND, MAX_TENANTS, MAX_TRACKED_RUNS,
+    DEFAULT_ADMISSION_LEASE, DEFAULT_JOURNAL_BYTES, DEFAULT_QUESTION_HORIZON, MAX_ADMISSION_LEASE,
+    MAX_DISPLAY_GRANTS, MAX_JOURNAL_BYTES, MAX_JOURNAL_CAPACITY, MAX_JOURNAL_ENTRIES,
+    MAX_PENDING_QUESTIONS, MAX_QUESTION_HORIZON, MAX_RUN_CAPACITY, MAX_RUNS_PER_TICK,
+    MAX_SKEW_BOUND, MAX_TENANTS, MAX_TRACKED_RUNS,
 };
 
 /// The runtime's configuration: the pinned snapshots and the bounds.
@@ -89,6 +90,9 @@ pub struct RuntimeSettings {
     /// The admission lease a host mints its validity from. The executor's gate
     /// reads it instead of keeping a constant of its own.
     pub lease: Duration,
+    /// How far past its asking a question may expire (larry#867). An `Ask`
+    /// past it is refused typed, so no question parks a pending slot forever.
+    pub question_horizon: Duration,
 }
 
 impl RuntimeSettings {
@@ -125,6 +129,7 @@ impl RuntimeSettings {
             min_protocol_version: MIN_PROTOCOL_VERSION,
             max_protocol_version: MAX_PROTOCOL_VERSION,
             lease: DEFAULT_ADMISSION_LEASE,
+            question_horizon: DEFAULT_QUESTION_HORIZON,
         }
     }
 
@@ -208,6 +213,12 @@ impl RuntimeSettings {
             self.lease.as_secs(),
             1,
             MAX_ADMISSION_LEASE.as_secs(),
+        )?;
+        in_range(
+            "question_horizon_secs",
+            self.question_horizon.as_secs(),
+            1,
+            MAX_QUESTION_HORIZON.as_secs(),
         )?;
         in_range(
             "min_protocol_version",
