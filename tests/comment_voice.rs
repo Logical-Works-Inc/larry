@@ -27,6 +27,8 @@ const PHRASES: &[&str] = &[
     "python report",
     "as the python",
     "as python did",
+    // A deferral the Director's newer order settled (2026-10-26, larry#68).
+    "left open by the director",
 ];
 
 /// Words refused only as whole words (no letter, digit or underscore on either side).
