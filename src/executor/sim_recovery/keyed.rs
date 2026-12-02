@@ -33,9 +33,16 @@ use crate::faults::Faults;
 /// The host key these simulations tag their journals under.
 pub(super) const HOST: HostKey = HostKey::new([9; 32]);
 
-/// [`super::super::recover`] on the operator's channel of `state`.
+/// [`super::super::recover`] on the operator's channel of `state`, with the ledger of `state`.
 pub(super) fn recover(state: &Path, policy: &BTreeSet<Scope>) -> Result<Recovery, ExecError> {
-    super::super::recover(&Faults::operator(Some(state)), state, policy, &HOST)
+    let ledger = super::super::super::ledger::Ledger::open(state)?;
+    super::super::recover(
+        &Faults::operator(Some(state)),
+        state,
+        policy,
+        &HOST,
+        &ledger,
+    )
 }
 
 /// Why a simulation could not leave a journal behind.
@@ -153,7 +160,8 @@ fn sim_a_journal_from_before_the_key_is_adopted_until_one_start_settles_the_stat
             unkey(&journal_path(directory, id))?;
             let start = host.for_start(directory)?;
             let faults = Faults::operator(Some(directory));
-            let swept = super::super::recover(&faults, directory, &scopes, &start)?;
+            let ledger = super::super::super::ledger::Ledger::open(directory)?;
+            let swept = super::super::recover(&faults, directory, &scopes, &start, &ledger)?;
             assert!(swept.kept.is_empty(), "seed {seed:#x}: nothing is kept");
             assert!(
                 journal_path(directory, id).with_extension(ends_as).exists(),
@@ -296,7 +304,8 @@ fn sim_a_leftover_journal_this_host_did_not_tag_is_set_aside_refused() -> TestRe
         admitted_but_never_ticked(&state, &scopes, &id)?;
         let foreign = HostKey::new([u8::try_from(rng.below(8)?)?; 32]);
         let faults = Faults::operator(Some(&state));
-        let swept = super::super::recover(&faults, &state, &scopes, &foreign)?;
+        let ledger = super::super::super::ledger::Ledger::open(&state)?;
+        let swept = super::super::recover(&faults, &state, &scopes, &foreign, &ledger)?;
         assert_eq!(swept.set_aside, 1, "seed {seed:#x}: set aside once");
         assert!(
             journal_path(&state, &id).with_extension("refused").exists(),
