@@ -12,7 +12,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! larry = { package = "lgwks_larry", version = "0.0.3" }
+//! larry = { package = "lgwks_larry", version = "0.0.4" }
 //! ```
 //!
 //! From another language, `larry run <instruction>` is the same session over JSON lines.

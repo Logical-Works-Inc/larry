@@ -33,7 +33,7 @@ Add the crate. The package is `lgwks_larry`; name it `larry` in your manifest.
 
 ```toml
 [dependencies]
-larry = { package = "lgwks_larry", version = "0.0.3" }
+larry = { package = "lgwks_larry", version = "0.0.4" }
 ```
 
 Write a host. Only `approve` is required.

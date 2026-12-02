@@ -5,23 +5,44 @@ description: What each Larry release changes for a person, an embedder and an op
 resource: /docs/changelog.md
 tags: [larry, changelog, release]
 generated: {by: claude-code, at: 2026-12-01}
-verified: {by: claude-code, method: git log v0.2.0..v0.0.3 and each PR's proof, 2026-12-01}
+verified: {by: claude-code, method: git log v0.0.3..main and each PR's proof, 2026-12-02}
 status: public-alpha
 stale_after: 2027-03-01
-sources: [larry#714, larry#508, larry#272, larry#882, larry#884, larry#889]
+sources: [larry#714, larry#508, larry#272, larry#882, larry#884, larry#889, larry#886, larry#817, larry#867, larry#866, larry#871]
 ---
 
 # Changelog
 
 Newest first. Each entry says what you will notice, then where it came from.
 
-## Unreleased
+## 0.0.4 (2026-12-02): checkpoints, a faster door, bounded questions and recovery
+
+Install with `cargo +1.100.0 install lgwks_larry --version 0.0.4 --locked`; embed with
+`larry = { package = "lgwks_larry", version = "0.0.4" }`. No public item changed.
+
+### New
 
 - A session writes a checkpoint before every step: the steps that ran, its copy's base commit and
   tree, and its whole conversation with the pinned facts. `larry task` lists them; `larry task <id>`
   shows one. A `larry run` killed with SIGKILL keeps every step before the ask it was killed at.
   Each step costs one SQLite write (9.6 ms p50 at 1 MiB) and one `git write-tree` in the copy
   (27 ms p50 over 1,034 files). Resume from it is next: #887. (#886, ADR 0244)
+
+### Fixed
+
+- The runtime's one door admits a batch with one sync, not one per run: the 102,400-run file sim
+  timed out at 300 s and now passes in 29.0 s. (#817, ADR 0246)
+- A question expires within `question_horizon`: a question asking for a century was admitted
+  before and is refused now. (#867, ADR 0245)
+- A start recovers the journals tried fewest times first, counted in the executor ledger: 1,025
+  journals that kept failing no longer starve a fresh leftover. (#866, ADR 0247)
+
+### For contributors
+
+- A governed Markdown line holds at most 400 characters. INVARIANTS.md and the ship checklist are
+  indexes over parts under `docs/invariants/` and `docs/product/ship/`. (#871, ADR 0248)
+- Code comments carry no excuse or dead reference; `tests/comment_voice.rs` refuses one. (#897)
+- The longest tests start first, so the suite has no long tail: 104 s to 92 s on toronto. (#895)
 
 ## 0.0.3 (2026-12-01): Larry on crates.io, and embeddable
 
