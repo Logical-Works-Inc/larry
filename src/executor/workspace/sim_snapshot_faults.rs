@@ -298,11 +298,16 @@ fn sim_every_apply_fault_is_typed_and_leaves_the_folder_unchanged() -> TestResul
         let mut diff = workspace.diff(&base)?.ok_or("the work tree is gone")?;
         let sealed = diff.digest.clone();
 
+        // A cut diff whose whole change is no longer kept beside it (ADR 0251).
+        let whole = workspace.root.join(super::super::CHANGE_FILE);
+        let kept = std::fs::read(&whole)?;
+        std::fs::remove_file(&whole)?;
         diff.truncated = true;
         assert!(matches!(
             workspace.apply(&root, &diff),
             Err(ApplyFault::Truncated)
         ));
+        std::fs::write(&whole, kept)?;
         diff.truncated = false;
         diff.digest = "0".repeat(64);
         assert!(matches!(

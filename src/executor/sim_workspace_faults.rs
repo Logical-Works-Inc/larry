@@ -236,7 +236,12 @@ fn sim_the_diff_stream_survives_interrupts_and_refuses_faults_and_lies() -> Test
             }
         }
         script.reverse();
-        let diff = pump(Scripted(script))?.finish();
+        let mut spilled = Vec::new();
+        let diff = pump(Scripted(script), &mut spilled)?.finish();
+        assert_eq!(
+            spilled, expected,
+            "seed {seed:#x}: every byte is spilled whole, in order"
+        );
         assert_eq!(
             diff.bytes,
             u64::try_from(expected.len())?,
@@ -251,7 +256,7 @@ fn sim_the_diff_stream_survives_interrupts_and_refuses_faults_and_lies() -> Test
         );
 
         let broken = Scripted(vec![Err(std::io::Error::from(ErrorKind::BrokenPipe))]);
-        match pump(broken).map(|_sink| ()) {
+        match pump(broken, std::io::sink()).map(|_sink| ()) {
             Err(ExecError::Workspace(error)) => assert_eq!(
                 error.kind(),
                 ErrorKind::BrokenPipe,
@@ -260,7 +265,7 @@ fn sim_the_diff_stream_survives_interrupts_and_refuses_faults_and_lies() -> Test
             other => return Err(format!("seed {seed:#x}: not the fault: {other:?}").into()),
         }
         let lying = Scripted(vec![Ok(vec![0; STREAM_CHUNK.saturating_add(1)])]);
-        match pump(lying).map(|_sink| ()) {
+        match pump(lying, std::io::sink()).map(|_sink| ()) {
             Err(ExecError::Workspace(error)) => assert_eq!(
                 error.to_string(),
                 "a read reported more bytes than its buffer holds",

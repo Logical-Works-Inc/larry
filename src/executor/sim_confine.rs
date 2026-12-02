@@ -469,6 +469,57 @@ fn sim_confine_kernel_refuses_a_write_beside_the_tree() -> TestResult {
     Ok(())
 }
 
+/// A toolchain's shared libraries beside the `bin` on `PATH` are readable inside the
+/// confinement, where the loader finds them through a `$ORIGIN/../lib` RUNPATH (rustup's
+/// `rustc` loads `librustc_driver` so); a `lib` beside a directory not named `bin` stays
+/// refused (larry#905, ADR 0249, ld.so(8)).
+#[test]
+fn sim_confine_a_toolchain_reads_the_lib_beside_its_bin() -> TestResult {
+    for seed in 0..SEEDS {
+        let (root, state, tree, tmp) = layout("toolchain-lib", "w")?;
+        let (toolchain, other) = (root.join("toolchain"), root.join("other"));
+        for directory in [
+            toolchain.join("bin"),
+            toolchain.join("lib"),
+            other.join("tools"),
+            other.join("lib"),
+        ] {
+            std::fs::create_dir_all(directory)?;
+        }
+        let driver = format!("driver {seed}");
+        std::fs::write(toolchain.join("lib/libdriver.so"), &driver)?;
+        std::fs::write(other.join("lib/libsecret.so"), b"secret")?;
+        let path_env = format!(
+            "{}:{}:{SIM_PATH}",
+            toolchain.join("bin").display(),
+            other.join("tools").display()
+        );
+        let reach = Reach {
+            path_env: &path_env,
+            home: None,
+            network: false,
+        };
+        let confine = Confine::new(Platform::host(), &state, &tree, &tmp, reach)?;
+        let read = |file: &Path| {
+            let script = format!("cat '{}'", file.display());
+            run_confined(&confine, &shell(&script), &path_env, &tmp)
+        };
+        let lib = read(&toolchain.join("lib/libdriver.so"))?;
+        assert!(
+            lib.status.success(),
+            "seed {seed}: the lib beside bin is refused: {}",
+            String::from_utf8_lossy(&lib.stderr)
+        );
+        assert_eq!(lib.stdout, driver.as_bytes(), "seed {seed}");
+        let beside = read(&other.join("lib/libsecret.so"))?;
+        assert!(
+            !beside.status.success(),
+            "seed {seed}: a lib beside a directory not named bin was read"
+        );
+    }
+    Ok(())
+}
+
 /// The kernel refuses every read of the state directory, where `executor.db` holds one key
 /// and the tenant key digests, and of a file beside it, a key in a home folder, through a
 /// link too, with the network closed and granted; the work tree, the copy's git directory and

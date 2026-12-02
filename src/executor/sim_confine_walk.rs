@@ -89,6 +89,60 @@ fn sim_confine_a_path_grants_toolchains_and_never_the_home_or_the_state() -> Tes
     Ok(())
 }
 
+/// A `PATH` directory named `bin` grants the `lib` beside it, where a toolchain keeps the
+/// libraries its programs load (larry#905, ADR 0249), under the guards a `PATH` entry has: a
+/// `lib` that is missing, a file, or a link to the home or the state directory grants nothing,
+/// and a directory not named `bin` grants no sibling.
+#[test]
+fn sim_confine_a_bin_grants_its_sibling_lib_and_never_the_home_or_the_state() -> TestResult {
+    let root = std::fs::canonicalize(scratch("sibling-lib")?)?;
+    for directory in [
+        "rust/bin",
+        "rust/lib",
+        "bare/bin",
+        "flat/bin",
+        "evil/bin",
+        "near/bin",
+        "tools/sbin",
+        "tools/lib",
+        "person",
+        "state/ws",
+    ] {
+        std::fs::create_dir_all(root.join(directory))?;
+    }
+    std::fs::write(root.join("flat/lib"), b"a file")?;
+    std::os::unix::fs::symlink(root.join("person"), root.join("evil/lib"))?;
+    std::os::unix::fs::symlink(root.join("state/ws"), root.join("near/lib"))?;
+    let entries = [
+        "rust/bin",
+        "bare/bin",
+        "flat/bin",
+        "evil/bin",
+        "near/bin",
+        "tools/sbin",
+    ];
+    let path_env = entries
+        .iter()
+        .map(|entry| root.join(entry).display().to_string())
+        .collect::<Vec<_>>()
+        .join(":");
+    let home = root.join("person").display().to_string();
+    let granted = read_roots(
+        &[],
+        &root.join("state"),
+        Reach {
+            path_env: &path_env,
+            home: Some(&home),
+            network: false,
+        },
+    )?;
+    let mut want: Vec<PathBuf> = entries.iter().map(|entry| root.join(entry)).collect();
+    want.push(root.join("rust/lib"));
+    want.sort();
+    assert_eq!(granted, want, "{path_env}");
+    Ok(())
+}
+
 /// A system directory that holds the state directory, or lies beneath it, is refused by name,
 /// and one that is not there is passed over. A home that does not resolve still bars the
 /// directory it names.

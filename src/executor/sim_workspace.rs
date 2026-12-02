@@ -698,7 +698,12 @@ fn sim_a_failed_diff_stream_leaves_no_child_behind() -> TestResult {
             inner: stdout,
             sound,
         };
-        let cause = workspace_cause(super::supervise(child, stream, std::io::empty()));
+        let cause = workspace_cause(super::supervise(
+            child,
+            stream,
+            std::io::empty(),
+            std::io::sink(),
+        ));
         assert_eq!(cause, BROKE, "after {sound} reads");
         assert!(
             !listed(pid)?,
@@ -717,7 +722,7 @@ fn sim_a_sound_diff_stream_never_signals_its_child() -> TestResult {
         .stdout(std::process::Stdio::null())
         .spawn()?;
     let pid = child.id();
-    let diff = super::supervise(child, std::io::empty(), std::io::empty());
+    let diff = super::supervise(child, std::io::empty(), std::io::empty(), std::io::sink());
     assert_eq!(
         diff.map(|diff| diff.bytes)
             .map_err(|cause| cause.to_string()),
@@ -736,7 +741,12 @@ fn sim_a_failed_diff_stderr_is_typed_and_leaves_no_child_behind() -> TestResult 
         inner: std::io::empty(),
         sound: 0,
     };
-    let cause = workspace_cause(super::supervise(child, std::io::empty(), errors));
+    let cause = workspace_cause(super::supervise(
+        child,
+        std::io::empty(),
+        errors,
+        std::io::sink(),
+    ));
     assert_eq!(cause, BROKE);
     assert!(!listed(pid)?, "the child was left behind");
     Ok(())

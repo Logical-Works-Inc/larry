@@ -13,7 +13,7 @@ use std::process::Command;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{Copied, Limits, MAX_BYTES, MAX_DEPTH, MAX_FILES, copy_entries, summary};
+use super::{ApplyFault, Copied, Limits, MAX_BYTES, MAX_DEPTH, MAX_FILES, copy_entries, summary};
 use crate::executor::sim_tree::{
     Shape, bound_git, files_beneath, origin, path_env, scratch, settings, tree_digest,
 };
@@ -447,6 +447,127 @@ fn sim_snapshot_folder_config_cannot_run_a_program() -> TestResult {
     assert!(workspace.path().is_dir());
     assert!(!marker.exists(), "the folder's own config ran a program");
     assert_eq!(tree_digest(&made.dir, false)?, before);
+    Ok(())
+}
+
+/// `words` seeded 64-bit words from `state` (a PCG step), led by a NUL so git classes the file as
+/// binary; `state` moves on, so each call draws new bytes.
+fn binary_bytes(state: &mut u64, words: usize) -> Vec<u8> {
+    let mut bytes = vec![0_u8, 0xff];
+    for _ in 0..words {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        bytes.extend_from_slice(&state.to_le_bytes());
+    }
+    bytes
+}
+
+/// A change that holds binary files goes back whole: a new binary file the commands made (the
+/// `__pycache__` a test run leaves), a binary file they rewrote and a text edit all land in the
+/// folder byte for byte. Without the binary payload in the sealed diff, git refuses the hunk and
+/// the atomic apply drops the text edit with it (larry#904, git-diff(1) `--binary`).
+#[test]
+fn sim_a_change_with_binary_files_goes_back_whole() -> TestResult {
+    let path = path_env()?;
+    for seed in 0..SEEDS {
+        let mut draw = seed;
+        let (root, state) = (scratch("binary-origin")?, scratch("binary-state")?);
+        std::fs::write(root.join("solve.py"), "def solve():\n    pass\n")?;
+        std::fs::write(root.join("logo.bin"), binary_bytes(&mut draw, 8))?;
+        let (workspace, _) = Workspace::snapshot(&state, &root, "binary", &path)?;
+        let tree = workspace.path();
+        std::fs::write(tree.join("solve.py"), "def solve():\n    return 42\n")?;
+        let logo = binary_bytes(&mut draw, 12);
+        std::fs::write(tree.join("logo.bin"), &logo)?;
+        std::fs::create_dir_all(tree.join("__pycache__"))?;
+        let cache = binary_bytes(&mut draw, 64);
+        std::fs::write(tree.join("__pycache__").join("solve.pyc"), &cache)?;
+        let diff = workspace
+            .diff(&workspace.head()?)?
+            .ok_or("the work tree is gone")?;
+        let tag = format!("seed {seed}");
+        assert!(!diff.truncated, "{tag}: the change is under the bound");
+        workspace
+            .apply(&root, &diff)
+            .map_err(|fault| format!("{tag}: the change was not applied: {fault}"))?;
+        assert_eq!(
+            std::fs::read_to_string(root.join("solve.py"))?,
+            "def solve():\n    return 42\n",
+            "{tag}: the text edit landed"
+        );
+        assert_eq!(
+            std::fs::read(root.join("logo.bin"))?,
+            logo,
+            "{tag}: rewritten binary"
+        );
+        assert_eq!(
+            std::fs::read(root.join("__pycache__").join("solve.pyc"))?,
+            cache,
+            "{tag}: new binary"
+        );
+    }
+    Ok(())
+}
+
+/// A change past the review bound goes back whole, as Claude Code and Codex leave it: the
+/// `target/` a `cargo test` writes (megabytes of binaries) and the source edit beside it land
+/// byte for byte. The whole change is the spilled `change.patch`, applied only while it hashes
+/// to the sealed digest; altered it is refused, and gone it is refused typed (ADR 0251).
+#[test]
+fn sim_a_change_over_the_bound_goes_back_whole() -> TestResult {
+    let path = path_env()?;
+    for seed in 0..4 {
+        let mut draw = seed;
+        let (root, state) = (scratch("whole-origin")?, scratch("whole-state")?);
+        std::fs::write(root.join("lib.rs"), "pub fn f() {}\n")?;
+        let (workspace, _) = Workspace::snapshot(&state, &root, "whole", &path)?;
+        let tree = workspace.path();
+        std::fs::write(tree.join("lib.rs"), "pub fn f() -> u8 { 4 }\n")?;
+        std::fs::create_dir_all(tree.join("target/debug"))?;
+        let built = binary_bytes(&mut draw, 393_216);
+        std::fs::write(tree.join("target/debug/app"), &built)?;
+        let diff = workspace
+            .diff(&workspace.head()?)?
+            .ok_or("the work tree is gone")?;
+        let tag = format!("seed {seed}");
+        assert!(diff.truncated, "{tag}: the change is past the bound");
+        let spilled = workspace.root.join("change.patch");
+        let whole = std::fs::read(&spilled)?;
+        let mut altered = whole.clone();
+        altered.push(b'\n');
+        std::fs::write(&spilled, &altered)?;
+        assert!(
+            matches!(
+                workspace.apply(&root, &diff),
+                Err(ApplyFault::DigestMismatch)
+            ),
+            "{tag}: an altered whole change is refused"
+        );
+        std::fs::remove_file(&spilled)?;
+        assert!(
+            matches!(workspace.apply(&root, &diff), Err(ApplyFault::Truncated)),
+            "{tag}: a whole change no longer kept is refused"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("lib.rs"))?,
+            "pub fn f() {}\n"
+        );
+        std::fs::write(&spilled, &whole)?;
+        workspace
+            .apply(&root, &diff)
+            .map_err(|fault| format!("{tag}: the change was not applied: {fault}"))?;
+        assert_eq!(
+            std::fs::read_to_string(root.join("lib.rs"))?,
+            "pub fn f() -> u8 { 4 }\n",
+            "{tag}: the source edit landed"
+        );
+        assert_eq!(
+            std::fs::read(root.join("target/debug/app"))?,
+            built,
+            "{tag}: the build output landed whole"
+        );
+    }
     Ok(())
 }
 
