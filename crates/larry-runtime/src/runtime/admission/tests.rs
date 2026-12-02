@@ -28,6 +28,7 @@ use crate::protocol::{
 };
 use crate::runtime::{Runtime, RuntimeSettings, restore};
 
+mod sim_batch;
 mod sim_bounds;
 mod sim_reduce;
 

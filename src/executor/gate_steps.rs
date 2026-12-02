@@ -269,14 +269,22 @@ impl<'env> Commands<'env, '_> {
             false,
         )
         .authenticated(self.principal.clone());
-        let acceptance = match self.runtime.submit_protocol(&offer, command, Some(shown)) {
-            Ok((acceptance, _version)) => acceptance,
-            // A protocol refusal is a sealed denial exactly like a policy
-            // refusal: nothing reached the queue, so nothing ran.
-            Err(RuntimeError::Protocol(refusal)) => {
+        // The batch door with one step; a host grouping steps shares one sync (larry#817).
+        let answered = match self
+            .runtime
+            .submit_protocol_all(vec![(&offer, command, Some(shown))])
+        {
+            Ok(mut each) => each.pop(),
+            Err(refused) => Some(Err(refused)),
+        };
+        let acceptance = match answered {
+            Some(Ok((acceptance, _version))) => acceptance,
+            // A protocol refusal, or no answer, is a sealed denial: nothing ran.
+            Some(Err(RuntimeError::Protocol(refusal))) => {
                 return Ok(Reach::Refused(format!("gate: protocol: {refusal}")));
             }
-            Err(other) => return Err(ExecError::Gate(other)),
+            None => return Ok(Reach::Refused("gate: the door answered no step".to_owned())),
+            Some(Err(other)) => return Err(ExecError::Gate(other)),
         };
         if let Some(control) = self.fence_control {
             fence_control::apply(self.runtime, control, ids.operation, slot)?;

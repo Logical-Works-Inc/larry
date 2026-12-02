@@ -33,7 +33,9 @@ use larry_runtime::projection::ProjectionBackend;
 use larry_runtime::protocol::{
     PrincipalIssuer, ProtocolCapability, ProtocolOffer, ProtocolVersionRange,
 };
-use larry_runtime::runtime::{Question, Runtime, RuntimeSettings, Subject, TickReport, restore};
+use larry_runtime::runtime::{
+    Admission, Question, Runtime, RuntimeSettings, Subject, TickReport, restore,
+};
 use support::admitted::admitted;
 use support::temp_dir::TempDir;
 use support::{Client, TestRuntime, clock, epoch, proposal, settings, submit, succeeded, tenant};

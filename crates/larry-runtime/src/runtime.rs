@@ -69,6 +69,7 @@ use live::{LiveEffect, OwnerReach, RunLive};
 
 pub use approval::{Answer, Decision, Question, QuestionError, Subject};
 pub use display::DisplayedEffect;
+pub use ingress::Admission;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::SystemTime;
