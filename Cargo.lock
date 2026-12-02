@@ -1610,7 +1610,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_larry"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "crossterm",
  "lgwks_ast",
@@ -1629,7 +1629,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_larry_contracts"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "lgwks_bot",
  "lgwks_macros",
@@ -1638,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "lgwks_larry_runtime"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "lgwks_bot",
  "lgwks_deps",

@@ -11,7 +11,7 @@
 //!
 //! A host that lets the model read files and nothing else, and keeps the folder unchanged.
 //! The package is `lgwks_larry`; name it `larry` in your manifest:
-//! `larry = { package = "lgwks_larry", version = "0.0.3" }`.
+//! `larry = { package = "lgwks_larry", version = "0.0.4" }`.
 //!
 //! ```no_run
 //! # use larry_demo as larry;

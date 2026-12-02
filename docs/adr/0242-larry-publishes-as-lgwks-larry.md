@@ -50,6 +50,6 @@ package said `publish = false`, and the license was a `LicenseRef`, which crates
 
 ## Falsifiers
 
-- `tests/release_manifest.rs` `the_published_package_names_and_version_are_lgwks_larry_0_0_3`.
+- `tests/release_manifest.rs` `the_published_package_is_lgwks_larry_at_the_approved_version`.
 - `cargo package --locked -p lgwks_larry_contracts -p lgwks_larry_runtime -p lgwks_larry`
   builds each tarball from its own files.
