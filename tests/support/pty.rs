@@ -579,7 +579,7 @@ impl Drop for Pty<'_> {
             std::thread::panicking() || binary.is_ok(),
             "the binary dies with its terminal guard: {binary:?}"
         );
-        // Best effort on an early return: kill and reap so no terminal outlives the test.
+        // On an early return, failures are not acted on: kill and reap so no terminal outlives the test.
         self.stdin = None;
         let stopped = match self.child.try_wait() {
             Ok(Some(_status)) => Ok(()),

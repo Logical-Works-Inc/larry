@@ -1,51 +1,33 @@
 //! The runtime: one deterministic tick, one authoritative journal.
 //!
-//! The tick is a fixed sequence of stages, in this order and no other:
+//! The tick is a fixed sequence of stages, in this order:
 //!
-//! 1. **sample** — read the observed instant exactly once, and use that one
-//!    value for every authorization made in the tick (E30);
-//! 2. **admit** — take each command the door journaled and has not reduced,
-//!    record its acceptance, drive the run-state algebra, then gate, reserve,
-//!    dispatch and record the outcome;
-//! 3. **reconcile** — for every effect whose journal position is still
-//!    `Reserved`, ask its owner what happened. This is where a resumed run
-//!    and an ambiguous outcome both land;
-//! 4. **cancel** — complete a cancellation only once every owned effect has
-//!    stopped or reconciled. Cancellation requested is not cancellation
-//!    completed.
+//! 1. **sample**: read the observed instant once; every authorization in the tick uses it (E30);
+//! 2. **admit**: take each journaled, unreduced command, record its acceptance, drive the
+//!    run-state algebra, then gate, reserve, dispatch and record the outcome;
+//! 3. **reconcile**: for every effect still `Reserved` in the journal, ask its owner what
+//!    happened (a resumed run and an ambiguous outcome both land here);
+//! 4. **cancel**: complete a cancellation only once every owned effect has stopped or reconciled.
 //!
-//! Every stage is bounded by an explicit constant, every collection is a
-//! `BTreeMap` or an insertion-ordered `Vec`, and nothing consults the wall
-//! clock except stage 1.
+//! Every stage is bounded by an explicit constant, every collection is a `BTreeMap` or an
+//! insertion-ordered `Vec`, and only stage 1 consults the clock.
 //!
 //! # The one way in
 //!
-//! A command enters through [`Runtime::submit_protocol`] and nowhere else: it
-//! negotiates, meets the payload ceiling and its tenant's share, and is
-//! journaled before the caller is answered. There is no unjournaled queue
-//! beside that door (larry#485, ADR 0184).
+//! A command enters through [`Runtime::submit_protocol`]: it negotiates, meets the payload
+//! ceiling and its tenant's share, and is journaled before the caller is answered. No
+//! unjournaled queue sits beside that door (larry#485, ADR 0184).
 //!
 //! # The one place the fence is enforced
 //!
-//! Stage 2 reserves, then reaches the owner, and the reach is the only way
-//! anything leaves this process. Both lifecycle paths — a first dispatch and
-//! a retry — funnel through `Runtime::reach_owner`, so the freshness fence
-//! (R87, D48, E71) has exactly one enforcement point and exactly one place
-//! to audit. It gates *mutating* reaches and only mutating reaches: a status
-//! query is how an effect that was already dispatched when revocation landed
-//! gets resolved, and fencing it would leave an external effect permanently
-//! unlabelled. A refused reach calls no owner, records no outcome and
-//! publishes no receipt — the effect stays visibly open, which is the only
-//! truthful state for an effect that was reserved and never sent.
-//!
-//! Keeping the query open is not the same as believing its answer. The
-//! journal cannot tell a refused first dispatch from a crash inside the
-//! dispatch window, but the live effect table can — a refused reach calls no
-//! owner, so `LiveEffect::sent` stays false — and it is what separates the
-//! two: an endpoint's answer resolves an effect this runtime sent, and
-//! resolves nothing about one it never sent. That is what makes the paragraph
-//! above true for the effect's whole life rather than only for the tick that
-//! refused it.
+//! Stage 2 reserves, then reaches the owner; the reach is the only way anything leaves this
+//! process. A first dispatch and a retry both go through `Runtime::reach_owner`, the single
+//! enforcement point of the freshness fence (R87, D48, E71). It gates mutating reaches only: a
+//! status query resolves an effect dispatched before revocation landed. A refused reach calls
+//! no owner, records no outcome and publishes no receipt, so the effect stays visibly open.
+//! The journal cannot tell a refused first dispatch from a crash in the dispatch window; the
+//! live table can (`LiveEffect::sent` stays false), so an endpoint's answer resolves only an
+//! effect this runtime sent.
 
 mod admission;
 mod approval;
@@ -611,23 +593,17 @@ fn restored_run_tables<P: ProjectionBackend>(
 
 /// Restores a runtime from a recorded journal, consulting no live state.
 ///
-/// The projection is rebuilt by folding, and the live effect table is
-/// reconstructed from the recorded intents of the effects it does not record as
-/// closed for good. Every effect the journal leaves in
-/// [`EffectPhase::Reserved`] is restored with its bounded retry budget already
-/// spent: the journal proves the effect was reserved, and cannot prove it was
-/// never dispatched, so a crash consumes the budget rather than resetting it.
-/// That direction is deliberate — the alternative fails open, and a
-/// reconciliation strategy that is *not* retry-based (status query, human, or
-/// compensation) is unaffected either way.
+/// The projection is rebuilt by folding, and the live effect table is rebuilt from the
+/// recorded intents of the effects the journal does not record as closed. Every effect left in
+/// [`EffectPhase::Reserved`] is restored with its bounded retry budget already spent: the
+/// journal proves it was reserved, not that it was never dispatched, so a crash consumes the
+/// budget. Strategies that are not retry-based (status query, human, compensation) are
+/// unaffected.
 ///
-/// Each restored effect keeps the admission epoch its intent recorded, and the
-/// fence starts from `settings.security_epoch`, which the host supplies. That
-/// pairing is the recovery contract D48 asks to be persisted before dispatch:
-/// a host that has since moved its authority to a later generation restores
-/// with `security_epoch` set to it, and every effect admitted below that
-/// generation comes back already fenced rather than being re-dispatched on the
-/// strength of a decision that no longer stands (E71).
+/// Each restored effect keeps the admission epoch its intent recorded, and the fence starts
+/// from the host-supplied `settings.security_epoch` (the recovery contract D48). An effect
+/// admitted below that epoch comes back already fenced, never re-dispatched on a decision that
+/// no longer stands (E71).
 ///
 /// # Errors
 ///

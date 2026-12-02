@@ -1,8 +1,6 @@
 //! Seeded controls of `larry governance`'s inventory, log, crash-plan and anchor rules over the
-//! real documents, in memory only. Each ports one control of the Python suite the checker
-//! replaced (`tests/test_governance.py`, larry#53), named in its doc line. The Python control
-//! mutated one fixed place; each simulation here mutates a seeded place, so the rule is shown
-//! for the whole inventory. Source: GOVERNANCE.md, "What the executable gates check".
+//! real documents, in memory only (larry#53). Each simulation mutates a seeded place, so the
+//! rule is shown for the whole inventory. Source: GOVERNANCE.md, "What the executable gates check".
 //! Requirement: every mutation is refused with its exact error, and every legal change passes.
 
 use std::fmt::Write as _;
@@ -364,7 +362,7 @@ fn without_token(section: &str, id: &str) -> Result<String, SimError> {
 }
 
 /// One seeded owned falsifier unallocated from the execution section, with or without a prose
-/// mention of it, checked against the errors: the case the two Python allocation controls built.
+/// mention of it, checked against the errors.
 fn unallocated_control(mention: bool) -> SimResult {
     let base = loaded()?;
     let spec = whole_of(&base, "specification.md")?;
@@ -536,7 +534,7 @@ fn names_a_fault(text: &str) -> bool {
         .any(|word| WORDS.contains(&word))
 }
 
-/// The body of the last falsifier row of `id`: the text after `| id | `, as Python's `dict` kept.
+/// The body of the last falsifier row of `id`: the text after `| id | `.
 fn falsifier_body<'spec>(spec: &'spec str, id: &str) -> Option<&'spec str> {
     let marker = format!("| {id} | ");
     spec.split('\n')

@@ -1,6 +1,5 @@
-//! `larry governance`: the read-only structural checker over the governed documents, the Rust
-//! port of the Python checker larry#53 replaced (ADR 0010). It checks document structure only,
-//! never runtime behaviour.
+//! `larry governance`: the read-only structural checker over the governed documents (larry#53,
+//! ADR 0010). It checks document structure only, never runtime behaviour.
 
 pub mod tracker;
 
@@ -65,8 +64,8 @@ const ANCHORS: [&str; 9] = [
     "NOT RUN",
 ];
 
-/// The result of one governance check: a JSON object of the Python report shape, with BLAKE3
-/// document digests under `blake3`.
+/// The result of one governance check: a JSON object (`scope`, `counts`, `errors`, `ok`), with
+/// BLAKE3 document digests under `blake3`.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Report {
@@ -111,7 +110,7 @@ impl Report {
 }
 
 /// Runs every governance check against the repository at `root`; a refusal to load or parse
-/// becomes the whole report, `{"ok": false, "errors": [refusal]}`, as the Python `main` made it.
+/// becomes the whole report, `{"ok": false, "errors": [refusal]}`.
 #[must_use]
 pub fn check(root: &Path) -> Report {
     let value = match run(root) {
@@ -139,8 +138,8 @@ fn run(root: &Path) -> Result<Value, GovernanceError> {
     Ok(Value::Object(report))
 }
 
-/// `validate(documents)` for in-memory documents: the report body and every error, as the
-/// Python controls called it. The patterns are the caller's, compiled once for many checks.
+/// `validate` for in-memory documents: the report body and every error. The patterns are the
+/// caller's, compiled once for many checks.
 #[cfg(test)]
 fn validated(
     documents: &Documents,
@@ -151,8 +150,8 @@ fn validated(
     Ok((body, errors))
 }
 
-/// Port of `validate`: the document-structure and inventory checks, in the Python order. Errors
-/// are pushed onto `errors`; the report carries everything else.
+/// The document-structure and inventory checks, in report order. Errors are pushed onto
+/// `errors`; the report carries everything else.
 fn validate(
     documents: &Documents,
     patterns: &Patterns,
@@ -285,7 +284,7 @@ fn execution_allocated(spec: &str, patterns: &Patterns) -> BTreeSet<String> {
 }
 
 /// The text from the first `## Cell 11` up to the first `## Cell 12` after it, each followed by
-/// a Python word boundary; `None` when either heading is absent.
+/// a word boundary (Python `re` `\w` classes); `None` when either heading is absent.
 fn execution_section(spec: &str) -> Option<&str> {
     let start = find_heading(spec, "## Cell 11", 0)?;
     let end = find_heading(spec, "## Cell 12", start)?;
@@ -320,7 +319,7 @@ fn crash_cases(log: &str, patterns: &Patterns) -> Vec<String> {
 }
 
 /// The crash-plan checks: the list is valid, covers 10 percent of falsifiers, and each case
-/// names a fault action in its falsifier row (the last row of that ID, as Python's `dict` keeps).
+/// names a fault action in its falsifier row (the last row of that ID wins).
 fn crash_errors(
     spec: &str,
     crash: &[String],

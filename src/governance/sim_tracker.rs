@@ -1,9 +1,7 @@
 //! Seeded simulations of the tracker drift checks, the reranker receipt rules, every bound the
-//! checker declares, and two repositories checked at once. The tracker controls port the
-//! Python `ProgressTrackerTests`; the receipt simulation ports
-//! `test_malformed_reranker_receipt_is_rejected` against an independent predicate. Source:
-//! CWE-400 (uncontrolled resource consumption) for the bounds, CWE-59 for the symlink refusal,
-//! and the Python checker larry#53 replaced. Requirement: each drift, malformed receipt and
+//! checker declares, and two repositories checked at once; the receipt simulation judges against
+//! an independent predicate. Source: CWE-400 (uncontrolled resource consumption) for the bounds,
+//! CWE-59 for the symlink refusal, larry#53. Requirement: each drift, malformed receipt and
 //! oversize input gets its exact error; concurrent roots never share a finding.
 
 use std::fs;
@@ -24,7 +22,7 @@ const MODEL: &str = "Qwen/Qwen3-Reranker-0.6B";
 /// The model revision a receipt must name.
 const REVISION: &str = "e61197ed45024b0ed8a2d74b80b4d909f1255473";
 
-/// A scratch tracker: the three tracker files and the specification, as the Python `setUp` made.
+/// A scratch tracker: the three tracker files and the specification.
 fn tracker_scratch() -> Result<Scratch, SimError> {
     let scratch = Scratch::new("tracker")?;
     for name in ["tracker.json", "template.html", "index.html"] {
@@ -44,7 +42,7 @@ fn data(scratch: &Scratch) -> Result<Value, SimError> {
     json::from_str::<Value>(&scratch.read("tools/tracker/tracker.json")?).map_err(SimError::Json)
 }
 
-/// Saves `value` as the scratch tracker's data, as the Python `save` did.
+/// Saves `value` as the scratch tracker's data.
 fn save(scratch: &Scratch, value: &Value) -> Result<(), SimError> {
     scratch.write(
         "tools/tracker/tracker.json",
@@ -186,8 +184,8 @@ fn sim_falsifier_not_in_specification_is_named() -> SimResult {
     Ok(())
 }
 
-/// Ports `test_falsifier_total_drift_is_refused`: each wrong total is shown as Python's `str`
-/// shows it, and an integral float equal to the count passes as `80.0 == 80` does.
+/// Each wrong total is shown as CPython's `str` shows it, and an integral float equal to the
+/// count passes as `80.0 == 80` does.
 #[test]
 fn sim_falsifier_total_drift_is_shown_as_python_shows_it() -> SimResult {
     let cases: [(Option<Value>, Option<&str>); 7] = [
@@ -307,7 +305,7 @@ fn sim_concurrent_tracker_writes_leave_one_whole_page() -> SimResult {
     Ok(())
 }
 
-/// A receipt the Python rules accept, with `top_k` results.
+/// A receipt the rules accept, with `top_k` results.
 fn valid_receipt(rng: &mut Seeded) -> Result<Map, SimError> {
     let candidates = rng.below(256)?.saturating_add(1);
     let top_k = rng.below(candidates)?.saturating_add(1);
@@ -398,7 +396,7 @@ fn reference_result(item: &Value) -> bool {
         && matches!(item.get("score"), Some(&Value::Number(_)))
 }
 
-/// The reference verdict of the Python rules (booleans are not integers, ADR 0010):
+/// The reference verdict of the receipt rules (booleans are not integers, ADR 0010):
 /// `None` when admitted, else the error's tail.
 fn reference_verdict(receipt: &Map) -> Option<&'static str> {
     let text = |key: &str| receipt.get(key).and_then(Value::as_str);
@@ -451,8 +449,8 @@ fn reference_verdict(receipt: &Map) -> Option<&'static str> {
     }
 }
 
-/// Ports `test_malformed_reranker_receipt_is_rejected`: every seeded perturbation gets exactly
-/// the errors an independent reference of the Python rules gives.
+/// Every seeded perturbation gets exactly the errors an independent reference of the receipt
+/// rules gives.
 #[test]
 fn sim_receipts_match_the_python_rules() -> SimResult {
     each_seed(256, |seed| {
@@ -500,8 +498,8 @@ fn seeded_digest(rng: &mut Seeded) -> Result<String, SimError> {
     (0..64).map(|_| Ok(char::from(*pick(rng, HEX)?))).collect()
 }
 
-/// A receipt carries exactly one digest pair (larry#150, ADR 0013): SHA-256 from the retired
-/// Python tool or BLAKE3 from `larry-rerank`. Both pairs at once, or one pair plus a stray key of
+/// A receipt carries exactly one digest pair (larry#150, ADR 0013): retained SHA-256 or
+/// BLAKE3 from `larry-rerank`. Both pairs at once, or one pair plus a stray key of
 /// the other, is refused as a shape fault; a BLAKE3 pair alone is admitted.
 #[test]
 fn sim_a_receipt_with_both_digest_pairs_is_refused() -> SimResult {

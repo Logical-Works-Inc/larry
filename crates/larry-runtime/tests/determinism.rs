@@ -498,8 +498,7 @@ fn the_projection_is_discardable() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// A helper kept honest: the crate's own `EffectOutcome` constructors agree
-/// with the intent they describe.
+/// The crate's own `EffectOutcome` constructors agree with the intent they describe.
 #[test]
 fn outcome_carries_the_operation_it_describes() {
     let intent = EffectIntent::new(

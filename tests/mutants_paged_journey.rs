@@ -31,7 +31,7 @@ const PAGE: usize = 100;
 /// The refusal of a run name the verdict will not hand to `gh`.
 const UNNAMED: &str = "REPO or RUN_ID does not name a judged run";
 
-/// One honest run whose download left all but a page of artifacts on the far side.
+/// One valid run whose download left all but a page of artifacts on the far side.
 struct Cut {
     /// The case's directory.
     dir: TempDir,

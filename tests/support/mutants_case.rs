@@ -130,7 +130,7 @@ pub(crate) fn link(target: &Path, at: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_file(target, at)
 }
 
-/// The honest job list: the plan, the warm skipped matrix entry, and every shard job ending
+/// The valid job list: the plan, the warm skipped matrix entry, and every shard job ending
 /// success on both architectures.
 fn jobs(shards: usize) -> String {
     let mut entries = vec![
@@ -153,7 +153,7 @@ fn jobs(shards: usize) -> String {
     format!("[{}]", entries.join(","))
 }
 
-/// Writes an honest run's artifacts, job list and settings under `dir`, and returns the
+/// Writes a valid run's artifacts, job list and settings under `dir`, and returns the
 /// settings file to judge against. A fault is a change made to this tree afterwards.
 pub(crate) fn write_honest(dir: &Path, run: &Run, settings: &str) -> Check<PathBuf> {
     let artifacts = dir.join("artifacts");

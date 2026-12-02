@@ -263,7 +263,7 @@ fn sim_every_value_a_constructor_refuses_is_refused_on_decode() -> Outcome {
 
         let plain = command(tenant, Vec::new(), b"work")?;
         let built = command(tenant, parents.clone(), b"work");
-        // The digest an honest writer would store beside these citations.
+        // The digest a correct writer would store beside these citations.
         let stored = match built {
             Ok(ref built) => built.envelope_digest(),
             Err(_) => plain.envelope_digest(),

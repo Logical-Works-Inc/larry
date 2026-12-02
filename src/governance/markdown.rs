@@ -1,5 +1,5 @@
-//! Markdown structure, frontmatter, link and heading checks, ported line by line from the Python
-//! checker larry#53 replaced. Every rule here names the CPython behaviour it keeps.
+//! Markdown structure, frontmatter, link and heading checks (larry#53). Each rule that reproduces
+//! CPython behaviour names it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,7 +8,7 @@ use super::error::GovernanceError;
 use super::patterns::Patterns;
 use super::pystr;
 
-/// The frontmatter keys every governed document declares, verbatim from the Python `FIELDS`.
+/// The frontmatter keys every governed document declares.
 pub(crate) const FIELDS: [&str; 10] = [
     "type",
     "title",
@@ -29,7 +29,7 @@ pub(crate) const MAX_LINES: usize = 120;
 /// The heading IDs of each document a fragment link has named so far, computed once per check.
 pub(crate) type HeadingCache = BTreeMap<String, BTreeSet<String>>;
 
-/// Frontmatter errors for one document, in Python's order.
+/// Frontmatter errors for one document, in report order.
 fn frontmatter_errors(name: &str, text: &str, patterns: &Patterns) -> Vec<String> {
     let Some(group) = frontmatter_group(text) else {
         return vec![format!("{name}: missing frontmatter envelope")];
@@ -90,7 +90,7 @@ fn frontmatter_group(text: &str) -> Option<&str> {
 }
 
 /// `re.fullmatch(r"([a-z_]+):\s*(.*)", line)`: the key, and the value after its leading
-/// whitespace. Trailing whitespace stays in the value, as it does in Python.
+/// whitespace. Trailing whitespace stays in the value.
 fn frontmatter_field(line: &str) -> Option<(&str, &str)> {
     let (key, rest) = line.split_once(':')?;
     if key.is_empty()
@@ -109,7 +109,7 @@ pub(crate) struct Structure {
     visible: Vec<String>,
     /// The first token of each opening fence's info string, `""` when none.
     languages: Vec<String>,
-    /// Fence errors, in the Python order.
+    /// Fence errors, in report order.
     errors: Vec<String>,
 }
 
@@ -170,7 +170,7 @@ pub(crate) fn markdown_structure(text: &str, patterns: &Patterns) -> Structure {
 }
 
 /// Every error for one document: frontmatter, byte size, fences, links and fragments. An error
-/// CPython's `urlsplit` raises stops the whole check, as the `ValueError` did.
+/// CPython's `urlsplit` raises (`ValueError`) stops the whole check.
 pub(crate) fn document_errors(
     name: &str,
     text: &str,
@@ -440,7 +440,7 @@ mod tests {
     use super::super::sim_support::SimResult;
     use super::*;
 
-    /// Frontmatter and fences give the Python checker's exact messages (CWE-20): a missing
+    /// Frontmatter and fences give exact, typed messages (CWE-20): a missing
     /// envelope, key or value, a duplicate, an open bracket, a foreign line, a torn fence.
     #[test]
     fn sim_hostile_frontmatter_and_fences_get_exact_errors() -> SimResult {

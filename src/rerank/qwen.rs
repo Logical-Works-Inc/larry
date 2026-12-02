@@ -1,11 +1,10 @@
 //! The local engine behind `larry-rerank`: the pinned Qwen3-Reranker-0.6B on Candle, its prompts
 //! encoded by the Hugging Face tokenizer, both through the lgwks_deps storefront (`ml-candle`,
 //! `ml-tokenizers`). It reads the checkpoint from the Hugging Face cache only and never calls the
-//! hub, as the Python tool's `local_files_only=True` did. Each candidate's score is the
-//! probability of "yes" against "no" at the last position, exactly the Python
-//! `log_softmax(...)[:, 1].exp()`. Candidates run one sequence at a time: the Python tool padded
-//! a batch on the left under an attention mask, which leaves every row's logits equal to its
-//! unpadded run, so batching changes only throughput. Source: the Qwen3-Reranker model card.
+//! hub. Each candidate's score is the probability of "yes" against "no" at the last position,
+//! `log_softmax(...)[:, 1].exp()`. Candidates run one sequence at a time; a left-padded batch
+//! under an attention mask gives every row the logits of its unpadded run, so batching would
+//! change only throughput. Source: the Qwen3-Reranker model card.
 
 use std::path::{Path, PathBuf};
 

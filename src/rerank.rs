@@ -2,11 +2,10 @@
 //! reranker at the snapshot `model.pin` names, and writes one create-exclusive receipt under
 //! `tools/receipts/`, whole by link (larry#150, ADR 0013). The revision a receipt records is that
 //! snapshot label, not a digest of the weights, so the receipt is not evidence of their bytes.
-//! It ports `tools/rerank_local.py` with the same bounds and the same messages. The
-//! request, bounds, ranking and receipt live here and build in every configuration; the model
-//! engine is `qwen`, behind the `rerank` cargo feature, and [`rank`] is the one entry point.
-//! Source: the Qwen3-Reranker model card (the yes/no judgment prompt), RFC 8259 (JSON text), the
-//! Python tool it replaces.
+//! The request, bounds, ranking and receipt live here and build in every configuration; the
+//! model engine is `qwen`, behind the `rerank` cargo feature, and [`rank`] is the one entry
+//! point. Source: the Qwen3-Reranker model card (the yes/no judgment prompt), RFC 8259 (JSON
+//! text).
 
 use std::ffi::OsString;
 use std::fmt;
@@ -65,7 +64,7 @@ const FLAGS: [&str; 7] = [
 /// An engine failure's cause, kept for [`std::error::Error::source`].
 pub(crate) type Cause = Box<dyn std::error::Error + Send + Sync>;
 
-/// Why a request was refused or could not finish; each prints the Python tool's message.
+/// Why a request was refused or could not finish; each prints its message.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum RerankError {
@@ -419,7 +418,7 @@ fn read_bounded<R: Read>(mut input: R) -> Result<Vec<u8>, RerankError> {
     Ok(bytes)
 }
 
-/// Reads and validates JSONL candidates from `input`, in the Python tool's order: the input bound
+/// Reads and validates JSONL candidates from `input`: the input bound
 /// and the count bound while reading, then each row's shape, then uniqueness.
 pub(crate) fn candidates<R: Read>(input: R) -> Result<Vec<Candidate>, RerankError> {
     let bytes = read_bounded(input)?;

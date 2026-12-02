@@ -49,7 +49,7 @@ type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
 /// Seeds the forgery simulation draws.
 const SEEDS: u64 = 2_048;
 
-/// Distinct honest journals the seeds forge from.
+/// Distinct genuine journals the seeds forge from.
 const WORLDS: u64 = 8;
 
 /// The journal ceiling every open uses.
@@ -64,7 +64,7 @@ const TENANTS: [u8; 3] = [1, 2, 3];
 /// The tenant whose queryable effect has an unknown outcome and no receipt.
 const OPEN: u8 = 3;
 
-/// The answer schema every honest question names.
+/// The answer schema every genuine question names.
 const SCHEMA: &[u8] = b"larry486/schema";
 
 /// One claim a forger changes.
@@ -528,7 +528,7 @@ fn names(forgery: Forgery, error: &RuntimeError) -> bool {
     named && error.refuses_the_record()
 }
 
-/// Builds each world's honest journal once.
+/// Builds each world's genuine journal once.
 fn worlds(root: &Path) -> Outcome<Vec<Vec<Value>>> {
     (0..WORLDS)
         .map(|world| {
@@ -613,7 +613,7 @@ fn sim_each_forged_record_class_is_refused_at_restore() -> Outcome {
     Ok(())
 }
 
-/// For every world: the honest journal, written back through the same forger's path,
+/// For every world: the genuine journal, written back through the same forger's path,
 /// restores; a restart cut off before its first tick restores to the same view again; and
 /// a torn tail a killed writer left changes nothing.
 #[test]

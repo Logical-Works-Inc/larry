@@ -1,38 +1,27 @@
 //! The bounded, append-only journal: the authoritative record (D04).
 //!
-//! "Event history is authoritative; graph and context are projections." The
-//! journal is that history. Every other structure the runtime holds —
-//! projection, effect table, ready queue — is derivable from it and
-//! discardable at any moment.
+//! "Event history is authoritative; graph and context are projections." Every other structure
+//! the runtime holds (projection, effect table, ready queue) is derivable from the journal.
 //!
-//! Two things are recorded, in one order:
+//! Two things are recorded, in one order: an accepted [`Command`], once per identity, so
+//! duplicate suppression is a fold over the journal; and a recorded [`Event`], gap-free per
+//! run and carrying its own payload digest.
 //!
-//! - an accepted [`Command`], once per identity, so duplicate suppression is
-//!   a fold over the journal rather than a separate side table; and
-//! - a recorded [`Event`], gap-free per run and carrying its own payload
-//!   digest.
-//!
-//! The journal never grows without bound: it has a fixed entry ceiling and a
-//! byte quota over its retained entries, decoded, and refuses the append that
-//! would pass either. Refusal is backpressure, not a silent drop (Cell 05,
+//! The journal has a fixed entry ceiling and a byte quota over its retained entries, decoded,
+//! and refuses the append that would pass either: backpressure, not a silent drop (Cell 05,
 //! larry#764).
 //!
-//! A journal opened with [`Journal::open`] is durable (larry#75): each entry
-//! the index takes is staged, and `Journal::sync` puts every staged entry in
-//! its `lgwks_bot::kernel::journal::RecordJournal` file in one write and one sync. The
-//! runtime syncs before every owner reach and before every tick returns, so no
-//! fact an owner or a caller saw is ever missing from the file; the next open
-//! replays it through the same acceptance rules. [`Journal::new`] stays
-//! memory-only, and a clone is always memory-only: the file has one writer.
-//! Every record in the file is tagged under the host's [`JournalKey`], so a
-//! file rewritten by something without the key does not open (larry#487).
+//! A journal opened with [`Journal::open`] is durable (larry#75): each entry the index takes is
+//! staged, and `Journal::sync` writes every staged entry to its
+//! `lgwks_bot::kernel::journal::RecordJournal` file in one write and one sync. The runtime
+//! syncs before every owner reach and before every tick returns; the next open replays the
+//! file through the same acceptance rules. [`Journal::new`] is memory-only, and so is a clone:
+//! the file has one writer. Every record is tagged under the host's [`JournalKey`], so a file
+//! rewritten without the key does not open (larry#487).
 //!
-//! A journal does not hold its whole history for life (larry#489). A retired
-//! run's entries leave, and `retired::Retired` keeps what still refuses a replay
-//! of them in a database, not in memory (larry#786). A journal file is then
-//! rewritten beside itself and renamed over, so a crash leaves one whole file
-//! (larry#792), and an entry the store's own ceilings cannot take is refused
-//! before the index takes it.
+//! A retired run's entries leave the journal (larry#489); `retired::Retired` keeps what still
+//! refuses their replay in a database, not in memory (larry#786). The file is rewritten beside
+//! itself and renamed over, so a crash leaves one whole file (larry#792).
 
 use std::collections::BTreeMap;
 use std::path::Path;

@@ -27,7 +27,7 @@ pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 /// A FIFO release armed over the journey's workspaces (larry#252, larry#552). The streamed
 /// command's first line is proved before its FIFO is released, so the release sits on
 /// the happy path; every other exit (a failed wait, a refused assertion) drops this
-/// guard, which best-effort opens any `stream.fifo` still present so the `cat` holding
+/// guard, which opens, ignoring failure, any `stream.fifo` still present so the `cat` holding
 /// the command sees its writer, then EOF, and never orphans the command past the test.
 /// An explicit release opens write-only, which blocks until the command holds the FIFO
 /// open for reading: a read-write open never blocks, so releasing before `cat` opened

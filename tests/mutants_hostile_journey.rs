@@ -3,7 +3,7 @@
 //! capacity bounds at one past each limit, hostile artifact trees and names, unreadable
 //! settings and directories, a bare settings name, the typed cause under each refusal, and
 //! an unwritable report. The generated-fault suite
-//! lives in `tests/mutants_verdict_journey.rs`; both start from the honest tree
+//! lives in `tests/mutants_verdict_journey.rs`; both start from the clean tree
 //! `tests/support/mutants_case.rs` writes. Source: CWE-20, CWE-59 and CWE-400;
 //! cargo-mutants 27.1.0 shapes; GitHub's `workflow_run` jobs API. Requirement: every
 //! shape the lane does not know fails closed, and each file ends at 95% line coverage or

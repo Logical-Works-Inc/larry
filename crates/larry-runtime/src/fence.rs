@@ -1,48 +1,33 @@
 //! Freshness at dispatch: the half of authorization that is not reproducible.
 //!
-//! D48 splits authorization in two, and requires the split to stay visible.
-//! The first half is [`crate::gate::authorize`] — a pure reducer over pinned
-//! inputs, recorded with the intent so that replaying the journal re-derives
-//! the identical decision (R71, E55). The second half is *freshness*, and it
-//! cannot be pinned at all: whether authority still stands is a fact about
-//! **now**, held by the authority source, and yesterday's recorded decision
-//! is exactly the evidence that must not be trusted today.
+//! D48 splits authorization in two. The first half is [`crate::gate::authorize`], a pure
+//! reducer over pinned inputs recorded with the intent, so replay re-derives the identical
+//! decision (R71, E55). The second half is *freshness*: whether authority still stands is a
+//! fact about now, held by the authority source, and a recorded decision is not evidence of it.
 //!
-//! [`RevocationFence`] is that second half. It is live host state — the
-//! runtime never infers it from the journal and never records it as a
-//! decision — and it is consulted at the one point where an effect would
-//! reach its owner to *change* something.
+//! [`RevocationFence`] is that second half: live host state, never inferred from the journal
+//! and never recorded as a decision, consulted where an effect would reach its owner to
+//! *change* something. It does not gate observation: a status query still resolves an effect
+//! dispatched before revocation landed (D48's "already-dispatched treatment"); the warrant is
+//! asked for only on the mutating reach.
 //!
 //! # One owner: `lgwks_bot::broker` (larry#68 row 3, larry#76)
 //!
-//! The fence holds no rule of its own. Its state is one environment of an
-//! `lgwks_bot::kernel::broker::Broker`, and every fact below is that broker's:
+//! The fence holds no rule of its own; its state is one environment of an
+//! `lgwks_bot::kernel::broker::Broker`:
 //!
-//! 1. **A security epoch** ([`SecurityEpoch`]), the environment's generation.
-//!    Moving it forward withdraws every authorization admitted below it, at
-//!    one total-order instant. [`RevocationFence::authenticate`] raises it to
-//!    what the authority source reports and absorbs an older report (E71).
-//! 2. **A revoked set**, at most 65,536 operations withdrawn by name, one way.
-//! 3. **An offline exposure bound**: how many mutating reaches may happen
-//!    without the authority source being re-contacted. It is a count, not a
-//!    duration, so neither sleeping nor a rolled-back clock recharges it.
+//! 1. **A security epoch** ([`SecurityEpoch`]). Moving it forward withdraws every authorization
+//!    admitted below it at one total-order instant. [`RevocationFence::authenticate`] raises it
+//!    to what the authority source reports and absorbs an older report (E71).
+//! 2. **A revoked set**: at most 65,536 operations withdrawn by name, one way.
+//! 3. **An offline exposure bound**: how many mutating reaches may happen without re-contacting
+//!    the authority source. A count, not a duration, so a rolled-back clock never recharges it.
 //!
-//! A warrant is minted when the reach is checked and presented again at the
-//! handoff, where the broker re-runs the same check, so a withdrawal landing in
-//! between is still honoured; the reach is counted once the owner returns an
-//! outcome, and an owner's typed refusal, which guarantees nothing was
-//! attempted, counts nothing (E65). Larry keeps
-//! only the mapping from its identifiers onto the broker's: epoch `n` is
-//! generation `n + 1`, so `u64::MAX` is past the last generation and an
-//! authority source reporting it closes the fence for good.
-//!
-//! # What the fence deliberately does not gate
-//!
-//! It does not gate *observation*. An effect that had already been dispatched
-//! when revocation landed must still be resolvable, because fencing the
-//! status query would leave an external effect permanently unlabelled. That
-//! is the "already-dispatched treatment" D48 asks to be defined, enforced by
-//! shape: the warrant is asked for only on the mutating reach.
+//! A warrant is minted when the reach is checked and presented again at the handoff, where the
+//! broker re-runs the check, so a withdrawal in between is honoured. The reach is counted once
+//! the owner returns an outcome; an owner's typed refusal, which guarantees nothing was
+//! attempted, counts nothing (E65). Epoch `n` is broker generation `n + 1`, so `u64::MAX` is
+//! past the last generation and a source reporting it closes the fence for good.
 
 use core::num::{NonZeroU64, NonZeroU128};
 
@@ -357,14 +342,12 @@ impl RevocationFence {
     /// with its whole offline allowance spent until the authority source is
     /// reached (E71, larry#99).
     ///
-    /// The broker is live and unjournaled, so one built after a restart would
-    /// otherwise have spent nothing: a host partitioned from its source could
-    /// restart to recharge offline authority, and could restore from settings
-    /// older than the source's epoch to revive what was withdrawn. The journal
-    /// cannot say how much was spent, so the restored fence counts all of it,
-    /// and the first [`RevocationFence::authenticate`] takes up `offline_bound`
-    /// at whatever epoch the source then reports. Withdrawals by name are
-    /// re-delivered at that contact; until it, no mutating reach is made.
+    /// The broker is live and unjournaled, so a fence built after a restart would have
+    /// spent nothing: a partitioned host could restart to recharge offline authority.
+    /// The journal cannot say how much was spent, so the restored fence counts all of
+    /// it, and the first [`RevocationFence::authenticate`] takes up `offline_bound` at
+    /// the epoch the source then reports. Withdrawals by name are re-delivered at that
+    /// contact; until it, no mutating reach is made.
     ///
     /// # Errors
     ///

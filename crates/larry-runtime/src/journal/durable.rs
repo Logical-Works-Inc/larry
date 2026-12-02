@@ -1,31 +1,25 @@
-//! The journal's file (larry#75): every accepted command and recorded event is
-//! staged as the in-memory index takes it, and the staged records reach an
-//! `lgwks_bot::kernel::journal::RecordJournal` in one write and one sync (group commit)
-//! before the runtime reaches an owner and before a tick returns. A kill -9
-//! therefore loses no fact an owner or a caller ever saw, and the next open
-//! replays every one.
+//! The journal's file (larry#75): every accepted command and recorded event is staged as the
+//! in-memory index takes it, and the staged records reach an
+//! `lgwks_bot::kernel::journal::RecordJournal` in one write and one sync (group commit) before
+//! the runtime reaches an owner and before a tick returns. A kill -9 loses no fact an owner or
+//! a caller saw, and the next open replays every one.
 //!
-//! Source: lgwks_bot 8.1 `journal::records` (logicalworks-crates#875):
-//! compare-and-append, a `ProcessCrash` promise earned per append, a torn tail
-//! taken back on open, and committed bytes that do not re-derive the chain
-//! refused. A record holds an entry's parts and never its digests: replay
-//! rebuilds each entry through `Command::new` and `Event::new`, so a digest
-//! written into the file is re-derived, never trusted (E55).
+//! Source: lgwks_bot 8.1 `journal::records` (logicalworks-crates#875): compare-and-append, a
+//! `ProcessCrash` promise earned per append, a torn tail taken back on open, and committed
+//! bytes that do not re-derive the chain refused. A record holds an entry's parts, never its
+//! digests: replay rebuilds each entry through `Command::new` and `Event::new`, so a digest in
+//! the file is re-derived, never trusted (E55).
 //!
-//! The store's chain has no key, so a record is a version byte, its parts and a
-//! [`JournalKey`] tag over its position, the tag before it and those parts
-//! (larry#487). Replay checks the tag before it decodes a byte. A record with no
-//! version byte was written before the key: it is read only when the host adopts
-//! the file, and only ahead of every versioned record, whose first tag then
-//! binds it. A tail cut at a record boundary and a deleted file are not
-//! detected: nothing outside the file says how long it was.
+//! The store's chain has no key, so a record is a version byte, its parts and a [`JournalKey`]
+//! tag over its position, the tag before it and those parts (larry#487). Replay checks the tag
+//! before it decodes a byte. A record with no version byte predates the key: it is read only
+//! when the host adopts the file, ahead of every versioned record. A tail cut at a record
+//! boundary and a deleted file are not detected: nothing outside the file says its length.
 //!
-//! A retirement rewrites the file (larry#792): the new one is made beside it as
-//! `<file>.next`, synced and renamed over it, so a kill leaves the old file or
-//! the new one, never part of either. The store's `continue_with` would keep
-//! every superseded file (logicalworks-crates#1180). The answers of retired
-//! runs are rows of `<file>.retired`, whose seal the new file holds
-//! (larry#786).
+//! A retirement rewrites the file (larry#792): the new one is made as `<file>.next`, synced and
+//! renamed over it, so a kill leaves the old file or the new one. The store's `continue_with`
+//! would keep every superseded file (logicalworks-crates#1180). The answers of retired runs
+//! are rows of `<file>.retired`, whose seal the new file holds (larry#786).
 
 use std::path::{Path, PathBuf};
 

@@ -1,5 +1,5 @@
 //! Admission and loading of the governed Markdown documents. A document refused here stops the
-//! whole load, as the Python loader raised for the same cases.
+//! whole load.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,7 +10,7 @@ use super::error::GovernanceError;
 use super::pystr;
 use super::read::{self, ReadFault};
 
-/// The top-level documents, in the Python `DOCUMENTS` order, then the codebook (larry#763).
+/// The top-level documents, in report order, then the codebook (larry#763).
 pub(crate) const DOCUMENTS: [&str; 8] = [
     "README.md",
     "index.md",
@@ -45,7 +45,7 @@ const MAX_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
 /// The loaded documents, keyed by their `/`-separated path, in load order.
 #[derive(Clone)]
 pub(crate) struct Documents {
-    /// Load order, the order the Python `dict` kept.
+    /// Load order.
     order: Vec<String>,
     /// Text by name.
     texts: BTreeMap<String, String>,
@@ -274,8 +274,7 @@ fn relative_of(root: &Path, path: &Path) -> String {
 
 /// Reads one admitted document through the bounded, link-refusing reader, at most `room` bytes
 /// of it and one more, so a load never holds past its total bound. A missing top-level file is
-/// skipped; every refusal names the document, as the Python loader's messages do, and a decode
-/// error quotes CPython's codec.
+/// skipped; every refusal names the document, and a decode error quotes CPython's codec.
 fn read_one(root: &Path, relative: &str, room: u64) -> Result<Admission, GovernanceError> {
     let named = || String::from(relative);
     let limit = MAX_DOCUMENT_BYTES_WIDE.min(room);
@@ -359,9 +358,9 @@ mod tests {
         Ok(())
     }
 
-    /// Requirement: the in-memory document set behaves as the Python `dict` did.
-    /// Source: `tools/check_governance.py` loader. Adversarial: split parts,
-    /// missing frontmatter, non-UTF-8 names and every reader refusal stay typed.
+    /// Requirement: the in-memory document set is a map keyed by relative name.
+    /// Adversarial: split parts, missing frontmatter, non-UTF-8 names and every
+    /// reader refusal stay typed.
     #[test]
     fn sim_every_document_set_operation_is_typed() -> SimResult {
         // Pure helpers: split routing, bodies and relative names.
