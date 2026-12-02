@@ -41,6 +41,8 @@ const DECLARED_MAX_GRANTS: usize = 64;
 const DECLARED_MAX_SKEW: Duration = Duration::from_secs(60);
 const DECLARED_MAX_LEASE: Duration = Duration::from_secs(3_600);
 const DECLARED_MAX_QUESTIONS: usize = 256;
+/// Thirty days: the longest a question may stay open (larry#867).
+const DECLARED_MAX_HORIZON: Duration = Duration::from_secs(2_592_000);
 /// The stated ceilings the journal, run table and tenant count accept
 /// (larry#333); retyped here for the same reason as the others.
 const DECLARED_MAX_JOURNAL_CAPACITY: usize = 1_048_576;
@@ -311,7 +313,8 @@ type BadCase = (&'static str, fn(&mut RuntimeSettings));
 /// its stated maximum (larry#333), a tenant count outside its range, a question
 /// bound above its declared ceiling (larry#295), a grant bound above the
 /// declared work bound, a payload ceiling above the hashed-field bound, a skew
-/// or lease past its maximum, and a protocol range that is not a range.
+/// or lease past its maximum, a question horizon of zero or past thirty days
+/// (larry#867), and a protocol range that is not a range.
 #[test]
 fn sim_every_bad_setting_value_is_refused_by_name() -> Outcome {
     let good = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
@@ -320,8 +323,15 @@ fn sim_every_bad_setting_value_is_refused_by_name() -> Outcome {
     at_ceiling.journal_capacity = DECLARED_MAX_JOURNAL_CAPACITY;
     at_ceiling.run_capacity = DECLARED_MAX_RUN_CAPACITY;
     at_ceiling.max_tenants = DECLARED_MAX_TENANTS;
+    at_ceiling.question_horizon = DECLARED_MAX_HORIZON;
     Runtime::<FoldProjection, ScriptedOwner>::new(at_ceiling, ScriptedOwner::new(), clock()?)?;
-    let cases: [BadCase; 18] = [
+    let cases: [BadCase; 20] = [
+        ("question_horizon_secs", |settings| {
+            settings.question_horizon = Duration::ZERO;
+        }),
+        ("question_horizon_secs", |settings| {
+            settings.question_horizon = DECLARED_MAX_HORIZON + Duration::from_secs(1);
+        }),
         ("journal_capacity", |settings| settings.journal_capacity = 0),
         ("journal_capacity", |settings| {
             settings.journal_capacity = DECLARED_MAX_JOURNAL_CAPACITY + 1;

@@ -500,6 +500,45 @@ fn e30_pending_questions_refuse_past_their_bound_and_recover() -> Outcome {
     Ok(())
 }
 
+/// A question may expire at most `question_horizon` past its asking (larry#867).
+/// One a tenant asks to expire in a hundred years is refused typed, writes
+/// nothing and holds no pending slot, so the tenant's next question at the
+/// horizon is admitted; one second past the horizon is refused the same way.
+#[test]
+fn e30_a_question_past_the_horizon_is_refused_and_nothing_is_written() -> Outcome {
+    let (mut rt, _clock) = world(ScriptedOwner::new())?;
+    let issuer = rt.principal_issuer()?;
+    let t1 = tenant(1);
+    let item = work(10, t1, run(1), 1, 1)?;
+    let subject = subject_of(&item, run(1), 1);
+    let horizon = Duration::from_secs(604_800);
+    let century = 3_153_600_000;
+    let past = horizon.as_secs().checked_add(1).ok_or("overflow")?;
+    for (id, secs) in [(20, century), (21, past)] {
+        assert_eq!(
+            refused(rt.submit_protocol(
+                &human(&issuer, t1),
+                ask(id, t1, subject, worker(2), secs)?,
+                None
+            )),
+            Some(QuestionError::ExpiresPastHorizon { horizon }),
+            "a question {secs} s ahead is refused typed"
+        );
+        assert!(rt.journal().is_empty(), "a refused question writes nothing");
+    }
+    rt.submit_protocol(
+        &human(&issuer, t1),
+        ask(22, t1, subject, worker(2), horizon.as_secs())?,
+        None,
+    )?;
+    assert_eq!(
+        rt.journal().len(),
+        1,
+        "a question at the horizon is admitted"
+    );
+    Ok(())
+}
+
 /// A client cannot approve its own question. An `Ask` that names one worker as
 /// both requester and respondent is refused typed before it is written, and an
 /// answer declares the respondent but arrives from another principal is

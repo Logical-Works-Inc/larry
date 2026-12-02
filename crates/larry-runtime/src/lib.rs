@@ -156,6 +156,16 @@ pub(crate) const DEFAULT_ADMISSION_LEASE: std::time::Duration = std::time::Durat
 /// never stand in for a standing entitlement.
 pub(crate) const MAX_ADMISSION_LEASE: std::time::Duration = std::time::Duration::from_secs(3_600);
 
+/// The default question horizon: how far past its asking a question may expire
+/// (larry#867). A week covers a person away over a weekend.
+pub(crate) const DEFAULT_QUESTION_HORIZON: std::time::Duration =
+    std::time::Duration::from_secs(604_800);
+
+/// The longest question horizon a host may configure: thirty days. Past it one
+/// tenant could park its share of the pending set until the next retirement.
+pub(crate) const MAX_QUESTION_HORIZON: std::time::Duration =
+    std::time::Duration::from_secs(2_592_000);
+
 /// Maximum pending commands one tick may reduce, so a single tick is bounded
 /// work regardless of how many are pending.
 pub const MAX_RUNS_PER_TICK: usize = 64;

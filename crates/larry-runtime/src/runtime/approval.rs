@@ -183,6 +183,12 @@ pub enum QuestionError {
     /// The question expires no later than it is asked.
     #[error("the question expires before it is asked")]
     ExpiredWhenAsked,
+    /// The question expires past the runtime's question horizon (larry#867).
+    #[error("the question expires more than {horizon:?} after it is asked")]
+    ExpiresPastHorizon {
+        /// The configured horizon.
+        horizon: std::time::Duration,
+    },
     /// The question's respondent is its requester, so no answer can count.
     #[error("the question's responder is its requester; a worker cannot approve itself")]
     RequesterIsRespondent,
@@ -557,7 +563,7 @@ where
     }
 
     /// An `Ask` names a respondent other than its requester, expires after it
-    /// is asked, targets an open run, is its effect's only question, and fits
+    /// is asked and within the question horizon, targets an open run, is its effect's only question, and fits
     /// the pending bound.
     fn check_ask(
         &mut self,
@@ -571,6 +577,14 @@ where
         }
         if question.expires_at <= at {
             return Err(QuestionError::ExpiredWhenAsked.into());
+        }
+        let horizon = self.settings.question_horizon;
+        // An instant past the clock's range is past every horizon.
+        if at
+            .checked_add(horizon)
+            .is_none_or(|latest| question.expires_at > latest)
+        {
+            return Err(QuestionError::ExpiresPastHorizon { horizon }.into());
         }
         if self.run_closed(subject.run) {
             return Err(QuestionError::RunClosed { run: subject.run }.into());
