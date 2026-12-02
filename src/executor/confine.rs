@@ -28,6 +28,7 @@
 //! A platform with no wrapper, a missing wrapper, a processor with no filter and a wrapper that
 //! does not confine on this host each refuse with a typed [`ConfineError`]; nothing runs bare.
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -304,7 +305,10 @@ fn resolved(path: &Path) -> Result<PathBuf, ConfineError> {
 /// The directories beyond the workspace a command reads, resolved, sorted and with none beneath
 /// another: each of `system` that exists, which must not hold the state directory, and each
 /// `PATH` directory that neither touches the state directory nor is or holds the person's
-/// home. A `PATH` entry that is relative or names no directory grants nothing.
+/// home. A `PATH` entry that is relative or names no directory grants nothing. A `PATH`
+/// directory named `bin` also grants the `lib` beside it, under the same guards: the loader
+/// finds a toolchain's libraries there through a `$ORIGIN/../lib` RUNPATH, as rustup's `rustc`
+/// does (larry#905, ADR 0249).
 fn read_roots(
     system: &[&str],
     state: &Path,
@@ -329,15 +333,20 @@ fn read_roots(
             homes.push(real);
         }
     }
+    let grants = |root: &Path| {
+        let holds_home = root.parent().is_none() || homes.iter().any(|home| home.starts_with(root));
+        root.is_dir() && !holds_home && !touches(root)
+    };
     for entry in std::env::split_paths(reach.path_env).filter(|entry| entry.is_absolute()) {
         let Ok(root) = std::fs::canonicalize(&entry) else {
             continue;
         };
-        let holds_home =
-            root.parent().is_none() || homes.iter().any(|home| home.starts_with(&root));
-        if root.is_dir() && !holds_home && !touches(&root) {
-            roots.push(root);
+        if !grants(&root) {
+            continue;
         }
+        let sibling = sibling_lib(&root).filter(|lib| grants(lib));
+        roots.push(root);
+        roots.extend(sibling);
     }
     roots.sort();
     let mut kept: Vec<PathBuf> = Vec::new();
@@ -347,6 +356,18 @@ fn read_roots(
         }
     }
     bounded(kept, MAX_READ_ROOTS)
+}
+
+/// The `lib` beside `root`, resolved, when `root` is a directory named `bin` and that `lib`
+/// resolves; a missing one grants nothing.
+fn sibling_lib(root: &Path) -> Option<PathBuf> {
+    if root.file_name() != Some(OsStr::new("bin")) {
+        return None;
+    }
+    let Ok(lib) = std::fs::canonicalize(root.parent()?.join("lib")) else {
+        return None;
+    };
+    Some(lib)
 }
 
 /// `roots`, refused when there are more than `bound`.
