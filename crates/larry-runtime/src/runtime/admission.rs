@@ -76,6 +76,16 @@ mod restore_tests {
     }
 }
 
+/// One batch of admissions until its one sync returns (larry#817).
+#[derive(Debug)]
+pub(super) struct Staged {
+    /// The pending set's length before the batch: a refused sync takes every
+    /// later entry back out.
+    before: usize,
+    /// The batch's questions and answers, folded once the sync returns.
+    questions: Vec<(Command, Option<WorkerId>)>,
+}
+
 /// The run `command` names: its question's or answer's (E30), or its
 /// proposal's.
 fn target(command: &Command) -> Result<RunId, RuntimeError> {
@@ -179,6 +189,49 @@ where
         display: Option<DisplayedEffect>,
         principal: Option<WorkerId>,
     ) -> Result<CommandAcceptance, RuntimeError> {
+        let mut staged = self.staging();
+        let acceptance = self.stage(&mut staged, command, display, principal)?;
+        self.commit(staged)?;
+        Ok(acceptance)
+    }
+
+    /// An empty batch of admissions over the pending set as it stands.
+    pub(super) fn staging(&self) -> Staged {
+        Staged {
+            before: self.admitted.len(),
+            questions: Vec::new(),
+        }
+    }
+
+    /// Makes `staged` durable with one sync (larry#817). A refused sync takes
+    /// every command the batch put in the pending set back out, so nothing in
+    /// memory holds a command the caller is told failed; a question or an
+    /// answer reaches the question book only once the sync returns.
+    ///
+    /// # Errors
+    ///
+    /// The journal's sync refusal, or the question book's refusal.
+    pub(super) fn commit(&mut self, staged: Staged) -> Result<(), RuntimeError> {
+        if let Err(refused) = self.journal.sync() {
+            self.admitted.truncate(staged.before);
+            return Err(refused);
+        }
+        for (question, answered_by) in staged.questions {
+            self.questions.fold(&question, answered_by)?;
+        }
+        Ok(())
+    }
+
+    /// Checks `command` and puts it in the journal's index and in the pending
+    /// set, unsynced: [`Runtime::commit`] makes the batch durable or takes it
+    /// back. Every refusal writes nothing.
+    pub(super) fn stage(
+        &mut self,
+        staged: &mut Staged,
+        command: Command,
+        display: Option<DisplayedEffect>,
+        principal: Option<WorkerId>,
+    ) -> Result<CommandAcceptance, RuntimeError> {
         // The ceiling is checked before the payload is decoded or journalled:
         // an oversized command costs one length read and leaves nothing held
         // (larry#212).
@@ -247,17 +300,18 @@ where
         // (larry#486).
         let answered_by = principal.filter(|_| command.content().kind() == CommandKind::Answer);
         let acceptance = self.journal.accept_presented(command, answered_by)?;
-        // Nothing in memory moves until the entry is durable (larry#182). A
-        // caller told its command went into the pending set must be able to
-        // read it back after a crash, and a caller told its sync failed must
-        // not have the next tick execute the command anyway. On a sync refusal
-        // the entry stays on disk and no in-memory queue or question holds it:
-        // a restore reads that entry and admits it exactly once (E28). The
-        // journal latches on that refusal (larry#209), so this process's retry
-        // is refused by `accept_command` and never reaches `DuplicateReplay`.
-        self.journal.sync()?;
+        // A caller told its sync failed must not have the next tick execute the
+        // command: `commit` takes the batch back out on a refused sync, the
+        // entry stays on disk and a restore admits it exactly once (E28,
+        // larry#182). The journal latches on that refusal (larry#209), so this
+        // process's retry is refused and never reaches `DuplicateReplay`.
         if acceptance == CommandAcceptance::Initial {
-            self.questions.fold(&held, answered_by)?;
+            if matches!(
+                held.content().kind(),
+                CommandKind::Ask | CommandKind::Answer
+            ) {
+                staged.questions.push((held.clone(), answered_by));
+            }
             self.admitted.push_back(Admitted {
                 run,
                 command: held,
@@ -357,6 +411,9 @@ where
         if !self.journal.take_unswept() {
             return Err(refused);
         }
+        // A batch's staged records reach the file before a retirement rewrites
+        // it; with nothing staged this touches no device (larry#817).
+        self.journal.sync()?;
         self.retire_if_due()?;
         // The command's own run may have just left.
         self.ensure_not_retired(run)?;

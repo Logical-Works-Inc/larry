@@ -15,15 +15,16 @@ use larry_contracts::effect::ReconciliationStrategy;
 use larry_contracts::ids::{CommandId, ContentDigest, TenantId};
 use larry_runtime::MAX_READY_WORK;
 use larry_runtime::error::RuntimeError;
+use larry_runtime::journal::{Journal, JournalKey};
 use larry_runtime::owner::fixture::ScriptedOwner;
 use larry_runtime::protocol::ProtocolError;
-use larry_runtime::runtime::{Runtime, restore};
+use larry_runtime::runtime::{DisplayedEffect, Runtime, restore};
 
 use sim_kit::{Sim, replay, trace, work};
 use support::admitted::admitted;
 use support::{
-    Client, TestRuntime, clock, command_id, operation, proposal, run, settings, submit, succeeded,
-    tenant,
+    Client, TestRuntime, clock, command_id, headless, operation, proposal, run, settings, submit,
+    succeeded, tenant,
 };
 
 /// A `Steer` of `who`'s run `target` under `id`: no effect, so it only takes a
@@ -87,6 +88,78 @@ fn an_oversized_payload_through_submit_is_refused() -> Sim<()> {
     assert_eq!(retried, CommandAcceptance::DuplicateReplay);
     assert_eq!(exact.journal().len(), journaled, "a retry journals nothing");
     assert_eq!(exact.tick()?.admitted(), &[command_id(1)]);
+    Ok(())
+}
+
+/// larry#817, group commit at the one door: a batch through `submit_protocol_all`
+/// is answered per command in its order, a command the door refuses takes no
+/// place while the rest enter, the batch is durable when the call returns (a
+/// restore of the file admits each once, in order), and a batch past the
+/// pending bound is refused whole with nothing journaled.
+#[test]
+fn sim_a_batch_through_the_door_is_answered_in_order_and_durable_on_return() -> Sim<()> {
+    for seed in 1..=8_u8 {
+        let guard = support::temp_dir::TempDir::new()?;
+        let path = guard.path().join("batch.journal");
+        let key = JournalKey::new([seed; 32]);
+        let base = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
+        let open = || Journal::open(&path, base.journal_capacity, &key);
+        let mut runtime: TestRuntime =
+            restore(base.clone(), ScriptedOwner::new(), clock()?, open()?)?;
+        let who = tenant(seed);
+        let offer = headless(who);
+        let stranger = tenant(seed.saturating_add(100));
+        let (mut batch, mut wanted) = (Vec::new(), Vec::new());
+        for index in 1..=16_u8 {
+            let owner = if index == 8 { stranger } else { who };
+            let command = correction(owner, index, usize::from(index), seed)?;
+            if index != 8 {
+                wanted.push(command.id());
+            }
+            batch.push((&offer, command, None::<DisplayedEffect>));
+        }
+        let each = runtime.submit_protocol_all(batch)?;
+        for (index, answer) in (1..=16_u8).zip(&each) {
+            if index == 8 {
+                assert!(
+                    matches!(
+                        answer,
+                        Err(RuntimeError::Protocol(ProtocolError::TenantMismatch { .. }))
+                    ),
+                    "seed {seed}: the stranger's command is refused: {answer:?}"
+                );
+            } else {
+                assert!(
+                    matches!(answer, Ok((CommandAcceptance::Initial, 1))),
+                    "seed {seed}: command {index}: {answer:?}"
+                );
+            }
+        }
+        let too_many = (0..=MAX_READY_WORK)
+            .map(|index| Ok((&offer, correction(who, 1, index, 0xB0)?, None)))
+            .collect::<Sim<Vec<_>>>()?;
+        let held = runtime.journal().len();
+        assert!(
+            matches!(
+                runtime.submit_protocol_all(too_many),
+                Err(RuntimeError::Protocol(ProtocolError::Overloaded { .. }))
+            ),
+            "seed {seed}: a batch past the bound is refused whole"
+        );
+        assert_eq!(
+            runtime.journal().len(),
+            held,
+            "seed {seed}: nothing journaled"
+        );
+        drop(runtime);
+        let mut restored: TestRuntime =
+            restore(base.clone(), ScriptedOwner::new(), clock()?, open()?)?;
+        assert_eq!(
+            restored.tick()?.admitted(),
+            wanted.as_slice(),
+            "seed {seed}"
+        );
+    }
     Ok(())
 }
 

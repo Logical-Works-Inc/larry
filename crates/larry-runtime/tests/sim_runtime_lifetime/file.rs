@@ -66,6 +66,21 @@ fn answers(runtime: &mut TestRuntime, seed: u64, index: u64) -> Sim {
     Ok(())
 }
 
+/// Admits `batch` through the one door with one sync, each command under its own
+/// tenant's headless offer, answered in its order.
+fn submit_batch(runtime: &mut TestRuntime, batch: Vec<Command>) -> Sim<Vec<Admission>> {
+    let offers: Vec<_> = batch
+        .iter()
+        .map(|command| support::headless(command.tenant()))
+        .collect();
+    let items = offers
+        .iter()
+        .zip(batch)
+        .map(|(offer, command)| (offer, command, None))
+        .collect();
+    Ok(runtime.submit_protocol_all(items)?)
+}
+
 /// What each of the sixteen tenants still has to spend.
 fn budgets(runtime: &TestRuntime) -> Vec<u64> {
     (1..=16_u8)
@@ -228,9 +243,10 @@ fn sim_a_refused_rewrite_latches_the_journal_and_loses_nothing() -> Sim {
 
 /// Over a hundred thousand runs of sixteen tenants on one journal file: the open
 /// history stays within a table, memory growth is printed and bounded, and the
-/// file stays under the store's ceiling. Each tick of 64 runs one effect and
-/// refuses the rest for its operation, so the device syncs thousands of times,
-/// not a hundred thousand; every run still enters the file and leaves it.
+/// file stays under the store's ceiling. Each tick's 64 commands enter as one
+/// batch with one sync (larry#817), and the tick runs one effect and refuses the
+/// rest for its operation, so the device syncs 3,200 times, not 104,000; every
+/// run still enters the file and leaves it.
 #[test]
 fn sim_a_hundred_thousand_runs_on_one_journal_file_stay_flat() -> Sim {
     // A batch divides the table, so a full table is always met at a tick's start.
@@ -247,10 +263,13 @@ fn sim_a_hundred_thousand_runs_on_one_journal_file_stay_flat() -> Sim {
     let (mut early, mut peak, mut largest) = (0_u64, 0_u64, 0_u64);
     for tick in 0..ticks {
         let first = first_of(tick);
-        runtime.submit(command(holder(seed, first), first)?)?;
+        let mut batch = vec![command(holder(seed, first), first)?];
         for index in first.saturating_add(1)..first_of(tick.saturating_add(1)) {
             // The first run's operation: taken for as long as the journal lives.
-            runtime.submit(work(holder(seed, index), index, index, 1)?)?;
+            batch.push(work(holder(seed, index), index, index, 1)?);
+        }
+        for (index, answer) in (first..).zip(submit_batch(&mut runtime, batch)?) {
+            answer.map_err(|refused| format!("tick {tick}: run {index}: {refused}"))?;
         }
         let report = runtime.tick()?;
         assert_eq!(report.receipts().len(), 1, "tick {tick}: {report:?}");
