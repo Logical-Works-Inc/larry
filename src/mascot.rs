@@ -335,7 +335,7 @@ fn say<W: Write>(out: &mut W, lines: &[&str]) -> Result<(), MascotError> {
 }
 
 /// `larry mascot`: runs each requested action in order (preview, pet, SVG, check) and reports
-/// each on `out`, as the Python tool printed them.
+/// each on `out`.
 ///
 /// # Errors
 /// Returns a [`MascotError`] on a bad command line, a failed write, an unencodable sheet or a

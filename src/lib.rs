@@ -3,23 +3,19 @@
 //! An agent harness that asks before it acts and accounts for every effect. The model asks for
 //! a step; a person, or the product deciding for them, says yes or no; Larry runs the step in a
 //! confined copy of the folder and seals a report of everything that ran. Public alpha, from
-//! Logical Works Inc.
-//!
-//! ## Embed a session
+//! Logical Works Inc., under the Hippocratic License 3.0 (HL3-FULL) plus additional
+//! conditions in `LICENSE`; not an open source license.
 //!
 //! [`embed::run`] runs one session in-process with your [`embed::Host`] answering each step and
-//! the final change. The package is `lgwks_larry`; its library is `larry_demo`, so name the
-//! dependency `larry`:
+//! the final change; the [`embed`] module has a whole example. The package is `lgwks_larry` and
+//! its library is `larry_demo`, so name the dependency `larry`:
 //!
 //! ```toml
 //! [dependencies]
 //! larry = { package = "lgwks_larry", version = "0.0.3" }
 //! ```
 //!
-//! The [`embed`] module has a whole example. From another language, `larry run <instruction>`
-//! is the same session over JSON lines.
-//!
-//! ## Modules
+//! From another language, `larry run <instruction>` is the same session over JSON lines.
 //!
 //! - [`embed`]: the session for another product (ADR 0241).
 //! - [`executor`]: sessions, `larry exec`, the ledger, confinement and the sealed report.
@@ -29,11 +25,6 @@
 //! - [`tui`]: the terminal frontend behind bare `larry`.
 //! - [`eval`], [`governance`], [`mutants`], [`rerank`], [`mascot`]: the repository's own tools.
 //! - [`demo`]: the effect-free fixture behind the `larry-demo` binary (larry#872).
-//!
-//! ## License
-//!
-//! Hippocratic License 3.0 (HL3-FULL) plus Logical Works Inc.'s additional conditions, in
-//! `LICENSE`. Not an open source license.
 
 use std::fs;
 use std::io::{self, Write as _};

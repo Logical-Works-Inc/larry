@@ -1,31 +1,22 @@
-//! Effect intents, outcomes, reconciliation strategies and immutable
-//! terminal receipts (spec Cell 04 effect protocol, R72, D36; work
-//! package C02).
+//! Effect intents, outcomes, reconciliation strategies and immutable terminal receipts (spec
+//! Cell 04 effect protocol, R72, D36; work package C02).
 //!
-//! The effect protocol is: validate/authorize -> reserve budget and write
-//! intent -> dispatch with a stable operation ID -> observe/reconcile ->
-//! persist outcome -> verify -> integrate/finalize. This module carries the
-//! typed records for that protocol; dispatch, persistence and observation
-//! belong to later work packages and Logical-DB, not here.
+//! The protocol: validate/authorize -> reserve budget and write intent -> dispatch with a stable
+//! operation ID -> observe/reconcile -> persist outcome -> verify -> integrate/finalize. This
+//! module carries the typed records; dispatch, persistence and observation belong to the runtime
+//! and Logical-DB.
 //!
-//! R72 invariants encoded:
+//! R72 invariants:
 //!
-//! - One unified metadata field — [`ReconciliationStrategy`] — declares
-//!   for every effect how its outcome is reconciled:
-//!   `Queryable`, `IdempotentRetrySafe`, `RequiresHuman`,
-//!   `AlwaysCompensate`.
-//! - **`OutcomeUnknown` is a declared terminal disposition, never an
-//!   implicit retry.** [`terminal_disposition`] maps an unknown outcome to
-//!   a terminal receipt only when the declared strategy makes the unknown
-//!   permanent (`RequiresHuman`, `AlwaysCompensate`); for queryable and
-//!   idempotent-retry-safe effects an unknown outcome is *not yet*
-//!   terminal — it must be resolved by status query or a bounded,
-//!   declared retry, never by blind resend (E56). Compensation under
-//!   `AlwaysCompensate` is a new authorized effect, not time travel.
-//! - **Terminal receipts are immutable once constructed.** The receipt
-//!   exposes no mutation API; later evidence appends a
-//!   [`SupersedingResolution`] that references the original receipt's
-//!   digest (Cell 04: superseding resolution, not an in-place rewrite).
+//! - One metadata field, [`ReconciliationStrategy`], declares how each effect's outcome is
+//!   reconciled: `Queryable`, `IdempotentRetrySafe`, `RequiresHuman`, `AlwaysCompensate`.
+//! - **`OutcomeUnknown` is a declared terminal disposition, never an implicit retry.**
+//!   [`terminal_disposition`] makes an unknown outcome terminal only when the strategy makes it
+//!   permanent (`RequiresHuman`, `AlwaysCompensate`); for the others it stays open until a
+//!   status query or a bounded, declared retry resolves it, never a blind resend (E56).
+//!   Compensation under `AlwaysCompensate` is a new authorized effect.
+//! - **Terminal receipts are immutable.** Later evidence appends a [`SupersedingResolution`]
+//!   that references the original receipt's digest (Cell 04), not an in-place rewrite.
 
 use crate::authority::SecurityEpoch;
 #[cfg(feature = "serde")]
@@ -86,10 +77,9 @@ impl ReconciliationStrategy {
 /// The non-temporal recovery action derived from a reconciliation strategy.
 ///
 /// `lgwks_std::retry::RetryPolicy` owns attempt timing, backoff, deadline and
-/// jitter. This enum deliberately owns no schedule: it selects an idempotent
-/// re-dispatch, an observation, or a permanent unknown disposition. A future
-/// owner adapter composes its chosen `lgwks_std` retry budget only for the
-/// [`Self::RetryBounded`] action.
+/// jitter. This enum owns no schedule: it selects an idempotent re-dispatch, an
+/// observation, or a permanent unknown disposition. An owner adapter applies its
+/// `lgwks_std` retry budget only to [`Self::RetryBounded`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum ReconciliationAction {
@@ -128,21 +118,17 @@ struct EffectIntentFields {
 
 /// A reserved, recorded intent to perform one external effect.
 ///
-/// Written before dispatch (Cell 04: reserve budget and write intent) so
-/// that a crash after reservation leaves durable evidence that the effect
-/// may have happened — which is exactly why an ambiguous crash can never
-/// be treated as "did not happen".
+/// Written before dispatch (Cell 04: reserve budget and write intent) so a crash after
+/// reservation leaves durable evidence that the effect may have happened; an ambiguous crash
+/// is never "did not happen".
 ///
-/// The intent is also the *recovery contract* D48 requires to be persisted
-/// before dispatch: [`EffectIntent::admission_epoch`] records the authority
-/// generation the reservation was admitted under, which is what a restored
-/// runtime needs in order to know whether that reservation still stands.
-/// The epoch is supplied by the runtime's dispatch fence, never by the
-/// proposal being admitted — a command cannot declare the security facts of
-/// its own admission (D42, E63).
+/// It is also the recovery contract D48 requires persisted before dispatch:
+/// [`EffectIntent::admission_epoch`] is the authority generation the reservation was admitted
+/// under, so a restored runtime knows whether it still stands. The runtime's dispatch fence
+/// supplies the epoch, never the proposal (D42, E63).
 ///
-/// A holder reads every field and writes none, so an intent cannot be moved to
-/// another tenant or authority generation after it is built (CWE-471, larry#483).
+/// A holder reads every field and writes none, so an intent cannot be moved to another tenant
+/// or authority generation after it is built (CWE-471, larry#483).
 ///
 /// ```
 /// # use larry_contracts::authority::SecurityEpoch;

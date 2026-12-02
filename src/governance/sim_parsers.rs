@@ -266,8 +266,8 @@ fn sim_float_repr_round_trips_in_the_python_layout() -> SimResult {
 }
 
 /// The reference UTF-8 decoder of Unicode Table 3-7: the error at the first ill-formed
-/// sequence, as CPython reports it (start, length of the maximal subpart, reason); `None` when
-/// the bytes are well formed.
+/// sequence, in CPython's report form (start, length of the maximal subpart, reason); `None`
+/// when the bytes are well formed.
 fn reference_decode_error(bytes: &[u8]) -> Option<String> {
     let mut start = 0;
     while let Some(&lead) = bytes.get(start) {

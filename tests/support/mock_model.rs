@@ -279,7 +279,7 @@ fn locked<Item>(mutex: &Mutex<Item>) -> MutexGuard<'_, Item> {
     }
 }
 
-/// Drop the outcome of a best-effort socket operation. A peer that hung up is the
+/// Drop the outcome of a socket operation whose failure is not acted on. A peer that hung up is the
 /// fault the mock simulates, so no caller has anything further to do with a refusal.
 fn settle<Done, Fail>(outcome: Result<Done, Fail>) {
     drop(outcome);

@@ -1,8 +1,7 @@
 //! The shipped `larry-demo` fixture driver driven through its stdin/stdout protocol: the four
-//! journeys `tools/test_demo_cli.py` ran before larry#53 step 2 ported them (#147), plus seeded
-//! simulations that hold the binary's frames to the in-process [`Demo`] for the same command
-//! stream and kill the driver at a seeded point. Source: the Python journeys; POSIX `kill(2)`
-//! for SIGKILL. Requirement: synthetic data stays visibly DEMO, a rejection changes nothing,
+//! journeys (#147), plus seeded simulations that hold the binary's frames to the in-process
+//! [`Demo`] for the same command stream and kill the driver at a seeded point. Source: POSIX
+//! `kill(2)` for SIGKILL. Requirement: synthetic data stays visibly DEMO, a rejection changes nothing,
 //! input is bounded, and a killed driver leaves the workspace and the next session untouched.
 
 use std::collections::BTreeMap;

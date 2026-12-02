@@ -14,10 +14,9 @@
 //! explicitly; a mutated snapshot diverges only as an explicit
 //! [`ReplayFinding::Diverged`] record — never as a silent pass.
 //!
-//! NOT CLAIMED HERE: P5 (deterministic replay equivalence) is a proof
-//! obligation to be discharged by property tests and model checking over
-//! this surface in a later work package; this module provides the typed
-//! surface the proof will attach to.
+//! P5 (deterministic replay equivalence) is a proof obligation, not a claim
+//! of this module: this is the typed surface its property tests and model
+//! checking attach to.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -120,7 +119,7 @@ impl CapabilitySnapshot {
 }
 
 /// The pinned authority-validity snapshot: the instant the backing grant
-/// stops being valid, and how far two honest clocks may disagree about it.
+/// stops being valid, and how far two correct clocks may disagree about it.
 /// Authority-supplied, never worker-supplied (Cell 04).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]

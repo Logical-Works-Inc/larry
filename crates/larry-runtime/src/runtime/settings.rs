@@ -78,7 +78,7 @@ pub struct RuntimeSettings {
     pub max_grants: usize,
     /// The largest payload one admitted command may carry, in bytes.
     pub max_payload_bytes: usize,
-    /// How far two honest clocks may disagree when a lease is judged, pinned
+    /// How far two correct clocks may disagree when a lease is judged, pinned
     /// with each decision through [`ValiditySnapshot::with_skew`].
     pub skew_bound: Duration,
     /// The dispatch attempts an idempotent effect gets.

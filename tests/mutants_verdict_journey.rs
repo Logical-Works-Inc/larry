@@ -88,7 +88,7 @@ fn the_verdict_runs_from_the_default_branch_and_runs_nothing_of_the_pull_request
 /// One way a judged run can be wrong, or none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fault {
-    /// An honest run.
+    /// A valid run.
     None,
     /// One mutant caught on x86_64 and missed on aarch64.
     Apart,
@@ -227,7 +227,7 @@ fn generate(rng: &mut Rng, fault: Fault, per_shard: usize, max_shards: usize) ->
     Ok(run)
 }
 
-/// The verdict the lane's rule gives an honest run: no mutant at all passes; else each
+/// The verdict the lane's rule gives a valid run: no mutant at all passes; else each
 /// architecture has a viable mutant and holds the floor, and no mutant is judged apart by the
 /// two unless one side timed out.
 fn reference(run: &Run, floor: usize) -> bool {
@@ -255,7 +255,7 @@ fn reference(run: &Run, floor: usize) -> bool {
 }
 
 /// Replaces the first `from` in the file at `path` with `to`. A file that does not hold `from`
-/// is a broken fixture, never a silent no-op that leaves the run honest.
+/// is a broken fixture, never a silent no-op that leaves the run valid.
 fn rewrite(path: &Path, from: &str, to: &str) -> Check {
     let text = fs::read_to_string(path)?;
     if !text.contains(from) {
@@ -264,7 +264,7 @@ fn rewrite(path: &Path, from: &str, to: &str) -> Check {
     Ok(fs::write(path, text.replacen(from, to, 1))?)
 }
 
-/// Changes the honest tree under `dir` the way `fault` says.
+/// Changes the valid tree under `dir` the way `fault` says.
 fn spoil(dir: &Path, run: &Run, fault: Fault, settings: &Path) -> Check {
     let artifacts = dir.join("artifacts");
     let jobs = dir.join("jobs.json");
@@ -352,8 +352,8 @@ fn write(dir: &Path, run: &Run, fault: Fault, settings: &str) -> Check<PathBuf> 
     Ok(path)
 }
 
-/// Every generated run, honest or carrying one fault, gets the verdict the lane's rule gives
-/// it from the shipped binary: an honest run exits 0 at the floor and 2 under it or judged
+/// Every generated run, valid or carrying one fault, gets the verdict the lane's rule gives
+/// it from the shipped binary: a valid run exits 0 at the floor and 2 under it or judged
 /// apart, and every fault exits 1 naming what it refused (fail closed). Two passes over the
 /// same seeds print the same trace.
 #[test]

@@ -1,6 +1,5 @@
-//! Reranker receipt checks under `tools/receipts/`, ported from `receipt_errors` in
-//! `tools/check_governance.py`. A receipt is admitted only with the pinned model identity and
-//! bounded, well-formed fields.
+//! Reranker receipt checks under `tools/receipts/`. A receipt is admitted only with the pinned
+//! model identity and bounded, well-formed fields.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -30,15 +29,15 @@ const REQUIRED: [&str; 6] = [
     "top_k",
     "results",
 ];
-/// The digest pairs a receipt may carry: SHA-256 from the retired Python tool, BLAKE3 from
+/// The digest pairs a receipt may carry: retained SHA-256, or BLAKE3 from
 /// `larry-rerank` (larry#150, ADR 0013).
 const DIGEST_PAIRS: [[&str; 2]; 2] = [
     ["query_sha256", "candidates_sha256"],
     ["query_blake3", "candidates_blake3"],
 ];
 
-/// Every receipt error under `root`, in the Python order. A receipt that is not a JSON object is
-/// refused as `invalid identity or shape`, where CPython raised a `TypeError` and gave no report.
+/// Every receipt error under `root`, in report order. A receipt that is not a JSON object is
+/// refused as `invalid identity or shape`.
 pub(crate) fn receipt_errors(root: &Path) -> Vec<String> {
     let directory = root.join("tools").join("receipts");
     let mut names: Vec<String> = Vec::new();
@@ -94,7 +93,7 @@ pub(crate) fn receipt_errors(root: &Path) -> Vec<String> {
     errors
 }
 
-/// Why one receipt is not admitted; each prints as the tail of the Python checker's line for it.
+/// Why one receipt is not admitted; each prints as the tail of its report line.
 #[derive(Debug)]
 enum ReceiptFault {
     /// The file could not be read.

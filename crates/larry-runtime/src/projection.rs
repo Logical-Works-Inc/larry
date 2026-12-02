@@ -1,18 +1,10 @@
 //! The projection backend: the runtime's view of the journal.
 //!
-//! This module is the seam the Director asked for. The runtime never reads
-//! state directly; it reads through [`ProjectionBackend`], and the only
-//! implementation today is [`FoldProjection`], a deterministic fold over the
-//! journal using `BTreeMap` throughout so no operation depends on hash
-//! iteration order.
-//!
-//! **This is not a claim that a `bevy_ecs::World` may hold authority.** The
-//! question "may the ECS world ever be authoritative, or is it always a
-//! view?" is deliberately left open by the Director and is recorded as an
-//! open decision in `docs/architecture/runtime.md`. What this seam buys is
-//! that the answer stays cheap: a `bevy_ecs` backend can be admitted and
-//! swapped in behind this trait without the reducer, the journal or the
-//! effect lifecycle noticing, because none of them reference the world.
+//! The runtime never reads state directly; it reads through [`ProjectionBackend`]. The only
+//! implementation is [`FoldProjection`], a deterministic fold over the journal using `BTreeMap`
+//! throughout, so no operation depends on hash iteration order. The journal stays the authority
+//! (D04); the lgwks_bot ECS world drives the runtime behind this trait (Director 2026-10-26,
+//! larry#68), and the reducer, the journal and the effect lifecycle reference no world.
 
 use std::collections::{BTreeMap, BTreeSet};
 

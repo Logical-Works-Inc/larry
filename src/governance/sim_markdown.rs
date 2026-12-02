@@ -1,7 +1,6 @@
 //! Seeded controls of `larry governance`'s frontmatter, fence, link, fragment, size and
-//! docs-tree rules over the real documents, in memory only. Each ports one control of the
-//! Python suite the checker replaced (`tests/test_governance.py`, larry#53), named in its doc
-//! line, at a seeded document and place instead of one fixed one. Source: CommonMark 0.31.2
+//! docs-tree rules over the real documents, in memory only (larry#53), each at a seeded document
+//! and place. Source: CommonMark 0.31.2
 //! fenced code blocks (4.5), RFC 3986 references, GitHub heading anchors. Requirement: every
 //! mutation is refused with its exact error, and every legal change passes.
 

@@ -4,34 +4,29 @@
 //! read and write is refused by the kernel, whatever the model chose or the repository holds.
 //!
 //! The mechanism is the platform's own wrapper in front of the command's argv:
-//! `/usr/bin/sandbox-exec -p <profile>` on macOS (file contents are denied everywhere but the
-//! read directories and the workspace; the state directory is denied whole but the session's
-//! own copy; writes are denied everywhere but the tree, its scratch directory and the one
-//! device a shell writes; the network is denied without a grant, and local sockets with one
-//! but the host resolver's; a launch service, a signal outside the command's own process group
-//! and the `open`, `launchctl` and `osascript` launchers are denied, larry#326), and
-//! `/usr/bin/setsid` then `/usr/bin/setpriv` with a Landlock allowlist and a seccomp filter on
-//! Linux (a session of its own with no controlling terminal, larry#386; reads beneath the
-//! allowlist only; read and write beneath the tree and scratch directory; the filter is
-//! `netfilter`'s). Every descendant of the command inherits it. Source: Apple's Seatbelt
-//! profile language (`sandbox-exec`), the Linux Landlock documentation, seccomp(2), and
-//! `lgwks_bot::rt::process`, whose `SandboxProfile::validate` and `LandlockRules::validate`
-//! refuse what could not confine anything before a spawn. The estate has no public wrapper for
-//! a std spawn, no deny-default read profile and no network rule (logicalworks-crates#1075),
-//! so the argv spellings are Larry's until it does. Apple marks `sandbox-exec` deprecated;
-//! Nova is its replacement (logicalworks-crates#846).
+//! `/usr/bin/sandbox-exec -p <profile>` on macOS (file contents denied except the read
+//! directories and the workspace; the state directory denied but the session's own copy; writes
+//! denied except the tree, its scratch directory and one shell device; the network denied
+//! without a grant, and local sockets with one but the host resolver's; launch services,
+//! signals outside the command's process group and the `open`, `launchctl` and `osascript`
+//! launchers denied, larry#326), and `/usr/bin/setsid` then `/usr/bin/setpriv` with a Landlock
+//! allowlist and a seccomp filter on Linux (own session with no controlling terminal,
+//! larry#386; reads beneath the allowlist; read and write beneath the tree and scratch
+//! directory; the `netfilter` filter). Every descendant inherits it. Source: Apple's Seatbelt
+//! profile language, the Linux Landlock documentation, seccomp(2), and `lgwks_bot::rt::process`,
+//! whose `SandboxProfile::validate` and `LandlockRules::validate` refuse what could not confine
+//! anything before a spawn. The estate has no public std-spawn wrapper, deny-default read
+//! profile or network rule (logicalworks-crates#1075), so the argv spellings are Larry's.
+//! `sandbox-exec` is deprecated by Apple; Nova is its replacement (logicalworks-crates#846).
 //!
 //! The state directory is not a read root (larry#322, ADR 0081): `executor.db` holds the
-//! receipt signing seed, so a command that read it could seal receipts `larry verify`
-//! accepts. The one path beneath it a command reads is the session's own copy
-//! (`<state>/ws/<task>`), whose git directory sits beside the work tree. The executor also
-//! holds `LARRY_MODEL_KEY` and every `LARRY_KEY_*` in its own environment, so Linux reads no
-//! `/proc` entry but the command's own and the host's tunables, and macOS denies the kernel
-//! interface that returns a process's arguments and environment.
+//! receipt signing seed. The one path beneath it a command reads is the session's own copy
+//! (`<state>/ws/<task>`). The executor holds `LARRY_MODEL_KEY` and every `LARRY_KEY_*`, so
+//! Linux reads no `/proc` entry but the command's own and the host's tunables, and macOS
+//! denies the kernel interface returning a process's arguments and environment.
 //!
-//! A platform with no wrapper, a wrapper that is missing, a processor with no filter and a
-//! wrapper that does not confine on this host each refuse with a typed [`ConfineError`];
-//! nothing runs bare.
+//! A platform with no wrapper, a missing wrapper, a processor with no filter and a wrapper that
+//! does not confine on this host each refuse with a typed [`ConfineError`]; nothing runs bare.
 
 use std::io;
 use std::path::{Path, PathBuf};

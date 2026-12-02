@@ -1,31 +1,24 @@
 //! The finite run-state algebra (spec Cell 04, work package C02).
 //!
-//! The happy path is `Draft -> Admitted -> Running -> Reconciling ->
-//! Verifying -> Finalizing -> Completed`; the branch states
-//! `AwaitingAuthority`, `AwaitingDependency`, `Conflict`, `Cancelling`,
-//! `Failed`, `RolledBack`, `Cancelled` and `OutcomeUnknown` are part of the
-//! same finite model. Exactly one total, pure function — [`transition`] —
-//! maps every `(RunState, TransitionEvent)` pair to the next state or a
-//! typed [`TransitionError`]. No other state change is expressible.
+//! The happy path is `Draft -> Admitted -> Running -> Reconciling -> Verifying -> Finalizing ->
+//! Completed`; the branch states `AwaitingAuthority`, `AwaitingDependency`, `Conflict`,
+//! `Cancelling`, `Failed`, `RolledBack`, `Cancelled` and `OutcomeUnknown` are part of the same
+//! finite model. One total, pure function, [`transition`], maps every
+//! `(RunState, TransitionEvent)` pair to the next state or a typed [`TransitionError`].
 //!
-//! Encoded invariants (Cell 04):
+//! Invariants (Cell 04):
 //!
-//! - **Durable terminal receipt is immutable.** `Completed`, `Cancelled`,
-//!   `Failed`, `RolledBack` and `OutcomeUnknown` refuse every event with
-//!   [`TransitionError::Terminal`]. Later evidence appends a superseding
-//!   resolution as a new record (see `effect::TerminalReceipt::supersede`);
-//!   it never rewrites a terminal state in place.
-//! - **Cancellation requested is not cancellation completed.**
-//!   `RequestCancellation` lands in `Cancelling` from every live state;
-//!   `Cancelled` is reachable only from `Cancelling` through
-//!   `FinishCancellation`. No path leads from `Cancelling` to `Completed`.
+//! - **A durable terminal receipt is immutable.** `Completed`, `Cancelled`, `Failed`,
+//!   `RolledBack` and `OutcomeUnknown` refuse every event with [`TransitionError::Terminal`].
+//!   Later evidence appends a superseding resolution (`effect::TerminalReceipt::supersede`).
+//! - **Cancellation requested is not cancellation completed.** `RequestCancellation` lands in
+//!   `Cancelling` from every live state; `Cancelled` is reachable only from `Cancelling`
+//!   through `FinishCancellation`, and no path leads from `Cancelling` to `Completed`.
 //! - **Partial external effects are never labelled `RolledBack`.**
-//!   [`TransitionEvent::MarkRolledBack`] carries [`RollbackEvidence`]; the
-//!   `PartialExternalEffects` variant is refused in every state with
-//!   [`TransitionError::PartialRollbackRefused`], and `FullyCompensated` is
-//!   accepted only from `Cancelling`. The total function therefore cannot
-//!   produce `RolledBack` from partial evidence: unowned external state
-//!   stays visible instead of being rewritten into a rollback claim.
+//!   [`TransitionEvent::MarkRolledBack`] carries [`RollbackEvidence`]; `PartialExternalEffects`
+//!   is refused in every state with [`TransitionError::PartialRollbackRefused`], and
+//!   `FullyCompensated` is accepted only from `Cancelling`, so unowned external state stays
+//!   visible.
 
 use crate::error::TransitionError;
 
