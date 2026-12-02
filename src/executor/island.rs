@@ -272,8 +272,8 @@ impl Island {
 
 /// Shows the person `diff`, made in `workspace`, and applies exactly it to `origin` only on
 /// their yes: the one way a change crosses into their folder. A change that is empty is not
-/// offered; one cut at its bound is not asked about, since a person cannot read it whole and
-/// a part is not the change.
+/// offered; one past the review bound is offered with its first 1 MiB and its whole size, and
+/// a yes applies all of it, as Claude Code and Codex leave a folder (ADR 0251).
 pub(super) fn offer(
     workspace: &Workspace,
     origin: &Path,
@@ -288,18 +288,18 @@ pub(super) fn offer(
 
 /// Shows the person `diff` and asks: `Ok` on their yes, else the outcome already settled.
 fn proposed(diff: &Diff, observer: &mut dyn Observer) -> Result<(), Outcome> {
-    if diff.truncated {
-        observer.handed(
-            "the change is over 1 MiB and cannot be applied whole; your folder is unchanged",
-            false,
-        );
-        return Err(Outcome::Failed);
-    }
     if diff.text.trim().is_empty() {
         return Err(Outcome::None);
     }
     observer.diff(&diff.text);
-    match observer.review(&summary(diff)) {
+    let mut lines = summary(diff);
+    if diff.truncated {
+        lines.push(format!(
+            "the change is {} bytes; shown are its first 1 MiB, and a yes applies all of it",
+            diff.bytes
+        ));
+    }
+    match observer.review(&lines) {
         Handoff::Discard => {
             observer.handed("discarded; your folder is unchanged", false);
             Err(Outcome::Discarded)

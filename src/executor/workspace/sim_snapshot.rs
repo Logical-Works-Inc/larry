@@ -13,7 +13,7 @@ use std::process::Command;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{Copied, Limits, MAX_BYTES, MAX_DEPTH, MAX_FILES, copy_entries, summary};
+use super::{ApplyFault, Copied, Limits, MAX_BYTES, MAX_DEPTH, MAX_FILES, copy_entries, summary};
 use crate::executor::sim_tree::{
     Shape, bound_git, files_beneath, origin, path_env, scratch, settings, tree_digest,
 };
@@ -505,6 +505,67 @@ fn sim_a_change_with_binary_files_goes_back_whole() -> TestResult {
             std::fs::read(root.join("__pycache__").join("solve.pyc"))?,
             cache,
             "{tag}: new binary"
+        );
+    }
+    Ok(())
+}
+
+/// A change past the review bound goes back whole, as Claude Code and Codex leave it: the
+/// `target/` a `cargo test` writes (megabytes of binaries) and the source edit beside it land
+/// byte for byte. The whole change is the spilled `change.patch`, applied only while it hashes
+/// to the sealed digest; altered it is refused, and gone it is refused typed (ADR 0251).
+#[test]
+fn sim_a_change_over_the_bound_goes_back_whole() -> TestResult {
+    let path = path_env()?;
+    for seed in 0..4 {
+        let mut draw = seed;
+        let (root, state) = (scratch("whole-origin")?, scratch("whole-state")?);
+        std::fs::write(root.join("lib.rs"), "pub fn f() {}\n")?;
+        let (workspace, _) = Workspace::snapshot(&state, &root, "whole", &path)?;
+        let tree = workspace.path();
+        std::fs::write(tree.join("lib.rs"), "pub fn f() -> u8 { 4 }\n")?;
+        std::fs::create_dir_all(tree.join("target/debug"))?;
+        let built = binary_bytes(&mut draw, 393_216);
+        std::fs::write(tree.join("target/debug/app"), &built)?;
+        let diff = workspace
+            .diff(&workspace.head()?)?
+            .ok_or("the work tree is gone")?;
+        let tag = format!("seed {seed}");
+        assert!(diff.truncated, "{tag}: the change is past the bound");
+        let spilled = workspace.root.join("change.patch");
+        let whole = std::fs::read(&spilled)?;
+        let mut altered = whole.clone();
+        altered.push(b'\n');
+        std::fs::write(&spilled, &altered)?;
+        assert!(
+            matches!(
+                workspace.apply(&root, &diff),
+                Err(ApplyFault::DigestMismatch)
+            ),
+            "{tag}: an altered whole change is refused"
+        );
+        std::fs::remove_file(&spilled)?;
+        assert!(
+            matches!(workspace.apply(&root, &diff), Err(ApplyFault::Truncated)),
+            "{tag}: a whole change no longer kept is refused"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("lib.rs"))?,
+            "pub fn f() {}\n"
+        );
+        std::fs::write(&spilled, &whole)?;
+        workspace
+            .apply(&root, &diff)
+            .map_err(|fault| format!("{tag}: the change was not applied: {fault}"))?;
+        assert_eq!(
+            std::fs::read_to_string(root.join("lib.rs"))?,
+            "pub fn f() -> u8 { 4 }\n",
+            "{tag}: the source edit landed"
+        );
+        assert_eq!(
+            std::fs::read(root.join("target/debug/app"))?,
+            built,
+            "{tag}: the build output landed whole"
         );
     }
     Ok(())

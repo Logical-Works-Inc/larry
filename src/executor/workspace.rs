@@ -7,7 +7,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, TryLockError};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
@@ -24,6 +24,11 @@ pub(crate) use snapshot::summary;
 
 /// Largest diff kept for one task, in bytes; a longer diff is cut and sealed as truncated (larry#206).
 pub(crate) const DIFF_LIMIT: usize = 1_048_576;
+
+/// The file in the workspace root that holds every byte of the last diff, the whole change a
+/// yes applies however long it is (ADR 0251). The root is outside the work tree and the state
+/// directory no confined command reads.
+pub(crate) const CHANGE_FILE: &str = "change.patch";
 
 /// Bytes read from git's diff stream per piece.
 const STREAM_CHUNK: usize = 8_192;
@@ -201,13 +206,14 @@ impl Workspace {
             OsStr::new("--no-ext-diff"),
             OsStr::new(base),
         ]);
+        let spill = File::create(self.root.join(CHANGE_FILE)).map_err(ExecError::Workspace)?;
         let (stdout, stdout_end) = io::pipe().map_err(ExecError::Workspace)?;
         let (stderr, stderr_end) = io::pipe().map_err(ExecError::Workspace)?;
         command.stdout(stdout_end).stderr(stderr_end);
         let child = command.spawn().map_err(spawn_error)?;
         // The command holds the pipes' write ends: while it lives, neither stream ends.
         drop(command);
-        supervise(child, stdout, stderr)
+        supervise(child, stdout, stderr, io::BufWriter::new(spill))
     }
 
     /// Runs git against this workspace's own git directory and work tree, named explicitly,
@@ -390,13 +396,16 @@ pub(crate) fn report_members(diff: Option<Diff>) -> [(&'static str, lgwks_std::j
     }
 }
 
-/// Feeds every piece of git's diff stream to a sink until the stream ends.
-fn pump(mut stdout: impl Read) -> Result<DiffSink, ExecError> {
+/// Feeds every piece of git's diff stream to a sink, and whole to `spill`, until the stream ends.
+fn pump(mut stdout: impl Read, mut spill: impl Write) -> Result<DiffSink, ExecError> {
     let mut sink = DiffSink::new();
     let mut chunk = [0_u8; STREAM_CHUNK];
     loop {
         match stdout.read(&mut chunk) {
-            Ok(0) => return Ok(sink),
+            Ok(0) => {
+                spill.flush().map_err(ExecError::Workspace)?;
+                return Ok(sink);
+            }
             Ok(read) => {
                 let filled = chunk.get(..read).ok_or_else(|| {
                     ExecError::Workspace(io::Error::other(
@@ -404,6 +413,7 @@ fn pump(mut stdout: impl Read) -> Result<DiffSink, ExecError> {
                     ))
                 })?;
                 sink.push(filled).map_err(ExecError::Workspace)?;
+                spill.write_all(filled).map_err(ExecError::Workspace)?;
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(ExecError::Workspace(error)),
@@ -418,10 +428,11 @@ fn supervise(
     mut child: Child,
     stdout: impl Read,
     stderr: impl Read + Send,
+    spill: impl Write,
 ) -> Result<Diff, ExecError> {
     let (sunk, errors, ended) = std::thread::scope(|scope| {
         let errors = scope.spawn(move || read_capped(stderr));
-        let sunk = pump(stdout);
+        let sunk = pump(stdout, spill);
         let ended = if sunk.is_err() { child.kill() } else { Ok(()) };
         (sunk, errors.join(), ended)
     });

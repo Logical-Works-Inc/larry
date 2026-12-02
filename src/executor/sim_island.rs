@@ -308,11 +308,13 @@ fn sim_island_each_apply_fault_gets_its_exact_variant() -> TestResult {
     let rig = Rig::new("faults", 4, Shape::Git)?;
     let before = rig.digest()?;
     let (island, diff) = changed(&rig, "f", "printf z > added.txt; printf q >> f0.txt")?;
+    // A cut diff goes back as the whole change this workspace spilled, which must hash to the
+    // cut diff's digest: another session's cut diff never does (ADR 0251).
     let mut cut = changed(&rig, "g", "printf z > added.txt")?.1;
     cut.truncated = true;
     assert!(matches!(
         island.workspace.apply(&rig.origin.dir, &cut),
-        Err(ApplyFault::Truncated)
+        Err(ApplyFault::DigestMismatch)
     ));
     let mut tampered = changed(&rig, "h", "printf z > added.txt")?.1;
     tampered.text.push_str("+extra\n");
@@ -434,21 +436,29 @@ fn sim_island_handoff_names_and_notices_match_each_outcome() -> TestResult {
         island.hand_off(&rig.origin.dir, None, &mut quiet),
         Outcome::Failed
     );
+    // A cut change is asked about with its whole size (ADR 0251); one the workspace's whole
+    // change does not hash to is refused on the yes.
     let mut long = forged("diff --git a/x b/x\n")?;
     long.truncated = true;
     assert_eq!(
         island.hand_off(&rig.origin.dir, Some(&long), &mut quiet),
         Outcome::Failed
     );
+    assert_eq!(
+        quiet.reviewed.len(),
+        1,
+        "only the cut change is asked about"
+    );
     assert!(
-        quiet.reviewed.is_empty(),
-        "nothing is asked about an empty or a cut change"
+        format!("{:?}", quiet.reviewed).contains("a yes applies all of it"),
+        "{:?}",
+        quiet.reviewed
     );
     assert!(quiet.handed.iter().all(|&(_, applied)| !applied));
     assert!(
         matches!(
             quiet.handed.as_slice(),
-            [(gone, _), (cut, _)] if gone.contains("work tree") && cut.contains("over 1 MiB")
+            [(gone, _), (cut, _)] if gone.contains("work tree") && cut.contains("digest")
         ),
         "{:?}",
         quiet.handed

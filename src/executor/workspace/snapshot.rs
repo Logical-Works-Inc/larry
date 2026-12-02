@@ -9,8 +9,8 @@
 //! every listed path is checked to stay beneath the folder. The copy is bounded by
 //! files, bytes, directory depth and listing size, and a folder past a bound is
 //! refused with [`ExecError::SnapshotTooLarge`] while the half-built workspace is
-//! removed. Apply is `git apply` of the sealed diff, run only when the diff is whole
-//! and its BLAKE3 digest still matches, under `GIT_CEILING_DIRECTORIES` so a folder
+//! removed. Apply is `git apply` of the sealed diff (the whole change spilled beside the
+//! workspace when the kept text is cut, ADR 0251), run only when its BLAKE3 digest still matches, under `GIT_CEILING_DIRECTORIES` so a folder
 //! inside some other repository is patched as a folder. Source: git-ls-files(1),
 //! git-apply(1) and CWE-59 (a link followed out of a tree).
 
@@ -22,7 +22,7 @@ use std::process::Stdio;
 
 use lgwks_macros::Error;
 
-use super::{Diff, ExecError, Git, Workspace, flag, spawn_error};
+use super::{CHANGE_FILE, Diff, ExecError, Git, Workspace, flag, spawn_error};
 use crate::executor::AuthorFault;
 use crate::executor::author::checked_target;
 use crate::executor::private_tree;
@@ -97,8 +97,8 @@ pub(crate) struct Copied {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub(crate) enum ApplyFault {
-    /// The diff was cut at its bound, so it is not the whole change.
-    #[error("the change is over 1 MiB, so it cannot be applied whole")]
+    /// The diff was cut at its bound and the whole change is no longer kept beside it.
+    #[error("the change is over 1 MiB and its whole is no longer kept")]
     Truncated,
     /// The diff's bytes no longer hash to the digest it was sealed with.
     #[error("the change no longer matches its digest")]
@@ -575,19 +575,37 @@ impl Workspace {
     }
 
     /// Applies `diff`, the change this workspace's commands made, to the folder `origin`.
-    /// The diff must be whole and still hash to its digest; git applies it atomically, so
-    /// a refusal leaves the folder as it was, and a diff already applied is refused.
+    /// The change must still hash to its digest: the kept text when it is whole, else the
+    /// whole change spilled to [`CHANGE_FILE`] as it streamed (ADR 0251). git applies it
+    /// atomically, so a refusal leaves the folder as it was, and a diff already applied is
+    /// refused.
     pub(crate) fn apply(&self, origin: &Path, diff: &Diff) -> Result<(), ApplyFault> {
-        if diff.truncated {
-            return Err(ApplyFault::Truncated);
-        }
-        let mut hasher = lgwks_std::hash::Hasher::new();
-        hasher.update(diff.text.as_bytes());
-        if hasher.finalize().to_hex() != diff.digest {
-            return Err(ApplyFault::DigestMismatch);
-        }
-        let patch = self.root.join("apply.patch");
-        std::fs::write(&patch, diff.text.as_bytes()).map_err(ApplyFault::Io)?;
+        let patch = if diff.truncated {
+            let whole = self.root.join(CHANGE_FILE);
+            let file = match File::open(&whole) {
+                Ok(file) => file,
+                Err(cause) if cause.kind() == io::ErrorKind::NotFound => {
+                    return Err(ApplyFault::Truncated);
+                }
+                Err(cause) => return Err(ApplyFault::Io(cause)),
+            };
+            // Hashed in pieces by the diff stream's own reader, so memory stays bounded.
+            let read = super::pump(file, io::sink())
+                .map_err(|cause| ApplyFault::Io(io::Error::other(cause.to_string())))?;
+            if read.finish().digest != diff.digest {
+                return Err(ApplyFault::DigestMismatch);
+            }
+            whole
+        } else {
+            let mut hasher = lgwks_std::hash::Hasher::new();
+            hasher.update(diff.text.as_bytes());
+            if hasher.finalize().to_hex() != diff.digest {
+                return Err(ApplyFault::DigestMismatch);
+            }
+            let patch = self.root.join("apply.patch");
+            std::fs::write(&patch, diff.text.as_bytes()).map_err(ApplyFault::Io)?;
+            patch
+        };
         let mut command = self.git().command(
             Some(origin),
             &guarded(&[
