@@ -75,21 +75,29 @@ fn a_retry_across_the_upgrade_is_answered_from_what_the_earlier_build_kept() -> 
 
     let (state, origin) = fixture()?;
     let marker = TempDir::new()?;
-    let count = marker.path().join("runs");
-    let task = keyed_document(origin.path(), "upgrade-1", &count);
     let env = [("LARRY_EXEC_OPEN", "1"), ("LARRY_TENANT", "upgrade")];
+    // A hash that already carries the version 8 and variant bits names one id under both
+    // derivations, 1 key in 64 (the digest holds the temporary origin path, so CI drew one on
+    // larry#906). The upgrade is played on the first of eight keys whose derivations differ.
+    let mut drawn = None;
+    for attempt in 0..8 {
+        let count = marker.path().join(format!("runs-{attempt}"));
+        let key = format!("upgrade-{attempt}");
+        let task = keyed_document(origin.path(), &key, &count);
+        let first = spawn_exec_in(Some(state.path()), None, &task, &env)?.wait_with_output()?;
+        let first_report = report_of(&first)?;
+        let current = text_of(&first_report, "task_id")?.to_owned();
+        let former = unversioned_id("upgrade", text_of(&first_report, "task_digest")?, &key)?;
+        if former != current {
+            drawn = Some((count, task, first, current, former));
+            break;
+        }
+    }
+    let (count, task, first, current, former) =
+        drawn.ok_or("eight keys each landed on the version bits")?;
     let run = || -> Result<Output, Box<dyn Error>> {
         Ok(spawn_exec_in(Some(state.path()), None, &task, &env)?.wait_with_output()?)
     };
-    let first = run()?;
-    let first_report = report_of(&first)?;
-    let current = text_of(&first_report, "task_id")?.to_owned();
-    let former = unversioned_id(
-        "upgrade",
-        text_of(&first_report, "task_digest")?,
-        "upgrade-1",
-    )?;
-    assert_ne!(former, current, "the two derivations name two ids");
 
     let store = Connection::open(state.path().join("executor.db"))?;
     let moved = store.execute(
