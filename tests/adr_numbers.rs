@@ -19,8 +19,8 @@ const ADR_DIR: &str = "docs/adr";
 const MAX_ADRS: usize = 10_000;
 /// More bytes than this in one ADR is refused before it is read.
 const MAX_ADR_BYTES: u64 = 2 * 1024 * 1024;
-/// More directory entries than this under the sources is a tree the walk refuses.
-const MAX_SOURCE_ENTRIES: usize = 20_000;
+#[path = "support/rust_files.rs"]
+mod rust_files;
 
 /// The four-digit number of an ADR file name `NNNN-slug.md`, or `None` for any other name.
 fn adr_number(file: &str) -> Option<&str> {
@@ -83,30 +83,7 @@ fn adrs(root: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
 
 /// Every `.rs` file under the root crate's `src` and under `crates`, refused past the bound.
 fn sources(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
-    let mut out = Vec::new();
-    let mut open = vec![root.join("src"), root.join("crates")];
-    let mut seen = 0_usize;
-    while let Some(directory) = open.pop() {
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            seen = seen.saturating_add(1);
-            if seen > MAX_SOURCE_ENTRIES {
-                return Err(format!("more than {MAX_SOURCE_ENTRIES} source entries").into());
-            }
-            let kind = entry.file_type()?;
-            let path = entry.path();
-            if kind.is_dir() && entry.file_name() != "target" {
-                open.push(path);
-            } else if !kind.is_dir()
-                && !kind.is_symlink()
-                && path.extension().is_some_and(|ext| ext == "rs")
-            {
-                out.push(path);
-            }
-        }
-    }
-    out.sort();
-    Ok(out)
+    rust_files::rust_files(vec![root.join("src"), root.join("crates")])
 }
 
 /// The directory of the codebook's parts (larry#763).
