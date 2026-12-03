@@ -661,6 +661,50 @@ fn authorized_pinned(
     ))
 }
 
+// Source: SQLite's `sqlite3_stmt_status` with `SQLITE_STMTSTATUS_RUN`
+// (sqlite.org/c3ref/c_stmtstatus_counter.html) and larry#909: under perf the
+// SQL parser was 9-10% of the 100k-run sims while every retired-run lookup the
+// door makes prepared its statement afresh. Each lookup reuses the statement
+// its connection parsed once, so a seeded count of hits and one miss are that
+// many runs of the one statement.
+#[test]
+fn every_lookup_runs_the_one_parsed_statement() -> Outcome {
+    use crate::journal::retired::{Sealed, Tombstone};
+    use larry_contracts::state::RunState;
+    for seed in 0..4_u64 {
+        let tenant = admitted(TenantId::from_bytes, ids(1, seed));
+        let run = admitted(RunId::from_bytes, ids(2, seed));
+        let accepted = admitted(CommandId::from_bytes, ids(3, seed));
+        let never = admitted(CommandId::from_bytes, ids(4, seed));
+        let mut journal = Journal::new(8)?;
+        let sealed = Sealed {
+            tenant,
+            state: RunState::Completed,
+        };
+        let kept = Tombstone {
+            sealed,
+            commands: vec![accepted],
+            operations: Vec::new(),
+            spent: 0,
+        };
+        journal.retire(&[(run, kept)])?;
+        let retired = journal.retired();
+        let hits = seed.saturating_add(32);
+        for _ in 0..hits {
+            assert_eq!(
+                retired.command(accepted)?,
+                Some((run, tenant)),
+                "seed {seed}"
+            );
+            assert_eq!(retired.owner(run)?, Some(tenant), "seed {seed}");
+        }
+        assert_eq!(retired.command(never)?, None, "seed {seed}");
+        let runs = i32::try_from(hits.saturating_mul(2).saturating_add(1))?;
+        assert_eq!(retired.lookups_run()?, runs, "seed {seed}");
+    }
+    Ok(())
+}
+
 /// The validity end the settings pin, one hour after the start instant.
 fn epoch_plus(secs: u64) -> Result<SystemTime, Box<dyn std::error::Error>> {
     SystemTime::UNIX_EPOCH

@@ -68,7 +68,7 @@ cargo nextest run --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 target/debug/larry governance && target/debug/larry tracker --check && target/debug/larry mascot --check
-lgwks-deps check .   # cargo install lgwks_deps --version 8.0.0 --locked --bin lgwks-deps; tests/deps_register.rs audits too
+lgwks-deps check .   # cargo install lgwks_deps --version 9.0.0 --locked --bin lgwks-deps; tests/deps_register.rs audits too
 git diff --check
 ```
 The checker, tracker, PTY journeys, reranker and mascot are Rust (ADR 0010, 0011, 0013, 0014), so CI runs no

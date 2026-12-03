@@ -261,6 +261,16 @@ impl Retired {
         }
     }
 
+    /// How many times the database's one parsed lookup ran; zero before any
+    /// run retired (larry#909).
+    #[cfg(test)]
+    pub(crate) fn lookups_run(&self) -> Result<i32, RuntimeError> {
+        match self.rows.as_ref() {
+            Some(rows) => rows.lookups_run(),
+            None => Ok(0),
+        }
+    }
+
     /// What a retired run still answers.
     pub(crate) fn run(&self, run: RunId) -> Result<Option<Sealed>, RuntimeError> {
         let Some(answer) = self.find(RUN, *run.as_bytes())? else {

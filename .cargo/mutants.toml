@@ -1,0 +1,10 @@
+# cargo-mutants settings, read by CI's mutants lane and the local commit gate.
+#
+# `.cargo/config.toml` builds every workspace crate through clippy-driver, so a
+# mutant that replaces a `Result` body with `Ok(())` fails the build on
+# `clippy::unnecessary_wraps` and counts as unviable, not as a test outcome.
+# larry#911: all 5 mutants of the store diff were unviable that way, and the
+# verdict refused "no viable mutant". Capping lints in mutant builds only
+# (cargo-mutants `cap_lints`) judged 3 caught and 2 truly unviable. Clippy still
+# runs on the unmutated tree in CI's clippy lane.
+cap_lints = true
