@@ -538,19 +538,25 @@ fn every_governed_document_is_titled_and_tagged_larry() -> Result<(), Box<dyn st
 fn governance_names_the_locked_lgwks_deps() -> Result<(), Box<dyn std::error::Error>> {
     let lock = std::fs::read_to_string(root().join("Cargo.lock"))?;
     let governance = std::fs::read_to_string(root().join("GOVERNANCE.md"))?;
+    let manifest = std::fs::read_to_string(root().join("Cargo.toml"))?;
+    // The release Larry pins itself. A published lgwks_* crate Larry uses may
+    // still lock an older one beside it (lgwks_bot 10.1.0 needs ^8 while the
+    // workspace pins 9.0.0, larry#909); the gate GOVERNANCE.md names is Larry's.
+    let pinned = manifest
+        .lines()
+        .find_map(|line| line.strip_prefix("lgwks_deps = { version = \"="))
+        .and_then(|rest| rest.split('"').next())
+        .ok_or("Cargo.toml pins lgwks_deps exactly")?;
     let locked = locked_versions(&lock, "lgwks_deps");
-    assert_eq!(
-        locked.len(),
-        1,
-        "one lgwks_deps release is locked: {locked:?}"
+    assert!(
+        locked.contains(&pinned),
+        "the pinned lgwks_deps {pinned} is locked: {locked:?}"
     );
-    for version in locked {
-        let named = format!("(lgwks_deps {version})");
-        assert!(
-            governance.contains(&named),
-            "GOVERNANCE.md must name the locked release as `{named}`"
-        );
-    }
+    let named = format!("(lgwks_deps {pinned})");
+    assert!(
+        governance.contains(&named),
+        "GOVERNANCE.md must name the pinned release as `{named}`"
+    );
     Ok(())
 }
 
