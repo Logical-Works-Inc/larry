@@ -404,6 +404,21 @@ fn locked_versions<'a>(lock: &'a str, name: &str) -> Vec<&'a str> {
     versions
 }
 
+/// The release of `name` Larry pins: the newest `Cargo.lock` locks. An older one
+/// beside it is locked only for a published lgwks crate Larry uses (lgwks_bot
+/// 10.1.0 needs lgwks_deps ^8 while Larry pins 9.0.0, larry#909). A version
+/// that is not three numbers is no release and is never chosen.
+fn estate_release<'a>(lock: &'a str, name: &str) -> Option<&'a str> {
+    let parts = |version: &str| -> Option<Vec<u64>> {
+        version.split('.').map(|part| part.parse().ok()).collect()
+    };
+    locked_versions(lock, name)
+        .into_iter()
+        .filter_map(|version| Some((parts(version)?, version)))
+        .max()
+        .map(|(_, version)| version)
+}
+
 #[test]
 fn locked_versions_reads_only_whole_package_entries() {
     let lock = "[[package]]\nname = \"a\"\nversion = \"1.0.0\"\ndependencies = [\n \"b\",\n]\n\n\
@@ -646,7 +661,10 @@ fn the_cargo_sweep_names_every_locked_estate_release() -> Result<(), Box<dyn std
     )?;
     for name in SWEEP_ESTATE {
         let locked = locked_versions(&lock, name);
-        assert_eq!(locked.len(), 1, "one {name} release is locked: {locked:?}");
+        assert!(
+            estate_release(&lock, name).is_some(),
+            "{name} has a locked release: {locked:?}"
+        );
     }
     let plan = std::fs::read_to_string(root().join("docs").join("product").join("README.md"))?;
     let manifest = std::fs::read_to_string(root().join("Cargo.toml"))?;
@@ -672,7 +690,7 @@ pub(super) fn missing_estate_pins(
     let mut missing = Vec::new();
     let wanted: Vec<&str> = SWEEP_ESTATE
         .iter()
-        .flat_map(|name| locked_versions(lock, name))
+        .filter_map(|name| estate_release(lock, name))
         .collect();
     match sweep.lines().find(|line| line.contains("newest release:")) {
         None => missing.push(String::from(
@@ -709,19 +727,20 @@ pub(super) fn missing_estate_pins(
     let mut plan_misses = Vec::new();
     let mut ship_misses = Vec::new();
     for name in SWEEP_ESTATE {
-        for version in locked_versions(lock, name) {
-            // larry#673: exact pins, so a plain `cargo update` never moves the estate unseen.
-            let pin = format!("{name} = {{ version = \"={version}\"");
-            if !manifest.lines().any(|line| line.starts_with(&pin)) {
-                manifest_misses.push(pin);
-            }
-            let named = format!("{name} {version}");
-            if ruling.is_some_and(|line| !line.contains(&named)) {
-                plan_misses.push(named.clone());
-            }
-            if !ticked.iter().any(|line| line.contains(&named)) {
-                ship_misses.push(named);
-            }
+        let Some(version) = estate_release(lock, name) else {
+            continue;
+        };
+        // larry#673: exact pins, so a plain `cargo update` never moves the estate unseen.
+        let pin = format!("{name} = {{ version = \"={version}\"");
+        if !manifest.lines().any(|line| line.starts_with(&pin)) {
+            manifest_misses.push(pin);
+        }
+        let named = format!("{name} {version}");
+        if ruling.is_some_and(|line| !line.contains(&named)) {
+            plan_misses.push(named.clone());
+        }
+        if !ticked.iter().any(|line| line.contains(&named)) {
+            ship_misses.push(named);
         }
     }
     for (document, misses) in [
