@@ -14,11 +14,21 @@ const EXAMPLE: &str = "effect::EffectIntent (line ";
 /// The compile-fail proof. The suite runs no doctest, so this test runs the two on
 /// `EffectIntent`: one writes the tenant and must not compile, and the same setup without
 /// the write must compile, so the refusal is the write and nothing else.
+///
+/// `--workspace` makes cargo unify features as `cargo nextest run --workspace` does, so
+/// every library the suite built is fresh. With this crate alone, cargo rebuilt 12 crates
+/// under its own feature set: 31 s on toronto, and the suite's last test on Oracle (larry#415).
 #[test]
 fn a_holder_cannot_re_tenant_an_intent() -> Outcome {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     let ran = Command::new(env!("CARGO"))
-        .args(["test", "--doc", "--locked", "--manifest-path"])
+        .args([
+            "test",
+            "--doc",
+            "--locked",
+            "--workspace",
+            "--manifest-path",
+        ])
         .arg(manifest)
         .args(["--", "EffectIntent"])
         .output()?;
