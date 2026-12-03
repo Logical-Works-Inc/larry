@@ -1370,6 +1370,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hashlink"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
+dependencies = [
+ "hashbrown 0.17.1",
+]
+
+[[package]]
 name = "heapless"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1584,7 +1593,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5886b2c1d81f42147eb784116207fbe2f5444f6ec8ac275d273e2d2742515e4b"
 dependencies = [
  "lgwks_ast",
- "lgwks_deps",
+ "lgwks_deps 8.0.0",
  "lgwks_macros",
  "lgwks_std",
 ]
@@ -1597,15 +1606,24 @@ checksum = "cd1227e2f476bc7c68f324074a52c0e1250423b7cfe72babda9f83136617085f"
 dependencies = [
  "axum",
  "bevy_ecs",
+ "lgwks_std",
+ "proc-macro2",
+ "quote",
+ "tokio",
+]
+
+[[package]]
+name = "lgwks_deps"
+version = "9.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bf1229ffdffe7cd3bdce719c2fc00baab7a29dc12758629afe8dc6ac8dfe4d7d"
+dependencies = [
  "candle-core",
  "candle-nn",
  "candle-transformers",
  "lgwks_std",
- "proc-macro2",
- "quote",
  "rusqlite",
  "tokenizers",
- "tokio",
 ]
 
 [[package]]
@@ -1615,7 +1633,7 @@ dependencies = [
  "crossterm",
  "lgwks_ast",
  "lgwks_bot",
- "lgwks_deps",
+ "lgwks_deps 9.0.0",
  "lgwks_larry_contracts",
  "lgwks_larry_runtime",
  "lgwks_macros",
@@ -1641,7 +1659,7 @@ name = "lgwks_larry_runtime"
 version = "0.0.4"
 dependencies = [
  "lgwks_bot",
- "lgwks_deps",
+ "lgwks_deps 9.0.0",
  "lgwks_larry_contracts",
  "lgwks_larry_runtime",
  "lgwks_macros",
@@ -1655,7 +1673,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd742b8b645657e4068a8fa57a8a97b97ea92a4d3a8e6386e143653575f56834"
 dependencies = [
  "lgwks_ast",
- "lgwks_deps",
+ "lgwks_deps 8.0.0",
  "lgwks_std",
 ]
 
@@ -2303,6 +2321,7 @@ dependencies = [
  "bitflags",
  "fallible-iterator",
  "fallible-streaming-iterator",
+ "hashlink",
  "libsqlite3-sys",
  "smallvec",
 ]

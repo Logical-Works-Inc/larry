@@ -250,7 +250,7 @@ impl Store {
     /// The seal the rows up to `batch` derive.
     fn derive(&self, batch: i64) -> Result<Seal, RuntimeError> {
         let rows = self.lock()?;
-        let mut query = rows.prepare(IN_ORDER).map_err(refused)?;
+        let mut query = rows.prepare_cached(IN_ORDER).map_err(refused)?;
         let mut found = query.query([batch]).map_err(refused)?;
         let mut seal = Seal::default();
         let mut open: Option<i64> = None;
@@ -297,7 +297,7 @@ impl Store {
                 .execute("DELETE FROM answers WHERE batch >= ?1", [batch])
                 .map_err(refused)?;
             {
-                let mut insert = change.prepare(INSERT).map_err(refused)?;
+                let mut insert = change.prepare_cached(INSERT).map_err(refused)?;
                 for answer in &answers {
                     answer.write(&mut insert, batch)?;
                     answer.encode(&mut body);
@@ -319,9 +319,9 @@ impl Store {
             let change = Transaction::new_unchecked(&target, TransactionBehavior::Immediate)
                 .map_err(refused)?;
             {
-                let mut query = rows.prepare(IN_ORDER).map_err(refused)?;
+                let mut query = rows.prepare_cached(IN_ORDER).map_err(refused)?;
                 let mut found = query.query([self.seal.batch]).map_err(refused)?;
-                let mut insert = change.prepare(INSERT).map_err(refused)?;
+                let mut insert = change.prepare_cached(INSERT).map_err(refused)?;
                 while let Some(fetched) = found.next().map_err(refused)? {
                     let batch: i64 = fetched.get(5).map_err(refused)?;
                     Answer::read(fetched)?.write(&mut insert, batch)?;
@@ -333,10 +333,11 @@ impl Store {
         Ok(copy)
     }
 
-    /// The answer found by `id` among rows of `kind`.
+    /// The answer found by `id` among rows of `kind`. The connection parses
+    /// the lookup once and keeps it (larry#909).
     pub(super) fn find(&self, kind: i64, id: [u8; 16]) -> Result<Option<Answer>, RuntimeError> {
         let rows = self.lock()?;
-        let mut query = rows.prepare(FIND).map_err(refused)?;
+        let mut query = rows.prepare_cached(FIND).map_err(refused)?;
         query
             .query_row((kind, id, self.seal.batch), |fetched| {
                 Ok(Answer::read(fetched))
@@ -344,5 +345,14 @@ impl Store {
             .optional()
             .map_err(refused)?
             .transpose()
+    }
+
+    /// How many times the connection's one parsed lookup ran, as SQLite counts
+    /// it (`SQLITE_STMTSTATUS_RUN`).
+    #[cfg(test)]
+    pub(super) fn lookups_run(&self) -> Result<i32, RuntimeError> {
+        let rows = self.lock()?;
+        let query = rows.prepare_cached(FIND).map_err(refused)?;
+        Ok(query.get_status(lgwks_deps::storefront::rusqlite::StatementStatus::Run))
     }
 }
