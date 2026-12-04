@@ -6,8 +6,8 @@
 //! them after a simulated kill, a payload exactly at the byte ceiling is
 //! admitted while one byte past it is refused, the protocol range and the skew
 //! bound come from the settings, and every bad setting value, a question
-//! ceiling past 256 included (larry#295), is refused by name before the runtime
-//! is built. No wall clock and no unseeded
+//! ceiling past 256 (larry#295) and a zero tick, budget or offline bound
+//! (larry#861) included, is refused by name before the runtime is built. No wall clock and no unseeded
 //! randomness: identities, instants and the lease all come from the fixture's
 //! pinned epoch, so each trace replays identically.
 
@@ -309,7 +309,8 @@ fn sim_the_skew_bound_is_pinned_into_every_decisions_validity() -> Outcome {
 type BadCase = (&'static str, fn(&mut RuntimeSettings));
 
 /// Every setting whose value its meaning refuses is refused by name, before a
-/// runtime exists to enforce it: zero capacities, a journal or run ceiling past
+/// runtime exists to enforce it: zero capacities, a zero tick, budget or
+/// offline bound (larry#861), a journal or run ceiling past
 /// its stated maximum (larry#333), a tenant count outside its range, a question
 /// bound above its declared ceiling (larry#295), a grant bound above the
 /// declared work bound, a payload ceiling above the hashed-field bound, a skew
@@ -325,7 +326,16 @@ fn sim_every_bad_setting_value_is_refused_by_name() -> Outcome {
     at_ceiling.max_tenants = DECLARED_MAX_TENANTS;
     at_ceiling.question_horizon = DECLARED_MAX_HORIZON;
     Runtime::<FoldProjection, ScriptedOwner>::new(at_ceiling, ScriptedOwner::new(), clock()?)?;
-    let cases: [BadCase; 20] = [
+    let cases: [BadCase; 23] = [
+        // A zero here admits nothing, reserves nothing or dispatches nothing,
+        // so every submission waits forever with no error (larry#861).
+        ("max_runs_per_tick", |settings| {
+            settings.max_runs_per_tick = 0
+        }),
+        ("initial_budget", |settings| settings.initial_budget = 0),
+        ("offline_dispatch_bound", |settings| {
+            settings.offline_dispatch_bound = 0;
+        }),
         ("question_horizon_secs", |settings| {
             settings.question_horizon = Duration::ZERO;
         }),
