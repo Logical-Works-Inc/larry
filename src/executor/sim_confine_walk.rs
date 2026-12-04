@@ -78,6 +78,7 @@ fn sim_confine_a_path_grants_toolchains_and_never_the_home_or_the_state() -> Tes
                 path_env: &path_env,
                 home: Some(&home),
                 network: false,
+                key: None,
             },
         )?;
         assert_eq!(
@@ -134,6 +135,7 @@ fn sim_confine_a_bin_grants_its_sibling_lib_and_never_the_home_or_the_state() ->
             path_env: &path_env,
             home: Some(&home),
             network: false,
+            key: None,
         },
     )?;
     let mut want: Vec<PathBuf> = entries.iter().map(|entry| root.join(entry)).collect();
@@ -176,9 +178,82 @@ fn sim_confine_a_state_in_a_system_directory_is_refused() -> TestResult {
         path_env: &path_env,
         home: Some(&home),
         network: false,
+        key: None,
     };
     assert_eq!(read_roots(&[], &state, reach)?, Vec::<PathBuf>::new());
     Ok(())
+}
+
+/// The host's journal key file is no read root's (larry#744, ADR 0186): a `PATH` directory
+/// that holds it, at any depth, grants nothing, and neither does a `bin` whose sibling `lib`
+/// holds it; a system directory that holds it is refused by name, before any command runs.
+/// Without this, an approved command reads the key and sends it out over a granted network.
+#[test]
+fn sim_confine_no_read_root_holds_the_journal_key() -> TestResult {
+    let root = std::fs::canonicalize(scratch("journal-key")?)?;
+    for directory in [
+        "keys/bin",
+        "deep/bin",
+        "deep/lib/larry",
+        "tools",
+        "system/larry",
+    ] {
+        std::fs::create_dir_all(root.join(directory))?;
+    }
+    let state = root.join("state");
+    for (seed, key) in [
+        root.join("keys/bin/journal.key"),
+        root.join("keys/journal.key"),
+        root.join("deep/lib/larry/journal.key"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        std::fs::write(&key, format!("key {seed}"))?;
+        let path_env = [
+            &root.join("keys/bin"),
+            &root.join("deep/bin"),
+            &root.join("tools"),
+        ]
+        .map(|entry| entry.display().to_string())
+        .join(":");
+        let granted = read_roots(
+            &[],
+            &state,
+            Reach {
+                path_env: &path_env,
+                home: None,
+                network: true,
+                key: Some(&key),
+            },
+        )?;
+        assert!(
+            !granted.iter().any(|root| key.starts_with(root)),
+            "seed {seed}: {} is readable through {granted:?}",
+            key.display()
+        );
+        assert!(
+            granted.contains(&root.join("tools")),
+            "seed {seed}: {granted:?}"
+        );
+        std::fs::remove_file(&key)?;
+    }
+    let held = root.join("system/larry/journal.key");
+    std::fs::write(&held, b"key")?;
+    let system = root.join("system").display().to_string();
+    let reach = Reach {
+        path_env: "",
+        home: None,
+        network: false,
+        key: Some(&held),
+    };
+    match read_roots(&[&system], &state, reach) {
+        Err(ConfineError::KeyExposed { root: exposed, key }) => {
+            assert_eq!((exposed, key), (root.join("system"), held));
+            Ok(())
+        }
+        other => Err(format!("{system}: {other:?}").into()),
+    }
 }
 
 /// At the bound the allowlist holds and one past it is refused typed with both counts; the

@@ -191,6 +191,8 @@ pub(crate) struct Reach<'a> {
     pub(crate) home: Option<&'a str>,
     /// Whether the task holds a network grant.
     pub(crate) network: bool,
+    /// The host's journal key file: no read root is it or holds it (larry#744).
+    pub(crate) key: Option<&'a Path>,
 }
 
 /// Why a command could not be confined; nothing runs.
@@ -257,6 +259,19 @@ pub enum ConfineError {
         /// The state directory.
         state: PathBuf,
     },
+    /// The host's journal key file lies in a system directory every command reads, so any
+    /// approved command could read it (larry#744).
+    #[error(
+        "the journal key {} is inside {}, which every command reads; name a file elsewhere with LARRY_JOURNAL_KEY_FILE",
+        key.display(),
+        root.display()
+    )]
+    KeyExposed {
+        /// The system directory.
+        root: PathBuf,
+        /// The key file.
+        key: PathBuf,
+    },
     /// The wrapper ran and did not confine, or did not run at all.
     #[error("the confinement does not hold on this host: {detail}")]
     Probe {
@@ -303,18 +318,27 @@ fn resolved(path: &Path) -> Result<PathBuf, ConfineError> {
 }
 
 /// The directories beyond the workspace a command reads, resolved, sorted and with none beneath
-/// another: each of `system` that exists, which must not hold the state directory, and each
-/// `PATH` directory that neither touches the state directory nor is or holds the person's
-/// home. A `PATH` entry that is relative or names no directory grants nothing. A `PATH`
-/// directory named `bin` also grants the `lib` beside it, under the same guards: the loader
-/// finds a toolchain's libraries there through a `$ORIGIN/../lib` RUNPATH, as rustup's `rustc`
-/// does (larry#905, ADR 0249).
+/// another: each of `system` that exists, which must hold neither the state directory nor the
+/// journal key, and each `PATH` directory that neither touches the state directory nor is or
+/// holds the person's home or the journal key (larry#744). A `PATH` entry that is relative or
+/// names no directory grants nothing. A `PATH` directory named `bin` also grants the `lib`
+/// beside it, under the same guards: the loader finds a toolchain's libraries there through a
+/// `$ORIGIN/../lib` RUNPATH, as rustup's `rustc` does (larry#905, ADR 0249).
 fn read_roots(
     system: &[&str],
     state: &Path,
     reach: Reach<'_>,
 ) -> Result<Vec<PathBuf>, ConfineError> {
     let touches = |root: &Path| state.starts_with(root) || root.starts_with(state);
+    // The key as named and as the kernel resolves it: a root holding either spelling reads it.
+    let mut keys = Vec::new();
+    if let Some(key) = reach.key {
+        keys.push(key.to_path_buf());
+        if let Ok(real) = std::fs::canonicalize(key) {
+            keys.push(real);
+        }
+    }
+    let holds_key = |root: &Path| keys.iter().any(|key| key.starts_with(root));
     let mut roots = Vec::new();
     for named in system.iter().map(Path::new).filter(|path| path.is_dir()) {
         let root = resolved(named)?;
@@ -322,6 +346,12 @@ fn read_roots(
             return Err(ConfineError::StateExposed {
                 root,
                 state: state.to_path_buf(),
+            });
+        }
+        if let Some(key) = keys.iter().find(|key| key.starts_with(&root)) {
+            return Err(ConfineError::KeyExposed {
+                key: key.clone(),
+                root,
             });
         }
         roots.push(root);
@@ -335,7 +365,7 @@ fn read_roots(
     }
     let grants = |root: &Path| {
         let holds_home = root.parent().is_none() || homes.iter().any(|home| home.starts_with(root));
-        root.is_dir() && !holds_home && !touches(root)
+        root.is_dir() && !holds_home && !touches(root) && !holds_key(root)
     };
     for entry in std::env::split_paths(reach.path_env).filter(|entry| entry.is_absolute()) {
         let Ok(root) = std::fs::canonicalize(&entry) else {

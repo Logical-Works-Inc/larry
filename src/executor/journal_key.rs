@@ -215,6 +215,12 @@ impl HostKey {
         Ok(key)
     }
 
+    /// The file the key was read from, which no confined command may read (larry#744);
+    /// `None` for a key made in memory.
+    pub(crate) fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
     /// The 32 bytes `message` derives under this key (keyed BLAKE3). Every caller
     /// opens its message with a domain of its own, so no two uses share a value.
     pub(crate) fn derive(&self, message: &[u8]) -> lgwks_std::hash::Digest {
