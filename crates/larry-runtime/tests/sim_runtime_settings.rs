@@ -6,8 +6,8 @@
 //! them after a simulated kill, a payload exactly at the byte ceiling is
 //! admitted while one byte past it is refused, the protocol range and the skew
 //! bound come from the settings, and every bad setting value, a question
-//! ceiling past 256 included (larry#295), is refused by name before the runtime
-//! is built. No wall clock and no unseeded
+//! ceiling past 256 (larry#295) and a zero tick, budget or offline bound
+//! (larry#861) included, is refused by name before the runtime is built. No wall clock and no unseeded
 //! randomness: identities, instants and the lease all come from the fixture's
 //! pinned epoch, so each trace replays identically.
 
@@ -308,13 +308,78 @@ fn sim_the_skew_bound_is_pinned_into_every_decisions_validity() -> Outcome {
 /// the value bad.
 type BadCase = (&'static str, fn(&mut RuntimeSettings));
 
-/// Every setting whose value its meaning refuses is refused by name, before a
-/// runtime exists to enforce it: zero capacities, a journal or run ceiling past
-/// its stated maximum (larry#333), a tenant count outside its range, a question
-/// bound above its declared ceiling (larry#295), a grant bound above the
-/// declared work bound, a payload ceiling above the hashed-field bound, a skew
-/// or lease past its maximum, a question horizon of zero or past thirty days
-/// (larry#867), and a protocol range that is not a range.
+/// Every setting with a value its meaning refuses, and that value: zero
+/// capacities, a tick past the run ceiling (larry#861), a journal or run
+/// ceiling past its stated maximum (larry#333), a tenant count outside its
+/// range, a question bound above its declared ceiling (larry#295), a grant
+/// bound above the declared work bound, a payload ceiling above the
+/// hashed-field bound, a skew or lease past its maximum, a question horizon of
+/// zero or past thirty days (larry#867), and a protocol range that is not a
+/// range.
+#[cfg(test)]
+fn bad_cases() -> [BadCase; 21] {
+    [
+        // A tick is bounded work: no more runs than any run table holds.
+        ("max_runs_per_tick", |settings| {
+            settings.max_runs_per_tick = DECLARED_MAX_RUN_CAPACITY.saturating_add(1);
+        }),
+        ("question_horizon_secs", |settings| {
+            settings.question_horizon = Duration::ZERO;
+        }),
+        ("question_horizon_secs", |settings| {
+            settings.question_horizon = DECLARED_MAX_HORIZON.saturating_add(Duration::from_secs(1));
+        }),
+        ("journal_capacity", |settings| settings.journal_capacity = 0),
+        ("journal_capacity", |settings| {
+            settings.journal_capacity = DECLARED_MAX_JOURNAL_CAPACITY.saturating_add(1);
+        }),
+        ("run_capacity", |settings| settings.run_capacity = 0),
+        ("run_capacity", |settings| {
+            settings.run_capacity = DECLARED_MAX_RUN_CAPACITY.saturating_add(1);
+        }),
+        ("max_tenants", |settings| settings.max_tenants = 0),
+        ("max_tenants", |settings| {
+            settings.max_tenants = DECLARED_MAX_TENANTS.saturating_add(1);
+        }),
+        ("max_pending_questions", |settings| {
+            settings.max_pending_questions = 0;
+        }),
+        ("max_pending_questions", |settings| {
+            settings.max_pending_questions = DECLARED_MAX_QUESTIONS.saturating_add(1);
+        }),
+        ("max_grants", |settings| settings.max_grants = 0),
+        ("max_grants", |settings| {
+            settings.max_grants = DECLARED_MAX_GRANTS.saturating_add(1);
+        }),
+        ("max_payload_bytes", |settings| {
+            settings.max_payload_bytes = 0;
+        }),
+        ("max_payload_bytes", |settings| {
+            settings.max_payload_bytes = MAX_BOUND_FIELD_BYTES.saturating_add(1);
+        }),
+        ("max_effect_attempts", |settings| {
+            settings.max_effect_attempts = 0;
+        }),
+        ("skew_bound_secs", |settings| {
+            settings.skew_bound = DECLARED_MAX_SKEW.saturating_add(Duration::from_secs(1));
+        }),
+        ("lease_secs", |settings| settings.lease = Duration::ZERO),
+        ("lease_secs", |settings| {
+            settings.lease = DECLARED_MAX_LEASE.saturating_add(Duration::from_secs(1));
+        }),
+        ("min_protocol_version", |settings| {
+            settings.min_protocol_version = 0;
+        }),
+        ("max_protocol_version", |settings| {
+            settings.max_protocol_version = 0;
+        }),
+    ]
+}
+
+/// Every case of [`bad_cases`] is refused by name before a runtime exists to
+/// enforce it, and every value at its ceiling builds. Three zeros build by
+/// meaning (larry#861): a paused tick, an offline bound that fences every
+/// reach (E71), and a budget that spends nothing.
 #[test]
 fn sim_every_bad_setting_value_is_refused_by_name() -> Outcome {
     let good = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
@@ -324,60 +389,14 @@ fn sim_every_bad_setting_value_is_refused_by_name() -> Outcome {
     at_ceiling.run_capacity = DECLARED_MAX_RUN_CAPACITY;
     at_ceiling.max_tenants = DECLARED_MAX_TENANTS;
     at_ceiling.question_horizon = DECLARED_MAX_HORIZON;
+    at_ceiling.max_runs_per_tick = DECLARED_MAX_RUN_CAPACITY;
     Runtime::<FoldProjection, ScriptedOwner>::new(at_ceiling, ScriptedOwner::new(), clock()?)?;
-    let cases: [BadCase; 20] = [
-        ("question_horizon_secs", |settings| {
-            settings.question_horizon = Duration::ZERO;
-        }),
-        ("question_horizon_secs", |settings| {
-            settings.question_horizon = DECLARED_MAX_HORIZON + Duration::from_secs(1);
-        }),
-        ("journal_capacity", |settings| settings.journal_capacity = 0),
-        ("journal_capacity", |settings| {
-            settings.journal_capacity = DECLARED_MAX_JOURNAL_CAPACITY + 1;
-        }),
-        ("run_capacity", |settings| settings.run_capacity = 0),
-        ("run_capacity", |settings| {
-            settings.run_capacity = DECLARED_MAX_RUN_CAPACITY + 1;
-        }),
-        ("max_tenants", |settings| settings.max_tenants = 0),
-        ("max_tenants", |settings| {
-            settings.max_tenants = DECLARED_MAX_TENANTS + 1;
-        }),
-        ("max_pending_questions", |settings| {
-            settings.max_pending_questions = 0;
-        }),
-        ("max_pending_questions", |settings| {
-            settings.max_pending_questions = DECLARED_MAX_QUESTIONS + 1;
-        }),
-        ("max_grants", |settings| settings.max_grants = 0),
-        ("max_grants", |settings| {
-            settings.max_grants = DECLARED_MAX_GRANTS + 1;
-        }),
-        ("max_payload_bytes", |settings| {
-            settings.max_payload_bytes = 0;
-        }),
-        ("max_payload_bytes", |settings| {
-            settings.max_payload_bytes = MAX_BOUND_FIELD_BYTES + 1;
-        }),
-        ("max_effect_attempts", |settings| {
-            settings.max_effect_attempts = 0;
-        }),
-        ("skew_bound_secs", |settings| {
-            settings.skew_bound = DECLARED_MAX_SKEW + Duration::from_secs(1);
-        }),
-        ("lease_secs", |settings| settings.lease = Duration::ZERO),
-        ("lease_secs", |settings| {
-            settings.lease = DECLARED_MAX_LEASE + Duration::from_secs(1);
-        }),
-        ("min_protocol_version", |settings| {
-            settings.min_protocol_version = 0;
-        }),
-        ("max_protocol_version", |settings| {
-            settings.max_protocol_version = 0;
-        }),
-    ];
-    for (name, mutate) in cases {
+    let mut zeros = good.clone();
+    zeros.max_runs_per_tick = 0;
+    zeros.offline_dispatch_bound = 0;
+    zeros.initial_budget = 0;
+    Runtime::<FoldProjection, ScriptedOwner>::new(zeros, ScriptedOwner::new(), clock()?)?;
+    for (name, mutate) in bad_cases() {
         refused(&good, name, mutate)?;
     }
     // A restore validates the same way: a bad ceiling is refused before the

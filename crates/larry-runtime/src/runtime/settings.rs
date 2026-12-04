@@ -186,6 +186,19 @@ impl RuntimeSettings {
         )?;
         in_range("journal_bytes", self.journal_bytes, 1, MAX_JOURNAL_BYTES)?;
         in_range("run_capacity", self.run_capacity, 1, MAX_RUN_CAPACITY)?;
+        // A tick is bounded work: it admits no more runs than any run table may
+        // hold. Three fields take zero by meaning and are never refused for it
+        // (larry#861): a zero `max_runs_per_tick` is a paused runtime that
+        // admits nothing, a zero `offline_dispatch_bound` fences every reach
+        // typed until the host authenticates (E71), and a zero
+        // `initial_budget` denies every cost typed for a host that spends
+        // nothing.
+        in_range(
+            "max_runs_per_tick",
+            self.max_runs_per_tick,
+            0,
+            MAX_RUN_CAPACITY,
+        )?;
         in_range("max_tenants", self.max_tenants, 1, MAX_TENANTS)?;
         // The declared ceiling binds: a host past it is told, as for `max_grants` (larry#295).
         in_range(
