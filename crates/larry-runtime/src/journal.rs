@@ -194,7 +194,9 @@ impl Journal {
                         return Err(RuntimeError::DurableRepeat { index });
                     }
                 }
-                durable::Held::Entry(JournalEntry::Event(event), _) => journal.record(event)?,
+                durable::Held::Entry(JournalEntry::Event(event), _) => {
+                    journal.record(event)?;
+                }
                 durable::Held::Kept(kept) => journal.take_back(kept),
             }
         }
@@ -604,15 +606,18 @@ impl Journal {
         self.principals.get(&id).copied()
     }
 
-    /// Records an event after validating gap-free sequencing for its run.
+    /// Records an event after validating gap-free sequencing for its run, and
+    /// hands back the event as the journal holds it: that one, and no later
+    /// read of the tail, is what a caller folds (larry#862).
     ///
     /// # Errors
     ///
     /// Returns [`RuntimeError::Sequence`] when the candidate would introduce
     /// a gap or reuse a number, [`RuntimeError::JournalFull`] when the append
-    /// would exceed the ceiling, and [`RuntimeError::JournalBytesFull`] when it
-    /// would pass the byte quota.
-    pub fn record(&mut self, event: Event) -> Result<(), RuntimeError> {
+    /// would exceed the ceiling, [`RuntimeError::JournalBytesFull`] when it
+    /// would pass the byte quota, and [`RuntimeError::ForgedRecord`] when the
+    /// tail the append left is not the event, so nothing is folded unseen.
+    pub fn record(&mut self, event: Event) -> Result<&Event, RuntimeError> {
         self.refuse_if_refused()?;
         let run = event.run();
         validate_append(self.last_sequence(run), event.sequence())?;
@@ -620,7 +625,17 @@ impl Journal {
         self.append_indexed(JournalEntry::Event(event), None)?;
         self.unswept = true;
         self.last_sequence.insert(run, sequence);
-        Ok(())
+        let moved = RuntimeError::ForgedRecord {
+            run,
+            claim: "the journal's tail is not the event it just recorded",
+        };
+        let Some(tail) = self.entries.last() else {
+            return Err(moved);
+        };
+        match *tail {
+            JournalEntry::Event(ref stored) => Ok(stored),
+            JournalEntry::Command(_) => Err(moved),
+        }
     }
 
     /// Stages the accepted fact for the file first, when there is one, then

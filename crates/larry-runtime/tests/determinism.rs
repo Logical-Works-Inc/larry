@@ -580,6 +580,53 @@ fn the_journal_refuses_an_out_of_order_append() -> Result<(), Box<dyn std::error
     Ok(())
 }
 
+/// The journal hands back the event it stored, so the runtime folds exactly
+/// that one (larry#862). Before, the runtime read `journal.last()` after the
+/// append and returned `Ok` unfolded when the tail was not its event: the
+/// journal and the projection could disagree with nothing reported.
+#[test]
+fn the_journal_hands_back_the_event_it_recorded() -> Result<(), Box<dyn std::error::Error>> {
+    use larry_contracts::event::EventSequence;
+
+    let mut journal = Journal::new(64)?;
+    for (sequence, (event, from, to)) in [
+        (TransitionEvent::Admit, RunState::Draft, RunState::Admitted),
+        (
+            TransitionEvent::Start,
+            RunState::Admitted,
+            RunState::Running,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sequence = EventSequence::new(u64::try_from(sequence)?);
+        let payload =
+            lgwks_std::json::to_vec(&TransitionPayload::new(event, from, to))?.into_boxed_slice();
+        let candidate = Event::new(
+            tenant(1),
+            run(1),
+            sequence,
+            Vec::new(),
+            EventKind::StateTransition,
+            payload.clone(),
+        )?;
+        let stored = journal.record(candidate)?;
+        assert_eq!(
+            (
+                stored.run(),
+                stored.sequence(),
+                stored.kind(),
+                stored.payload()
+            ),
+            (run(1), sequence, EventKind::StateTransition, &*payload),
+            "the stored event is the one recorded"
+        );
+    }
+    assert_eq!(journal.len(), 2);
+    Ok(())
+}
+
 /// Every journal the runtime can produce is restorable, because recovery is a
 /// re-fold and nothing else (D04). A run whose recorded history reserved no
 /// effect — a submission the reducer denied, a steer, or a cancel that arrived
