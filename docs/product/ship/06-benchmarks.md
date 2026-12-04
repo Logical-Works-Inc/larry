@@ -32,3 +32,4 @@ sources: [/docs/product/SHIP.md, larry#871]
 - [ ] #233 an Opus lead session replayed on both harnesses, 3 runs per arm, live prices. Proof: per-arm tokens, wall p50/p95, cost and the cross-check, printed in bench-harness.
 - [x] #904 a change with binary files goes back whole: PR #906, polyglot Larry 42/82 to 79/82 live. #905 a toolchain reads the `lib` beside its `bin` (ADR 0249): PR #906, the kernel sim failed before (Operation not permitted).
   - The change goes back whole at any size, as Claude Code and Codex leave a folder (ADR 0251): PR #906, `sim_a_change_over_the_bound_goes_back_whole` failed before (Truncated), live Rust 1/24 with `target/` refused.
+- [x] #910 `larry serve` reuses migrated store connections per store (ADR 0252): PR #916, the pool sims failed before (no `pool`); 10,000 submits on Oracle, p50 18.7 to 5.8 ms, p99 95 to 36 ms, wall 14.4 to 4.7 s, peak RSS 58 to 31 MiB, 0 errors.

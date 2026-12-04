@@ -36,7 +36,7 @@ use lgwks_std::json::{Value, json};
 
 use super::observe::{Observed, Route, report};
 use super::receipts;
-use crate::executor::{ExecError, Report, Settings, Task, execute};
+use crate::executor::{ExecError, Report, Settings, Shelves, Task, execute};
 use crate::model::RouteError;
 
 /// The submit route's path below the tenant prefix.
@@ -404,6 +404,9 @@ struct Door {
     running: Mutex<Running>,
     /// Where each answer is counted.
     observed: Arc<Observed>,
+    /// The store connections every request's settings lease, kept for the door's life
+    /// so a request never reopens a store another one opened (larry#910).
+    shelves: Shelves,
 }
 
 impl Door {
@@ -413,6 +416,7 @@ impl Door {
             env,
             running: Mutex::default(),
             observed,
+            shelves: Shelves::default(),
         }
     }
 
@@ -443,7 +447,11 @@ impl Door {
 
     /// Runs `task` as `tenant` through the executor's remote door.
     fn run(&self, tenant: &str, task: &Task) -> Result<Report, ExecError> {
-        execute(task, &Settings::remote_from_env(self.named(tenant))?)
+        let shelves = self.shelves.clone();
+        execute(
+            task,
+            &Settings::remote_shelved(self.named(tenant), shelves)?,
+        )
     }
 
     /// The answer to `tenant`'s submit of `body`.

@@ -146,8 +146,20 @@ impl Ledger {
         state: &std::path::Path,
         read: &impl Fn(&str) -> Option<String>,
     ) -> Result<(Ledger, TenantId, String), ExecError> {
+        Self::open_selected_on(None, state, read)
+    }
+
+    /// [`Ledger::open_selected`], served from `shelves` when there are any (larry#910).
+    pub(crate) fn open_selected_on(
+        shelves: Option<&super::Shelves>,
+        state: &std::path::Path,
+        read: &impl Fn(&str) -> Option<String>,
+    ) -> Result<(Ledger, TenantId, String), ExecError> {
         let named = named_selection(read)?;
-        let ledger = Ledger::open(state)?;
+        let ledger = match shelves {
+            Some(shelves) => Ledger::open_shelved(shelves, state)?,
+            None => Ledger::open(state)?,
+        };
         let (tenant, text) = ledger.tenant_or_default(state, named)?;
         Ok((ledger, tenant, text))
     }

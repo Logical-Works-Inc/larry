@@ -23,6 +23,10 @@ use super::super::ExecError;
 use super::super::run::await_gone;
 use super::Ledger;
 
+/// The store's connections reused per store (larry#910).
+#[path = "sim_ledger_pool.rs"]
+mod pool;
+
 /// A pid no live process holds: the largest positive `i32` less one.
 const DEAD_PID: i32 = 2_147_483_646;
 

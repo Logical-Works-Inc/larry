@@ -85,8 +85,9 @@ fn owner_only(_path: &Path) -> io::Result<()> {
 /// The sqlite table of live process groups, keyed by pid and start time.
 #[non_exhaustive]
 pub(crate) struct Ledger {
-    /// The open connection to `executor.db`.
-    conn: rusqlite::Connection,
+    /// The open connection to `executor.db`, leased from its store's shelf and handed back
+    /// when the ledger drops (larry#910).
+    conn: pool::Lease,
 }
 
 impl Ledger {
@@ -110,16 +111,37 @@ impl Ledger {
     /// [`ExecError::StateDir`] when the state directory cannot be made, and the
     /// store, key-store and migration errors of each step.
     pub(crate) fn open(state_dir: &Path) -> Result<Ledger, ExecError> {
+        Self::open_on(None, state_dir)
+    }
+
+    /// [`Ledger::open`] served from `shelves`: a connection already opened on this very
+    /// file skips the open and its schema parse, and `migrate` still reads the version on
+    /// every lease (larry#910).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Ledger::open`], and [`ExecError::Sql`] when a transaction a dropped
+    /// ledger left open cannot be rolled back.
+    pub(crate) fn open_shelved(shelves: &Shelves, state_dir: &Path) -> Result<Ledger, ExecError> {
+        Self::open_on(Some(shelves), state_dir)
+    }
+
+    /// [`Ledger::open`], from `shelves` when there are any.
+    fn open_on(shelves: Option<&Shelves>, state_dir: &Path) -> Result<Ledger, ExecError> {
         private_tree(state_dir, &[]).map_err(ExecError::StateDir)?;
         let database = state_dir.join("executor.db");
-        File::options()
+        let store = File::options()
             .create(true)
             .truncate(false)
             .write(true)
             .mode(OWNER_ONLY)
             .open(&database)
             .map_err(ExecError::KeyStore)?;
-        let conn = lgwks_deps::sqlite::open(&database).map_err(ExecError::Ledger)?;
+        let fresh = || lgwks_deps::sqlite::open(&database).map_err(ExecError::Ledger);
+        let conn = match shelves {
+            Some(shelves) => shelves.lease(&database, pool::FileId::of(&store)?, fresh)?,
+            None => pool::alone(fresh()?),
+        };
         // The steps are positional: the migrator runs the statements past the
         // file's version in order, so a shipped step never moves. Main's price
         // step claimed 8 first (larry#204) and its route-prompts step 9
@@ -443,6 +465,11 @@ mod tenant;
 /// Each tenant's receipt signing keys, derived and never stored (larry#501).
 #[path = "ledger_receipts.rs"]
 mod receipts;
+
+/// The store's opened, migrated connections, reused per store (larry#910).
+#[path = "ledger_pool.rs"]
+mod pool;
+pub(crate) use pool::Shelves;
 
 /// Seeded adversarial simulations of the report rows a keyed retry answers from
 /// (larry#182 defect 3).
