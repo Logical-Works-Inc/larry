@@ -126,6 +126,10 @@ wasmi = { version = "=2.0.4", default-features = false, features = ["std", "stab
 # Unpacks the QuickJS module, embedded zstd-compressed (0.5 MB for 1.5 MB), at the first run of a
 # process.
 ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }  # gap: Logical-Works-Inc/logicalworks-crates#1183
+# The store's connections reused per store (larry#910): `arc_lock` is the owned guard a ledger
+# leases its connection through, and `send_guard` lets a ledger drop on another thread. Already in
+# the lock through tokio, so this edge adds no crate. Retire when `lgwks_deps::sqlite` pools.
+parking_lot = { version = "=0.12.5", default-features = false, features = ["arc_lock", "send_guard"] }  # gap: Logical-Works-Inc/logicalworks-crates#1212
 
 [target.'cfg(unix)'.dependencies]
 # The executor's workspace sweep resets directory modes through held descriptors (larry#366).

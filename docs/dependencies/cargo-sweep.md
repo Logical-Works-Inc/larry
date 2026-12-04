@@ -74,6 +74,7 @@ printed `elapsed_seconds=124.94 peak_rss_kib=682440` on Toronto with the box cac
 | Workspace directory mode reset before removal (larry#334, #366) | `lgwks_std::fs::capability::Dir` holds the walk; `rustix` =1.1.6 `openat`/`chmodat` until the estate adds a mode-reset call, gap crates#1113 | `std::fs::set_permissions` by path: follows a link swapped in after the check (CWE-367, CWE-59) |
 | Executor ledger of live groups (larry#85); answers of retired runs in `larry-runtime` (larry#786, ADR 0220: that crate goes from 41 to 47 crates, cold build 289.8 s to 303.7 s, | `lgwks_deps` `sqlite` | a pid file: no start instant, so a reused pid reads as live; answers in memory: grow with every run; |
 | median of 3, Oracle, load 9 to 14) |  | `RecordJournal::continue_with`: keeps every superseded file (crates#1180) |
+| Store connections reused per store (larry#910) | `parking_lot` =0.12.5 owned guard, gap crates#1212, +0 crates (in the lock through tokio); 10,000 submits p50 18.7 to 5.8 ms, wall 14.4 to 4.7 s | a connection per open: the schema parse is half of each request |
 | Typed errors | the estate's `lgwks_macros::Error` derive (`Display`, `Error`, `From`; a `#[from]` or `#[source]` field is the source, lgwks_ast 6.1.1 `error_derive/parse.rs`), on every error type since larry#435; | `thiserror` (removed larry#339: its gap #842 closed) |
 |  | `RouteError`, `RerankError` (an `Option` source) and `mutants::Fault` (a source inside a non-`Error` field) keep hand-written impls |  |
 | Memory, durable product state | Logical-DB | any substitute store: refused |

@@ -51,7 +51,7 @@ impl Prepared {
 /// Its seed is derived from the host key and never stored, so a host key that
 /// cannot be used refuses the run before anything else is read (larry#501).
 pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
-    let ledger = Ledger::open(&settings.state_dir)?;
+    let ledger = settings.ledger()?;
     let tenant = settings.tenant();
     let tenant_text = settings.tenant_text().to_owned();
     let host = settings.host_key()?;
