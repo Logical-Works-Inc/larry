@@ -117,6 +117,7 @@ pub(super) fn confine_over(
         path_env: &settings.path,
         home: settings.home.as_deref(),
         network,
+        key: settings.host_key()?.file(),
     };
     let confine = Confine::new(
         platform,

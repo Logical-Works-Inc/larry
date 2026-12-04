@@ -61,6 +61,7 @@ fn reach(network: bool) -> Reach<'static> {
         path_env: SIM_PATH,
         home: None,
         network,
+        key: None,
     }
 }
 
@@ -498,6 +499,7 @@ fn sim_confine_a_toolchain_reads_the_lib_beside_its_bin() -> TestResult {
             path_env: &path_env,
             home: None,
             network: false,
+            key: None,
         };
         let confine = Confine::new(Platform::host(), &state, &tree, &tmp, reach)?;
         let read = |file: &Path| {
@@ -515,6 +517,46 @@ fn sim_confine_a_toolchain_reads_the_lib_beside_its_bin() -> TestResult {
         assert!(
             !beside.status.success(),
             "seed {seed}: a lib beside a directory not named bin was read"
+        );
+    }
+    Ok(())
+}
+
+/// The kernel refuses a confined command's read of the host's journal key file when the key
+/// sits in a toolchain directory on `PATH`, with the network granted, while the other
+/// toolchain on `PATH` stays readable (larry#744, ADR 0193).
+#[test]
+fn sim_confine_the_kernel_refuses_a_read_of_the_journal_key() -> TestResult {
+    for seed in 0..SEEDS {
+        let (root, state, tree, tmp) = layout("journal-key-read", "w")?;
+        let (keys, tools) = (root.join("keys/bin"), root.join("tools/bin"));
+        std::fs::create_dir_all(&keys)?;
+        std::fs::create_dir_all(&tools)?;
+        let key = keys.join("journal.key");
+        let secret = format!("{:064x}", seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        std::fs::write(&key, &secret)?;
+        std::fs::write(tools.join("tool.txt"), b"tool")?;
+        let path_env = format!("{}:{}:{SIM_PATH}", keys.display(), tools.display());
+        let reach = Reach {
+            path_env: &path_env,
+            home: None,
+            network: true,
+            key: Some(&key),
+        };
+        let confine = Confine::new(Platform::host(), &state, &tree, &tmp, reach)?;
+        let read = |file: &Path| {
+            let script = format!("cat '{}'", file.display());
+            run_confined(&confine, &shell(&script), &path_env, &tmp)
+        };
+        let tool = read(&tools.join("tool.txt"))?;
+        assert_eq!(
+            tool.stdout, b"tool",
+            "seed {seed}: the other toolchain is refused"
+        );
+        let stolen = read(&key)?;
+        assert!(
+            !stolen.status.success() && !String::from_utf8_lossy(&stolen.stdout).contains(&secret),
+            "seed {seed}: a confined command read the journal key"
         );
     }
     Ok(())
