@@ -73,7 +73,7 @@ pub(crate) use ledger::reports::Kept;
 pub use ledger::runs::{running_tasks, withdraw_task};
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
-pub(crate) use ledger::{Ledger, private_tree};
+pub(crate) use ledger::{Ledger, Shelves, private_tree};
 pub use proof::{Floor, FloorError, floor_of, set_floor};
 pub use rlimit::LimitError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
@@ -285,6 +285,9 @@ pub struct Settings {
     read: EnvReader,
     /// The host key run journals are tagged under, read at its first use (larry#487).
     host: Arc<OnceLock<HostKey>>,
+    /// The store connections every ledger of these settings leases, shared by every clone
+    /// and, under `larry serve`, by every request (larry#910).
+    shelves: Shelves,
     /// Whether this host has swept workspaces and recovered journals: once, at its first start,
     /// shared by every clone (larry#500).
     swept: Arc<Mutex<bool>>,
@@ -318,7 +321,7 @@ impl Settings {
     pub fn from_env(
         read: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     ) -> Result<Settings, ExecError> {
-        Self::from_env_mode(read, true)
+        Self::from_env_mode(read, true, Shelves::default())
     }
 
     /// Reads executor settings for a remote door. Remote policy never falls back
@@ -326,7 +329,17 @@ impl Settings {
     pub(crate) fn remote_from_env(
         read: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     ) -> Result<Settings, ExecError> {
-        Self::from_env_mode(read, false)
+        Self::from_env_mode(read, false, Shelves::default())
+    }
+
+    /// [`Settings::remote_from_env`] whose ledgers lease from `shelves`, which the
+    /// caller keeps across requests: `larry serve`'s door holds one for the process,
+    /// so a request opens no store connection another one already opened (larry#910).
+    pub(crate) fn remote_shelved(
+        read: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+        shelves: Shelves,
+    ) -> Result<Settings, ExecError> {
+        Self::from_env_mode(read, false, shelves)
     }
 
     /// Reads the common settings and selects the policy owner for the door.
@@ -335,11 +348,13 @@ impl Settings {
     fn from_env_mode(
         read: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
         local: bool,
+        shelves: Shelves,
     ) -> Result<Settings, ExecError> {
         let state_dir = state_dir(&read)?;
         let (ceilings, timeout) = ceiling::Ceilings::from_env(&read)?;
         let path = read("PATH").ok_or(ExecError::PathUnset)?;
-        let (store, tenant, tenant_text) = Ledger::open_selected(&state_dir, &read)?;
+        let (store, tenant, tenant_text) =
+            Ledger::open_selected_on(Some(&shelves), &state_dir, &read)?;
         // One spelling for every downstream path: a relative or symlinked state
         // directory canonicalizes here, once, so workspaces, journals and git
         // never see two spellings of one directory (larry#211).
@@ -369,6 +384,7 @@ impl Settings {
             local,
             read: Arc::new(read),
             host: Arc::default(),
+            shelves,
             swept: Arc::default(),
             limiter: crate::model::Limiter::over(Box::new(std::sync::Mutex::new(store))),
             fence_control,
@@ -387,6 +403,16 @@ impl Settings {
         }
         let key = HostKey::from_env(&*self.read, &self.state_dir)?;
         Ok(self.host.get_or_init(|| key))
+    }
+
+    /// The store under the state directory, leased from these settings' shelves
+    /// (larry#910).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Ledger::open_shelved`].
+    pub(crate) fn ledger(&self) -> Result<Ledger, ExecError> {
+        Ledger::open_shelved(&self.shelves, &self.state_dir)
     }
 
     /// Whether this door is local: remote doors deny a tenant with no root row.
@@ -428,7 +454,7 @@ impl Settings {
     /// stay open while an operator provisions or withdraws a tenant, so a cached snapshot
     /// must not outlive the prompt that uses it.
     pub(crate) fn refresh_remote_policy(&mut self) -> Result<(), ExecError> {
-        self.policy = Ledger::open(&self.state_dir)?.tenant_policy(&self.tenant_text)?;
+        self.policy = self.ledger()?.tenant_policy(&self.tenant_text)?;
         Ok(())
     }
 
@@ -453,7 +479,7 @@ impl Settings {
 
     /// The route `larry eval` scores: what a task naming none resolves to.
     pub(crate) fn arm_route(&self) -> Result<Route, ExecError> {
-        self.route(&Ledger::open(&self.state_dir)?, None)
+        self.route(&self.ledger()?, None)
     }
 
     /// The model configuration for calls over `route`: its key is read now, from

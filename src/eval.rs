@@ -21,8 +21,8 @@ use std::time::Instant;
 use lgwks_macros::Error;
 
 use crate::executor::{
-    Approval, AuthorFault, ExecError, Isolation, Ledger, Observer, Place, Report, RunHooks,
-    SessionDoor, Settings, Stop, Task, execute_eval, run_command, run_session,
+    Approval, AuthorFault, ExecError, Isolation, Observer, Place, Report, RunHooks, SessionDoor,
+    Settings, Stop, Task, execute_eval, run_command, run_session,
 };
 use crate::executor::{hold_origin, origin_lock_path, private_tree};
 use crate::faults::{Fault, Faults};
@@ -412,7 +412,7 @@ fn session_acceptance_passed(
         id: task.id.clone(),
         cause,
     };
-    let ledger = Ledger::open(settings.state_dir()).map_err(refused)?;
+    let ledger = settings.ledger().map_err(refused)?;
     let limits = ledger
         .command_limits(settings.tenant_text())
         .map_err(refused)?;

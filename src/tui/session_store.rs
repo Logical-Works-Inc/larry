@@ -134,7 +134,7 @@ impl SessionStore {
     pub(crate) fn open(settings: &Result<Settings, ExecError>, cwd: &Path, model: &str) -> Self {
         let (store, tenant) = match *settings {
             Ok(ref settings) => {
-                let store = match Ledger::open(settings.state_dir()) {
+                let store = match settings.ledger() {
                     Ok(ledger) => Store::Ready(ledger),
                     Err(cause) => Store::Refused(cause),
                 };

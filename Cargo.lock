@@ -1638,6 +1638,7 @@ dependencies = [
  "lgwks_larry_runtime",
  "lgwks_macros",
  "lgwks_std",
+ "parking_lot",
  "rustix",
  "rustls",
  "ruzstd",
