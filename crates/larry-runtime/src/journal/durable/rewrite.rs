@@ -214,7 +214,7 @@ mod tests {
         let mut pressed_at = None;
         let refusal = loop {
             match journal.record(fact(at, 16_384)?) {
-                Ok(()) => at = at.saturating_add(1),
+                Ok(_) => at = at.saturating_add(1),
                 Err(error) => break error,
             }
             if pressed_at.is_none() && journal.is_pressed() {

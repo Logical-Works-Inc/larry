@@ -12,7 +12,6 @@ use larry_contracts::state::{RunState, TransitionEvent};
 
 use super::{RunLive, Runtime, TickReport};
 use crate::error::RuntimeError;
-use crate::journal::JournalEntry;
 use crate::owner::EffectOwner;
 use crate::payload::{
     CommandAcceptedPayload, CommandRefusal, CommandRefusedPayload, IntentPayload, JournaledIntent,
@@ -312,7 +311,8 @@ where
         Ok(())
     }
 
-    /// Appends a sequenced event before applying it to the projection.
+    /// Appends a sequenced event, then applies to the projection exactly the
+    /// event the journal stored (larry#862).
     fn record_event(
         &mut self,
         tenant: TenantId,
@@ -329,14 +329,7 @@ where
             kind,
             payload.into_boxed_slice(),
         )?;
-        self.journal.record(event)?;
-        let Some(last) = self.journal.last() else {
-            return Ok(());
-        };
-        let stored = match *last {
-            JournalEntry::Event(ref recorded) => recorded,
-            JournalEntry::Command(_) => return Ok(()),
-        };
+        let stored = self.journal.record(event)?;
         self.projection.apply(stored)
     }
 

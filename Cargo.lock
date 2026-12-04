@@ -1614,9 +1614,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_deps"
-version = "9.0.0"
+version = "9.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf1229ffdffe7cd3bdce719c2fc00baab7a29dc12758629afe8dc6ac8dfe4d7d"
+checksum = "2093922b712ca4f232ea6faa1985f6bc2d808bc93e6c10a25f8ecac5b222358d"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -1633,7 +1633,7 @@ dependencies = [
  "crossterm",
  "lgwks_ast",
  "lgwks_bot",
- "lgwks_deps 9.0.0",
+ "lgwks_deps 9.1.1",
  "lgwks_larry_contracts",
  "lgwks_larry_runtime",
  "lgwks_macros",
@@ -1659,7 +1659,7 @@ name = "lgwks_larry_runtime"
 version = "0.0.4"
 dependencies = [
  "lgwks_bot",
- "lgwks_deps 9.0.0",
+ "lgwks_deps 9.1.1",
  "lgwks_larry_contracts",
  "lgwks_larry_runtime",
  "lgwks_macros",
