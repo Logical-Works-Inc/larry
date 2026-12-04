@@ -524,7 +524,7 @@ fn sim_confine_a_toolchain_reads_the_lib_beside_its_bin() -> TestResult {
 
 /// The kernel refuses a confined command's read of the host's journal key file when the key
 /// sits in a toolchain directory on `PATH`, with the network granted, while the other
-/// toolchain on `PATH` stays readable (larry#744, ADR 0186).
+/// toolchain on `PATH` stays readable (larry#744, ADR 0193).
 #[test]
 fn sim_confine_the_kernel_refuses_a_read_of_the_journal_key() -> TestResult {
     for seed in 0..SEEDS {

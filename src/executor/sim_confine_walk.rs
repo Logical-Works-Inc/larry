@@ -184,7 +184,7 @@ fn sim_confine_a_state_in_a_system_directory_is_refused() -> TestResult {
     Ok(())
 }
 
-/// The host's journal key file is no read root's (larry#744, ADR 0186): a `PATH` directory
+/// The host's journal key file is no read root's (larry#744, ADR 0193): a `PATH` directory
 /// that holds it, at any depth, grants nothing, and neither does a `bin` whose sibling `lib`
 /// holds it; a system directory that holds it is refused by name, before any command runs.
 /// Without this, an approved command reads the key and sends it out over a granted network.
