@@ -1,9 +1,9 @@
 [package]
 # Published as `lgwks_larry` (larry#884, ADR 0242), below 1.0 by the Director's order; the library
 # keeps the name `larry_demo` below, so a consumer writes
-# `larry = { package = "lgwks_larry", version = "0.0.4" }` and imports `larry::embed`.
+# `larry = { package = "lgwks_larry", version = "0.0.5" }` and imports `larry::embed`.
 name = "lgwks_larry"
-version = "0.0.4"
+version = "0.0.5"
 edition.workspace = true
 rust-version.workspace = true
 license-file.workspace = true
@@ -83,8 +83,8 @@ lgwks_macros = { version = "=2.1.4", default-features = false }
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"] }  # gap: Logical-Works-Inc/logicalworks-crates#1113; licence OR misread: logicalworks-crates#1181
 # The runtime gate (larry#164): the executor submits every task through it, so
 # a task body runs only inside the runtime's authorized owner call.
-larry-runtime = { package = "lgwks_larry_runtime", path = "crates/larry-runtime", version = "=0.0.4" }
-larry-contracts = { package = "lgwks_larry_contracts", path = "crates/larry-contracts", version = "=0.0.4" }
+larry-runtime = { package = "lgwks_larry_runtime", path = "crates/larry-runtime", version = "=0.0.5" }
+larry-contracts = { package = "lgwks_larry_contracts", path = "crates/larry-contracts", version = "=0.0.5" }
 
 # The stricter of the two former lint sets, applied to the whole workspace.
 # A member opts in with `[lints] workspace = true`.
