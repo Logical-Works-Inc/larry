@@ -61,5 +61,5 @@ At 16,384 B that is 19 and 121 MB of payload replayed each second.
 
 ## Falsifiers
 
-`crates/larry-runtime/tests/sim_keyed_journal.rs` (`sim_a_record_holds_its_payload_once`, 20
+`tests/sim_keyed_journal.rs` (`sim_a_record_holds_its_payload_once`, 20
 seeds). On the source of main, seed 0 did not hold the command's payload bytes.

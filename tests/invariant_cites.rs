@@ -50,7 +50,7 @@ fn every_test_an_invariant_cites_is_a_test_in_the_tree() -> Result<(), Box<dyn E
         cited.len()
     );
     let mut defined = String::new();
-    let roots = vec![root.join("src"), root.join("crates"), root.join("tests")];
+    let roots = vec![root.join("src"), root.join("tests")];
     for source in rust_files::rust_files(roots)? {
         defined.push_str(&fs::read_to_string(source)?);
     }

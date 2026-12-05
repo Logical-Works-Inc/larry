@@ -53,8 +53,8 @@ two bytes, so the session document passed the bound.
 
 ## Falsifiers
 
-- `crates/larry-runtime/tests/sim_large_payload.rs`
+- `tests/sim_large_payload.rs`
   (`a_ten_mib_payload_binds_and_one_changed_byte_is_payload_changed`).
-- `crates/larry-contracts/tests/sim_payload_digest.rs`, 256 seeds and the bound.
+- `tests/sim_payload_digest.rs`, 256 seeds and the bound.
 - `tests/acp_harbor_journey.rs` (`a_session_whose_document_passes_the_field_bound_runs`), which
   failed on the code before.

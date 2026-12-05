@@ -61,7 +61,7 @@ also did not know its store's ceilings (64 MiB, 100,000 records): a sync past on
 
 ## Falsifiers
 
-- `crates/larry-runtime/tests/sim_runtime_lifetime/file.rs`
+- `tests/sim_runtime_lifetime/file.rs`
   (`sim_a_durable_runtime_outlives_its_run_table_and_its_quota`,
   `sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal`,
   `sim_a_refused_rewrite_latches_the_journal_and_loses_nothing`,

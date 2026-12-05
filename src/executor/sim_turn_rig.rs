@@ -77,7 +77,7 @@ pub(super) fn drive_with(
     let settings = Settings::from_env(read.clone())?;
     let client = ModelClient::new(
         ModelConfig::from_env(read)?,
-        larry_runtime::live_clock().map_err(|cause| format!("clock: {cause}"))?,
+        crate::runtime::live_clock().map_err(|cause| format!("clock: {cause}"))?,
         |_| false,
     );
     let ledger = Ledger::open(&state)?;

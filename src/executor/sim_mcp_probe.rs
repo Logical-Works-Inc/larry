@@ -462,7 +462,7 @@ fn sim_a_listed_server_starts_under_the_tenants_limits() -> Result<(), SimError>
 /// waits out the whole group bound (larry#685).
 #[test]
 fn sim_a_server_that_exited_is_ended_inside_the_group_bound() -> Result<(), SimError> {
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     let started = clock.now();
     let seen = seen_by_a_listed_server("echo done > seen", None)?;
     let took = clock.now().saturating_sub(started);

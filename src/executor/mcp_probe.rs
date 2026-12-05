@@ -291,7 +291,7 @@ struct Host<'a> {
 fn probe(host: &Host<'_>, command: &[String], task: &str) -> Result<Tools, Down> {
     let fault = |error: ExecError| Down::Fault(error.to_string());
     let ledger = Ledger::open(host.state).map_err(fault)?;
-    let clock = larry_runtime::live_clock().map_err(|error| fault(ExecError::Gate(error)))?;
+    let clock = crate::runtime::live_clock().map_err(|error| fault(ExecError::Gate(error)))?;
     let lock = RunLock::take(host.state, task).map_err(fault)?;
     let lock = lock.ok_or(Down::Busy)?;
     let until = clock.now().saturating_add(BOUND);
@@ -333,7 +333,7 @@ pub(crate) fn listing(
         return Ok(vec![NONE_ADDED.to_owned()]);
     }
     std::fs::create_dir_all(state.join(JOURNALS_DIR)).map_err(ExecError::Journals)?;
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     // A listing a kill -9 ended left its servers running: their groups are reaped first.
     ledger.reap(&clock, |task| Ok(run_held(&state, task)))?;
     let path = read("PATH").ok_or(ExecError::PathUnset)?;

@@ -56,5 +56,5 @@ admitted and authorized. One tenant filled all 256 slots and every other tenant 
 
 ## Falsifiers
 
-`crates/larry-runtime/tests/sim_one_door.rs` (`an_oversized_payload_through_submit_is_refused`,
+`tests/sim_one_door.rs` (`an_oversized_payload_through_submit_is_refused`,
 `sim_tenant_a_fills_ready_and_tenant_b_still_admits`, 1,000 seeds). Both fail on the old source.

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use larry_contracts::authority::Scope;
+use crate::contracts::authority::Scope;
 use lgwks_deps::storefront::rusqlite::{self, OptionalExtension};
 
 use super::{ExecError, Ledger};

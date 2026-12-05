@@ -1,5 +1,5 @@
 //! Every error type takes its `Display`, `Error` and `From` from the estate derive (larry#435).
-//! Requirement proved: no source of the three workspace members holds a hand-written
+//! Requirement proved: no source of the one crate (ADR 0253) holds a hand-written
 //! `std::error::Error` impl or a hand-written `Display` for a type named `*Error`, except a form
 //! the derive refuses, which is named in [`REFUSED`] with the reason; a mixed derive and manual
 //! impl does not compile, so this is the whole acceptance.
@@ -9,8 +9,8 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-/// The members whose sources are read: the root package and the two crates.
-const MEMBERS: [&str; 3] = ["", "crates/larry-contracts", "crates/larry-runtime"];
+/// The members whose sources are read: the root package alone, one crate (ADR 0253).
+const MEMBERS: [&str; 1] = [""];
 
 /// The source directories read in each member.
 const ROOTS: [&str; 2] = ["src", "tests"];

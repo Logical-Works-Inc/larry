@@ -29,8 +29,8 @@ const KERNEL_MODULES: [&str; 9] = [
     "skew",
 ];
 
-/// The workspace members, the root package first, as the root manifest declares them.
-const MEMBERS: [&str; 3] = ["", "crates/larry-contracts", "crates/larry-runtime"];
+/// The workspace members: the root package alone, one crate (ADR 0253).
+const MEMBERS: [&str; 1] = [""];
 
 /// The repository root.
 fn root() -> &'static Path {
@@ -76,10 +76,9 @@ fn named_lines(bases: &[PathBuf], spellings: &[String]) -> Result<Vec<String>, B
 #[test]
 fn larry_names_lgwks_bot_only_through_its_supported_paths() -> TestResult {
     let manifest = fs::read_to_string(root().join("Cargo.toml"))?;
-    let declared = r#"members = ["crates/larry-contracts", "crates/larry-runtime"]"#;
     assert!(
-        manifest.contains(declared),
-        "the root manifest declares other members than this test walks"
+        !manifest.contains("members ="),
+        "the root manifest declares members this test does not walk"
     );
     let bases: Vec<PathBuf> = MEMBERS
         .iter()

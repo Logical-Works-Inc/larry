@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-11-21}
 verified: {by: claude-code, method: sim_reconcile_a_fenced_unknown_records_at_most_the_attempt_budget on the pre-fix tree (10000 records) and the fixed tree (3)}
 status: accepted
 stale_after: 2027-02-21
-sources: [larry#330, /crates/larry-runtime/src/runtime/reconcile.rs, /INVARIANTS.md]
+sources: [larry#330, /src/runtime/reconcile.rs, /INVARIANTS.md]
 ---
 
 # 0067: a fenced effect left unknown spends the reconciliation budget

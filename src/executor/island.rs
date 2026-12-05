@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use larry_contracts::authority::Scope;
+use crate::contracts::authority::Scope;
 use lgwks_std::json::{Value, json};
 
 use super::ContainerProof;

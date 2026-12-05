@@ -291,7 +291,7 @@ impl Ledger {
     ///
     /// The group waits read one deadline from `clock`, the caller's, so one clock covers
     /// this reap and no wait is decided by a count of yields (larry#268). The run path
-    /// builds it with [`larry_runtime::live_clock`], the way the gate builds its own; a
+    /// builds it with [`crate::runtime::live_clock`], the way the gate builds its own; a
     /// simulation passes a virtual clock so the deadline passes with no real time
     /// (larry#308).
     ///
@@ -480,7 +480,7 @@ mod sim;
 /// Ledger tests: a dead leader and a damaged row are both settled.
 #[cfg(test)]
 mod tests {
-    use larry_contracts::authority::Scope;
+    use crate::contracts::authority::Scope;
     use lgwks_deps::storefront::rusqlite;
     use lgwks_std::process::ProcessIdentity;
 
@@ -527,7 +527,7 @@ mod tests {
             "INSERT INTO live_groups (task_id, pid, started) VALUES (?1, ?2, ?3)",
             rusqlite::params!["task-c", DEAD_PID, "zzz"],
         )?;
-        let clock = larry_runtime::live_clock()?;
+        let clock = crate::runtime::live_clock()?;
         assert_eq!(
             ledger.reap(&clock, |_task| Ok(false))?,
             2,
@@ -551,7 +551,7 @@ mod tests {
         let pid = i32::try_from(running.id())?;
         let identity = lgwks_std::process::identify_process(pid)?.ok_or("the group vanished")?;
         ledger.insert("tenant", "task-held", &identity)?;
-        let clock = larry_runtime::live_clock()?;
+        let clock = crate::runtime::live_clock()?;
         let settled = ledger.reap(&clock, |task| Ok(task == "task-held"));
         let group_up = lgwks_std::process::process_group_exists(pid);
         let killed = running.kill();
@@ -586,7 +586,7 @@ mod tests {
         let pid = i32::try_from(survivor.id())?;
         let stranger = ProcessIdentity::new(pid, PLATFORM_START)?;
         ledger.insert("tenant", "task-s", &stranger)?;
-        let clock = larry_runtime::live_clock()?;
+        let clock = crate::runtime::live_clock()?;
         let settled = ledger.reap(&clock, |_task| Ok(false));
         let group_up = lgwks_std::process::process_group_exists(pid);
         // The survivor is stopped before any assert, so a failing one leaves no process behind;

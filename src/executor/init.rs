@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use larry_contracts::authority::Scope;
+use crate::contracts::authority::Scope;
 use lgwks_std::json::{self, json};
 
 use super::gate::{self, Subject};

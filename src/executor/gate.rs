@@ -26,13 +26,13 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use larry_contracts::authority::{BudgetUnit, Scope};
-use larry_contracts::ids::TenantId;
-use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
-use larry_runtime::error::RuntimeError;
-use larry_runtime::projection::FoldProjection;
-use larry_runtime::protocol::PrincipalIssuer;
-use larry_runtime::runtime::{RuntimeSettings, restore};
+use crate::contracts::authority::{BudgetUnit, Scope};
+use crate::contracts::ids::TenantId;
+use crate::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
+use crate::runtime::error::RuntimeError;
+use crate::runtime::projection::FoldProjection;
+use crate::runtime::protocol::PrincipalIssuer;
+use crate::runtime::{RuntimeSettings, restore};
 use lgwks_bot::kernel::clock::Clock;
 
 use super::ExecError;
@@ -181,7 +181,7 @@ fn policy_revision(policy: &BTreeSet<Scope>) -> u64 {
         record.push('\n');
     }
     let digest =
-        larry_contracts::ids::ContentDigest::over(&[POLICY_REVISION_TAG, record.as_bytes()]);
+        crate::contracts::ids::ContentDigest::over(&[POLICY_REVISION_TAG, record.as_bytes()]);
     let mut revision = 0u64;
     for byte in digest.as_bytes().iter().take(8) {
         revision = (revision << 8) | u64::from(*byte);
@@ -205,7 +205,7 @@ pub(super) fn with_expiry(
 /// estate capability name `replay::capability` gives it (larry#77), without
 /// its `larry.` prefix, so the scope-to-name mapping has one owner.
 pub(super) fn scope_name(scope: Scope) -> String {
-    let capability = larry_contracts::replay::capability(scope);
+    let capability = crate::contracts::replay::capability(scope);
     let name = capability.as_str();
     match name.strip_prefix(CAPABILITY_PREFIX) {
         Some(short) => short.to_owned(),
@@ -372,7 +372,7 @@ pub(super) fn admit_and_run(
         task_digest,
         tenant,
         seal,
-        clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+        clock: crate::runtime::live_clock().map_err(ExecError::Gate)?,
         // A session is stopped by its own person, so none outside it withdraws it.
         withdrawal: None,
         record: None,
@@ -656,7 +656,7 @@ mod sim_steps;
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use larry_contracts::authority::Scope;
+    use crate::contracts::authority::Scope;
 
     use super::{SERVED_TENANTS, default_policy, policy_revision, task_settings, with_expiry};
 
@@ -667,7 +667,7 @@ mod tests {
     #[test]
     fn the_executors_lease_and_the_runtimes_tick_share_one_timeline()
     -> Result<(), Box<dyn std::error::Error>> {
-        let clock = larry_runtime::live_clock()?;
+        let clock = crate::runtime::live_clock()?;
         let tick = SystemTime::UNIX_EPOCH
             .checked_add(clock.now())
             .ok_or("tick instant overflow")?;

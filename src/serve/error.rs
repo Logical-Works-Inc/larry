@@ -88,7 +88,7 @@ pub enum ServeError {
     ReservedTenant {
         /// Which reserved value it spelt.
         #[source]
-        cause: larry_contracts::error::IdError,
+        cause: crate::contracts::error::IdError,
     },
     /// The OS refused entropy for a new key; there is no weaker fallback.
     #[error("serve: key entropy: {0}")]

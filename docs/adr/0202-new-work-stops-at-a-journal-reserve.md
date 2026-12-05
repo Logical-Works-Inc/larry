@@ -55,7 +55,7 @@ journal to the last byte. The tick had no room to record one acceptance, so no r
 
 ## Falsifiers
 
-- `crates/larry-runtime/tests/sim_runtime_lifetime/quota.rs`
+- `tests/sim_runtime_lifetime/quota.rs`
   (`sim_a_journal_filled_by_admissions_still_finishes_every_admitted_command`,
   `sim_new_work_is_admitted_exactly_up_to_the_reserve_line`,
   `sim_a_journal_file_at_its_byte_quota_refuses_and_holds_its_size`,

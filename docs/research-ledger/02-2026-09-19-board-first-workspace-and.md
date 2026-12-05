@@ -26,7 +26,7 @@ Continue without claiming execution. Cline's welcome prompt was rejected for
 this entry point; OpenCode's independently scoped context panel was retained.
 The backend agent adapted Forge's baseline/fence guard with MIT notice, not
 its synthetic Moo allocator. CodeGraph source receipts and test boundaries are
-in `crates/larry-contracts/WORKSPACE-EVIDENCE.md`. No sibling was edited.
+in `docs/contracts/workspace-evidence.md`. No sibling was edited.
 
 The local query layer was used before implementation and again at the routing
 pivot. Initial Python failures and the isolated metadata repair are retained

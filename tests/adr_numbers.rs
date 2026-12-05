@@ -84,9 +84,10 @@ fn adrs(root: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
     Ok(out)
 }
 
-/// Every `.rs` file under the root crate's `src` and under `crates`, refused past the bound.
+/// Every `.rs` file under the crate's `src`, refused past the bound: the runtime and the
+/// contracts, read under `crates` before ADR 0253, are modules there now.
 fn sources(root: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
-    rust_files::rust_files(vec![root.join("src"), root.join("crates")])
+    rust_files::rust_files(vec![root.join("src")])
 }
 
 /// The directory of the codebook's parts (larry#763).

@@ -564,7 +564,7 @@ pub(super) fn model_step<'task>(
     let selection = task_select(settings, ledger, task)?;
     let route = selection.route().clone();
     // The one timeline the retry budget reads, built the way the gate builds its own (larry#436).
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     let config = settings.model_config(&route)?;
     let client = run_client(settings, &route, config, clock, task_id);
     Ok(Some(ModelStep {

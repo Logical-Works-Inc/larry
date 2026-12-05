@@ -55,7 +55,7 @@ it removed.
 
 ## Falsifiers
 
-- `crates/larry-runtime/tests/sim_runtime_lifetime/quota.rs`
+- `tests/sim_runtime_lifetime/quota.rs`
   (`sim_a_hundred_thousand_runs_under_the_byte_quota_stay_flat`,
   `sim_a_wider_byte_quota_keeps_a_retirement_flat_too`,
   `sim_the_view_after_retirements_answers_as_a_fresh_fold_does`).

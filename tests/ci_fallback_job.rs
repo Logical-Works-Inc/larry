@@ -103,8 +103,8 @@ fn every_hosted_lane_runs_its_tests_even_when_the_nextest_install_hangs() -> Che
     assert_lane(
         &sim,
         "simulation",
-        "cargo nextest run --locked -p lgwks_larry_runtime",
-        "cargo test --locked -p lgwks_larry_runtime",
+        "cargo nextest run --locked -p lgwks_larry -E 'binary(/^sim_/)'",
+        "cargo test --locked -p lgwks_larry --test 'sim_*'",
     )?;
     assert_lane(
         &sim,

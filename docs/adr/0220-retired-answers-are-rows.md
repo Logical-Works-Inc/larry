@@ -65,12 +65,12 @@ a file that reached its store's ceiling. The byte quota did not count them.
 
 ## Falsifiers
 
-- `crates/larry-runtime/tests/sim_runtime_lifetime.rs`
+- `tests/sim_runtime_lifetime.rs`
   (`sim_a_hundred_thousand_sequential_runs_on_one_runtime`).
-- `crates/larry-runtime/tests/sim_runtime_lifetime/answers.rs`
+- `tests/sim_runtime_lifetime/answers.rs`
   (`sim_a_retired_status_answers_its_owner_only`,
   `sim_a_crash_between_the_rows_and_the_rename_restores`,
   `sim_missing_or_altered_retired_rows_are_refused`,
   `sim_a_cloned_journal_retires_into_rows_of_its_own`).
-- `crates/larry-runtime/tests/sim_runtime_lifetime/file.rs`
+- `tests/sim_runtime_lifetime/file.rs`
   (`sim_a_hundred_thousand_runs_on_one_journal_file_stay_flat`).

@@ -227,7 +227,7 @@ fn sim_a_refused_control_file_is_named_and_a_missing_swap_file_is_not() -> TestR
 #[test]
 fn sim_a_closed_slice_names_what_the_kernel_recorded() -> TestResult {
     let limits = CommandLimits::SHIPPED;
-    let clock = larry_runtime::live_clock().map_err(crate::executor::ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(crate::executor::ExecError::Gate)?;
     for seed in 0..SLICE_SEEDS {
         let mut rng = Seeded::from_seed(seed);
         let directory = scratch("larry-cgroup-close")?;
@@ -287,7 +287,7 @@ fn sim_a_closed_slice_names_what_the_kernel_recorded() -> TestResult {
 #[test]
 fn sim_a_removed_slice_reports_nothing_left() -> TestResult {
     let limits = CommandLimits::SHIPPED;
-    let clock = larry_runtime::live_clock().map_err(crate::executor::ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(crate::executor::ExecError::Gate)?;
     let directory = scratch("larry-cgroup-removed")?;
     let dir = directory.join("slice");
     fs::create_dir(&dir)?;
@@ -325,7 +325,7 @@ fn sim_a_count_or_listing_that_does_not_parse_is_an_error() -> TestResult {
         "{legacy:?}"
     );
     let limits = CommandLimits::SHIPPED;
-    let clock = larry_runtime::live_clock().map_err(crate::executor::ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(crate::executor::ExecError::Gate)?;
     let outside = json!({ "state": "not_delegated", "reason": "shared" });
     let closed = Admitted::Outside(outside.clone()).close(&clock, limits);
     assert_eq!((closed.report, closed.exceeded), (outside, Vec::new()));

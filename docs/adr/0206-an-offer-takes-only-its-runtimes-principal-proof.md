@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: the runtime sims and the executor journeys on a build box, 2026-11-29}
 status: stable
 stale_after: 2027-02-01
-sources: [crates/larry-runtime/src/protocol.rs, crates/larry-runtime/src/runtime/ingress.rs, src/executor/gate.rs, crates/larry-runtime/tests/sim_principal_proof.rs]
+sources: [src/runtime/protocol.rs, src/runtime/ingress.rs, src/executor/gate.rs, tests/sim_principal_proof.rs]
 ---
 
 # ADR 0206: an offer names a worker only through a proof

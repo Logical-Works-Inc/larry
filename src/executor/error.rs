@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use larry_runtime::error::RuntimeError;
+use crate::runtime::error::RuntimeError;
 use lgwks_macros::Error;
 
 use super::{
@@ -268,11 +268,11 @@ pub enum ExecError {
     ReservedTenant {
         /// Which reserved value it spelt.
         #[source]
-        cause: larry_contracts::error::IdError,
+        cause: crate::contracts::error::IdError,
     },
     /// A stored or derived identifier is the nil or max UUID (larry#480).
     #[error("exec identifier refused: {0}")]
-    Identifier(#[source] larry_contracts::error::IdError),
+    Identifier(#[source] crate::contracts::error::IdError),
     /// A clock reading does not fit the store's integer: fail closed, never
     /// wrapped or saturated (larry#211).
     #[error("exec integer out of range: {0}")]

@@ -8,16 +8,16 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use larry_contracts::authority::{BudgetUnit, Scope};
-use larry_contracts::command::{Command, CommandContent, CommandKind};
-use larry_contracts::effect::ReconciliationStrategy;
-use larry_contracts::error::OrderingError;
-use larry_contracts::ids::{RunId, TenantId};
-use larry_runtime::error::RuntimeError;
-use larry_runtime::payload::WorkProposal;
-use larry_runtime::projection::FoldProjection;
-use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer};
-use larry_runtime::runtime::restore;
+use crate::contracts::authority::{BudgetUnit, Scope};
+use crate::contracts::command::{Command, CommandContent, CommandKind};
+use crate::contracts::effect::ReconciliationStrategy;
+use crate::contracts::error::OrderingError;
+use crate::contracts::ids::{RunId, TenantId};
+use crate::runtime::error::RuntimeError;
+use crate::runtime::payload::WorkProposal;
+use crate::runtime::projection::FoldProjection;
+use crate::runtime::protocol::{ProtocolCapability, ProtocolOffer};
+use crate::runtime::restore;
 use lgwks_bot::kernel::journal::RecordJournal;
 use lgwks_std::seeded::Seeded;
 
@@ -73,7 +73,7 @@ pub(super) fn admitted_but_never_ticked(
     let tenant = admitted(TenantId::from_bytes, [9; 16]);
     let holder = identity::worker_of(&tenant)?;
     let (run_id, operation, command_id) = identity::ids_of(id)?;
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let run_settings = with_expiry(task_settings(scopes), lease_start(&clock)?)?;
     let proposal = WorkProposal::new(
         run_id,

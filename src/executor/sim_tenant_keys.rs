@@ -7,11 +7,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::super::Ledger;
+use crate::contracts::authority::Scope;
+use crate::contracts::error::IdError;
 use crate::executor::journal_key::HostKey;
 use crate::executor::{ExecError, sim_tree};
 use crate::sim_error::SimError;
-use larry_contracts::authority::Scope;
-use larry_contracts::error::IdError;
 use lgwks_std::seeded::Seeded;
 
 /// The host key the ledger sims derive their receipt keys under.
@@ -182,7 +182,7 @@ fn sim_one_directory_through_two_spellings_holds_one_tenant() -> Result<(), SimE
 fn sim_a_legacy_store_is_rekeyed_onto_a_drawn_tenant() -> Result<(), SimError> {
     use std::collections::BTreeSet;
 
-    use larry_contracts::authority::Scope;
+    use crate::contracts::authority::Scope;
 
     let dir = sim_tree::scratch("larry-tenant-migrate")?;
     let legacy = crate::executor::identity::legacy_tenant_of(&dir)?;

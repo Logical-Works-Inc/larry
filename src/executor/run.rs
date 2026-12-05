@@ -235,7 +235,7 @@ pub(crate) enum Place<'a> {
 /// The leader's exit, a timeout, or the person's cancel (`cancelled`, polled at most
 /// [`CANCEL_POLL`] apart, larry#242) kills the whole group; a timeout and an interrupt are reported as `timed_out` and `interrupted`,
 /// never both at once. The group waits read one deadline from the live clock this
-/// builds (`larry_runtime::live_clock`, larry#268), so no wait is decided by a count of
+/// builds (`crate::runtime::live_clock`, larry#268), so no wait is decided by a count of
 /// yields.
 pub(crate) fn run_command(
     argv: &[String],
@@ -250,7 +250,7 @@ pub(crate) fn run_command(
     // The one timeline the group waits read, built the way the gate builds its own (the
     // runtime's `live_clock`, larry#268), so a host whose clock reads before the epoch
     // refuses with nothing run.
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     let (mut command, program) = command_for(argv, place, path_env, hooks.limits)?;
     let program = program.as_str();
     // Each stream is a socket pair, not a pipe: the parent's end has a read timeout, so the

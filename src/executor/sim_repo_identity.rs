@@ -10,8 +10,8 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use larry_contracts::binding::{BindingError, BindingField};
-use larry_runtime::error::RuntimeError;
+use crate::contracts::binding::{BindingError, BindingField};
+use crate::runtime::error::RuntimeError;
 use lgwks_std::seeded::Seeded;
 
 use super::ExecError;

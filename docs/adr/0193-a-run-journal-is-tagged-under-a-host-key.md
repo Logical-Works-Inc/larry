@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-11-28}
 verified: {by: claude-code, method: seeded sims and larry exec journeys on the Oracle box, 2026-11-28}
 status: stable
 stale_after: 2026-12-26
-sources: [crates/larry-runtime/src/journal/key.rs, crates/larry-runtime/src/journal/durable.rs, src/executor/journal_key.rs, src/executor/prepared.rs]
+sources: [src/runtime/journal/key.rs, src/runtime/journal/durable.rs, src/executor/journal_key.rs, src/executor/prepared.rs]
 ---
 
 # ADR 0193: a run journal is tagged under a host key

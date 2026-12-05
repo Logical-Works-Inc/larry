@@ -21,13 +21,13 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use larry_contracts::authority::Scope;
-use larry_contracts::binding::{BindingError, ResolvedEffect};
-use larry_contracts::effect::{EffectIntent, EffectOutcome};
-use larry_runtime::error::RuntimeError;
-use larry_runtime::owner::{EffectOwner, validate_proof};
-use larry_runtime::projection::FoldProjection;
-use larry_runtime::runtime::restore;
+use crate::contracts::authority::Scope;
+use crate::contracts::binding::{BindingError, ResolvedEffect};
+use crate::contracts::effect::{EffectIntent, EffectOutcome};
+use crate::runtime::error::RuntimeError;
+use crate::runtime::owner::{EffectOwner, validate_proof};
+use crate::runtime::projection::FoldProjection;
+use crate::runtime::restore;
 use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::journal::JournalError;
 
@@ -333,7 +333,7 @@ const fn unknown(intent: &EffectIntent) -> EffectOutcome {
 /// reservation it proves is recorded as settled before the file is set aside.
 fn recover_one(path: &Path, policy: &BTreeSet<Scope>, key: &HostKey) -> Result<(), RuntimeError> {
     // One clock: the lease starts at its reading and the restored runtime ticks on it (larry#436).
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     // A session's bounds: they hold whatever a task's journal or a session's holds (larry#771).
     let run_settings = with_expiry(session_settings(policy), lease_start(&clock)?)?;
     let journal = key.open(path, run_settings.journal_capacity)?;

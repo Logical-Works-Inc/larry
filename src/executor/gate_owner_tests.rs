@@ -4,18 +4,18 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
-use larry_contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
-use larry_contracts::binding::{BindingError, BindingField};
-use larry_contracts::command::{Command, CommandContent, CommandKind};
-use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
-use larry_contracts::ids::{CommandId, EffectId, OperationId, RunId, TenantId, WorkerId};
-use larry_contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
-use larry_runtime::error::RuntimeError;
-use larry_runtime::owner::EffectOwner;
-use larry_runtime::payload::WorkProposal;
-use larry_runtime::projection::FoldProjection;
-use larry_runtime::protocol::{ProtocolCapability, ProtocolOffer};
-use larry_runtime::runtime::{Runtime, RuntimeSettings, TickItem};
+use crate::contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
+use crate::contracts::binding::{BindingError, BindingField};
+use crate::contracts::command::{Command, CommandContent, CommandKind};
+use crate::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
+use crate::contracts::ids::{CommandId, EffectId, OperationId, RunId, TenantId, WorkerId};
+use crate::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
+use crate::runtime::error::RuntimeError;
+use crate::runtime::owner::EffectOwner;
+use crate::runtime::payload::WorkProposal;
+use crate::runtime::projection::FoldProjection;
+use crate::runtime::protocol::{ProtocolCapability, ProtocolOffer};
+use crate::runtime::{Runtime, RuntimeSettings, TickItem};
 use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::clock::Clock;
 use lgwks_bot::kernel::gate::GrantSet;
@@ -238,7 +238,7 @@ fn task_owner_refuses_a_foreign_intent_tenant_before_body() -> Result<(), Box<dy
             SystemTime::UNIX_EPOCH,
         ),
         Err(BindingError::Changed {
-            field: larry_contracts::binding::BindingField::Command,
+            field: crate::contracts::binding::BindingField::Command,
         })
     );
     assert_body_never_ran(&ran, &slot);

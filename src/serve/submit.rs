@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use larry_runtime::protocol::{
+use crate::runtime::protocol::{
     MAX_PROTOCOL_BACKOFF_TICKS, MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, ProtocolCapability,
     ProtocolVersionRange, agreed_version,
 };

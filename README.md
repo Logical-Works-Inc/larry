@@ -28,9 +28,10 @@ expiry is never consent.
 
 ## What is here
 
-- `crates/larry-contracts`: the pure typed contracts (commands, events, effects, authority, replay).
-- `crates/larry-runtime`: the headless journal-authoritative runtime on `lgwks_bot` (clock, journal file, fence,
-  gate, retry), with falsifier and seeded simulation suites.
+- One crate, `lgwks_larry` (ADR 0253). `larry::contracts` (`src/contracts/`): the pure typed contracts
+  (commands, events, effects, authority, replay). `larry::runtime` (`src/runtime/`): the headless
+  journal-authoritative runtime on `lgwks_bot` (clock, journal file, fence, gate, retry), with falsifier and
+  seeded simulation suites.
 - `larry`: with no word, the terminal frontend. It runs real sessions, asks before every command and runs
   each command in a confined copy of the folder (ADR 0045, ADR 0182). `larry help` lists every word below:
   - `larry mcp`: a stateless MCP 2026-07-28 server; `larry mcp add|list|remove` keep the servers a session may

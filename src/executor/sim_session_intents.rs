@@ -8,9 +8,9 @@
 
 use std::path::Path;
 
-use larry_contracts::state::RunState;
-use larry_runtime::projection::{FoldProjection, ProjectionBackend as _};
-use larry_runtime::runtime::restore;
+use crate::contracts::state::RunState;
+use crate::runtime::projection::{FoldProjection, ProjectionBackend as _};
+use crate::runtime::restore;
 use lgwks_std::json::{Value, json};
 
 use super::super::super::edit::digest_of;
@@ -356,7 +356,7 @@ fn sim_a_journal_cut_during_a_session_command_restores_its_finished_steps() -> T
         .ok_or("a task id")?
         .to_owned();
     let path = work.join(format!("{task_id}.journal"));
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let runtime = gate::with_expiry(
         gate::session_settings(&settings.policy),
         gate::lease_start(&clock)?,

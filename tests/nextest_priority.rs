@@ -46,7 +46,7 @@ fn every_priority_pattern_names_a_test_in_the_tree() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let names = priority_names(&fs::read_to_string(root.join(".config/nextest.toml"))?)?;
     assert!(names.len() >= 10, "the filter lists {} names", names.len());
-    let roots = vec![root.join("src"), root.join("crates"), root.join("tests")];
+    let roots = vec![root.join("src"), root.join("tests")];
     let mut functions = Vec::new();
     for source in rust_files::rust_files(roots)? {
         let text = fs::read_to_string(&source)?;

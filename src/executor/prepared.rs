@@ -1,7 +1,7 @@
 //! What one run prepares: the opened ledger, the selected tenant and the key
 //! the run seals under (larry#211 part B).
 
-use larry_contracts::ids::TenantId;
+use crate::contracts::ids::TenantId;
 use lgwks_std::sign::SecretKey;
 
 use super::journal_key::HostKey;
@@ -60,7 +60,7 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     let limits = ledger.command_limits(&tenant_text)?;
     // The one clock the reap's group waits read, built the way the gate builds its own, so a
     // host whose clock reads before the epoch refuses with nothing reaped (larry#268, larry#308).
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     let state = settings.state_dir.as_path();
     ledger.reap(&clock, |task| Ok(recovery::run_held(state, task)))?;
     // A patch a dead run left half written is given back before anything new

@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-11-17}
 verified: {by: claude-code, method: the diff read, and larry-oracle all on this branch, 2026-11-17}
 status: accepted
 stale_after: 2027-02-16
-sources: [larry#212, /INVARIANTS.md, crates/larry-runtime/src/runtime/settings.rs]
+sources: [larry#212, /INVARIANTS.md, src/runtime/settings.rs]
 ---
 
 # 0056: every runtime bound is a validated setting, and restore rebuilds at the run capacity

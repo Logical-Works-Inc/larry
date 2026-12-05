@@ -3,13 +3,13 @@
 //! Requirement proved: the admission expiry is one configured lease past the reading of the
 //! clock the gate was given, never past the wall, so a virtual clock placed at any instant gives
 //! one expiry and one trace hash on every host. Source: the runtime's own convention that a
-//! reading is elapsed time since 1970-01-01T00:00Z (`larry_runtime::live_clock`), and OWASP ASVS
+//! reading is elapsed time since 1970-01-01T00:00Z (`crate::runtime::live_clock`), and OWASP ASVS
 //! 4.0.3 section 4.1.3 (a lease that cannot be replayed on a stopped clock is not testable).
 
 use std::num::TryFromIntError;
 use std::time::{Duration, SystemTime, SystemTimeError};
 
-use larry_runtime::error::RuntimeError;
+use crate::runtime::error::RuntimeError;
 use lgwks_bot::kernel::clock::{Clock, ClockError};
 use lgwks_macros::Error;
 use lgwks_std::hash::Hasher;

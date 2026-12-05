@@ -8,13 +8,13 @@
 //! refuses is sealed with its cause, never with a bare denial, so the denial
 //! line stays the operator's whole evidence for what held the dispatch.
 
-use larry_contracts::authority::SecurityEpoch;
-use larry_contracts::ids::OperationId;
-use larry_contracts::replay::DenialReason;
-use larry_runtime::error::RuntimeError;
-use larry_runtime::owner::EffectOwner;
-use larry_runtime::projection::FoldProjection;
-use larry_runtime::runtime::{Runtime, TickReport};
+use crate::contracts::authority::SecurityEpoch;
+use crate::contracts::ids::OperationId;
+use crate::contracts::replay::DenialReason;
+use crate::runtime::error::RuntimeError;
+use crate::runtime::owner::EffectOwner;
+use crate::runtime::projection::FoldProjection;
+use crate::runtime::{Runtime, TickReport};
 
 use super::ExecError;
 use super::gate::scope_name;
@@ -173,7 +173,6 @@ fn denial_line(reason: &DenialReason) -> String {
         DenialReason::BudgetExhausted { .. } => String::from("gate: budget_exhausted"),
         DenialReason::UnitMismatch { .. } => String::from("gate: unit_mismatch"),
         DenialReason::NotApproved => String::from("gate: not_approved"),
-        _ => String::from("gate: denied"),
     }
 }
 
@@ -223,7 +222,7 @@ mod tests {
     /// arm here so the binary journey below can rely on its wording.
     #[test]
     fn report_line_names_a_bare_denial_last() {
-        let report = larry_runtime::runtime::TickReport::default();
+        let report = crate::runtime::TickReport::default();
         assert_eq!(report_line(&report), "gate: denied");
     }
 }

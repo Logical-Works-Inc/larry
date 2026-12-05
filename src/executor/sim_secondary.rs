@@ -9,7 +9,7 @@
 use std::error::Error;
 use std::time::{Duration, SystemTime};
 
-use larry_runtime::error::RuntimeError;
+use crate::runtime::error::RuntimeError;
 use lgwks_std::json::Value;
 use lgwks_std::seeded::{DrawError, Seeded};
 
@@ -449,7 +449,7 @@ fn a_start_with_leftovers_prints_its_percentiles() -> TestResult {
             std::fs::write(&journal, b"evidence")?;
             std::fs::create_dir(journal.with_extension("lock"))?;
         }
-        let clock = larry_runtime::live_clock()?;
+        let clock = crate::runtime::live_clock()?;
         let timed = || -> Result<u64, Box<dyn Error>> {
             let before = clock.now();
             prepare(&host)?;

@@ -19,11 +19,8 @@ include = ["/src/**", "/assets/**", "/build.rs", "/Cargo.toml", "/LICENSE", "/RE
 name = "larry_demo"
 
 [workspace]
-# One repository, one workspace. `crates/larry-contracts` was previously the
-# whole of a second repository (`srinji-kaggss/rocco-runtime`) whose manifest
-# declared this same crate set; it is a member here instead. The root package
-# is an implicit member.
-members = ["crates/larry-contracts", "crates/larry-runtime"]
+# One repository, one crate (the Director, 2026-12-05: "1 RUNTIME 1 CRATE", ADR 0253): the
+# runtime and the contracts are the modules `larry::runtime` and `larry::contracts`.
 # Edition 2024 selects resolver 3; stated explicitly because the merged
 # workspace previously ran under resolver 2 on the runtime side.
 resolver = "3"
@@ -81,17 +78,12 @@ lgwks_macros = { version = "=2.1.4", default-features = false }
 # `chmodat`/`O_PATH` itself. Already in the lock through `lgwks_std` `fs-raw`, so this adds no crate.
 # Estate gap: Logical-Works-Inc/logicalworks-crates#1113; retire this edge when the call lands.
 rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"] }  # gap: Logical-Works-Inc/logicalworks-crates#1113; licence OR misread: logicalworks-crates#1181
-# The runtime gate (larry#164): the executor submits every task through it, so
-# a task body runs only inside the runtime's authorized owner call.
-larry-runtime = { package = "lgwks_larry_runtime", path = "crates/larry-runtime", version = "=0.0.5" }
-larry-contracts = { package = "lgwks_larry_contracts", path = "crates/larry-contracts", version = "=0.0.5" }
 
 # The stricter of the two former lint sets, applied to the whole workspace.
 # A member opts in with `[lints] workspace = true`.
 [dependencies]
-larry-contracts = { workspace = true }
-larry-runtime = { workspace = true }
-lgwks_std = { workspace = true, features = ["json", "http", "process", "hash", "sign", "pattern", "fs-raw", "trace"] }
+# `random` draws the contracts' identifiers (larry::contracts::ids).
+lgwks_std = { workspace = true, features = ["json", "http", "process", "hash", "sign", "pattern", "fs-raw", "trace", "random"] }
 # `fs-raw` (larry#359) is the estate's handle-relative `fs::capability::Dir`: the governance
 # reader opens each governed file with `openat`/`O_NOFOLLOW`/`O_NONBLOCK` from a held descriptor,
 # so a link or FIFO swapped in between its check and its open is refused.
@@ -102,7 +94,8 @@ lgwks_std = { workspace = true, features = ["json", "http", "process", "hash", "
 # `process` (larry#243, ADR 0046) is read for `SandboxProfile` and `LandlockRules` only, the estate's
 # validation of the confinement a TUI command runs under; the std wrapper and the write-only profile
 # the estate lacks are logicalworks-crates#1075.
-lgwks_bot = { workspace = true, features = ["edge", "signal", "process"] }
+# `wire` carries `runtime::journal::RecordJournal`, the journal's file (larry#75, ADR 0023).
+lgwks_bot = { workspace = true, features = ["edge", "signal", "process", "wire"] }
 lgwks_deps = { workspace = true, features = ["sqlite"] }
 # The one Rust reader of `larry governance`'s temp-path rule (larry#293, ADR 0061): the crate's
 # tree-sitter grammar and its `try_parse` bounds replace the deleted hand-written lexer.
@@ -142,6 +135,10 @@ rustix = { workspace = true, features = ["event", "stdio"] }  # gap: Logical-Wor
 # tokenizer encodes its prompts, both through the lgwks_deps storefront. Off by default, so the
 # default build, tests and every CI lane skip the engine; `larry-rerank` requires it.
 rerank = ["lgwks_deps/ml-candle", "lgwks_deps/ml-tokenizers"]
+# `runtime::owner::fixture` (the scripted owner doubles) compiles only under this feature or the
+# crate's own unit tests, so no shipped build carries a double (larry#68). The integration tests
+# turn it on through the dev-dependency below.
+fixture = []
 
 # The demo fixture binary keeps its name now that the package is `lgwks_larry` (larry#872, larry#884).
 [[bin]]
@@ -158,6 +155,10 @@ required-features = ["rerank"]
 # hasher for the mock endpoint's trace hash. Not a new crate and not in the
 # shipped build; the shipped `larry` binary keeps `json` alone.
 lgwks_std = { workspace = true, features = ["json", "hash"] }
+# The crate itself with `fixture` on, so the integration tests drive the scripted owner; Cargo
+# turns a dev-dependency's features on for test targets only, and drops a path-only
+# dev-dependency from the published manifest.
+larry_demo = { package = "lgwks_larry", path = ".", features = ["fixture"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 # Test support only: the ledger lock test reads the waiter's thread CPU clock (larry#398), and a
