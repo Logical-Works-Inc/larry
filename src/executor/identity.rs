@@ -17,8 +17,8 @@
 
 use std::path::Path;
 
-use larry_contracts::error::IdError;
-use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
+use crate::contracts::error::IdError;
+use crate::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
 
 use super::ExecError;
 use super::Task;

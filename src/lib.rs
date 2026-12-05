@@ -18,6 +18,7 @@
 //! From another language, `larry run <instruction>` is the same session over JSON lines.
 //!
 //! - [`embed`]: the session for another product (ADR 0241).
+//! - [`runtime`] and [`contracts`]: the journaled tick and its typed algebra (spec C02, ADR 0253).
 //! - [`executor`]: sessions, `larry exec`, the ledger, confinement and the sealed report.
 //! - [`model`]: the model client, its routes and the wire of each provider kind.
 //! - [`mcp`] and [`acp`]: the MCP server and the Agent Client Protocol agent.
@@ -32,10 +33,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod acp;
-/// Fixture identifiers, shared with the other packages' tests (larry#480).
+/// Fixture identifiers, shared with the integration tests (larry#480).
 #[cfg(test)]
 #[path = "../tests/support/admitted.rs"]
 pub(crate) mod admitted;
+pub mod contracts;
 pub mod demo;
 mod diff_lines;
 pub mod embed;
@@ -52,6 +54,7 @@ pub mod mcp;
 pub mod model;
 pub mod mutants;
 pub mod rerank;
+pub mod runtime;
 pub mod serve;
 #[cfg(test)]
 pub(crate) mod sim_error;

@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-11-27}
 verified: {by: claude-code, method: lgwks-box cargo nextest run -p larry-contracts -p larry-runtime, 2026-11-27}
 status: accepted
 stale_after: 2027-05-27
-sources: [larry#580, larry#74, larry#212, INVARIANTS.md, crates/larry-contracts/tests/replay_expiry.rs]
+sources: [larry#580, larry#74, larry#212, INVARIANTS.md, tests/replay_expiry.rs]
 ---
 
 ## Status

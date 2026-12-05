@@ -8,7 +8,7 @@ generated: {by: codex, at: 2026-11-26}
 verified: {by: codex, method: lgwks-box target/debug/larry governance, 2026-11-26}
 status: accepted
 stale_after: 2027-05-26
-sources: [larry#216, INVARIANTS.md, crates/larry-runtime/tests/open_work_cost.rs]
+sources: [larry#216, INVARIANTS.md, tests/open_work_cost.rs]
 ---
 
 # 0114: hot runtime lookups are indexed by open work

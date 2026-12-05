@@ -44,6 +44,6 @@ the runtime held it while other tenants kept the set full.
 
 ## Falsifiers
 
-`crates/larry-runtime/tests/sim_one_door.rs`
+`tests/sim_one_door.rs`
 (`sim_a_duplicate_behind_a_full_pending_set_is_answered_this_tick`, 256 seeds). On the source of
 main, seed 0 refused the retry of a held command `Overloaded`.

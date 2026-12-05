@@ -11,14 +11,14 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use larry_contracts::authority::{Scope, SecurityEpoch};
-use larry_contracts::binding::BindingError;
-use larry_contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
-use larry_contracts::ids::{EffectId, OperationId, RunId, TenantId};
-use larry_contracts::state::RunState;
-use larry_runtime::owner::EffectOwner;
-use larry_runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_runtime::runtime::restore;
+use crate::contracts::authority::{Scope, SecurityEpoch};
+use crate::contracts::binding::BindingError;
+use crate::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
+use crate::contracts::ids::{EffectId, OperationId, RunId, TenantId};
+use crate::contracts::state::RunState;
+use crate::runtime::owner::EffectOwner;
+use crate::runtime::projection::{FoldProjection, ProjectionBackend};
+use crate::runtime::restore;
 use lgwks_bot::kernel::cap::Cap;
 use lgwks_bot::kernel::gate::GrantSet;
 use lgwks_std::seeded::Seeded;
@@ -677,7 +677,7 @@ fn sim_a_command_a_dead_run_never_reduced_is_recovered_without_success() -> Test
             "seed {seed:#x}: a keyed retry is answered from the evidence"
         );
         let kept = journal_path(&state, &id).with_extension("recovered");
-        let clock = larry_runtime::live_clock()?;
+        let clock = crate::runtime::live_clock()?;
         let replay_settings = with_expiry(task_settings(&scopes), lease_start(&clock)?)?;
         let runtime = restore::<FoldProjection, _>(
             replay_settings,

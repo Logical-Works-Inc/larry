@@ -330,7 +330,7 @@ enum ModelCheck {
     Exchange(#[source] ModelError),
     /// The host's clock reads before the Unix epoch, so no retry budget can be timed (larry#436).
     #[error("model clock: {0}")]
-    Clock(#[source] larry_runtime::error::RuntimeError),
+    Clock(#[source] larry_demo::runtime::error::RuntimeError),
     /// The reply could not be written to standard output.
     #[error("model reply unwritable: {0}")]
     Reply(#[source] io::Error),
@@ -354,7 +354,7 @@ fn model_once() -> Result<(), ModelCheck> {
     // Before the key is read: a refused prompt never leaves this host.
     admit_egress(&env).map_err(ModelCheck::Env)?;
     let config = ModelConfig::from_env(env).map_err(ModelCheck::Config)?;
-    let clock = larry_runtime::live_clock().map_err(ModelCheck::Clock)?;
+    let clock = larry_demo::runtime::live_clock().map_err(ModelCheck::Clock)?;
     let client = ModelClient::new(config, clock, pause);
     let completion: Completion = client
         .complete(&[Message::new(Role::User, prompt)])

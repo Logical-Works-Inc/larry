@@ -58,7 +58,7 @@ so `digest()` returned a claim that no code had checked.
 
 ## Falsifiers
 
-`crates/larry-contracts/tests/decode_constructors.rs`
+`tests/decode_constructors.rs`
 (`a_decoded_grant_past_max_depth_is_refused`,
 `a_decoded_command_with_a_tampered_digest_is_refused`,
 `a_decoded_event_receipt_or_binding_with_a_tampered_digest_is_refused`,

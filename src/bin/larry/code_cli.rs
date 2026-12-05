@@ -46,7 +46,7 @@ enum CodeDoor {
     Text(#[source] FromUtf8Error),
     /// The host's clock reads before the Unix epoch, so no wall bound can be timed.
     #[error("code clock: {0}")]
-    Clock(#[source] larry_runtime::error::RuntimeError),
+    Clock(#[source] larry_demo::runtime::error::RuntimeError),
     /// The sandbox could not start.
     #[error("code: {0}")]
     Sandbox(#[source] CodeError),
@@ -64,7 +64,7 @@ fn returned(run: &CodeRun) -> bool {
 fn code_once(seed: u64) -> Result<bool, CodeDoor> {
     let bytes = read_stdin(PROGRAM_LIMIT).map_err(CodeDoor::Input)?;
     let program = String::from_utf8(bytes).map_err(CodeDoor::Text)?;
-    let clock = larry_runtime::live_clock().map_err(CodeDoor::Clock)?;
+    let clock = larry_demo::runtime::live_clock().map_err(CodeDoor::Clock)?;
     let run = run_code(
         &program,
         seed,

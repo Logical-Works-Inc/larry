@@ -62,10 +62,10 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::contracts::authority::Scope;
+use crate::contracts::ids::TenantId;
 pub(crate) use author::is_writable_path;
 use body::{TaskRun, finish_task, prepare_task};
-use larry_contracts::authority::Scope;
-use larry_contracts::ids::TenantId;
 pub use ledger::checkpoints::{task_checkpoint, task_checkpoints};
 pub use ledger::limits::command_limits;
 use ledger::reports::Claim;
@@ -584,10 +584,10 @@ fn execute_prepared(
     let task_digest = digest_hex(task.bytes());
     // Every clock is made before the claim, so nothing between the claim and its
     // settlement returns early with the row still held.
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     // The one clock the deadline reads, anchored like every executor clock (larry#268).
-    let deadline_clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
-    let gate_clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let deadline_clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
+    let gate_clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     // A task that names an idempotency key is the client's statement that a retry
     // of it is the same request, so a retry whose record the ledger already holds
     // is answered from that record and the body never runs a second time

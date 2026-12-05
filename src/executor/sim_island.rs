@@ -11,7 +11,7 @@ use std::error::Error;
 use std::path::Path;
 use std::time::Duration;
 
-use larry_runtime::error::RuntimeError;
+use crate::runtime::error::RuntimeError;
 use lgwks_std::seeded::Seeded;
 
 use super::{HOST_REFUSED, Island, Isolation, Outcome, POLICY_REFUSED, confine_over};
@@ -589,7 +589,7 @@ fn sim_island_gate_scopes_follow_the_isolation() -> TestResult {
         Some(HOST_REFUSED)
     );
     let mut want = gate::session_scopes();
-    assert!(want.remove(&larry_contracts::authority::Scope::ModelCommand));
+    assert!(want.remove(&crate::contracts::authority::Scope::ModelCommand));
     assert_eq!(confined.required(), want);
     assert_eq!(Isolation::Host.required(), gate::session_scopes());
     assert_eq!(

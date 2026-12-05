@@ -461,7 +461,7 @@ fn sim_a_leader_whose_waiter_ended_reports_the_fault_and_signals_nothing() -> Te
 /// ends by itself, so a drop that waits on it is seen as its own exit and never hangs the test.
 #[test]
 fn sim_an_abandoned_child_dies_before_its_group_exists() -> TestResult {
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let mut child = Command::new("sleep")
         .arg("30")
         .stdin(Stdio::null())

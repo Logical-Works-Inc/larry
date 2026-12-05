@@ -15,8 +15,8 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 
-use larry_runtime::error::RuntimeError;
-use larry_runtime::journal::{Journal, JournalKey};
+use crate::runtime::error::RuntimeError;
+use crate::runtime::journal::{Journal, JournalKey};
 use lgwks_macros::Error;
 
 use crate::governance::read::{ReadFault, open_regular, read_open};

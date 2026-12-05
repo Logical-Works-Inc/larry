@@ -240,7 +240,7 @@ impl World {
         let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
         let task_id = identity::run_id(&task, &prepared.tenant, |_| Ok(false))?;
         let limits = settings.ceilings.limits(&task, settings.timeout)?;
-        let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+        let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
         let ran = |done: usize, _: usize| {
             finished(done, &prepared.ledger, settings.state_dir(), &task_id);
         };
@@ -263,7 +263,7 @@ impl World {
             task_digest: "digest",
             tenant: prepared.tenant,
             seal: prepared.seal(),
-            clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+            clock: crate::runtime::live_clock().map_err(ExecError::Gate)?,
             withdrawal: Some(Withdrawal {
                 ledger: &prepared.ledger,
                 state: settings.state_dir(),

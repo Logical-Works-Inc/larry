@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-11-29}
 verified: {by: claude-code, method: seeded forgery sims on the build boxes, 2026-11-29}
 status: stable
 stale_after: 2026-12-27
-sources: [crates/larry-runtime/src/projection.rs, crates/larry-runtime/src/runtime/approval.rs, crates/larry-runtime/src/journal/durable.rs]
+sources: [src/runtime/projection.rs, src/runtime/approval.rs, src/runtime/journal/durable.rs]
 ---
 
 # ADR 0199: one fold, live and at restore

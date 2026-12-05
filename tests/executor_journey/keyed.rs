@@ -13,7 +13,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
-use larry_runtime::journal::{Journal, JournalKey};
+use larry_demo::runtime::journal::{Journal, JournalKey};
 use lgwks_bot::kernel::journal::RecordJournal;
 
 use crate::exec_cli::deadline::await_fifo_writer;

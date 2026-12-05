@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use larry_contracts::binding::{BindingError, BindingField};
+use crate::contracts::binding::{BindingError, BindingField};
 
 /// The identity `repo` resolves to now.
 ///

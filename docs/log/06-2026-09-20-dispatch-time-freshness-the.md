@@ -62,8 +62,8 @@ unchanged; the inventory stays 96/53/80/13/9. This implements R87, D48 and E71
 and redefines nothing.
 
 Evidence: 29 new tests, 161 total (was 132). E71 is carried by 15 integration
-falsifiers in `crates/larry-runtime/tests/fence.rs`, 11 unit tests in
-`crates/larry-runtime/src/fence.rs` and 3 in `larry-contracts::authority`,
+falsifiers in `tests/fence.rs`, 11 unit tests in
+`src/runtime/fence.rs` and 3 in `larry-contracts::authority`,
 covering revocation during queue, the ordering between the durable intent and
 the owner call, partition, sleep, clock rollback, a replayed older snapshot,
 epoch exhaustion, epoch exhaustion at the runtime boundary, the retry-versus-

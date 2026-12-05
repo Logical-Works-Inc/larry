@@ -118,7 +118,7 @@ fn sleeper() -> io::Result<Child> {
 fn sim_a_child_that_vanished_before_identification_is_killed_and_reaped() -> TestResult {
     let dir = scratch("run-vanished")?;
     let ledger = Ledger::open(&dir)?;
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let mut child = sleeper()?;
     let (program, message) = spawn_refusal(track(
         &clock,
@@ -144,7 +144,7 @@ fn sim_a_child_that_vanished_before_identification_is_killed_and_reaped() -> Tes
 fn sim_a_child_that_cannot_be_released_is_killed_and_reaped() -> TestResult {
     let dir = scratch("run-ungated")?;
     let ledger = Ledger::open(&dir)?;
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let mut child = sleeper()?;
     let pid = i32::try_from(child.id())?;
     let owner = (&ledger, "faults-tenant", "task", ROW);
@@ -177,7 +177,7 @@ fn sim_a_group_that_cannot_be_settled_is_reported_and_the_child_still_dies() -> 
     const NO_GROUP: &str = "process group id must be a positive pid";
     let dir = scratch("run-unsettled")?;
     let ledger = Ledger::open(&dir)?;
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let mut child = sleeper()?;
     let owner = (&ledger, "faults-tenant", "task", ROW);
     let refused = track(&clock, &mut child, 0, "sleep", owner);
@@ -267,7 +267,7 @@ fn sim_a_leader_another_waiter_reaped_is_a_typed_cleanup_failure() -> TestResult
 
     let dir = scratch("run-reaped")?;
     let ledger = Ledger::open(&dir)?;
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let mut child = reaped_elsewhere()?;
     let held = (&ledger, "faults-tenant", "task", ROW);
     let Err(refused) = track(&clock, &mut child, DEAD_PID, "sleep", held) else {
@@ -337,7 +337,7 @@ fn sim_a_killed_leader_that_cannot_be_reaped_is_a_typed_cleanup_failure() -> Tes
 
     let dir = scratch("run-unreapable")?;
     let ledger = Ledger::open(&dir)?;
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let mut child = sleeper()?;
     let held = (&ledger, "faults-tenant", "task", ROW);
     let Err(refused) = track(&clock, &mut child, DEAD_PID, "sleep", held) else {

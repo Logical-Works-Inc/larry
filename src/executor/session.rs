@@ -392,7 +392,7 @@ fn run_session_prepared(
     let task_digest = digest_hex(&document);
     // The retry budget's timeline, built before anything is copied, so a host whose clock
     // refuses copies nothing (larry#436).
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     let client = run_client(settings, &route, config, clock, &task_id);
     let island: OnceCell<Option<Island>> = OnceCell::new();
     let mut stop = None;
@@ -407,7 +407,7 @@ fn run_session_prepared(
         task_digest: &task_digest,
         tenant: prepared.tenant,
         seal: prepared.seal(),
-        clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+        clock: crate::runtime::live_clock().map_err(ExecError::Gate)?,
         // A session is stopped by its own person, so none outside it withdraws it.
         withdrawal: None,
         // It names no idempotency key, so no retry answers from a kept report.

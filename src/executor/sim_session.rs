@@ -342,7 +342,7 @@ impl Drop for FinishedOnDrop<'_> {
 /// runtime's live clock, so a witness that never arrives cannot outlive the run (larry#268,
 /// larry#294).
 fn group_is_listed(state: &Path, finished: &AtomicBool) -> Result<bool, ExecError> {
-    let clock = larry_runtime::live_clock().map_err(ExecError::Gate)?;
+    let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     let started = clock.now();
     let ledger = Ledger::open(state)?;
     loop {

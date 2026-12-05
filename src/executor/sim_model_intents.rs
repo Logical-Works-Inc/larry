@@ -10,9 +10,9 @@
 use std::ffi::OsString;
 use std::sync::Mutex;
 
-use larry_contracts::state::RunState;
-use larry_runtime::projection::{FoldProjection, ProjectionBackend as _};
-use larry_runtime::runtime::restore;
+use crate::contracts::state::RunState;
+use crate::runtime::projection::{FoldProjection, ProjectionBackend as _};
+use crate::runtime::restore;
 use lgwks_std::json::{Value, json};
 
 use super::super::owner::TaskOwner;
@@ -140,7 +140,7 @@ pub(super) fn restored_states(
         .file_stem()
         .and_then(std::ffi::OsStr::to_str)
         .ok_or("a task id")?;
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let runtime = with_expiry(task_settings(&settings.policy), lease_start(&clock)?)?;
     let owner = TaskOwner {
         repo,

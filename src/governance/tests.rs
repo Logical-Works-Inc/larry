@@ -284,14 +284,14 @@ fn the_governance_budget_refuses_exactly_ninety_seconds() {
     );
 }
 
-/// The rule reads every workspace member (larry#311): the live tree names the root package and its
-/// two crates, so `crates/*` is scanned and a member's test code cannot hide.
+/// The rule reads every workspace member (larry#311): the live tree is one crate (ADR 0253), so
+/// the root package is the only member and no member's test code can hide outside it.
 #[test]
 fn governance_names_every_workspace_member() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(
         super::temp_paths::Workspace::read(root())?.members(),
-        ["", "crates/larry-contracts", "crates/larry-runtime"],
-        "the root manifest names the root package and both members"
+        [""],
+        "the root manifest names the root package alone"
     );
     Ok(())
 }

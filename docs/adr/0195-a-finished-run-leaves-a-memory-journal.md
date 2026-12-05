@@ -54,7 +54,7 @@ The projection never let a run view go and the journal kept every entry. A runti
 
 ## Falsifiers
 
-- `crates/larry-runtime/tests/sim_runtime_lifetime.rs`
+- `tests/sim_runtime_lifetime.rs`
   (`sim_a_hundred_thousand_sequential_runs_on_one_runtime`,
   `sim_a_restore_after_a_retirement_keeps_what_retired_runs_answer`,
   `sim_a_retirement_never_skips_or_renumbers_a_consumers_facts`).

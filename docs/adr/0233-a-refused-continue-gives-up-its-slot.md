@@ -46,7 +46,7 @@ was `CapacityExceeded` for the life of the view.
 
 ## Falsifiers
 
-`crates/larry-contracts/tests/workspace.rs`
+`tests/workspace.rs`
 (`sim_a_history_of_continues_never_admitted_still_queues_a_valid_one`, 64 seeds). On the source of
 main, seed 0 refused command 256 `CapacityExceeded`.
 

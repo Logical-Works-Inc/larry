@@ -20,7 +20,7 @@ const SAMPLES: usize = 40;
 enum MeasureError {
     /// The host clock reads before the epoch.
     #[error("clock: {0}")]
-    Clock(#[from] larry_runtime::error::RuntimeError),
+    Clock(#[from] crate::runtime::error::RuntimeError),
     /// A paint took longer than a u64 of microseconds holds.
     #[error("duration: {0}")]
     Duration(#[from] TryFromIntError),
@@ -52,7 +52,7 @@ fn draw_latency_with_full_transcript() -> Result<(), MeasureError> {
     }
     app.draw();
     wrap_count::take();
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     let mut samples = Vec::with_capacity(SAMPLES);
     for _ in 0..SAMPLES {
         let started = clock.now();

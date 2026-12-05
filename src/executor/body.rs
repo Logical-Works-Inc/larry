@@ -18,8 +18,8 @@ use super::seal::{SealedRun, seal_run};
 use super::workspace::Workspace;
 use super::{ExecError, Place, Prepared, Report, RunHooks, Settings, Task, Watch};
 use super::{author, ceiling, confine, digest_hex, island, run_command};
-use larry_contracts::authority::Scope;
-use larry_runtime::error::RuntimeError;
+use crate::contracts::authority::Scope;
+use crate::runtime::error::RuntimeError;
 
 /// What every effect of one task runs with.
 #[derive(Clone, Copy)]

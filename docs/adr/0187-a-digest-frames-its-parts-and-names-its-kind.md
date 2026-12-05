@@ -66,12 +66,12 @@ receipt digests had no domain, so one preimage read as two kinds gave one digest
 
 ## Falsifiers
 
-`crates/larry-contracts/tests/sim_digests.rs`
+`tests/sim_digests.rs`
 (`sim_two_splits_of_one_text_digest_differently`,
 `sim_one_preimage_under_two_kinds_differs`,
 `sim_a_record_digested_before_framing_still_decodes_unchanged`,
 `sim_a_bound_effect_keeps_the_bytes_it_was_journaled_with`,
 `every_kind_is_its_own_domain_and_a_changed_kind_is_a_conflict`),
-`crates/larry-runtime/tests/sim_legacy_digests.rs`
+`tests/sim_legacy_digests.rs`
 (`sim_an_approval_recorded_before_framing_still_releases_its_effect`,
 `sim_a_receipt_recorded_before_framing_restores`).

@@ -608,7 +608,7 @@ fn sim_a_long_task_delays_no_reply_and_replies_keep_frame_order() -> TestResult 
         _ => None,
     })?;
     let executor = Executor::Connected(Box::new(settings));
-    let clock = larry_runtime::live_clock()?;
+    let clock = crate::runtime::live_clock()?;
     for seed in 0..SEEDS {
         let first = replay(seed, &executor, &clock)?;
         let second = replay(seed, &executor, &clock)?;

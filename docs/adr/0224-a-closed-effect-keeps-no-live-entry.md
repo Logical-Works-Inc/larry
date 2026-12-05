@@ -47,5 +47,5 @@ journal reserved. A restore built one for each closed effect. Stage 3 walked the
 ## Falsifiers
 
 - `runtime::admission::tests::sim_reduce::sim_a_closed_effect_keeps_no_live_entry`.
-- `crates/larry-runtime/tests/open_work_cost.rs`
+- `tests/open_work_cost.rs`
   (`open_work_benchmark_prints_all_required_percentiles`).

@@ -34,6 +34,7 @@ validated by the same structural gate as the root documents.
 | [/docs/changelog.md](/docs/changelog.md) | What each release changes, newest first | The issues each entry names |
 | `/docs/adr/` | Architecture decision records, numbered from 0001, one decision each (Status, Context, Decision, Consequences) | The IDs each record names |
 | `/docs/specification/`, `/docs/log/`, `/docs/research-ledger/` | The parts of /specification.md, /log.md and /research-ledger.md, read as one document each (ADR 0015) | The index document |
+| `/docs/contracts/` | The workspace evidence of `larry::contracts`: what its algebra proves, axis by axis | ADR 0253 |
 | `/docs/codebook/` | The parts of /CODEBOOK.md, one per organ, read as one document with it (ADR 0205) | /CODEBOOK.md |
 | `/docs/invariants/` | The parts of /INVARIANTS.md, read as one document with it (ADR 0248) | /INVARIANTS.md |
 | `/docs/product/ship/` | The sections of the ship checklist, read in order after /docs/product/SHIP.md (ADR 0248) | /docs/product/SHIP.md |

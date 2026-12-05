@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use larry_contracts::authority::Scope;
+use crate::contracts::authority::Scope;
 use lgwks_bot::kernel::clock::Clock;
 use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_std::json::Value;
@@ -220,7 +220,7 @@ fn run_to_deadline(
         task_digest: "digest",
         tenant: prepared.tenant,
         seal: prepared.seal(),
-        clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+        clock: crate::runtime::live_clock().map_err(ExecError::Gate)?,
         withdrawal: None,
         record: None,
     };
@@ -339,7 +339,7 @@ fn sim_a_keyed_body_runs_once_whatever_the_store_refuses() -> TestResult {
                 task_digest: "digest",
                 tenant: prepared.tenant,
                 seal: prepared.seal(),
-                clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+                clock: crate::runtime::live_clock().map_err(ExecError::Gate)?,
                 withdrawal: None,
                 record: Some(Record {
                     ledger: &prepared.ledger,
@@ -414,7 +414,7 @@ fn a_later_effect_is_refused_by_policy_and_never_run_twice() -> TestResult {
             id: prepared.seal_id,
             key: &prepared.seal_key,
         },
-        clock: larry_runtime::live_clock().map_err(ExecError::Gate)?,
+        clock: crate::runtime::live_clock().map_err(ExecError::Gate)?,
         withdrawal: None,
         record: None,
     };

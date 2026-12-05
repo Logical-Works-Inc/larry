@@ -60,7 +60,7 @@ derive that drops a `#[from]` cause changes behaviour a caller reads.
   resolves its nine unsound advisories.
 - Test: `cargo nextest run --locked -p larry-contracts` (78 tests) and
   `cargo clippy --workspace --all-targets --locked` pass. The messages and
-  `IdError`'s cause are asserted in `crates/larry-contracts/tests/errors.rs`.
+  `IdError`'s cause are asserted in `tests/errors.rs`.
 
 ## Rejected
 

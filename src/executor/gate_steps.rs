@@ -8,20 +8,20 @@
 
 use std::collections::BTreeSet;
 
-use larry_contracts::authority::{
+use crate::contracts::authority::{
     AttenuationRequest, Budget, BudgetUnit, Grant, ResourcePolicy, Scope, attenuate,
 };
-use larry_contracts::binding::BindingError;
-use larry_contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_contracts::effect::ReconciliationStrategy;
-use larry_contracts::error::AuthorityError;
-use larry_contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
-use larry_runtime::error::RuntimeError;
-use larry_runtime::owner::EffectOwner;
-use larry_runtime::payload::WorkProposal;
-use larry_runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_runtime::protocol::{PrincipalProof, ProtocolCapability, ProtocolOffer};
-use larry_runtime::runtime::Runtime;
+use crate::contracts::binding::BindingError;
+use crate::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use crate::contracts::effect::ReconciliationStrategy;
+use crate::contracts::error::AuthorityError;
+use crate::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
+use crate::runtime::Runtime;
+use crate::runtime::error::RuntimeError;
+use crate::runtime::owner::EffectOwner;
+use crate::runtime::payload::WorkProposal;
+use crate::runtime::projection::{FoldProjection, ProjectionBackend};
+use crate::runtime::protocol::{PrincipalProof, ProtocolCapability, ProtocolOffer};
 
 use super::owner::{Finished, Next, Step, TaskOwner};
 use super::{EXECUTOR_CAPABILITIES, ExecError, TASK_COST, first_missing, identity, scope_name};
@@ -386,7 +386,7 @@ where
 {
     Ok(
         match runtime.status(tenant, run).map_err(ExecError::Gate)? {
-            Some(larry_contracts::state::RunState::OutcomeUnknown) => {
+            Some(crate::contracts::state::RunState::OutcomeUnknown) => {
                 String::from("gate: the run was recovered from its journal as unknown")
             }
             Some(state) => format!("gate: the run is already recorded as {state:?}"),

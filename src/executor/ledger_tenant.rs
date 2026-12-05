@@ -8,7 +8,7 @@
 //! name alone, so two tenants share one state directory and each seals under
 //! its own key.
 
-use larry_contracts::ids::TenantId;
+use crate::contracts::ids::TenantId;
 use lgwks_deps::storefront::rusqlite::{self, OptionalExtension, Transaction, TransactionBehavior};
 
 use super::Ledger;

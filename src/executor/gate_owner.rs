@@ -11,11 +11,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use larry_contracts::authority::SecurityEpoch;
-use larry_contracts::binding::{BindingError, EffectTarget, PayloadHasher, ResolvedEffect};
-use larry_contracts::effect::{EffectIntent, EffectOutcome};
-use larry_contracts::ids::{OperationId, TenantId};
-use larry_runtime::owner::{EffectOwner, validate_proof};
+use crate::contracts::authority::SecurityEpoch;
+use crate::contracts::binding::{BindingError, EffectTarget, PayloadHasher, ResolvedEffect};
+use crate::contracts::effect::{EffectIntent, EffectOutcome};
+use crate::contracts::ids::{OperationId, TenantId};
+use crate::runtime::owner::{EffectOwner, validate_proof};
 use lgwks_bot::kernel::cap::{Auth, Cap};
 
 use super::super::{ExecError, repo_identity};
@@ -127,7 +127,7 @@ impl EffectOwner for TaskOwner<'_> {
         validate_proof(proof, required)?;
         if intent.tenant() != self.tenant {
             return Err(BindingError::Changed {
-                field: larry_contracts::binding::BindingField::Command,
+                field: crate::contracts::binding::BindingField::Command,
             });
         }
         // The work is taken before it runs, so a second reach never re-runs it, and a

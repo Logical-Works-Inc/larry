@@ -1,0 +1,139 @@
+//! The records of a journal file, read and rewritten as a writer of the state directory
+//! would: each one is JSON, and the file written back chains over whatever it now says
+//! (larry#486).
+
+use std::path::Path;
+
+use larry_demo::contracts::event::{EventKind, EventSequence};
+use larry_demo::contracts::ids::{CommandId, RunId};
+use lgwks_bot::kernel::journal::RecordJournal;
+use lgwks_std::json::Value;
+use lgwks_std::json::serde::Serialize;
+use lgwks_std::json::serde::de::DeserializeOwned;
+
+use super::Outcome;
+use super::older_record::older;
+
+/// Bytes of the keyed tag the runtime closes each record with (larry#487).
+const TAG_BYTES: usize = 32;
+
+/// Every record the file at `path` holds, in commit order, without the version byte and
+/// tag a keyed record carries, each in the shape from before its payload was framed.
+pub(crate) fn read(path: &Path) -> Outcome<Vec<Value>> {
+    let store = RecordJournal::<Vec<u8>>::open(path)?;
+    let mut held = Vec::new();
+    for item in store.replay()? {
+        let item = item?;
+        let body = match item.record().split_first() {
+            Some((&1, rest)) => rest.split_last_chunk::<TAG_BYTES>().ok_or("a tag")?.0,
+            _ => item.record().as_slice(),
+        };
+        held.push(older(body)?);
+    }
+    Ok(held)
+}
+
+/// Writes `records` to a fresh file at `path` through the record store, so the chain
+/// over them is valid. They carry no tag, as a file from before the key does, so only
+/// `Journal::adopt` reads them.
+pub(crate) fn write(path: &Path, records: &[Value]) -> Outcome {
+    let bytes: Vec<Vec<u8>> = records
+        .iter()
+        .map(lgwks_std::json::to_vec)
+        .collect::<Result<_, _>>()?;
+    let mut store = RecordJournal::<Vec<u8>>::open(path)?;
+    let tail = store.tail();
+    store.compare_and_append_all(tail, &bytes)?;
+    Ok(())
+}
+
+pub(crate) fn json<T: Serialize>(value: &T) -> Outcome<Value> {
+    Ok(lgwks_std::json::to_value(value)?)
+}
+
+/// The member `name` of the `outer` record.
+fn member<'a>(record: &'a Value, outer: &str, name: &str) -> Option<&'a Value> {
+    record.get(outer).and_then(|held| held.get(name))
+}
+
+/// The members of the `outer` record.
+pub(crate) fn members<'a>(
+    record: &'a mut Value,
+    outer: &str,
+) -> Outcome<&'a mut lgwks_std::json::Map> {
+    record
+        .get_mut(outer)
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| format!("no {outer} record").into())
+}
+
+pub(crate) fn set(record: &mut Value, outer: &str, name: &str, value: Value) -> Outcome {
+    members(record, outer)?.insert(name.to_owned(), value);
+    Ok(())
+}
+
+pub(crate) fn body<T: DeserializeOwned>(record: &Value, outer: &str) -> Outcome<T> {
+    let bytes = member(record, outer, "payload").ok_or("the record holds a payload")?;
+    let bytes: Vec<u8> = lgwks_std::json::from_value(bytes.clone())?;
+    Ok(lgwks_std::json::from_slice(&bytes)?)
+}
+
+pub(crate) fn set_body<T: Serialize>(record: &mut Value, outer: &str, value: &T) -> Outcome {
+    let bytes = lgwks_std::json::to_vec(value)?;
+    set(record, outer, "payload", json(&bytes)?)
+}
+
+/// The first `kind` event of `run`.
+pub(crate) fn event(records: &[Value], kind: EventKind, run: RunId) -> Outcome<usize> {
+    let (kind_text, run_text) = (json(&kind)?, json(&run)?);
+    records
+        .iter()
+        .position(|record| {
+            member(record, "Event", "kind") == Some(&kind_text)
+                && member(record, "Event", "run") == Some(&run_text)
+        })
+        .ok_or_else(|| format!("run {run} recorded no {kind:?}").into())
+}
+
+/// The command record accepted under `id`.
+pub(crate) fn command(records: &[Value], id: CommandId) -> Outcome<usize> {
+    let id_text = json(&id)?;
+    records
+        .iter()
+        .position(|record| member(record, "Command", "id") == Some(&id_text))
+        .ok_or_else(|| "no such command record".into())
+}
+
+pub(crate) fn at(records: &mut [Value], index: usize) -> Outcome<&mut Value> {
+    records.get_mut(index).ok_or_else(|| "no record".into())
+}
+
+/// A copy of the event at `index`, appended with the next sequence of `run`.
+pub(crate) fn append_event(records: &mut Vec<Value>, index: usize, run: RunId) -> Outcome {
+    let run_text = json(&run)?;
+    let last = records
+        .iter()
+        .rev()
+        .find(|record| member(record, "Event", "run") == Some(&run_text))
+        .and_then(|record| member(record, "Event", "sequence"))
+        .ok_or("the run has events")?;
+    let last: EventSequence = lgwks_std::json::from_value(last.clone())?;
+    let mut copy = at(records, index)?.clone();
+    let next = EventSequence::new(last.value().saturating_add(1));
+    set(&mut copy, "Event", "sequence", json(&next)?)?;
+    records.push(copy);
+    Ok(())
+}
+
+/// A copy of the command accepted under `id`, appended under the identity `copied`.
+pub(crate) fn append_command(
+    records: &mut Vec<Value>,
+    id: CommandId,
+    copied: CommandId,
+) -> Outcome {
+    let index = command(records, id)?;
+    let mut copy = at(records, index)?.clone();
+    set(&mut copy, "Command", "id", json(&copied)?)?;
+    records.push(copy);
+    Ok(())
+}
