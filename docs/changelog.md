@@ -5,15 +5,33 @@ description: What each Larry release changes for a person, an embedder and an op
 resource: /docs/changelog.md
 tags: [larry, changelog, release]
 generated: {by: claude-code, at: 2026-12-01}
-verified: {by: claude-code, method: git log v0.0.3..main and each PR's proof, 2026-12-02}
+verified: {by: claude-code, method: git log v0.0.4..main and each PR's proof, 2026-12-04}
 status: public-alpha
 stale_after: 2027-03-01
-sources: [larry#714, larry#508, larry#272, larry#882, larry#884, larry#889, larry#886, larry#817, larry#867, larry#866, larry#871]
+sources: [larry#910, larry#744, larry#862, larry#861, larry#917, larry#886, larry#817, larry#867, larry#866, larry#871]
 ---
 
 # Changelog
 
 Newest first. Each entry says what you will notice, then where it came from.
+
+## 0.0.5 (2026-12-04): a serve door three times faster, the journal key kept from commands
+
+Install with `cargo +1.100.0 install lgwks_larry --version 0.0.5 --locked`; embed with
+`larry = { package = "lgwks_larry", version = "0.0.5" }`.
+
+- Faster: `larry serve` reuses its store connections per store. 10,000 submits on 4 cores: p50
+  18.7 to 5.8 ms, p99 95 to 36 ms, wall 14.4 to 4.7 s, peak RSS 58 to 31 MiB. (#910, ADR 0252)
+- Fixed: no confined command can read the host's journal key file. A key under a system directory
+  every command reads is refused before anything runs; a `PATH` directory holding it grants
+  nothing. (#744)
+- Fixed: the runtime folds exactly the event its journal stored. (#862)
+- Fixed: `max_runs_per_tick` past 65,536 is refused by name; a zero tick, offline bound or budget
+  still builds a paused, fenced or spend-nothing host, and the settings say so. (#861)
+- Embedders: `lgwks_larry_runtime::journal::Journal::record` returns the stored `&Event`, not
+  `()` (#862), and `RuntimeSettings::validate` refuses that tick bound (#861).
+- Contributors: `lgwks_deps` 9.1.1; `parking_lot` 0.12.5 leases connections, already in the lock
+  (gap logicalworks-crates#1212).
 
 ## 0.0.4 (2026-12-02): checkpoints, a faster door, bounded questions and recovery
 
