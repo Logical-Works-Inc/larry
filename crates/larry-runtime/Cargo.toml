@@ -1,6 +1,6 @@
 [package]
 name = "lgwks_larry_runtime"
-version = "0.0.4"
+version = "0.0.5"
 edition.workspace = true
 license-file.workspace = true
 repository.workspace = true

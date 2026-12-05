@@ -73,8 +73,8 @@ expiry is never consent.
 ## Install
 
 ```sh
-rustup toolchain install 1.100.0 --profile minimal  # or: cargo +1.100.0 install lgwks_larry --version 0.0.4 --locked
-cargo +1.100.0 install --git https://github.com/Logical-Works-Inc/larry --tag v0.0.4 --locked  # never reads rust-toolchain.toml
+rustup toolchain install 1.100.0 --profile minimal  # or: cargo +1.100.0 install lgwks_larry --version 0.0.5 --locked
+cargo +1.100.0 install --git https://github.com/Logical-Works-Inc/larry --tag v0.0.5 --locked  # never reads rust-toolchain.toml
 ```
 `larry mcp` reads `LARRY_STATE_DIR` and a route: add one per tenant, for example a local 9router gateway.
 A route names the variable that holds its key: `LARRY_KEY_<TAG>_<NAME>`, where `<TAG>` is your state
@@ -93,7 +93,7 @@ route `env`. With neither, a task with a goal is refused as `executor_not_connec
 
 ## Embed it
 
-Add `larry = { package = "lgwks_larry", version = "0.0.4" }`, implement `larry::embed::Host` (only `approve` is
+Add `larry = { package = "lgwks_larry", version = "0.0.5" }`, implement `larry::embed::Host` (only `approve` is
 required) and call `larry::embed::run`. Each step runs in a confined copy, and the folder changes only when your
 host says yes. Read [Embed Larry](/docs/embedding.md); it also has the `larry run` line protocol for any other
 language. What each release changes: [the changelog](/docs/changelog.md).
