@@ -234,6 +234,15 @@ pub enum ConfineError {
         /// The state directory.
         state: PathBuf,
     },
+    /// The scratch is not the workspace copy's own `tmp`: the state, a hidden path or the copy
+    /// would let a command write what the confinement hides (larry#557).
+    #[error("the scratch directory {} is not the workspace copy's own tmp beneath {}, so a command could write the state", scratch.display(), workspace.display())]
+    Scratch {
+        /// The scratch directory as resolved.
+        scratch: PathBuf,
+        /// The workspace copy it must sit directly beneath.
+        workspace: PathBuf,
+    },
     /// The estate refused the profile or the rules: not UTF-8, a control byte, over a bound.
     #[error("the confinement was refused: {0}")]
     Invalid(#[source] io::Error),
@@ -619,6 +628,11 @@ impl Confine {
             return Err(ConfineError::NotBeneath { workspace, state });
         }
         let scratch = resolved(scratch)?;
+        // The scratch must be the copy's own `tmp`: the state, a hidden path or the copy would
+        // let a command write what the rules hide and the probe prove nothing (larry#557).
+        if scratch.parent() != Some(workspace.as_path()) {
+            return Err(ConfineError::Scratch { scratch, workspace });
+        }
         let prefix = match platform {
             Platform::Macos => seatbelt(
                 text(&state)?,
@@ -686,6 +700,14 @@ impl Confine {
             }
         };
         let allowed = self.scratch.join("probe-inside");
+        // `setpriv` opens each rule path before it confines, so a tree or scratch gone since the
+        // confinement was built is refused here naming it, not as the wrapper's exit (larry#557).
+        for path in [self.tree.as_path(), self.scratch.as_path()] {
+            std::fs::metadata(path).map_err(|source| ConfineError::Path {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        }
         let argv = self.wrap(&[
             String::from("/bin/sh"),
             String::from("-c"),
