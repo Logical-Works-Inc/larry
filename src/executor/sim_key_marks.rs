@@ -266,6 +266,65 @@ fn sim_a_mark_that_names_no_state_directory_is_kept() -> TestResult {
     Ok(())
 }
 
+/// A mark whose content names another directory than the one its name digests
+/// is kept: the key directory is the adoption proof (ADR 0193), so an edited
+/// mark pointing at a gone path must never unseal a live directory's journals
+/// (larry#913; CWE-367, a check on data the checker does not own).
+#[test]
+fn sim_a_mark_whose_content_is_not_its_own_directory_is_kept() -> TestResult {
+    let (_keys, file, gone, kept) = adopted_pair("key-marks-forged")?;
+    let forged = file.with_file_name(mark_name(&file, &kept)?);
+    fs::write(&forged, gone.as_os_str().as_encoded_bytes())?;
+    drop(gone);
+    super::super::prepare(&settings_over(&kept, &file)?)?;
+    assert!(
+        forged.try_exists()?,
+        "a live directory's mark that names a gone path was pruned"
+    );
+    Ok(())
+}
+
+/// A dead mark that sorts after a mark whose content is not its own directory
+/// is still pruned: the prune keeps the mismatched mark and goes on, so one
+/// edited mark never ends the sweep early (larry#913). The mismatched mark has
+/// the fixed name the legacy sim uses, and the test finds a dead state whose
+/// mark sorts after it.
+#[test]
+fn sim_a_dead_mark_after_a_mismatched_mark_is_still_pruned() -> TestResult {
+    let keys = sim_tree::scratch("key-marks-mismatch")?;
+    let file = keys.join("journal.key");
+    let named = mark_name(&file, &PathBuf::from("/larry-key-marks-never-a-directory"))?;
+    let mismatched = keys.join(&named);
+    let elsewhere = sim_tree::scratch("key-marks-mismatch-elsewhere")?;
+    fs::write(&mismatched, elsewhere.as_os_str().as_encoded_bytes())?;
+    let mut found = None;
+    for index in 0..64_u32 {
+        let tree = sim_tree::scratch(&format!("key-marks-mismatch-dead-{index}"))?;
+        let name = mark_name(&file, &tree)?;
+        if name > named {
+            found = Some((tree, name));
+            break;
+        }
+    }
+    let (dead, dead_mark) = found.ok_or(SimError::Missing(
+        "no dead mark sorts after the mismatched mark",
+    ))?;
+    let host = filed(&file, &dead)?;
+    keyed(keyed(host.for_start(&dead))?.end_adoption())?;
+    drop((elsewhere, dead));
+    let live = sim_tree::scratch("key-marks-mismatch-live")?;
+    super::super::prepare(&settings_over(&live, &file)?)?;
+    assert!(
+        mismatched.try_exists()?,
+        "a mark whose content is not its own directory is kept"
+    );
+    assert!(
+        !keys.join(&dead_mark).try_exists()?,
+        "a dead mark past a mismatched mark is pruned"
+    );
+    Ok(())
+}
+
 /// A dead mark that sorts after a legacy mark is still pruned: the prune
 /// skips a mark it cannot map and takes the rest, in name order, so one
 /// unreadable mark never ends the sweep early (larry#913). The mark names are

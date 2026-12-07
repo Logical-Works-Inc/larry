@@ -13,7 +13,9 @@ sources: [larry#913, larry#487, ADR 0193, larry#200]
 
 # 0256: A test start keys its own tree, and a start prunes lost marks
 
-Status: accepted, 2026-12-07 (larry#913, a leaf of the readiness sweep larry#200).
+Status: accepted by the Director, 2026-12-07 (larry#913, a leaf of the readiness sweep larry#200).
+Approved-By: AskUserQuestion d47124da-eb64-4dab-8432-2ff044a424eb/toolu_01CcCQcv9v1ES9516HwrXv2q
+Director answer: "Accept (Recommended)"
 
 ## Context
 
@@ -38,7 +40,8 @@ listing slowed every key read beside it.
   each process's first start prunes the marks whose directory no longer exists: at most
   1,024 marks read per start, in name order. A mark that names no directory (an older
   binary's, or a path that is not text) is kept, and a directory that cannot be asked
-  for is kept, so the prune removes only what it can prove gone. The operator clears
+  for is kept, and a mark whose content is not the directory its own name digests is
+  kept, so the prune removes only what it can prove gone. The operator clears
   the legacy empty marks.
 
 ## Consequences
@@ -67,6 +70,8 @@ listing slowed every key read beside it.
   `sim_a_mark_whose_state_directory_is_gone_is_pruned_at_the_next_start`,
   `sim_the_prune_takes_at_most_its_bound_of_marks_a_start`,
   `sim_a_mark_that_names_no_state_directory_is_kept`,
+  `sim_a_mark_whose_content_is_not_its_own_directory_is_kept`,
+  `sim_a_dead_mark_after_a_mismatched_mark_is_still_pruned`,
   `sim_a_dead_mark_after_a_legacy_mark_is_still_pruned`,
   `sim_a_file_named_almost_like_a_mark_is_left_alone`,
   `sim_a_vanished_mark_is_skipped_not_refused`,

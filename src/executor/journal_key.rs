@@ -234,6 +234,11 @@ impl HostKey {
             let Some(state) = read_mark_state(&mark)? else {
                 continue;
             };
+            // A mark whose content is not the directory its own name digests
+            // is kept: an edited mark cannot unseal a live directory's journals.
+            if mark.file_name() != Some(mark_name(own, &state).as_os_str()) {
+                continue;
+            }
             // A directory the start cannot ask for is kept: the prune removes
             // only what it can prove gone (larry#913, ADR 0256).
             if matches!(state.try_exists(), Ok(false)) {
