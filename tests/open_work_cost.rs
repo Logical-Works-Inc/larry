@@ -32,7 +32,7 @@ use larry_demo::runtime::projection::ProjectionBackend;
 use larry_demo::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
 
 use support::admitted::admitted;
-use support::{Client, TestRuntime, clock, proposal, settings, submit, tenant};
+use support::{Client, TestRuntime, clock, proposal, rss_kib, settings, submit, tenant};
 
 const SAMPLES: usize = 64;
 const BATCH: usize = 128;
@@ -99,7 +99,7 @@ fn restore_journal(
     let line = format!(
         "open-work-bench metric=restore entries={entries} us={:.1} peak_rss_kib={}\n",
         started.elapsed().as_secs_f64() * 1_000_000.0,
-        rss_kib()?,
+        rss_here()?,
     );
     std::io::stderr().lock().write_all(line.as_bytes())?;
     let epoch = restored.fence().epoch()?;
@@ -274,12 +274,9 @@ fn receipts(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>> {
         .collect::<Result<_, _>>()?;
     restore_journal(journal, ScriptedOwner::scripted(outcomes))
 }
-fn rss_kib() -> Result<u64, Box<dyn std::error::Error>> {
-    let pid = std::process::id().to_string();
-    let output = std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()?;
-    Ok(String::from_utf8(output.stdout)?.trim().parse()?)
+/// Reads the calling process's resident set through the shared probe.
+fn rss_here() -> Result<u64, Box<dyn std::error::Error>> {
+    rss_kib(&std::process::id().to_string())
 }
 
 fn percentile(samples: &[Duration], rank: usize) -> Result<f64, Box<dyn std::error::Error>> {
@@ -307,7 +304,7 @@ fn measure(
         let started = Instant::now();
         operation(index)?;
         samples.push(started.elapsed());
-        peak_rss = peak_rss.max(rss_kib()?);
+        peak_rss = peak_rss.max(rss_here()?);
     }
     samples.sort();
     let line = format!(

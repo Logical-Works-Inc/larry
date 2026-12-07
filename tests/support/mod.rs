@@ -34,6 +34,57 @@ pub(crate) mod temp_dir;
 pub(crate) mod admitted;
 use admitted::admitted;
 
+/// The resident set of `pid` in KiB, read from the process's own counters
+/// without spawning anything (larry#415): on Linux the kernel's status file
+/// already holds `VmRSS` in KiB, and `ps` stays the fallback where there is
+/// no `/proc`. A process that is gone, or a status with no `VmRSS` line, is
+/// an error, like a `ps` that reports nothing.
+///
+/// # Errors
+///
+/// The status file or `ps` cannot be read, or neither names a resident set.
+pub(crate) fn rss_kib(pid: &str) -> Result<u64, Box<dyn std::error::Error>> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
+        for line in status.lines() {
+            let mut fields = line.split_whitespace();
+            if fields.next() == Some("VmRSS:") {
+                let kib: u64 = fields.next().ok_or("no VmRSS value")?.parse()?;
+                if fields.next() == Some("kB") {
+                    return Ok(kib);
+                }
+                return Err("VmRSS is not in kB".into());
+            }
+        }
+        Err("no VmRSS line".into())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let output = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", pid])
+            .output()?;
+        Ok(String::from_utf8(output.stdout)?.trim().parse()?)
+    }
+}
+
+/// The sampler reads the process it runs in: a live pid has a resident set
+/// in KiB, and a pid no process holds is an error, like a `ps` that reports
+/// nothing (larry#415).
+#[test]
+fn rss_kib_names_the_calling_process() -> Result<(), Box<dyn std::error::Error>> {
+    let rss = rss_kib(&std::process::id().to_string())?;
+    assert!(
+        rss > 0 && rss < 10_000_000,
+        "a test process holds KiB, not bytes and not nothing: {rss}"
+    );
+    assert!(
+        rss_kib("999999999").is_err(),
+        "a pid no process holds is refused"
+    );
+    Ok(())
+}
+
 /// The alias the tests use for the concrete runtime under test.
 pub(crate) type TestRuntime = Runtime<FoldProjection, ScriptedOwner>;
 
