@@ -19,6 +19,7 @@ use lgwks_deps::storefront::rusqlite;
 use lgwks_std::json::{self, Value};
 
 use crate::coverage::forward;
+use crate::journal_key;
 use crate::larry_guard::Larry;
 // Each test binary that includes this file declares `temp_dir` at its root, so the guard
 // is loaded once however many support files share it.
@@ -42,8 +43,9 @@ pub(crate) fn fresh_state_dir() -> std::io::Result<TempDir> {
 
 /// `larry serve <verb> <tenant>` against `state`, cleared except PATH and the
 /// coverage profile: the one builder `issue_key` and `revoke` share, so the two
-/// verbs never drift apart.
-fn serve_command(verb: &str, tenant: &str, state: &Path) -> Command {
+/// verbs never drift apart. The child names the journal key file beside `state`
+/// (larry#913).
+fn serve_command(verb: &str, tenant: &str, state: &Path) -> Result<Command, Box<dyn Error>> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
     command
         .args(["serve", verb, tenant])
@@ -51,13 +53,14 @@ fn serve_command(verb: &str, tenant: &str, state: &Path) -> Command {
         .env("LARRY_STATE_DIR", state)
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::null());
+    journal_key::keyed_command(&mut command, &[("LARRY_STATE_DIR", state.as_os_str())])?;
     forward(&mut command);
-    command
+    Ok(command)
 }
 
 /// `larry serve key <tenant>` against `state`: the key it printed once.
 pub(crate) fn issue_key(state: &Path, tenant: &str) -> Result<String, Box<dyn Error>> {
-    let output = serve_command("key", tenant, state).output()?;
+    let output = serve_command("key", tenant, state)?.output()?;
     if !output.status.success() {
         return Err(format!(
             "serve key {tenant:?}: {}, {}",
@@ -78,7 +81,7 @@ pub(crate) fn issue_key(state: &Path, tenant: &str) -> Result<String, Box<dyn Er
 /// `larry serve revoke <tenant>` against `state`: the child's whole output, so
 /// a test reads its status and its refusal text.
 pub(crate) fn revoke(state: &Path, tenant: &str) -> Result<Output, Box<dyn Error>> {
-    Ok(serve_command("revoke", tenant, state).output()?)
+    Ok(serve_command("revoke", tenant, state)?.output()?)
 }
 
 /// Inserts `count` tenant key rows straight into the store `issue_key` created in
@@ -219,7 +222,9 @@ impl Serving {
             .arg("serve")
             .env_clear()
             .env("PATH", std::env::var("PATH")?)
-            .envs(env.iter().copied())
+            .envs(env.iter().copied());
+        journal_key::keyed_command(&mut command, env)?;
+        command
             .current_dir(std::env::temp_dir())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

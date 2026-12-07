@@ -25,14 +25,19 @@ const BUDGET: u64 = 900;
 const RESERVE: u64 = 10;
 
 /// One door over `state`: its own settings and so its own store connection.
+/// The start names the key file beside its own tree (larry#913).
 fn door(state: &Path) -> TestResult<Settings> {
     let state = state
         .to_str()
         .ok_or("the state directory is not text")?
         .to_owned();
+    let key = crate::executor::sim_tree::key_file(Path::new(&state))?
+        .display()
+        .to_string();
     Ok(Settings::from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(state.clone()),
         "PATH" => Some(String::from("/usr/bin:/bin")),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })?)
 }

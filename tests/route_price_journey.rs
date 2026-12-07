@@ -14,6 +14,9 @@
 mod json_at;
 use json_at::At;
 
+#[path = "support/journal_key.rs"]
+mod journal_key;
+
 #[path = "support/route_key.rs"]
 mod route_key;
 

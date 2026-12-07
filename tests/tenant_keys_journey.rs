@@ -5,6 +5,8 @@
 
 #[path = "support/coverage.rs"]
 mod coverage;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/larry_cli.rs"]
 mod larry_cli;
 #[path = "support/larry_guard.rs"]
@@ -105,6 +107,8 @@ fn run_as(
 /// Runs `larry` with `args` in `cwd`, naming the state directory `state_arg`.
 /// A relative `state_arg` resolves in the child's directory, so one directory
 /// is driven through its relative, absolute and symlink spellings (larry#211).
+/// The key file derives from the canonical path, so every spelling of one
+/// directory shares the one key a host would keep for it.
 fn run_where(
     args: &[&str],
     state_arg: &OsStr,
@@ -115,6 +119,15 @@ fn run_where(
     use std::process::{Command, Stdio};
 
     let tenant = OsStr::from_bytes(tenant.as_bytes()).to_owned();
+    // One directory under any spelling takes the one key file beside its
+    // canonical path. A path that is not there yet (a refusal must create
+    // nothing) keys beside the path as named.
+    let raw = cwd.join(state_arg);
+    let canonical = match std::fs::canonicalize(&raw) {
+        Ok(canonical) => canonical,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => raw,
+        Err(cause) => return Err(cause.into()),
+    };
     let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
     command
         .args(args)
@@ -126,6 +139,7 @@ fn run_where(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .current_dir(cwd);
+    journal_key::keyed_command(&mut command, &[("LARRY_STATE_DIR", canonical.as_os_str())])?;
     coverage::forward(&mut command);
     let mut child = Larry::spawn(&mut command)?;
     // A refused tenant exits before it reads stdin, which the shared feed allows.
@@ -279,6 +293,12 @@ fn moving_the_state_directory_keeps_every_tenant_id() -> TestResult {
     let before = text_of(&report_of(&first)?, "task_id")?.to_owned();
     let moved = state.path().with_extension("moved-state");
     fs::rename(state.path(), &moved)?;
+    // The host key moves with the tree it keys: a host keeps one key for the
+    // directory wherever it lives (larry#211), and the test's key file beside
+    // the tree stands in for it.
+    let from = journal_key::key_sidecar(state.path())?;
+    let to = journal_key::key_sidecar(&moved)?;
+    fs::rename(&from, &to)?;
     let second = run_as(&["exec"], &moved, "", keyed.as_bytes())?;
     assert_eq!(
         second.status.code(),

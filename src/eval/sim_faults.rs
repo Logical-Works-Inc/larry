@@ -32,9 +32,14 @@ type TestResult = Result<(), Box<dyn Error>>;
 const ROUNDS: u64 = 4;
 
 /// Settings over `state` whose PATH is `path` and which holds the `extra` variables.
+/// The start names the key file beside its own tree (larry#913).
 fn settings(state: &Path, path: &str, extra: &[(&str, &str)]) -> Result<Settings, ExecError> {
     let state = state.to_string_lossy().into_owned();
     let path = path.to_owned();
+    let key = crate::executor::sim_tree::key_file(Path::new(&state))
+        .map_err(ExecError::StateDir)?
+        .display()
+        .to_string();
     let extra: Vec<(String, String)> = extra
         .iter()
         .map(|&(name, value)| (name.to_owned(), value.to_owned()))
@@ -42,6 +47,7 @@ fn settings(state: &Path, path: &str, extra: &[(&str, &str)]) -> Result<Settings
     Settings::from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(state.clone()),
         "PATH" => Some(path.clone()),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         other => extra
             .iter()
             .find(|pair| pair.0 == other)

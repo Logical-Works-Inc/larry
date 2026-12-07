@@ -7,8 +7,10 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::coverage::forward;
+use crate::journal_key;
 
-/// Runs `larry route <args>` with only PATH and the state directory set.
+/// Runs `larry route <args>` with only PATH and the state directory set. The
+/// child names the journal key file beside the state directory (larry#913).
 pub(crate) fn larry_route(state: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
     command
@@ -17,6 +19,7 @@ pub(crate) fn larry_route(state: &Path, args: &[&str]) -> Result<Output, Box<dyn
         .env_clear()
         .env("PATH", std::env::var("PATH")?)
         .env("LARRY_STATE_DIR", state);
+    journal_key::keyed_command(&mut command, &[("LARRY_STATE_DIR", state.as_os_str())])?;
     forward(&mut command);
     Ok(command.output()?)
 }

@@ -7,6 +7,8 @@ mod temp_dir;
 
 #[path = "support/coverage.rs"]
 mod coverage;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/route_spawn.rs"]
 mod route_spawn;
 use route_spawn::{larry_route, stderr_of};

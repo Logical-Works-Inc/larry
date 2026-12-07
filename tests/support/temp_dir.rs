@@ -84,6 +84,8 @@ impl AsRef<Path> for TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
+        // The key tree beside the guard (larry#913) goes with it, before the tree itself.
+        let key_removed = scratch_base::remove_key_sidecar(&self.path);
         // A directory already gone is clean; any other failure leaves a tree behind, which fails
         // the test that owns the guard unless that test is already unwinding.
         let removed = match fs::remove_dir_all(&self.path) {
@@ -92,8 +94,8 @@ impl Drop for TempDir {
             Err(cause) => Err(cause),
         };
         assert!(
-            std::thread::panicking() || removed.is_ok(),
-            "the temp dir {} outlived its guard: {removed:?}",
+            std::thread::panicking() || (removed.is_ok() && key_removed.is_ok()),
+            "the temp dir {} outlived its guard: {removed:?} {key_removed:?}",
             self.path.display()
         );
     }

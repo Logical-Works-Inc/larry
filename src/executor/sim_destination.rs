@@ -34,9 +34,13 @@ fn sim_only_a_remote_door_refuses_a_private_destination() -> Result<(), Box<dyn 
     let local = settings(&state, None)?;
     let directory = state.to_string_lossy().into_owned();
     let path = std::env::var("PATH")?;
+    let key = crate::executor::sim_tree::key_file(&state)?
+        .display()
+        .to_string();
     let remote = Settings::remote_from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(directory.clone()),
         "PATH" => Some(path.clone()),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })?;
     for (url, private) in [
@@ -65,9 +69,13 @@ fn sim_only_a_remote_stored_route_judges_its_answers() -> Result<(), Box<dyn Err
     let state = scratch("destination-judged")?;
     let directory = state.to_string_lossy().into_owned();
     let path = std::env::var("PATH")?;
+    let key = crate::executor::sim_tree::key_file(&state)?
+        .display()
+        .to_string();
     let read = move |name: &str| match name {
         "LARRY_STATE_DIR" => Some(directory.clone()),
         "PATH" => Some(path.clone()),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         "LARRY_KEY_X" | "LARRY_MODEL_KEY" => Some(String::from("sim-key")),
         "LARRY_MODEL_URL" => Some(String::from("https://gateway.example/v1")),
         "LARRY_MODEL" => Some(String::from("model-1")),

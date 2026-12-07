@@ -18,6 +18,8 @@ mod coverage;
 mod exec_cli;
 #[path = "receipt_journey/jcs.rs"]
 mod jcs;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
 #[path = "support/read_grant.rs"]

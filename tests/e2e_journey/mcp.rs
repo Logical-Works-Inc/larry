@@ -8,13 +8,18 @@ use std::process::Output;
 
 use super::*;
 
-/// One shipped `larry` command under `state`, with nothing else in its environment.
+use crate::journal_key;
+
+/// One shipped `larry` command under `state`, with nothing else in its
+/// environment. The child names the journal key file beside the state
+/// directory (larry#913).
 fn larry(state: &Path, words: &[&str]) -> Journey<Output> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
     command
         .args(words)
         .env_clear()
         .env("LARRY_STATE_DIR", state);
+    journal_key::keyed_command(&mut command, &[("LARRY_STATE_DIR", state.as_os_str())])?;
     coverage::forward(&mut command);
     Ok(command.output()?)
 }

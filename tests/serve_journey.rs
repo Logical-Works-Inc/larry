@@ -32,6 +32,8 @@ mod tls_client;
 
 #[path = "serve_journey/events.rs"]
 mod events;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/origin.rs"]
 mod origin;
 #[path = "serve_journey/receipts.rs"]
@@ -315,6 +317,7 @@ fn a_bad_tenant_name_gets_no_key() -> TestResult {
             .env_clear()
             .env("LARRY_STATE_DIR", &*state)
             .stdin(Stdio::null());
+        journal_key::keyed_command(&mut keyed, &[("LARRY_STATE_DIR", state.path().as_os_str())])?;
         coverage::forward(&mut keyed);
         let output = keyed.output()?;
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -543,6 +546,7 @@ fn a_reload_whose_log_line_fails_keeps_serving_and_reports_on_stderr() -> TestRe
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    journal_key::keyed_command(&mut serve, &[("LARRY_STATE_DIR", state.path().as_os_str())])?;
     coverage::forward(&mut serve);
     let mut child = Larry::spawn(&mut serve)?;
     let stdout = child.stdout.take().ok_or("stdout was not piped")?;

@@ -272,9 +272,13 @@ mod tests {
     fn a_stored_route_key_is_masked_and_a_foreign_one_is_not_read() -> Result<(), Box<dyn Error>> {
         let directory = crate::executor::sim_tree::scratch("redact-routes")?;
         let state = directory.to_string_lossy().into_owned();
+        let key = crate::executor::sim_tree::key_file(&directory)?
+            .display()
+            .to_string();
         let settings = Settings::from_env(move |name: &str| match name {
             "LARRY_STATE_DIR" => Some(state.clone()),
             "PATH" => Some(String::from("/usr/bin:/bin")),
+            "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
             "LARRY_KEY_FOREIGN" => Some(String::from("foreign-key-value")),
             other if other.starts_with("LARRY_KEY_") => Some(String::from("stored-key-value")),
             _ => None,

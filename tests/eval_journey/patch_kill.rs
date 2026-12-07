@@ -14,13 +14,11 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_std::json::json;
 
 use crate::eval_arm::{FLASH, TestResult, operator, spawn_arm};
-use crate::larry_guard::Larry;
 use crate::mock_model::{self, Config, Handle};
 use crate::origin;
 
@@ -88,23 +86,15 @@ fn names(folder: &Path) -> TestResult<Vec<String>> {
 /// Runs one `larry exec` of `true` in `repo` on `state`, the next start, and
 /// returns what it said on standard error.
 fn next_start(state: &Path, repo: &Path) -> TestResult<String> {
+    use crate::larry_cli::{spawn_larry_args, stderr_of};
     let task = json!({"repo": repo.to_string_lossy(), "base": "HEAD", "acceptance": [["true"]]});
-    let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
-    command
-        .arg("exec")
-        .env_clear()
-        .env("PATH", std::env::var("PATH")?)
-        .env("LARRY_STATE_DIR", state)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    crate::coverage::forward(&mut command);
-    let mut child = Larry::spawn(&mut command)?;
-    let mut stdin = child.stdin.take().ok_or("child stdin was not piped")?;
-    stdin.write_all(task.to_string().as_bytes())?;
-    drop(stdin);
-    let output = child.wait_with_output()?;
-    let said = String::from_utf8(output.stderr)?;
+    let output = spawn_larry_args(
+        &["exec"],
+        &[("LARRY_STATE_DIR", state.as_os_str())],
+        task.to_string().as_bytes(),
+    )?
+    .wait_with_output()?;
+    let said = stderr_of(&output);
     assert_eq!(output.status.code(), Some(0), "the next start runs: {said}");
     Ok(said)
 }

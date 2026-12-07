@@ -65,6 +65,12 @@ pub(super) fn drive_with(
         ("LARRY_MODEL_URL", gateway.url()),
         ("LARRY_MODEL", "sim-turn"),
         ("LARRY_MODEL_ATTEMPTS", "1"),
+        (
+            "LARRY_JOURNAL_KEY_FILE",
+            crate::executor::sim_tree::key_file(&state)?
+                .to_str()
+                .ok_or("the key file is not text")?,
+        ),
     ] {
         environment.push((name.to_owned(), value.to_owned()));
     }

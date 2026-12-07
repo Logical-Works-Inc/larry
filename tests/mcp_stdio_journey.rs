@@ -25,6 +25,8 @@ mod confine;
 mod deadline;
 #[path = "support/http_wire.rs"]
 mod http_wire;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
 mod mcp_support;

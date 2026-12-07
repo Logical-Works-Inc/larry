@@ -19,7 +19,7 @@ use super::super::owner::TaskOwner;
 use super::super::{lease_start, task_settings, with_expiry};
 use crate::executor::recovery::JOURNALS_DIR;
 use crate::executor::sim_gateway::{Reply, StubGateway, TestResult};
-use crate::executor::sim_tree::{Scratch, Shape, origin, path_env, scratch};
+use crate::executor::sim_tree::{Scratch, Shape, key_file, origin, path_env, scratch};
 use crate::executor::{Settings, Task, execute, identity};
 
 /// Seeds each simulation sweeps.
@@ -57,12 +57,14 @@ fn run(
 ) -> TestResult<Ran> {
     let (state, root) = (scratch("model-state")?, scratch("model-root")?);
     let gateway = StubGateway::bind()?;
+    let key = key_file(&state)?.display().to_string();
     let table = [
         (
             "LARRY_STATE_DIR",
             Some(state.to_string_lossy().into_owned()),
         ),
         ("PATH", Some(path_env()?)),
+        ("LARRY_JOURNAL_KEY_FILE", Some(key)),
         ("LARRY_MODEL_URL", Some(gateway.url().to_owned())),
         ("LARRY_MODEL", Some(String::from("sim-intent"))),
         ("LARRY_MODEL_KEY", Some(String::from("sim-intent-key"))),

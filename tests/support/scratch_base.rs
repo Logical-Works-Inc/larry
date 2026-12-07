@@ -86,3 +86,28 @@ pub(crate) fn bound_git(command: &mut Command, dir: &Path) {
         command.env("GIT_CEILING_DIRECTORIES", parent);
     }
 }
+
+/// The sibling directory of a guarded state tree that holds its journal key file
+/// (larry#913): beside the state directory, never inside it, because the state
+/// directory's writer must not hold the key (larry#487), and under the guard's
+/// own name, so the guard that removes the tree removes the key tree with it.
+/// A state tree with no name of its own keeps no sibling.
+pub(crate) fn key_sidecar(state: &Path) -> Option<PathBuf> {
+    let name = state.file_name()?;
+    let parent = state.parent()?;
+    Some(parent.join(format!("{}.host-key", name.to_string_lossy())))
+}
+
+/// Removes the key tree beside a guarded state tree. A tree already gone is
+/// clean; any other failure is the caller's to name, so no key tree is dropped
+/// in silence.
+pub(crate) fn remove_key_sidecar(state: &Path) -> io::Result<()> {
+    let Some(sidecar) = key_sidecar(state) else {
+        return Ok(());
+    };
+    match fs::remove_dir_all(&sidecar) {
+        Ok(()) => Ok(()),
+        Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(cause) => Err(cause),
+    }
+}

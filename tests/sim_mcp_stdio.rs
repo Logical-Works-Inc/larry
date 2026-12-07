@@ -9,6 +9,8 @@
 
 #[path = "support/coverage.rs"]
 mod coverage;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/json_at.rs"]
 mod json_at;
 use json_at::At;

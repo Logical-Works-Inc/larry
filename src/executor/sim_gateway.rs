@@ -32,6 +32,10 @@ pub(crate) fn remote_settings(
     policy: &str,
     work: &Path,
 ) -> Result<Settings, ExecError> {
+    let key = crate::executor::sim_tree::key_file(Path::new(state))
+        .map_err(ExecError::StateDir)?
+        .display()
+        .to_string();
     let environment: Vec<(String, String)> = [
         ("LARRY_STATE_DIR", state),
         ("PATH", "/usr/bin:/bin"),
@@ -39,6 +43,7 @@ pub(crate) fn remote_settings(
         ("LARRY_MODEL_URL", url),
         ("LARRY_MODEL", "sim-turn"),
         ("LARRY_POLICY", policy),
+        ("LARRY_JOURNAL_KEY_FILE", &key),
     ]
     .iter()
     .map(|&(name, value)| (name.to_owned(), value.to_owned()))
