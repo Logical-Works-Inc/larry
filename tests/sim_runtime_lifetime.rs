@@ -11,10 +11,10 @@ mod support;
 mod answers;
 #[path = "sim_runtime_lifetime/file.rs"]
 mod file;
-#[path = "support/ps.rs"]
-mod ps;
 #[path = "sim_runtime_lifetime/quota.rs"]
 mod quota;
+#[path = "support/rss.rs"]
+mod rss;
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -152,10 +152,9 @@ fn drawn(seed: u64, index: u64) -> u8 {
     (first % 16).saturating_add(1)
 }
 
-/// This process's resident set in KiB.
+/// This process's resident set in KiB, from its own counters (larry#415).
 fn resident() -> Sim<u64> {
-    let (_, rss) = ps::sample(&std::process::id().to_string()).ok_or("ps reported no rss")?;
-    Ok(rss)
+    rss::rss_kib(&std::process::id().to_string())
 }
 
 /// A hundred thousand runs of sixteen tenants, one after another, on one
