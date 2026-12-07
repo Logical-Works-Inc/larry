@@ -699,9 +699,13 @@ fn sim_session_acceptance_runs_the_verifier_in_the_session_origin() -> TestResul
     let state = crate::executor::sim_tree::scratch("eval-session-acceptance")?;
     let root = state.to_string_lossy().into_owned();
     let path = std::env::var("PATH")?;
+    let key = crate::executor::sim_tree::key_file(&state)?
+        .display()
+        .to_string();
     let settings = crate::executor::Settings::from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(root.clone()),
         "PATH" => Some(path.clone()),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })?;
     let eval = state.join("eval");

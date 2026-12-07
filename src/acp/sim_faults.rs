@@ -346,10 +346,14 @@ fn unrouted(root: &Path) -> TestResult<Result<Settings, ExecError>> {
     let routed = settings(root, NOWHERE)?;
     drop(routed);
     let state = root.join("state").to_string_lossy().into_owned();
+    let key = crate::executor::sim_tree::key_file(root.join("state").as_path())?
+        .display()
+        .to_string();
     Ok(Ok(Settings::remote_from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(state.clone()),
         "PATH" => Some(String::from("/usr/bin:/bin")),
         "LARRY_POLICY" => Some(String::from(POLICY)),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })?))
 }

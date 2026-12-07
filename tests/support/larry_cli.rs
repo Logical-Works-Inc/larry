@@ -19,7 +19,9 @@ use crate::larry_guard::Larry;
 /// Starts `larry` with `args`, only PATH and `env` set, writes `input` to its
 /// stdin and closes it. The one-shot children of the executor and CLI journeys
 /// are built here; `larry_child` builds the long-running protocol children
-/// (larry#228). The guard kills and reaps the child when it drops (larry#573).
+/// (larry#228). A child whose environment names a state directory names the
+/// journal key file beside it (larry#913). The guard kills and reaps the child
+/// when it drops (larry#573).
 pub(crate) fn spawn_larry_args(
     args: &[&str],
     env: &[(&str, &OsStr)],
@@ -46,6 +48,7 @@ pub(crate) fn spawn_larry_on(
         .env_clear()
         .env("PATH", std::env::var("PATH")?)
         .envs(env.iter().copied());
+    crate::journal_key::keyed_command(&mut command, env)?;
     forward(&mut command);
     command
         .stdin(stdin)

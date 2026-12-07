@@ -70,6 +70,15 @@ impl AsRef<Path> for Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        // The key tree beside the scratch (larry#913) goes with it, before the tree itself.
+        if let Err(cause) = scratch_base::remove_key_sidecar(&self.path) {
+            LEFT.fetch_add(1, Ordering::Relaxed);
+            let mut errors = io::stderr().lock();
+            let said = writeln!(errors, "scratch key {} left: {cause}", self.path.display());
+            if said.is_err() {
+                LEFT.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         remove_tree(&self.path);
     }
 }
@@ -141,10 +150,46 @@ pub(crate) fn scratch(label: &str) -> Result<Scratch, SimError> {
         Err(cause) if cause.kind() == io::ErrorKind::NotFound => {}
         Err(cause) => return Err(cause.into()),
     }
+    scratch_base::remove_key_sidecar(&dir)?;
     std::fs::create_dir_all(&dir)?;
     Ok(Scratch {
         path: std::fs::canonicalize(dir)?,
     })
+}
+
+/// The journal key file a start beside the guarded state tree `state` names
+/// (larry#913): beside the state directory, never inside it, made owner-only
+/// once and removed when the state tree's guard drops, by the name
+/// [`scratch_base::key_sidecar`] derives for the same tree.
+pub(crate) fn key_file(state: &Path) -> io::Result<PathBuf> {
+    let sidecar = scratch_base::key_sidecar(state)
+        .ok_or_else(|| io::Error::other("a state tree with no name holds no key file beside it"))?;
+    std::fs::create_dir_all(&sidecar)?;
+    let file = sidecar.join("journal.key");
+    if !file.try_exists()? {
+        write_owner_only(&file, KEY_TEXT)?;
+    }
+    Ok(file)
+}
+
+/// The key text the support writes: the journeys' known key byte, 32 bytes as
+/// hex and one newline, so a start reads it as a whole key.
+const KEY_TEXT: &str = concat!(
+    "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a",
+    "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a",
+    "\n",
+);
+
+/// Writes `text` to a new file at `path` that only its owner reads, so the
+/// executor's exposed-key refusal never fires (larry#487).
+fn write_owner_only(path: &Path, text: &str) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?
+        .write_all(text.as_bytes())
 }
 
 /// A directory left at the next name by a dead process with the same id is gone before the
@@ -264,18 +309,22 @@ pub(in crate::executor) fn path_env() -> Result<String, SimError> {
     Ok(std::env::var("PATH")?)
 }
 
-/// Settings over `state`, with `policy` as `LARRY_POLICY` when given.
+/// Settings over `state`, with `policy` as `LARRY_POLICY` when given. The start
+/// names the key file beside its own tree, never the operator's home
+/// (larry#913).
 pub(in crate::executor) fn settings(
     state: &Path,
     policy: Option<&str>,
 ) -> Result<Settings, SimError> {
     let state = state.to_string_lossy().into_owned();
     let path = path_env()?;
+    let key = key_file(Path::new(&state))?.display().to_string();
     let policy = policy.map(str::to_owned);
     Ok(Settings::from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(state.clone()),
         "PATH" => Some(path.clone()),
         "LARRY_POLICY" => policy.clone(),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })?)
 }

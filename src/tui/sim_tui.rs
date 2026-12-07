@@ -398,21 +398,13 @@ fn every_event(worker: &mut super::worker::Worker) -> Option<Vec<Event>> {
     }
 }
 
-/// Settings over `root` with a model route to the discard port, which nothing serves: a
-/// session that reaches the model fails loudly, and these sims never let it.
-fn unreachable_model(
-    root: &std::path::Path,
-) -> Result<crate::executor::Settings, crate::executor::ExecError> {
-    let state = root.to_string_lossy().into_owned();
-    crate::executor::Settings::from_env(move |name| match name {
-        "LARRY_STATE_DIR" => Some(state.clone()),
-        "PATH" => Some(String::from("bin")),
-        "LARRY_MODEL_URL" => Some(String::from("http://127.0.0.1:9/v1")),
-        "LARRY_MODEL" => Some(String::from("sim-model")),
-        "LARRY_MODEL_KEY" => Some(String::from("sim-key")),
-        _ => None,
-    })
-}
+/// A model route to the discard port, which nothing serves: a session that
+/// reaches the model fails loudly, and these sims never let it.
+const UNREACHABLE_MODEL: [(&str, &str); 3] = [
+    ("LARRY_MODEL_URL", "http://127.0.0.1:9/v1"),
+    ("LARRY_MODEL", "sim-model"),
+    ("LARRY_MODEL_KEY", "sim-key"),
+];
 
 /// The real `run_session` behind the worker, with no in-crate stand-in: under the default
 /// policy (no `model.command`, `executor::gate`) the gate refuses before any model call, the
@@ -434,7 +426,7 @@ fn sim_tui_worker_drives_run_session_through_observer() -> Result<(), Box<dyn st
     );
     let state = crate::executor::sim_tree::scratch("tui-worker-state")?;
     let work = crate::executor::sim_tree::scratch("tui-worker-work")?;
-    let settings = unreachable_model(&state)?;
+    let settings = driver::settings(&state, &UNREACHABLE_MODEL)?;
     let mut worker = super::worker::Worker::spawn(
         String::from("write hello.txt"),
         work.to_path_buf(),
@@ -488,7 +480,7 @@ fn sim_tui_worker_refused_confinement_ends_failed_with_the_reason()
     let stale = crate::executor::sim_tree::leftover("larry-tui-refused", "ws")?;
     assert!(stale.join("ws").exists(), "the old leftover is present");
     let root = crate::executor::sim_tree::scratch("tui-refused")?;
-    let settings = unreachable_model(&root)?;
+    let settings = driver::settings(&root, &UNREACHABLE_MODEL)?;
     let isolation = Isolation::Workspace(crate::executor::Platform::Other);
     let mut worker = super::worker::Worker::spawn(
         String::from("x"),
@@ -523,15 +515,9 @@ fn sim_tui_header_status_names_why_commands_are_off() -> Result<(), Box<dyn std:
     let stale = crate::executor::sim_tree::leftover("larry-tui-header", "state")?;
     assert!(stale.join("state").exists(), "the old leftover is present");
     let root = crate::executor::sim_tree::scratch("tui-header")?;
-    let state = root.to_string_lossy().into_owned();
-    let with = |policy: Option<&'static str>| {
-        let state = state.clone();
-        crate::executor::Settings::from_env(move |name| match name {
-            "LARRY_STATE_DIR" => Some(state.clone()),
-            "PATH" => Some(String::from("bin")),
-            "LARRY_POLICY" => policy.map(str::to_owned),
-            _ => None,
-        })
+    let with = |policy: Option<&'static str>| match policy {
+        Some(policy) => driver::settings(&root, &[("LARRY_POLICY", policy)]),
+        None => driver::settings(&root, &[]),
     };
     let (_, off) = super::header(&with(Some("")), &root, None);
     let line = off

@@ -280,6 +280,9 @@ fn a_host_that_cannot_confine_refuses_typed_and_runs_nothing() -> Journey<()> {
     let mut argv = unconfinable();
     argv.extend([env!("CARGO_BIN_EXE_larry"), "exec"]);
     let (program, arguments) = argv.split_first().ok_or("a wrapper")?;
+    // The key file beside the state tree, never the operator's home: the wrapper
+    // builds the child itself, so it names the key the shared support would
+    // inject (larry#913).
     let mut command = Command::new(program);
     command
         .args(arguments)
@@ -289,6 +292,10 @@ fn a_host_that_cannot_confine_refuses_typed_and_runs_nothing() -> Journey<()> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::journal_key::keyed_command(
+        &mut command,
+        &[("LARRY_STATE_DIR", state.path().as_os_str())],
+    )?;
     crate::coverage::forward(&mut command);
     let mut child = Larry::spawn(&mut command)?;
     let mut stdin = child.stdin.take().ok_or("a stdin")?;

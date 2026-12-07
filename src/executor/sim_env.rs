@@ -9,6 +9,7 @@
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
+use std::path::Path;
 
 use lgwks_std::seeded::Seeded;
 
@@ -131,6 +132,7 @@ fn sim_a_non_unicode_name_is_refused_not_skipped() {
 /// a typed refusal that names it, never the empty string.
 #[test]
 fn sim_an_unset_path_is_refused_and_a_set_one_is_kept() -> TestResult {
+    let state = crate::executor::sim_tree::scratch("env-path")?;
     for seed in 0..SEEDS {
         let mut stream = Seeded::from_seed(seed.wrapping_add(5 << 40));
         let length = usize::try_from(stream.below(MAX_BYTES)?)?;
@@ -140,9 +142,9 @@ fn sim_an_unset_path_is_refused_and_a_set_one_is_kept() -> TestResult {
                 b'!'.saturating_add(u8::try_from(stream.below(94)?)?),
             ));
         }
-        let kept = settings_with(Some(path.clone()))?;
+        let kept = settings_with(&state, Some(path.clone()))?;
         assert_eq!(kept.path, path, "seed {seed}: the PATH is kept exactly");
-        let refused = settings_with(None);
+        let refused = settings_with(&state, None);
         assert!(
             matches!(refused, Err(ExecError::PathUnset)),
             "seed {seed}: an unset PATH is refused typed: {refused:?}"
@@ -156,11 +158,21 @@ fn sim_an_unset_path_is_refused_and_a_set_one_is_kept() -> TestResult {
     Ok(())
 }
 
-/// Settings over a state directory and `path` as `PATH`, which `None` leaves unset.
-fn settings_with(path: Option<String>) -> Result<Settings, ExecError> {
+/// Settings over a real state directory and `path` as `PATH`, which `None` leaves unset. The
+/// start names the key file beside its own tree (larry#913), and the state is a guarded scratch,
+/// so no run of the test leaves a store behind in the checkout.
+fn settings_with(state: &Path, path: Option<String>) -> Result<Settings, ExecError> {
+    let (state, key) = (
+        state.display().to_string(),
+        crate::executor::sim_tree::key_file(state)
+            .map_err(ExecError::StateDir)?
+            .display()
+            .to_string(),
+    );
     Settings::from_env(move |name| match name {
-        "LARRY_STATE_DIR" => Some(String::from("state")),
+        "LARRY_STATE_DIR" => Some(state.clone()),
         "PATH" => path.clone(),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })
 }

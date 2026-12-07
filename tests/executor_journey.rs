@@ -75,6 +75,9 @@ use lgwks_std::seeded::Seeded;
 use read_grant::path_with;
 use tree_digest::tree_digest;
 
+#[path = "support/journal_key.rs"]
+mod journal_key;
+
 /// Runs the latency case samples.
 const SAMPLES: usize = 32;
 
@@ -647,6 +650,10 @@ fn exec_refuses_an_unset_path_typed() -> TestResult {
         .stdin(std::fs::File::open(&task_file)?)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::journal_key::keyed_command(
+        &mut command,
+        &[("LARRY_STATE_DIR", state.path().as_os_str())],
+    )?;
     coverage::forward(&mut command);
     let output = command.output()?;
     assert_refused(&output, "PATH is unset");

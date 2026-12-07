@@ -41,7 +41,8 @@ const HOST_POLICY: &str =
 const SIM_KEY: &str = "sim-secret-never-printed";
 
 /// Settings over `state` with `policy`, the model route of `kind` pointed at
-/// `url` and one attempt per completion.
+/// `url` and one attempt per completion. The start names the key file beside
+/// its own tree (larry#913).
 fn settings(state: &Path, url: &str, policy: &str, kind: &str) -> TestResult<Settings> {
     let table: Vec<(&str, String)> = vec![
         (
@@ -58,6 +59,12 @@ fn settings(state: &Path, url: &str, policy: &str, kind: &str) -> TestResult<Set
         ("LARRY_MODEL_KEY", String::from(SIM_KEY)),
         ("LARRY_MODEL_ATTEMPTS", String::from("1")),
         ("LARRY_MODEL_KIND", kind.to_owned()),
+        (
+            "LARRY_JOURNAL_KEY_FILE",
+            crate::executor::sim_tree::key_file(state)?
+                .display()
+                .to_string(),
+        ),
     ];
     Ok(Settings::from_env(move |name| {
         table
@@ -427,11 +434,20 @@ fn sim_a_route_template_leads_the_system_turn() -> TestResult {
         .to_str()
         .ok_or("the state directory is not text")?
         .to_owned();
+    // The start names the key file beside its own tree (larry#913): an inline
+    // settings table with none falls back to the operator's home and leaves a
+    // mark there, which the file-level hygiene rule cannot see past the
+    // `settings` helper above that names one.
+    let key_text = super::super::sim_tree::key_file(&state)
+        .map_err(ExecError::StateDir)?
+        .display()
+        .to_string();
     let settings = Settings::from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(state_text.clone()),
         "PATH" => Some(String::from("/usr/bin:/bin")),
         "LARRY_POLICY" => Some(String::from(HOST_POLICY)),
         "LARRY_MODEL_ATTEMPTS" => Some(String::from("1")),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key_text.clone()),
         _ => (name == key_env).then(|| String::from("sim-templated-key")),
     })?;
     let mut observer = Scripted::new(Vec::new());

@@ -14,6 +14,7 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 
 use lgwks_std::json::{self, Value, json};
 
+use crate::journal_key;
 use crate::json_at::At;
 use crate::larry_child;
 use crate::larry_guard::Larry;
@@ -63,20 +64,34 @@ pub(crate) struct Agent {
 }
 
 impl Agent {
-    /// Starts `larry acp` with only PATH and `env` set.
+    /// Starts `larry acp` with only PATH and `env` set. The child names the
+    /// journal key file beside its state directory (larry#913).
     pub(crate) fn start(env: &[(&str, &OsStr)]) -> TestResult<Self> {
-        let state = env
+        let mut named: Vec<(&str, OsString)> = env
             .iter()
-            .find_map(|&(name, value)| (name == "LARRY_STATE_DIR").then(|| PathBuf::from(value)))
+            .map(|&(name, value)| (name, value.to_os_string()))
+            .collect();
+        if let Some((name, file)) = journal_key::keyed_env(env)? {
+            named.push((name, file.into_os_string()));
+        }
+        let borrowed: Vec<(&str, &OsStr)> = named
+            .iter()
+            .map(|&(name, ref value)| (name, value.as_os_str()))
+            .collect();
+        let state = named
+            .iter()
+            .find_map(|&(name, ref value)| {
+                (name == "LARRY_STATE_DIR").then(|| PathBuf::from(value))
+            })
             .ok_or("ACP test agent needs LARRY_STATE_DIR")?;
-        let policy = match env
+        let policy = match named
             .iter()
-            .find_map(|&(name, value)| (name == "LARRY_POLICY").then(|| value.to_os_string()))
+            .find_map(|&(name, ref value)| (name == "LARRY_POLICY").then(|| value.clone()))
         {
             Some(policy) => policy,
             None => OsString::from(""),
         };
-        let (mut child, stdin, out) = larry_child::start("acp", env, Stdio::piped())?;
+        let (mut child, stdin, out) = larry_child::start("acp", &borrowed, Stdio::piped())?;
         let log = BufReader::new(child.stderr.take().ok_or("stderr was not piped")?);
         Ok(Self {
             child,

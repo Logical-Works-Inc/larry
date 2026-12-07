@@ -80,12 +80,16 @@ fn argv(
 /// run, which it tells by the marks already written.
 fn run(seed: u64, fence: Option<String>, cut: Option<usize>) -> TestResult<Ran> {
     let (state, root) = (scratch("proof-state")?, scratch("proof-root")?);
+    let key = crate::executor::sim_tree::key_file(&state)?
+        .display()
+        .to_string();
     let table = [
         (
             "LARRY_STATE_DIR",
             Some(state.to_string_lossy().into_owned()),
         ),
         ("PATH", Some(path_env()?)),
+        ("LARRY_JOURNAL_KEY_FILE", Some(key)),
         ("LARRY_EXEC_OPEN", Some(String::from("1"))),
         ("LARRY_FENCE_CONTROL", fence),
     ];

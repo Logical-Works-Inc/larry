@@ -14,6 +14,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use crate::coverage::forward;
+use crate::journal_key;
 use crate::larry_guard::Larry;
 
 /// The variables an operator exports to put an executor behind `larry mcp`:
@@ -82,13 +83,16 @@ pub(crate) fn submit(session: &mut Session, task: &Value) -> TestResult<Value> {
 }
 
 /// Runs `larry <subcommand>` with only PATH and `env` set and `input` on stdin.
+/// The child names the journal key file beside its state directory (larry#913).
 fn run_larry(subcommand: &str, env: &[(&str, &OsStr)], input: &[u8]) -> TestResult<Output> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
     command
         .arg(subcommand)
         .env_clear()
         .env("PATH", std::env::var("PATH")?)
-        .envs(env.iter().copied())
+        .envs(env.iter().copied());
+    journal_key::keyed_command(&mut command, env)?;
+    command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

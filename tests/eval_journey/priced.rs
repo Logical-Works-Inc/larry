@@ -26,18 +26,13 @@ fn larry_route(
     env: &[(&str, OsString)],
     args: &[&str],
 ) -> TestResult<std::process::Output> {
-    use crate::coverage::forward;
-    use std::process::Command;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
-    command
-        .arg("route")
-        .args(args)
-        .env_clear()
-        .env("PATH", std::env::var("PATH")?)
-        .env("LARRY_STATE_DIR", state)
-        .envs(env.iter().map(|entry| (entry.0, entry.1.as_os_str())));
-    forward(&mut command);
-    Ok(command.output()?)
+    use crate::larry_cli::spawn_larry_args;
+    use std::ffi::OsStr;
+    let mut words = vec!["route"];
+    words.extend_from_slice(args);
+    let mut full: Vec<(&str, &OsStr)> = vec![("LARRY_STATE_DIR", state.as_os_str())];
+    full.extend(env.iter().map(|entry| (entry.0, entry.1.as_os_str())));
+    Ok(spawn_larry_args(&words, &full, b"")?.wait_with_output()?)
 }
 
 /// Stores `id` as the tenant default over `gateway`: the arm resolves it, and

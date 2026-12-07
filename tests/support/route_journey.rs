@@ -24,6 +24,7 @@ pub(crate) mod route_key;
 pub(crate) mod sealed_report;
 
 use crate::coverage::forward;
+use crate::journal_key;
 use crate::larry_guard::Larry;
 use larry_cli::{spawn_larry_args, stderr_of};
 use lgwks_std::json::json;
@@ -37,6 +38,7 @@ pub(crate) type TestResult = Result<(), Box<dyn Error>>;
 pub(crate) const POLICY: &str = "file.read,file.write,process.spawn,model.invoke,net.egress";
 
 /// Runs `larry route <args>` with only PATH, the state directory and `env` set.
+/// The child names the journal key file beside the state directory (larry#913).
 pub(crate) fn larry_route(
     state: &Path,
     env: &[(&str, &OsStr)],
@@ -50,6 +52,7 @@ pub(crate) fn larry_route(
         .env("PATH", std::env::var("PATH")?)
         .env("LARRY_STATE_DIR", state)
         .envs(env.iter().copied());
+    journal_key::keyed_command(&mut command, &[("LARRY_STATE_DIR", state.as_os_str())])?;
     forward(&mut command);
     Ok(command.output()?)
 }

@@ -13,7 +13,8 @@ use crate::larry_guard::Larry;
 
 /// Starts `larry <subcommand>` with only PATH and `env` set, stdin and stdout
 /// piped and stderr as given; returns the guarded child with both protocol pipes
-/// taken.
+/// taken. A child whose environment names a state directory names the journal
+/// key file beside it (larry#913).
 pub(super) fn start(
     subcommand: &str,
     env: &[(&str, &OsStr)],
@@ -25,6 +26,7 @@ pub(super) fn start(
         .env_clear()
         .env("PATH", std::env::var("PATH")?)
         .envs(env.iter().copied());
+    crate::journal_key::keyed_command(&mut child, env)?;
     forward(&mut child);
     child
         .stdin(Stdio::piped())

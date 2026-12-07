@@ -12,6 +12,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
 
 use larry_demo::runtime::journal::{Journal, JournalKey};
 use lgwks_bot::kernel::journal::RecordJournal;
@@ -270,7 +271,7 @@ fn a_first_run_makes_one_owner_only_key_under_the_home_and_keeps_it() -> TestRes
     ];
     let task = task_json(origin.path(), "HEAD", r#"[["true"]]"#);
     let key = home.path().join(".config/larry/journal.key");
-    report_of(&spawn_larry_args(&["exec"], &env, task.as_bytes())?.wait_with_output()?)?;
+    report_of(&spawn_home(&env, task.as_bytes())?)?;
     let made = fs::read_to_string(&key)?;
     assert_eq!(made.len(), 64, "32 bytes as hex digits");
     assert_eq!(
@@ -278,7 +279,7 @@ fn a_first_run_makes_one_owner_only_key_under_the_home_and_keeps_it() -> TestRes
         0o600,
         "only its owner reads the key"
     );
-    report_of(&spawn_larry_args(&["exec"], &env, task.as_bytes())?.wait_with_output()?)?;
+    report_of(&spawn_home(&env, task.as_bytes())?)?;
     assert_eq!(fs::read_to_string(&key)?, made, "a later run keeps the key");
     let keys = home.path().join(".config/larry");
     assert_eq!(marks(&keys)?.len(), 1, "its state directory is marked once");
@@ -292,10 +293,37 @@ fn a_first_run_makes_one_owner_only_key_under_the_home_and_keeps_it() -> TestRes
     // either (larry#498), so the key is held by neither.
     let read = format!(r#"[["cat","{}"]]"#, key.display());
     let reading = task_json(origin.path(), "HEAD", &read);
-    let output = spawn_larry_args(&["exec"], &env, reading.as_bytes())?.wait_with_output()?;
+    let output = spawn_home(&env, reading.as_bytes())?;
     let report = report_of(&output)?;
     assert_eq!(output.status.code(), Some(2), "the refused read rejects");
     let shown = text_of(result_at(&report, 0)?, "stdout")?;
     assert!(!shown.contains(&made), "no key byte reaches the report");
     Ok(())
+}
+
+/// Runs `larry exec` with exactly `env` and `task` on stdin, naming no journal
+/// key file of its own: the one test that proves the HOME fallback mints the
+/// key under the home directory must not go through the key-injecting builder.
+/// Its HOME is a temp guard, never the operator's real home (larry#913).
+fn spawn_home(env: &[(&str, &OsStr)], task: &[u8]) -> Result<Output, Box<dyn std::error::Error>> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
+    command
+        .arg("exec")
+        .env_clear()
+        .env("PATH", std::env::var("PATH")?)
+        .envs(env.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::coverage::forward(&mut command);
+    let mut child = command.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // A refused input may exit before it reads stdin; the broken pipe is the refusal itself.
+        match stdin.write_all(task) {
+            Ok(()) => {}
+            Err(cause) if cause.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(cause) => return Err(cause.into()),
+        }
+    }
+    Ok(child.wait_with_output()?)
 }
