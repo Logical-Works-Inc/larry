@@ -104,3 +104,4 @@ Order set by the readiness sweep, 2026-11-14 (larry#200).
   - 1 of 1 viable mutants killed. #519 an architecture with planned mutants and none viable fails the verdict (ADR 0098): PR #775, an all-unviable run exited 0 before and 2 after, 54 of 54 focused tests pass on oracle.
 - [x] #871 a governed line holds at most 400 characters, and INVARIANTS.md and this checklist are indexes over parts (ADR 0248): PR #899, the width sim failed on main (9,138 characters on one INVARIANTS line), and `larry governance` passes on the split tree,
   - 183 lines over 400 characters in 22 files before and 0 after, every word kept.
+- [x] #557 (hardening) a confinement's scratch is the workspace copy's own tmp, and a tree or scratch gone before setpriv is refused typed naming it (ADR 0255): PR #920, 2 new sims failed on main, 140 of 140 confine and island tests pass on toronto.

@@ -38,6 +38,16 @@ fn path_fault<T: std::fmt::Debug>(
     }
 }
 
+/// The scratch directory and workspace copy a [`ConfineError::Scratch`] names.
+fn scratch_fault<T: std::fmt::Debug>(
+    result: Result<T, ConfineError>,
+) -> Result<(PathBuf, PathBuf), String> {
+    match result {
+        Err(ConfineError::Scratch { scratch, workspace }) => Ok((scratch, workspace)),
+        other => Err(format!("expected a scratch refusal, got {other:?}")),
+    }
+}
+
 /// A state directory, tree or scratch directory that is not there, or that sits behind an
 /// ancestor the executor may not search, refuses naming the path. No profile is built over a
 /// path the kernel was never asked to resolve.
@@ -137,6 +147,62 @@ fn sim_confine_a_planted_probe_name_refuses_the_session() -> TestResult {
         std::fs::remove_dir(&at)?;
         confine.probe(&path_env()?)?;
     }
+    Ok(())
+}
+
+/// The scratch directory every command writes its temporary files in must be the workspace
+/// copy's own `tmp`: the state directory, a path inside it beside the copy, and the copy
+/// itself would each let a command write what the state rule hides, so the confinement names
+/// the path and refuses before anything runs (larry#557).
+#[test]
+fn sim_confine_a_scratch_outside_the_copy_is_refused_naming_it() -> TestResult {
+    let (_root, state, tree, tmp) = layout("scratch-hidden", "w")?;
+    let copy = tree.parent().ok_or("a workspace copy")?.to_path_buf();
+    let beside = state.join("tmp");
+    std::fs::create_dir_all(&beside)?;
+    for scratch in [state.clone(), beside, copy] {
+        let (named, workspace) =
+            scratch_fault(confined(Platform::host(), &state, &tree, &scratch))?;
+        assert_eq!(
+            named,
+            std::fs::canonicalize(&scratch)?,
+            "{}",
+            scratch.display()
+        );
+        assert_eq!(
+            workspace,
+            std::fs::canonicalize(&tree)?
+                .parent()
+                .ok_or("a workspace copy")?
+                .to_path_buf()
+        );
+    }
+    // The copy's own tmp is the one layout that confines and probes.
+    confined(Platform::host(), &state, &tree, &tmp)?.probe(&path_env()?)?;
+    Ok(())
+}
+
+/// A tree or scratch directory gone since the confinement was built is refused here, naming
+/// the path, never as the wrapper's opaque exit: setpriv opens every rule path before it
+/// confines, and a path it cannot open refuses the whole command (larry#557).
+#[test]
+fn sim_confine_a_scratch_gone_before_the_probe_is_refused_naming_it() -> TestResult {
+    let (_root, state, tree, tmp) = layout("scratch-gone", "w")?;
+    let confine = confined(Platform::host(), &state, &tree, &tmp)?;
+    let missing = std::fs::canonicalize(&tmp)?;
+    std::fs::remove_dir_all(&tmp)?;
+    assert_eq!(
+        path_fault(confine.probe(&path_env()?)),
+        Ok((missing, io::ErrorKind::NotFound))
+    );
+    let (_root, state, tree, tmp) = layout("tree-gone", "w")?;
+    let confine = confined(Platform::host(), &state, &tree, &tmp)?;
+    let missing = std::fs::canonicalize(&tree)?;
+    std::fs::remove_dir_all(&tree)?;
+    assert_eq!(
+        path_fault(confine.probe(&path_env()?)),
+        Ok((missing, io::ErrorKind::NotFound))
+    );
     Ok(())
 }
 
