@@ -31,8 +31,12 @@ use larry_demo::runtime::payload::{IntentPayload, OutcomePayload, ReceiptPayload
 use larry_demo::runtime::projection::ProjectionBackend;
 use larry_demo::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
 
+#[path = "support/rss.rs"]
+mod rss;
+
+use rss::rss_kib;
 use support::admitted::admitted;
-use support::{Client, TestRuntime, clock, proposal, rss_kib, settings, submit, tenant};
+use support::{Client, TestRuntime, clock, proposal, settings, submit, tenant};
 
 const SAMPLES: usize = 64;
 const BATCH: usize = 128;
@@ -277,6 +281,23 @@ fn receipts(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>> {
 /// Reads the calling process's resident set through the shared probe.
 fn rss_here() -> Result<u64, Box<dyn std::error::Error>> {
     rss_kib(&std::process::id().to_string())
+}
+
+/// The sampler reads the process it runs in: a live pid has a resident set in KiB, and a pid no
+/// process holds is an error, like a `ps` that reports nothing (larry#415). It lives here, in
+/// the one binary that samples per operation, not in `support`, which every binary mounts.
+#[test]
+fn rss_kib_names_the_calling_process() -> Result<(), Box<dyn std::error::Error>> {
+    let rss = rss_here()?;
+    assert!(
+        rss > 0 && rss < 10_000_000,
+        "a test process holds KiB, not bytes and not nothing: {rss}"
+    );
+    assert!(
+        rss_kib("999999999").is_err(),
+        "a pid no process holds is refused"
+    );
+    Ok(())
 }
 
 fn percentile(samples: &[Duration], rank: usize) -> Result<f64, Box<dyn std::error::Error>> {
