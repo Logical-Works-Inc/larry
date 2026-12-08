@@ -19,6 +19,7 @@ use crate::executor::sim_gateway::{Reply, Scripted, StubGateway, TestResult};
 use crate::executor::sim_tree::scratch;
 use crate::executor::{Isolation, Ledger, SessionDoor, Settings, digest_hex, run_session};
 use crate::json_at::At;
+use crate::sim_error::SimError;
 
 /// Writes `.agents/skills/<name>/SKILL.md` under `root` holding `text`.
 fn put(root: &Path, name: &str, text: &[u8]) -> TestResult {
@@ -387,23 +388,30 @@ fn sim_a_store_from_before_skills_gains_the_table() -> TestResult {
     Ok(())
 }
 
-/// The variables a state directory at `state` is read with, plus `extra`.
+/// The variables a state directory at `state` is read with, plus `extra`. The
+/// start names the key file beside its own tree (larry#913).
 fn read_over(
     state: &Path,
     extra: &[(&str, &str)],
-) -> impl Fn(&str) -> Option<String> + Clone + Send + Sync + 'static {
+) -> Result<impl Fn(&str) -> Option<String> + Clone + Send + Sync + 'static, SimError> {
     let mut table: Vec<(String, String)> = extra
         .iter()
         .map(|&(name, value)| (name.to_owned(), value.to_owned()))
         .collect();
     table.push((String::from("LARRY_STATE_DIR"), state.display().to_string()));
     table.push((String::from("PATH"), String::from("/usr/bin:/bin")));
-    move |name: &str| {
+    table.push((
+        String::from("LARRY_JOURNAL_KEY_FILE"),
+        crate::executor::sim_tree::key_file(state)?
+            .display()
+            .to_string(),
+    ));
+    Ok(move |name: &str| {
         table
             .iter()
             .find(|entry| entry.0 == name)
             .map(|entry| entry.1.clone())
-    }
+    })
 }
 
 /// Only a local door has a person beside it, so only it reads their home.
@@ -412,11 +420,11 @@ fn sim_only_a_local_door_reads_the_persons_home() -> TestResult {
     let state = scratch("larry-skills-door")?;
     let home = state.join("person");
     let named = home.display().to_string();
-    let table = read_over(&state, &[("HOME", &named)]);
+    let table = read_over(&state, &[("HOME", &named)])?;
     let local = Settings::from_env(table.clone())?;
     assert_eq!(local.skills_home(), Some(home.as_path()));
     assert_eq!(Settings::remote_from_env(table)?.skills_home(), None);
-    let unset = Settings::from_env(read_over(&state, &[("HOME", "")]))?;
+    let unset = Settings::from_env(read_over(&state, &[("HOME", "")])?)?;
     assert_eq!(unset.skills_home(), None);
     Ok(())
 }
@@ -445,7 +453,7 @@ fn sim_a_session_sends_its_skills_and_names_them_in_the_report() -> TestResult {
                 ("LARRY_MODEL_KEY", KEY),
                 ("LARRY_MODEL_ATTEMPTS", "1"),
             ],
-        ))?;
+        )?)?;
         let mut observer = Scripted::new(Vec::new());
         let replies = vec![Reply::Said(String::from("{\"done\":\"ok\"}"))];
         let (ended, requests) = gateway.serve_while(replies, || {

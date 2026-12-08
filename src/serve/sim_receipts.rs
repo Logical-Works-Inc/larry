@@ -21,8 +21,8 @@ use lgwks_std::json::{self, Value, json};
 use lgwks_std::seeded::Seeded;
 
 use super::{Answer, Ask, Door, THREADS, unframed};
-use crate::executor::Ledger;
 use crate::executor::sim_tree::scratch;
+use crate::executor::{Ledger, Shelves};
 use crate::serve::observe;
 use crate::serve::receipts::{list, read};
 use crate::sim_error::SimError;
@@ -122,7 +122,12 @@ fn walked(state: &str, tenant: &str) -> Result<(Vec<Value>, usize), SimError> {
     let mut pages = 0_usize;
     loop {
         let body = json!({ "after": after }).to_string();
-        let (status, said) = sent(list(&env_of(state, tenant), tenant, body.as_bytes()));
+        let (status, said) = sent(list(
+            &env_of(state, tenant),
+            &Shelves::default(),
+            tenant,
+            body.as_bytes(),
+        ));
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&said));
         let page: Value = json::from_slice(&said)?;
         let receipts = page
@@ -187,7 +192,12 @@ fn a_hold_a_row_from_before_tenants_and_a_foreign_row_are_never_shown() -> TestR
     assert_eq!(ids, ["mine"]);
     let ask = |task_id: &str| {
         let body = json!({ "task_id": task_id }).to_string();
-        sent(read(&env_of(&state, "acme"), "acme", body.as_bytes()))
+        sent(read(
+            &env_of(&state, "acme"),
+            &Shelves::default(),
+            "acme",
+            body.as_bytes(),
+        ))
     };
     assert_eq!(ask("mine"), (200, b"{}".to_vec()));
     let absent = ask("nobody ran this");
@@ -351,16 +361,89 @@ fn sim_a_thousand_asks_at_once_show_each_tenant_only_its_own() -> TestResult {
     Ok(())
 }
 
+/// A receipt ask leases the one store connection its door holds, so a thousand asks of one
+/// tenant never reopen and re-parse the schema: the door's shelf keeps the one connection the
+/// first ask opened, and every later ask is answered from it (larry#910, larry#415).
+#[test]
+fn sim_a_receipt_ask_leases_the_doors_one_store_connection() -> TestResult {
+    let dir = scratch("larry-receipts-shelved")?;
+    let state = dir.display().to_string();
+    let rows = {
+        let (ledger, owner) = open(&state, "acme")?;
+        ledger.keep_report(&owner, "kept", "digest", b"{\"kept\":true}", START)?;
+        vec![Row {
+            at_ms: i64::try_from(START.as_millis())?,
+            task_id: String::from("kept"),
+            report: String::from("{\"kept\":true}"),
+        }]
+    };
+    let env = state.clone();
+    let (observed, writer) = observe::start()?;
+    let door = Door::new(
+        Arc::new(move |name: &str| (name == "LARRY_STATE_DIR").then(|| env.clone())),
+        Arc::clone(&observed),
+    );
+    let who = Principal::new("acme").ok_or(SimError::Missing("the principal"))?;
+    let list_ask = Ask::List.framing(b"null");
+    let read_ask = Ask::Read.framing(b"{\"task_id\":\"kept\"}");
+    for round in 0..16 {
+        let (status, said) = door
+            .command("acme", Some(&who), &list_ask)
+            .map(|framed| unframed(&EffectResult::Value(framed.into_boxed_slice())))
+            .ok_or(SimError::Missing("an answer"))?;
+        assert_eq!(
+            status,
+            200,
+            "round {round}: {}",
+            String::from_utf8_lossy(&said)
+        );
+        let page: Value = json::from_slice(&said)?;
+        assert_eq!(
+            page.get("receipts"),
+            Some(&json!(rows.iter().map(entry).collect::<Vec<Value>>()))
+        );
+        let (status, said) = door
+            .command("acme", Some(&who), &read_ask)
+            .map(|framed| unframed(&EffectResult::Value(framed.into_boxed_slice())))
+            .ok_or(SimError::Missing("an answer"))?;
+        assert_eq!((status, said), (200, b"{\"kept\":true}".to_vec()));
+    }
+    let database = Path::new(&state).join("executor.db");
+    assert_eq!(
+        door.shelves().shelved(&database),
+        1,
+        "the asks lease the door's one connection; none opened a store of its own"
+    );
+    writer.finish(&observed)?;
+    Ok(())
+}
+
 #[test]
 fn a_store_that_is_not_there_is_a_host_fault_that_says_nothing_and_makes_nothing() -> TestResult {
     let dir = scratch("larry-receipts-no-store")?;
     let state = dir.display().to_string();
     let env = env_of(&state, "acme");
     for (answer, status, error) in [
-        (list(&env, "acme", b"null"), 500, "host_fault"),
-        (read(&env, "acme", br#"{"task_id":"x"}"#), 500, "host_fault"),
-        (read(&env, "acme", b"{"), 400, "bad_request"),
-        (list(&env, "acme", b"{"), 400, "bad_request"),
+        (
+            list(&env, &Shelves::default(), "acme", b"null"),
+            500,
+            "host_fault",
+        ),
+        (
+            read(&env, &Shelves::default(), "acme", br#"{"task_id":"x"}"#),
+            500,
+            "host_fault",
+        ),
+        (
+            read(&env, &Shelves::default(), "acme", b"{"),
+            400,
+            "bad_request",
+        ),
+        (
+            list(&env, &Shelves::default(), "acme", b"{"),
+            400,
+            "bad_request",
+        ),
     ] {
         let (answered, said) = sent(answer);
         let said: Value = json::from_slice(&said)?;

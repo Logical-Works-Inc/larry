@@ -111,5 +111,9 @@ fn settle_leftovers(settings: &Settings, ledger: &Ledger, host: &HostKey) -> Res
     {
         key.end_adoption()?;
     }
+    // The marks of state directories that are gone are housekeeping, not
+    // evidence: one bounded prune a start, so the key file's directory stops
+    // growing forever (larry#913, ADR 0256).
+    key.prune_lost()?;
     Ok(())
 }

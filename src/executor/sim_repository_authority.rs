@@ -27,9 +27,13 @@ fn task(repo: &Path) -> Result<Task, SimError> {
 fn remote_settings(state: &Path) -> Result<Settings, SimError> {
     let state = state.to_string_lossy().into_owned();
     let path = std::env::var("PATH")?;
+    let key = crate::executor::sim_tree::key_file(Path::new(&state))?
+        .display()
+        .to_string();
     Ok(Settings::remote_from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(state.clone()),
         "PATH" => Some(path.clone()),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })?)
 }

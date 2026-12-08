@@ -129,6 +129,10 @@ impl Host {
             .env("LARRY_STATE_DIR", self.state.path())
             .env("LARRY_EXEC_TIMEOUT_MS", "60000");
         crate::coverage::forward(&mut command);
+        crate::journal_key::keyed_command(
+            &mut command,
+            &[("LARRY_STATE_DIR", self.state.path().as_os_str())],
+        )?;
         if open {
             command.env("LARRY_EXEC_OPEN", "1");
         }

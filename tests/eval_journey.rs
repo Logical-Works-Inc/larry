@@ -42,6 +42,10 @@ mod mock_model;
 
 #[path = "support/eval_arm.rs"]
 mod eval_arm;
+#[path = "support/journal_key.rs"]
+mod journal_key;
+#[path = "support/larry_cli.rs"]
+mod larry_cli;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
 use eval_arm::{Arm, CLAUDE, FLASH, Ran, TestResult};

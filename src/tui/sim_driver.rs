@@ -194,16 +194,22 @@ fn sim_driver_tilde_shortens_only_whole_home_components() {
     }
 }
 
-/// Settings over `state` plus the named variables.
-fn settings(state: &Path, extra: &[(&str, &str)]) -> Result<Settings, ExecError> {
+/// Settings over `state` plus the named variables. The start names the key file
+/// beside its own tree (larry#913).
+pub(super) fn settings(state: &Path, extra: &[(&str, &str)]) -> Result<Settings, ExecError> {
     let state = state.to_string_lossy().into_owned();
     let extra: Vec<(String, String)> = extra
         .iter()
         .map(|&(name, value)| (name.to_owned(), value.to_owned()))
         .collect();
+    let key = crate::executor::sim_tree::key_file(Path::new(&state))
+        .map_err(ExecError::StateDir)?
+        .display()
+        .to_string();
     Settings::from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(state.clone()),
         "PATH" => Some(String::from("bin")),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         other => extra
             .iter()
             .find(|pair| pair.0 == other)

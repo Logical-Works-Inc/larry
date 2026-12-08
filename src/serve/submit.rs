@@ -420,6 +420,12 @@ impl Door {
         }
     }
 
+    /// The one store pool this door leases from, so a test can prove which asks lease it.
+    #[cfg(test)]
+    pub(super) const fn shelves(&self) -> &Shelves {
+        &self.shelves
+    }
+
     /// A place for one run of `tenant`, or the cap it or the host is at.
     fn slot<'door>(&'door self, tenant: &'door str) -> Result<Slot<'door>, usize> {
         counts(&self.running).take(tenant)?;
@@ -524,8 +530,8 @@ impl Provider for Door {
         let answer = if principal.map(Principal::as_str) == Some(tenant) {
             match ask {
                 Ask::Submit => self.submit(tenant, body),
-                Ask::List => receipts::list(&self.named(tenant), tenant, body),
-                Ask::Read => receipts::read(&self.named(tenant), tenant, body),
+                Ask::List => receipts::list(&self.named(tenant), &self.shelves, tenant, body),
+                Ask::Read => receipts::read(&self.named(tenant), &self.shelves, tenant, body),
             }
         } else {
             Answer::refused(401, "unauthorized", "name yourself")

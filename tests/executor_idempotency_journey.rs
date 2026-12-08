@@ -22,6 +22,8 @@ use json_at::At;
 
 #[path = "support/exec_cli.rs"]
 mod exec_cli;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
 #[path = "executor_idempotency_journey/run_id.rs"]

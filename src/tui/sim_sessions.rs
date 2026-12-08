@@ -264,12 +264,15 @@ fn settings(state: &Path) -> Result<Settings, SimError> {
 }
 
 /// The settings of `tenant` over `state`; an empty name is the store's default.
+/// The start names the key file beside its own tree (larry#913).
 fn settings_for(state: &Path, tenant: &'static str) -> Result<Settings, SimError> {
     let dir = state.to_path_buf();
+    let key = sim_tree::key_file(state)?.display().to_string();
     Ok(Settings::from_env(move |name: &str| match name {
         "LARRY_STATE_DIR" => Some(dir.to_string_lossy().into_owned()),
         "LARRY_TENANT" => Some(String::from(tenant)),
         "PATH" => Some(String::from("/usr/bin:/bin")),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })?)
 }

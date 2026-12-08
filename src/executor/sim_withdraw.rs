@@ -191,11 +191,16 @@ fn sim_a_question_about_running_tasks_creates_no_store() -> TestResult {
 }
 
 /// Settings that run commands open, so a command reaches a fifo and a marker outside its tree.
+/// The start names the key file beside its own tree (larry#913).
 fn open_settings(state: &Path) -> Result<Settings, SimError> {
     let (state, path) = (state.to_string_lossy().into_owned(), path_env()?);
+    let key = crate::executor::sim_tree::key_file(Path::new(&state))?
+        .display()
+        .to_string();
     Ok(Settings::from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(state.clone()),
         "PATH" => Some(path.clone()),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         "LARRY_EXEC_OPEN" => Some(String::from("1")),
         "LARRY_EXEC_TIMEOUT_MS" => Some(String::from("60000")),
         _ => None,

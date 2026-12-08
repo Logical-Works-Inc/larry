@@ -23,6 +23,8 @@ use std::time::Duration;
 mod coverage;
 #[path = "support/deadline.rs"]
 mod deadline;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/larry_cli.rs"]
 mod larry_cli;
 #[path = "support/larry_guard.rs"]

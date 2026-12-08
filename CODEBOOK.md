@@ -22,7 +22,8 @@ part, linked here. A seeded sim file is named in the row of the module it drives
 - [contracts](/docs/codebook/contracts.md): `larry::contracts`, a module of the one crate (ADR 0253)
 - [runtime](/docs/codebook/runtime.md): `larry::runtime` (ADR 0253): the tick, the journal, its file, what a record holds, the rewrite of that file and the answers of retired runs
 - [executor](/docs/codebook/executor.md): `larry exec`, terminal sessions and their skills, each effect gated (ADR 0201), the sealed report and its RFC 8785 bytes (ADR 0236), a person's withdrawal of a run, the ledger and its store connections reused per store (ADR 0252), confinement and the code mode sandbox; a session's drafts reach the person as the model writes (ADR 0239);
-  - a cut output is read back by its ref and compaction keeps pinned facts (ADR 0240); `embed::run` and `larry run` for another product (ADR 0241); a session's checkpoint before every step and `larry task` (ADR 0244); the recovery window by recorded attempts (ADR 0247); a dead run's evidence a row of the store under the tenant's row, byte and day quota (ADR 0257)
+  - a cut output is read back by its ref and compaction keeps pinned facts (ADR 0240); `embed::run` and `larry run` for another product (ADR 0241); a session's checkpoint before every step and `larry task` (ADR 0244); the recovery window by recorded attempts (ADR 0247); the adoption marks of gone state directories are pruned boundedly (ADR 0256)
+  - a dead run's evidence a row of the store under the tenant's row, byte and day quota (ADR 0257)
 - [model](/docs/codebook/model.md): the client, its routes and the wire of each kind, tool calls on all three (ADR 0238), every reply streamed and gathered per kind in `model/stream.rs` (ADR 0239)
 - [tui](/docs/codebook/tui.md): the terminal, its frame, the composer and its cursor, and sessions
 - [mcp and acp](/docs/codebook/mcp-acp.md)

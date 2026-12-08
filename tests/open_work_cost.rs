@@ -31,6 +31,10 @@ use larry_demo::runtime::payload::{IntentPayload, OutcomePayload, ReceiptPayload
 use larry_demo::runtime::projection::ProjectionBackend;
 use larry_demo::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
 
+#[path = "support/rss.rs"]
+mod rss;
+
+use rss::rss_kib;
 use support::admitted::admitted;
 use support::{Client, TestRuntime, clock, proposal, settings, submit, tenant};
 
@@ -99,7 +103,7 @@ fn restore_journal(
     let line = format!(
         "open-work-bench metric=restore entries={entries} us={:.1} peak_rss_kib={}\n",
         started.elapsed().as_secs_f64() * 1_000_000.0,
-        rss_kib()?,
+        rss_here()?,
     );
     std::io::stderr().lock().write_all(line.as_bytes())?;
     let epoch = restored.fence().epoch()?;
@@ -274,12 +278,26 @@ fn receipts(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>> {
         .collect::<Result<_, _>>()?;
     restore_journal(journal, ScriptedOwner::scripted(outcomes))
 }
-fn rss_kib() -> Result<u64, Box<dyn std::error::Error>> {
-    let pid = std::process::id().to_string();
-    let output = std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()?;
-    Ok(String::from_utf8(output.stdout)?.trim().parse()?)
+/// Reads the calling process's resident set through the shared probe.
+fn rss_here() -> Result<u64, Box<dyn std::error::Error>> {
+    rss_kib(&std::process::id().to_string())
+}
+
+/// The sampler reads the process it runs in: a live pid has a resident set in KiB, and a pid no
+/// process holds is an error, like a `ps` that reports nothing (larry#415). It lives here, in
+/// the one binary that samples per operation, not in `support`, which every binary mounts.
+#[test]
+fn rss_kib_names_the_calling_process() -> Result<(), Box<dyn std::error::Error>> {
+    let rss = rss_here()?;
+    assert!(
+        rss > 0 && rss < 10_000_000,
+        "a test process holds KiB, not bytes and not nothing: {rss}"
+    );
+    assert!(
+        rss_kib("999999999").is_err(),
+        "a pid no process holds is refused"
+    );
+    Ok(())
 }
 
 fn percentile(samples: &[Duration], rank: usize) -> Result<f64, Box<dyn std::error::Error>> {
@@ -307,7 +325,7 @@ fn measure(
         let started = Instant::now();
         operation(index)?;
         samples.push(started.elapsed());
-        peak_rss = peak_rss.max(rss_kib()?);
+        peak_rss = peak_rss.max(rss_here()?);
     }
     samples.sort();
     let line = format!(

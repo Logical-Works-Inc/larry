@@ -602,9 +602,11 @@ fn sim_every_stateless_frame_gets_the_reference_verdict_for_every_seed() -> Test
 fn sim_a_long_task_delays_no_reply_and_replies_keep_frame_order() -> TestResult {
     let state = sim_tree::scratch("mcp-reader")?;
     let directory = state.to_str().ok_or("a UTF-8 scratch")?.to_owned();
+    let key = sim_tree::key_file(&state)?.display().to_string();
     let settings = Settings::from_env(move |name| match name {
         "LARRY_STATE_DIR" => Some(directory.clone()),
         "PATH" => Some(String::from("/usr/bin:/bin")),
+        "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })?;
     let executor = Executor::Connected(Box::new(settings));

@@ -20,6 +20,8 @@ mod http_wire;
 mod init;
 #[path = "e2e_journey/input.rs"]
 mod input;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/journey.rs"]
 mod journey;
 #[path = "support/larry_cli.rs"]

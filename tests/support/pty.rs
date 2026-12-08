@@ -22,6 +22,7 @@ pub(crate) type Journey<T = ()> = Result<T, Box<dyn std::error::Error>>;
 pub(crate) mod deadline;
 
 use crate::coverage::forward as forward_profile;
+use crate::journal_key;
 
 /// The directories the tool lookup searches, in the order it prefers them: the places `sh`,
 /// `git`, `script`, `stty`, `cp` and `sleep` live on macOS, Linux, Homebrew and NixOS. The host's
@@ -384,6 +385,7 @@ impl<'scope> Pty<'scope> {
         for &(name, ref value) in env {
             command.env(name, value);
         }
+        journal_key::keyed_command(&mut command, env)?;
         forward_profile(&mut command);
         let mut child = command
             .env("TERM", "xterm-256color")
