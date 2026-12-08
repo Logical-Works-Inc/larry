@@ -14,19 +14,19 @@ mod support;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{
     CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId,
 };
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_demo::runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersionRange};
-use larry_demo::runtime::{
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
+use lgwks_larry::runtime::protocol::{ProtocolCapability, ProtocolOffer, ProtocolVersionRange};
+use lgwks_larry::runtime::{
     Question, QuestionError, Runtime, RuntimeSettings, Subject, TickItem, restore,
 };
 
@@ -45,7 +45,7 @@ const MAX_TENANTS: usize = 2;
 const RUN_SHARE: usize = 4;
 const MAX_QUESTIONS: usize = 4;
 const QUESTION_SHARE: usize = 2;
-const READY_WORK: usize = larry_demo::runtime::MAX_READY_WORK;
+const READY_WORK: usize = lgwks_larry::runtime::MAX_READY_WORK;
 const READY_SHARE: usize = 128;
 /// The share a sealed run must free in the eviction drive (four tenants).
 const SEALED_TENANTS: usize = 4;

@@ -10,21 +10,21 @@ mod support;
 
 use std::collections::BTreeSet;
 
-use larry_demo::contracts::authority::{BudgetUnit, Scope};
-use larry_demo::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{CommandId, OperationId, RunId, TenantId};
-use larry_demo::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
-use larry_demo::runtime::consumer::{
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
+use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{CommandId, OperationId, RunId, TenantId};
+use lgwks_larry::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
+use lgwks_larry::runtime::consumer::{
     Consumer, ConsumerCursor, ConsumerLimits, CursorError, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
 };
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::Journal;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_demo::runtime::protocol::ProtocolError;
-use larry_demo::runtime::{Runtime, RuntimeSettings, TickItem};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::Journal;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
+use lgwks_larry::runtime::protocol::ProtocolError;
+use lgwks_larry::runtime::{Runtime, RuntimeSettings, TickItem};
 
 use seed::step;
 use sim_kit::{Offer, Sim, offer_runs, read_work, reader, replay, work};
@@ -70,7 +70,7 @@ fn steer_settings() -> RuntimeSettings {
 fn steer_runtime(
     journal: Option<Journal>,
 ) -> Result<Runtime<FoldProjection, ScriptedOwner>, Box<dyn std::error::Error>> {
-    use larry_demo::runtime::{Runtime as LiveRuntime, restore};
+    use lgwks_larry::runtime::{Runtime as LiveRuntime, restore};
     Ok(match journal {
         Some(journal) => restore(
             steer_settings(),
@@ -136,7 +136,7 @@ fn sim_bounds_journal_full_reports_ceiling() -> Outcome {
     replay(0_u64..4, |_| -> Sim<(usize, usize)> {
         let mut capped = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         capped.journal_capacity = 6;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             capped,
             ScriptedOwner::scripted([succeeded(operation(1))]),
             support::clock()?,
@@ -160,7 +160,7 @@ fn sim_bounds_retained_entries_never_exceed_ceiling() -> Outcome {
     replay(4_u64..8, |_| -> Sim<usize> {
         let mut capped = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         capped.journal_capacity = 32;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             capped,
             ScriptedOwner::scripted([succeeded(operation(2))]),
             support::clock()?,
@@ -181,7 +181,7 @@ fn sim_bounds_run_table_refuses_past_ceiling() -> Outcome {
         let mut capped = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         capped.run_capacity = 1;
         let mut runtime: TestRuntime =
-            larry_demo::runtime::Runtime::new(capped, ScriptedOwner::new(), support::clock()?)?;
+            lgwks_larry::runtime::Runtime::new(capped, ScriptedOwner::new(), support::clock()?)?;
         let first = read_work(3, 1, ReconciliationStrategy::IdempotentRetrySafe);
         runtime.offer(3, &first)?;
         assert!(
@@ -201,7 +201,7 @@ fn sim_bounds_run_table_refuses_past_ceiling() -> Outcome {
         assert_state(
             runtime.projection(),
             run(3),
-            larry_demo::contracts::state::RunState::Reconciling,
+            lgwks_larry::contracts::state::RunState::Reconciling,
         )?;
         Ok(bound_counts(&runtime))
     })
@@ -213,7 +213,7 @@ fn sim_bounds_per_tick_admission_gated() -> Outcome {
     replay(12_u64..16, |_| -> Sim<(usize, usize)> {
         let mut gated = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         gated.max_runs_per_tick = 1;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             gated,
             ScriptedOwner::scripted([succeeded(operation(5)), succeeded(operation(6))]),
             support::clock()?,
@@ -281,7 +281,7 @@ fn sim_bounds_second_effect_on_open_run_refused() -> Outcome {
         assert_state(
             runtime.projection(),
             run(8),
-            larry_demo::contracts::state::RunState::Reconciling,
+            lgwks_larry::contracts::state::RunState::Reconciling,
         )?;
         let second = work(8, 1, 9, 1, ReconciliationStrategy::Queryable);
         runtime.offer(9, &second)?;
@@ -309,7 +309,7 @@ fn sim_bounds_second_effect_on_completed_run_refused() -> Outcome {
         assert_state(
             runtime.projection(),
             run(10),
-            larry_demo::contracts::state::RunState::Completed,
+            lgwks_larry::contracts::state::RunState::Completed,
         )?;
         let second = work(10, 1, 11, 1, ReconciliationStrategy::IdempotentRetrySafe);
         runtime.offer(11, &second)?;
@@ -328,7 +328,7 @@ fn sim_bounds_second_effect_on_completed_run_refused() -> Outcome {
 /// Cell 05: the projection counts one reserved effect for the run, zero elsewhere.
 #[test]
 fn sim_bounds_effect_count_tracks_reserved_effects() -> Outcome {
-    use larry_demo::runtime::restore;
+    use lgwks_larry::runtime::restore;
     replay(22_u64..24, |_| -> Sim<(usize, usize)> {
         let mut runtime: TestRuntime =
             reader(ScriptedOwner::scripted([succeeded(operation(12))]), 100)?;
@@ -451,7 +451,7 @@ fn sim_bounds_full_to_capacity_restores() -> Outcome {
     replay(36_u64..40, |_| -> Sim<usize> {
         let mut capped = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         capped.journal_capacity = 32;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             capped,
             ScriptedOwner::scripted([succeeded(operation(9))]),
             support::clock()?,
@@ -517,7 +517,7 @@ fn sim_bounds_foreign_traffic_cannot_overflow_window() -> Outcome {
 /// Cell 05: zero budget denies before any bound is approached.
 #[test]
 fn sim_bounds_zero_budget_denies_first() -> Outcome {
-    use larry_demo::contracts::replay::DenialReason;
+    use lgwks_larry::contracts::replay::DenialReason;
     replay(46_u64..50, |_| -> Sim<(usize, usize)> {
         let mut runtime: TestRuntime = reader(ScriptedOwner::new(), 0)?;
         let body = read_work(10, 1, ReconciliationStrategy::Queryable);
@@ -558,7 +558,7 @@ fn sim_bounds_zero_per_tick_admits_nothing() -> Outcome {
     replay(54_u64..58, |_| -> Sim<(usize, usize)> {
         let mut gated = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         gated.max_runs_per_tick = 0;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             gated,
             ScriptedOwner::scripted([succeeded(operation(12))]),
             support::clock()?,
@@ -582,7 +582,7 @@ fn sim_bounds_second_tick_reports_same_ceiling() -> Outcome {
     replay(58_u64..62, |_| -> Sim<usize> {
         let mut capped = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         capped.journal_capacity = 4;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             capped,
             ScriptedOwner::scripted([succeeded(operation(13))]),
             support::clock()?,
@@ -642,7 +642,7 @@ fn sim_bounds_seeded_capacities_replay_shape() -> Outcome {
         let capacity = 6_usize.saturating_add(usize::try_from(bound_seed(&mut random) & 7)?);
         let mut capped = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         capped.journal_capacity = capacity;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             capped,
             ScriptedOwner::scripted([succeeded(operation(14))]),
             support::clock()?,

@@ -6,8 +6,8 @@
 use std::ffi::{OsStr, OsString};
 use std::process::ExitCode;
 
-use larry_demo::executor::{ExecError, process_env};
-use larry_demo::serve::ServeError;
+use lgwks_larry::executor::{ExecError, process_env};
+use lgwks_larry::serve::ServeError;
 
 use super::{Failed, Refusal, print_line, ran, write_line};
 
@@ -16,10 +16,10 @@ use super::{Failed, Refusal, print_line, ran, write_line};
 /// tenants hold a key in `LARRY_STATE_DIR`, then serve until SIGTERM or SIGINT and exit 0.
 fn serve_once() -> Result<(), Failed<ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
-    let settings = larry_demo::serve::Settings::from_env(read).map_err(Failed::Run)?;
+    let settings = lgwks_larry::serve::Settings::from_env(read).map_err(Failed::Run)?;
     let env = process_env().map_err(Failed::Env)?;
-    larry_demo::serve::run(settings, env, |origin, keyed| {
-        let path = larry_demo::serve::HEALTH_PATH;
+    lgwks_larry::serve::run(settings, env, |origin, keyed| {
+        let path = lgwks_larry::serve::HEALTH_PATH;
         let line = lgwks_std::json::json!({
             "serving": origin,
             "health": format!("{origin}{path}"),
@@ -35,7 +35,7 @@ fn serve_once() -> Result<(), Failed<ServeError>> {
 /// as JSON; only its digest is kept in `LARRY_STATE_DIR`.
 fn serve_key_once(tenant: &str) -> Result<(), Failed<ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
-    let key = larry_demo::serve::issue_key(read, tenant).map_err(Failed::Run)?;
+    let key = lgwks_larry::serve::issue_key(read, tenant).map_err(Failed::Run)?;
     let line = lgwks_std::json::json!({
         "tenant": tenant,
         "key": key,
@@ -48,7 +48,7 @@ fn serve_key_once(tenant: &str) -> Result<(), Failed<ServeError>> {
 /// running serve refuses it from its next SIGHUP and a stopped one at its next start.
 fn serve_revoke_once(tenant: &str) -> Result<(), Failed<ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
-    larry_demo::serve::revoke_key(read, tenant).map_err(Failed::Run)?;
+    lgwks_larry::serve::revoke_key(read, tenant).map_err(Failed::Run)?;
     let line = lgwks_std::json::json!({
         "tenant": tenant,
         "revoked": true,
@@ -62,7 +62,7 @@ fn serve_revoke_once(tenant: &str) -> Result<(), Failed<ServeError>> {
 fn serve_provision_once(root: &str) -> Result<(), ExecError> {
     let read = process_env()?;
     let policy = read("LARRY_POLICY").ok_or(ExecError::PolicyUnset)?;
-    larry_demo::executor::provision_tenant(read, &policy, &[std::path::Path::new(root)])?;
+    lgwks_larry::executor::provision_tenant(read, &policy, &[std::path::Path::new(root)])?;
     print_line(&format!("provisioned executor tenant root {root}"))
 }
 

@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 
-use larry_demo::executor::{ExecError, process_env, running_tasks, withdraw_task};
+use lgwks_larry::executor::{ExecError, process_env, running_tasks, withdraw_task};
 use lgwks_macros::Error;
 
 use super::{Refusal, print_line, ran};

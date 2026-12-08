@@ -18,12 +18,12 @@ mod support;
 
 use std::path::Path;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::effect::{MAX_EFFECT_ATTEMPTS, ReconciliationStrategy};
-use larry_demo::contracts::event::EventKind;
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::restore;
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::effect::{MAX_EFFECT_ATTEMPTS, ReconciliationStrategy};
+use lgwks_larry::contracts::event::EventKind;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::restore;
 
 use sim_kit::{JOURNAL_KEY, Offer, Sim, fresh_journal, read_work, reader, remove, replay};
 use support::{TestRuntime, clock, operation, settings};

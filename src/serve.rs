@@ -248,9 +248,13 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
                     .to_string()
                     .into_bytes(),
                 Route::Metrics => observed.metrics(who.as_str()),
-                // A submit, a receipt ask and a workspace ask are answered on the command
-                // pool, by `submit`.
-                Route::Tasks | Route::Receipts | Route::Receipt | Route::Workspace => Vec::new(),
+                // A submit, a cancel, a receipt ask and a workspace ask are answered on
+                // the command pool, by `submit`.
+                Route::Tasks
+                | Route::Cancel
+                | Route::Receipts
+                | Route::Receipt
+                | Route::Workspace => Vec::new(),
             };
             vec![Effect::reply(200, body)]
         }

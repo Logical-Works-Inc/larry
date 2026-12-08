@@ -4,11 +4,11 @@
 use std::cell::Cell;
 use std::time::Instant;
 
-use larry_demo::contracts::authority::Grant;
-use larry_demo::contracts::effect::{EffectIntent, TerminalReceipt};
-use larry_demo::contracts::event::Event;
-use larry_demo::contracts::replay::{EffectRequest, ReplayRecord};
-use larry_demo::runtime::projection::{EffectPhase, FoldProjection};
+use lgwks_larry::contracts::authority::Grant;
+use lgwks_larry::contracts::effect::{EffectIntent, TerminalReceipt};
+use lgwks_larry::contracts::event::Event;
+use lgwks_larry::contracts::replay::{EffectRequest, ReplayRecord};
+use lgwks_larry::runtime::projection::{EffectPhase, FoldProjection};
 
 use super::*;
 

@@ -147,12 +147,14 @@ pub struct Runtime<P, O> {
     /// Host-supplied snapshots and resource bounds.
     settings: RuntimeSettings,
     /// Budget not yet reserved by recorded intents, one counter per tenant
-    /// (larry#208).
+    /// that still holds a tracked run and has reserved an effect (larry#208).
     ///
-    /// A tenant enters when one of its runs is tracked and keeps its counter
-    /// after its runs retire, so no budget returns (larry#489), and one
-    /// tenant's spend never refuses another tenant's effect. `restore` seeds a
-    /// counter for every tenant a recorded intent spent from.
+    /// A counter is written when one of the tenant's runs reserves an effect
+    /// and leaves with its last tracked run, so the map stays bounded by the
+    /// run table and not by tenants ever seen (larry#864). What a retired
+    /// tenant's runs spent stays in the journal's retired store, and
+    /// [`Runtime::remaining_budget`] reads the remainder from it, so no budget
+    /// returns (larry#489).
     budgets: BTreeMap<TenantId, u64>,
     /// Tenant ownership of tracked runs.
     runs: BTreeMap<RunId, RunLive>,
@@ -316,14 +318,29 @@ where
 
     /// The budget `tenant` still has unreserved (larry#208).
     ///
-    /// A tenant no run has been tracked for has reserved nothing, so it reads
-    /// the whole initial budget; no counter is invented for it.
+    /// A tenant with no live counter reads its initial budget less what its
+    /// retired runs spent, which the journal's retired store keeps, so a
+    /// returning tenant pays for what it spent before and no budget returns
+    /// (larry#489, larry#864). No counter is invented for it.
     #[must_use]
     pub fn remaining_budget(&self, tenant: TenantId) -> u64 {
         match self.budgets.get(&tenant) {
             Some(&budget) => budget,
-            None => self.settings.initial_budget,
+            None => self.retired_remainder(tenant),
         }
+    }
+
+    /// The remainder a tenant with no live counter reads: its initial budget
+    /// less what its retired runs spent, which the journal's retired store
+    /// keeps across the retirement (larry#489).
+    fn retired_remainder(&self, tenant: TenantId) -> u64 {
+        // A tenant the retired store never recorded spent nothing: the absence
+        // is the fact, not a missing value to substitute.
+        let spent = match self.journal.retired().spent().get(&tenant) {
+            Some(&spent) => spent,
+            None => 0,
+        };
+        self.settings.initial_budget.saturating_sub(spent)
     }
 
     /// Runs one bounded, deterministic tick.
@@ -593,15 +610,6 @@ where
     };
 
     let mut live: BTreeMap<OperationId, LiveEffect> = BTreeMap::new();
-    // One counter per tenant (larry#208): every recorded intent's cost is spent
-    // from the tenant its own event named, so a restart keeps each tenant's own
-    // remainder instead of one pooled balance. A tenant the journal never let
-    // reserve is absent, and reads its whole initial budget.
-    let budgets: BTreeMap<TenantId, u64> = projection
-        .reserved_by_tenant()
-        .into_iter()
-        .map(|(tenant, spent)| (tenant, settings.initial_budget.saturating_sub(spent)))
-        .collect();
     let leases = retry::leases(projection.authorizations());
     // The reconciliation budget is not journaled either (larry#332): every
     // `Unknown` record is one pass a strategy that can neither query nor retry
@@ -694,6 +702,18 @@ where
         );
     }
     let (runs, run_counts, cancelling) = restored_run_tables(&projection)?;
+    // One counter per tenant that still holds a tracked run (larry#208,
+    // larry#864): every recorded intent's cost is spent from the tenant its own
+    // event named, and the recorded spend includes what the tenant's retired
+    // runs spent, so a live counter is the remainder it had before the restart.
+    // A tenant the table no longer holds gets no counter and reads its retired
+    // remainder, so a restore does not grow the map with tenants ever seen.
+    let budgets: BTreeMap<TenantId, u64> = projection
+        .reserved_by_tenant()
+        .into_iter()
+        .filter(|held| run_counts.contains_key(&held.0))
+        .map(|(tenant, spent)| (tenant, settings.initial_budget.saturating_sub(spent)))
+        .collect();
 
     Ok(Runtime {
         journal,

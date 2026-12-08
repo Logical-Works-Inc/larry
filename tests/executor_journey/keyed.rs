@@ -14,8 +14,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use larry_demo::runtime::journal::{Journal, JournalKey};
 use lgwks_bot::kernel::journal::RecordJournal;
+use lgwks_larry::runtime::journal::{Journal, JournalKey};
 
 use crate::exec_cli::deadline::await_fifo_writer;
 use crate::exec_cli::{

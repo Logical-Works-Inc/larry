@@ -309,7 +309,7 @@ fn write_receipt(
         "ci_script": "cargo local-ci",
     });
     fs::create_dir_all(dir).map_err(failed)?;
-    larry_demo::replace_file(dir, RECEIPT, format!("{receipt}\n").as_bytes())
+    lgwks_larry::replace_file(dir, RECEIPT, format!("{receipt}\n").as_bytes())
         .map_err(|(path, cause)| LocalCiError::Receipt { path, cause })?;
     Ok(path)
 }
@@ -409,12 +409,10 @@ fn main() -> ExitCode {
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            if larry_demo::diagnose("local-ci", &error.to_string()).is_err() {
-                return ExitCode::FAILURE;
-            }
-            ExitCode::FAILURE
-        }
+        // The exit is the failure itself, not whether stderr took the line: both arms are FAILURE.
+        Err(error) => match lgwks_larry::diagnose("local-ci", &error.to_string()) {
+            Ok(()) | Err(_) => ExitCode::FAILURE,
+        },
     }
 }
 

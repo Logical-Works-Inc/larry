@@ -8,13 +8,13 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use larry_demo::contracts::authority::{BudgetUnit, Scope};
-use larry_demo::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::FoldProjection;
-use larry_demo::runtime::{Runtime, RuntimeSettings};
 use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
+use lgwks_larry::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::FoldProjection;
+use lgwks_larry::runtime::{Runtime, RuntimeSettings};
 
 /// The instant the runtime is built at, in seconds since 1970.
 const BUILT: u64 = 1_700_000_000;

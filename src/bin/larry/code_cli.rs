@@ -7,8 +7,8 @@ use std::num::ParseIntError;
 use std::process::ExitCode;
 use std::string::FromUtf8Error;
 
-use larry_demo::executor::ExecError;
-use larry_demo::executor::code::{
+use lgwks_larry::executor::ExecError;
+use lgwks_larry::executor::code::{
     Bounds, CodeEnd, CodeError, CodeRun, CodeTools, ToolRefused, run_code,
 };
 use lgwks_macros::Error;
@@ -46,7 +46,7 @@ enum CodeDoor {
     Text(#[source] FromUtf8Error),
     /// The host's clock reads before the Unix epoch, so no wall bound can be timed.
     #[error("code clock: {0}")]
-    Clock(#[source] larry_demo::runtime::error::RuntimeError),
+    Clock(#[source] lgwks_larry::runtime::error::RuntimeError),
     /// The sandbox could not start.
     #[error("code: {0}")]
     Sandbox(#[source] CodeError),
@@ -64,7 +64,7 @@ fn returned(run: &CodeRun) -> bool {
 fn code_once(seed: u64) -> Result<bool, CodeDoor> {
     let bytes = read_stdin(PROGRAM_LIMIT).map_err(CodeDoor::Input)?;
     let program = String::from_utf8(bytes).map_err(CodeDoor::Text)?;
-    let clock = larry_demo::runtime::live_clock().map_err(CodeDoor::Clock)?;
+    let clock = lgwks_larry::runtime::live_clock().map_err(CodeDoor::Clock)?;
     let run = run_code(
         &program,
         seed,

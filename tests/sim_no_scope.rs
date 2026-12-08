@@ -6,19 +6,19 @@
 
 mod support;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::Command;
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::error::AuthorityError;
-use larry_demo::contracts::event::{Event, EventKind};
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::CommandRefusal;
-use larry_demo::runtime::projection::ProjectionBackend;
-use larry_demo::runtime::protocol::{ProtocolCapability, ProtocolOffer};
-use larry_demo::runtime::{TickItem, restore};
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::Command;
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::error::AuthorityError;
+use lgwks_larry::contracts::event::{Event, EventKind};
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::CommandRefusal;
+use lgwks_larry::runtime::projection::ProjectionBackend;
+use lgwks_larry::runtime::protocol::{ProtocolCapability, ProtocolOffer};
+use lgwks_larry::runtime::{TickItem, restore};
 use lgwks_std::json::Value;
 
 use support::{

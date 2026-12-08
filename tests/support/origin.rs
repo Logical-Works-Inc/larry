@@ -23,7 +23,7 @@ pub(crate) fn fixture() -> Result<(TempDir, TempDir), Box<dyn Error>> {
     let state = TempDir::new()?;
     let origin = TempDir::new()?;
     origin_repo(origin.path())?;
-    larry_demo::executor::provision_tenant(
+    lgwks_larry::executor::provision_tenant(
         |name| (name == "LARRY_STATE_DIR").then(|| state.path().to_string_lossy().into_owned()),
         "file.read,file.write,process.spawn,model.invoke,model.command,net.egress",
         &[origin.path()],

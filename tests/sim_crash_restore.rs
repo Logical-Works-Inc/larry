@@ -16,18 +16,18 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::CommandAcceptance;
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{ContentDigest, TenantId};
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
-use larry_demo::runtime::projection::replay_authorizations;
-use larry_demo::runtime::restore;
 use lgwks_bot::kernel::journal::JournalError;
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::CommandAcceptance;
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{ContentDigest, TenantId};
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
+use lgwks_larry::runtime::projection::replay_authorizations;
+use lgwks_larry::runtime::restore;
 use sim_kit::{
     JOURNAL_KEY, Offer, Sim, dispatch, fresh_journal, read_work, reader, remove, reopen, replay,
     trace, work,

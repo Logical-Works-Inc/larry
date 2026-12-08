@@ -12,8 +12,8 @@ use std::io;
 use std::num::TryFromIntError;
 use std::time::Duration;
 
-use larry_demo::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
 use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
 use lgwks_std::hash::Hasher;
 use lgwks_std::retry::RetryPolicy;
 use lgwks_std::seeded::{DrawError, Seeded};

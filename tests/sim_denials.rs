@@ -11,12 +11,12 @@ mod support;
 
 use std::time::{Duration, SystemTime};
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::ContentDigest;
-use larry_demo::contracts::replay::DenialReason;
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::ContentDigest;
+use lgwks_larry::contracts::replay::DenialReason;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, reopen, replay, trace};
@@ -460,11 +460,11 @@ fn sim_denials_coverage_matches_the_reference_rule_for_every_seed() {
         let required = subset(&mut state);
         let policy = subset(&mut state);
         let capabilities = subset(&mut state);
-        let request = larry_demo::contracts::replay::EffectRequest::new(
+        let request = lgwks_larry::contracts::replay::EffectRequest::new(
             operation(30),
             required.clone(),
             1,
-            larry_demo::contracts::authority::BudgetUnit::Requests,
+            lgwks_larry::contracts::authority::BudgetUnit::Requests,
             SystemTime::UNIX_EPOCH + Duration::from_secs(100),
         );
         let request = match request {
@@ -476,29 +476,29 @@ fn sim_denials_coverage_matches_the_reference_rule_for_every_seed() {
                 assert!(required.is_empty(), "seed {seed}: {refused}");
                 assert_eq!(
                     refused,
-                    larry_demo::contracts::error::AuthorityError::NoScope,
+                    lgwks_larry::contracts::error::AuthorityError::NoScope,
                     "seed {seed}"
                 );
                 unscoped = unscoped.saturating_add(1);
                 continue;
             }
         };
-        let pinned = larry_demo::contracts::replay::PinnedInputs::new(
+        let pinned = lgwks_larry::contracts::replay::PinnedInputs::new(
             request,
-            larry_demo::contracts::replay::PolicySnapshot::new(1, policy.clone()),
-            larry_demo::contracts::replay::BudgetSnapshot::new(
+            lgwks_larry::contracts::replay::PolicySnapshot::new(1, policy.clone()),
+            lgwks_larry::contracts::replay::BudgetSnapshot::new(
                 10,
-                larry_demo::contracts::authority::BudgetUnit::Requests,
+                lgwks_larry::contracts::authority::BudgetUnit::Requests,
             ),
-            larry_demo::contracts::replay::CapabilitySnapshot::new(capabilities.clone()),
-            larry_demo::contracts::replay::ValiditySnapshot::new(
+            lgwks_larry::contracts::replay::CapabilitySnapshot::new(capabilities.clone()),
+            lgwks_larry::contracts::replay::ValiditySnapshot::new(
                 SystemTime::UNIX_EPOCH + Duration::from_secs(10_000),
             ),
         );
         let decided = pinned.decide();
         let expected = match reference(&required, &policy, &capabilities) {
-            Some(reason) => larry_demo::contracts::replay::Decision::Denied { reason },
-            None => larry_demo::contracts::replay::Decision::Authorized,
+            Some(reason) => lgwks_larry::contracts::replay::Decision::Denied { reason },
+            None => lgwks_larry::contracts::replay::Decision::Authorized,
         };
         assert_eq!(
             decided, expected,
@@ -516,7 +516,7 @@ fn sim_denials_coverage_matches_the_reference_rule_for_every_seed() {
         .filter(|verdict| {
             matches!(
                 verdict,
-                larry_demo::contracts::replay::Decision::Denied { .. }
+                lgwks_larry::contracts::replay::Decision::Denied { .. }
             )
         })
         .count();

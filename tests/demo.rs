@@ -1,13 +1,13 @@
 //! Integration journeys for the fixture domain: the published JSON view, the
-//! rejection contract, and session isolation. These drive `larry_demo`
-//! directly; the shipped driver has `tests/demo_journey.rs` and the native
-//! surface its real-PTY suite in `tests/e2e_journey.rs`.
+//! rejection contract, and session isolation. These drive the library's
+//! fixture module directly; the shipped driver has `tests/demo_journey.rs` and
+//! the native surface its real-PTY suite in `tests/e2e_journey.rs`.
 
 #[path = "support/json_at.rs"]
 mod json_at;
 use json_at::At;
 
-use larry_demo::demo::{Demo, MAX_INPUT, Rejected};
+use lgwks_larry::demo::{Demo, MAX_INPUT, Rejected};
 use lgwks_std::json::{self, Value};
 
 /// Read the public snapshot, propagating either serialization failure.

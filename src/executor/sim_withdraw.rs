@@ -14,14 +14,14 @@ use std::sync::mpsc;
 use lgwks_std::json::{Value, json};
 use lgwks_std::seeded::Seeded;
 
-use super::{Ledger, WITHDRAWN, Withdrawal, running_tasks, withdraw_task};
+use super::{Ledger, WITHDRAWN, Withdrawal, running_tasks, withdraw_keyed, withdraw_task};
 use crate::executor::body::{TaskRun, finish_task, prepare_task};
 use crate::executor::gate::{Gate, Subject, admit_then, required_scopes};
 use crate::executor::prepared::prepare;
-use crate::executor::recovery::{JOURNALS_DIR, RunLock};
+use crate::executor::recovery::{JOURNALS_DIR, RunLock, journal_path};
 use crate::executor::sim_tree::{Scratch, Shape, origin, path_env, scratch, settings};
 use crate::executor::{
-    ExecError, Place, RunHooks, Settings, Task, Watch, identity, private_tree, run_command,
+    ExecError, Place, RunHooks, Settings, Shelves, Task, Watch, identity, private_tree, run_command,
 };
 use crate::sim_error::SimError;
 
@@ -187,6 +187,85 @@ fn sim_a_question_about_running_tasks_creates_no_store() -> TestResult {
     assert_eq!(running_tasks(operator(&state, "ada"))?, json!([]));
     assert!(!withdraw_task(operator(&state, "ada"), "run")?);
     assert!(!state.join("executor.db").try_exists()?);
+    Ok(())
+}
+
+/// A keyed cancel withdraws the run its own tenant's submit of that document names, and
+/// nothing of another tenant's: the foreign ask derives another id (larry#837, CWE-639).
+/// With no store it answers `None` and makes none.
+#[test]
+fn sim_ledger_runs_withdraw_keyed_marks_only_its_own_tenants_run() -> TestResult {
+    let state = scratch("withdraw-keyed")?;
+    let shelves = Shelves::default();
+    for seed in 0..8_u64 {
+        let text = format!(
+            r#"{{"repo":"/r","base":"HEAD","idempotency_key":"k-{seed}","acceptance":[["true"]]}}"#
+        );
+        let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
+        if seed == 0 {
+            assert_eq!(
+                withdraw_keyed(&shelves, operator(&state, "ada"), &task)?,
+                None
+            );
+            assert!(!state.join("executor.db").try_exists()?, "no store is made");
+            private_tree(&state, &[JOURNALS_DIR])?;
+        }
+        let (ledger, tenant, owner) =
+            Ledger::open_selected_on(Some(&shelves), &state, &operator(&state, "ada"))?;
+        let id = identity::run_id(&task, &tenant, |_| Ok(false))?;
+        let lock = RunLock::take(&state, &id)?;
+        row(&ledger, &state, &owner, &id).begin()?;
+        assert_eq!(
+            withdraw_keyed(&shelves, operator(&state, "bo"), &task)?,
+            None
+        );
+        assert!(
+            !row(&ledger, &state, &owner, &id).asked()?,
+            "seed {seed}: bo marks nothing"
+        );
+        let marked = withdraw_keyed(&shelves, operator(&state, "ada"), &task)?;
+        assert_eq!(marked.as_deref(), Some(id.as_str()), "seed {seed}");
+        assert!(
+            row(&ledger, &state, &owner, &id).asked()?,
+            "seed {seed}: ada's run is marked"
+        );
+        if let Some(lock) = lock {
+            lock.release()?;
+        }
+    }
+    Ok(())
+}
+
+/// A keyed run an earlier build filed under the unversioned digest still stands while its
+/// journal is there, so a keyed cancel marks that run, as its retry would keep it (larry#497,
+/// larry#837): deriving the version 8 id alone would miss a run the tenant can see.
+#[test]
+fn sim_ledger_runs_withdraw_keyed_marks_a_standing_unversioned_run() -> TestResult {
+    let state = scratch("withdraw-keyed-legacy")?;
+    let shelves = Shelves::default();
+    private_tree(&state, &[JOURNALS_DIR])?;
+    for seed in 0..4_u64 {
+        let text = format!(
+            r#"{{"repo":"/r","base":"HEAD","idempotency_key":"old-{seed}","acceptance":[["true"]]}}"#
+        );
+        let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
+        let (ledger, tenant, owner) =
+            Ledger::open_selected_on(Some(&shelves), &state, &operator(&state, "ada"))?;
+        let legacy = identity::run_id(&task, &tenant, |_| Ok(true))?;
+        assert_ne!(legacy, identity::run_id(&task, &tenant, |_| Ok(false))?);
+        File::create(journal_path(&state, &legacy))?;
+        let lock = RunLock::take(&state, &legacy)?;
+        row(&ledger, &state, &owner, &legacy).begin()?;
+        let marked = withdraw_keyed(&shelves, operator(&state, "ada"), &task)?;
+        assert_eq!(marked.as_deref(), Some(legacy.as_str()), "seed {seed}");
+        assert!(
+            row(&ledger, &state, &owner, &legacy).asked()?,
+            "seed {seed}"
+        );
+        if let Some(lock) = lock {
+            lock.release()?;
+        }
+    }
     Ok(())
 }
 

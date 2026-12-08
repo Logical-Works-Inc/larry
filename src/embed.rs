@@ -10,13 +10,12 @@
 //! # Example
 //!
 //! A host that lets the model read files and nothing else, and keeps the folder unchanged.
-//! The package is `lgwks_larry`; name it `larry` in your manifest:
-//! `larry = { package = "lgwks_larry", version = "0.0.5" }`.
+//! The package is `lgwks_larry`, and its library carries the same name:
+//! `lgwks_larry = { version = "0.0.5" }`.
 //!
 //! ```no_run
-//! # use larry_demo as larry;
-//! use larry::embed::{self, Event, Host};
-//! use larry::executor::{ExecError, Settings, process_env};
+//! use lgwks_larry::embed::{self, Event, Host};
+//! use lgwks_larry::executor::{ExecError, Settings, process_env};
 //!
 //! /// Says yes to reads only, and writes down how each step ended.
 //! struct ReadOnly {

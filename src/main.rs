@@ -1,5 +1,5 @@
 //! Line-oriented fixture driver, not the requested native AppCUI view.
-use larry_demo::demo::{Demo, MAX_INPUT};
+use lgwks_larry::demo::{Demo, MAX_INPUT};
 use lgwks_macros::Error;
 use std::io::{self, BufRead, Read, Write};
 

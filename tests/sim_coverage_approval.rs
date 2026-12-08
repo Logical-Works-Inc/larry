@@ -14,20 +14,20 @@ mod support;
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{
     CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId,
 };
-use larry_demo::contracts::replay::DenialReason;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::protocol::{
+use lgwks_larry::contracts::replay::DenialReason;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::protocol::{
     MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, PrincipalIssuer, ProtocolCapability, ProtocolOffer,
     ProtocolVersionRange,
 };
-use larry_demo::runtime::{Answer, Decision, Question, QuestionError, Subject, restore};
+use lgwks_larry::runtime::{Answer, Decision, Question, QuestionError, Subject, restore};
 use support::admitted::admitted;
 use support::{
     Client, TestRuntime, command_id, epoch, operation, proposal, run, runtime, settings, submit,
@@ -134,7 +134,7 @@ struct QuestionWorld {
     respondent: WorkerId,
     run: RunId,
     operation: OperationId,
-    body: larry_demo::runtime::payload::WorkProposal,
+    body: lgwks_larry::runtime::payload::WorkProposal,
     digest: ContentDigest,
     scopes: BTreeSet<Scope>,
     expiry: SystemTime,

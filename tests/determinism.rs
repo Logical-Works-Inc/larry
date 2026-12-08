@@ -8,20 +8,20 @@
 
 mod support;
 
-use larry_demo::contracts::authority::{Scope, SecurityEpoch};
-use larry_demo::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
-use larry_demo::contracts::event::{Event, EventKind};
-use larry_demo::contracts::ids::{ContentDigest, OperationId, RunId};
-use larry_demo::contracts::replay::replay_log;
-use larry_demo::contracts::state::{RunState, TransitionEvent};
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::TransitionPayload;
-use larry_demo::runtime::projection::{
+use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
+use lgwks_larry::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
+use lgwks_larry::contracts::event::{Event, EventKind};
+use lgwks_larry::contracts::ids::{ContentDigest, OperationId, RunId};
+use lgwks_larry::contracts::replay::replay_log;
+use lgwks_larry::contracts::state::{RunState, TransitionEvent};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::TransitionPayload;
+use lgwks_larry::runtime::projection::{
     EffectPhase, FoldProjection, ProjectionBackend, replay_authorizations,
 };
-use larry_demo::runtime::{Runtime, restore};
+use lgwks_larry::runtime::{Runtime, restore};
 
 use support::admitted::admitted;
 use support::{
@@ -100,7 +100,7 @@ fn sim_replay_is_identical_for_every_seed_and_its_cost_is_printed()
         );
         let mut rebuilt = FoldProjection::default();
         let started = std::time::Instant::now();
-        larry_demo::runtime::replay(&mut rebuilt, live.journal())?;
+        lgwks_larry::runtime::replay(&mut rebuilt, live.journal())?;
         samples.push(started.elapsed());
         assert_eq!(
             rebuilt.receipts(),
@@ -194,7 +194,7 @@ fn identical_inputs_produce_identical_journals() -> Result<(), Box<dyn std::erro
 /// Future strategy names must not turn into authorized dispatch or success.
 #[test]
 fn an_unknown_wire_strategy_is_refused_before_dispatch() -> Result<(), Box<dyn std::error::Error>> {
-    use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
+    use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
 
     let mut runtime = file_read_runtime(ScriptedOwner::scripted([succeeded(operation(1))]))?;
     let body = proposal(
@@ -256,7 +256,7 @@ fn replay_reproduces_the_projection_exactly() -> Result<(), Box<dyn std::error::
     rt.tick()?;
 
     let mut rebuilt = FoldProjection::default();
-    larry_demo::runtime::replay(&mut rebuilt, rt.journal())?;
+    lgwks_larry::runtime::replay(&mut rebuilt, rt.journal())?;
 
     assert_eq!(rebuilt.run_count(), rt.projection().run_count());
     for n in [1u8, 2] {
@@ -355,9 +355,9 @@ fn replay_holds_each_decision_against_its_own_budget_snapshot()
             .findings()
             .first()
             .ok_or("replay reported no finding")?,
-        larry_demo::contracts::replay::ReplayFinding::Diverged {
-            recorded: larry_demo::contracts::replay::Decision::Authorized,
-            rederived: larry_demo::contracts::replay::Decision::Denied { .. },
+        lgwks_larry::contracts::replay::ReplayFinding::Diverged {
+            recorded: lgwks_larry::contracts::replay::Decision::Authorized,
+            rederived: lgwks_larry::contracts::replay::Decision::Denied { .. },
             ..
         }
     ));
@@ -440,7 +440,7 @@ fn a_divergent_transition_is_refused() -> Result<(), Box<dyn std::error::Error>>
     let event = Event::new(
         tenant(1),
         run(1),
-        larry_demo::contracts::event::EventSequence::FIRST,
+        lgwks_larry::contracts::event::EventSequence::FIRST,
         Vec::new(),
         EventKind::StateTransition,
         bytes.into_boxed_slice(),
@@ -487,7 +487,7 @@ fn the_projection_is_discardable() -> Result<(), Box<dyn std::error::Error>> {
 
     // A fresh view over the same journal agrees with the live one.
     let mut fresh = FoldProjection::default();
-    larry_demo::runtime::replay(&mut fresh, rt.journal())?;
+    lgwks_larry::runtime::replay(&mut fresh, rt.journal())?;
 
     assert_eq!(fresh.run_state(run(1)), state_before);
     assert_eq!(rt.journal().len(), before);
@@ -503,7 +503,7 @@ fn the_projection_is_discardable() -> Result<(), Box<dyn std::error::Error>> {
 fn outcome_carries_the_operation_it_describes() {
     let intent = EffectIntent::new(
         admitted(
-            larry_demo::contracts::ids::EffectId::from_bytes,
+            lgwks_larry::contracts::ids::EffectId::from_bytes,
             *operation(3).as_bytes(),
         ),
         operation(3),
@@ -530,8 +530,8 @@ fn outcome_carries_the_operation_it_describes() {
 /// function of a totally ordered log rather than of a scheduler's whims.
 #[test]
 fn the_journal_refuses_an_out_of_order_append() -> Result<(), Box<dyn std::error::Error>> {
-    use larry_demo::contracts::error::SequenceError;
-    use larry_demo::contracts::event::EventSequence;
+    use lgwks_larry::contracts::error::SequenceError;
+    use lgwks_larry::contracts::event::EventSequence;
 
     let mut journal = Journal::new(64)?;
     let first = Event::new(
@@ -586,7 +586,7 @@ fn the_journal_refuses_an_out_of_order_append() -> Result<(), Box<dyn std::error
 /// journal and the projection could disagree with nothing reported.
 #[test]
 fn the_journal_hands_back_the_event_it_recorded() -> Result<(), Box<dyn std::error::Error>> {
-    use larry_demo::contracts::event::EventSequence;
+    use lgwks_larry::contracts::event::EventSequence;
 
     let mut journal = Journal::new(64)?;
     for (sequence, (event, from, to)) in [

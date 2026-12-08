@@ -436,10 +436,10 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
     // settles it as unknown and keeps the file; the body never runs again.
     // Source: write-ahead-log recovery (replay, truncate the torn tail) and the
     // RequiresHuman rule that an ambiguous reach is never retried blind.
-    use larry_demo::contracts::state::RunState;
-    use larry_demo::runtime::journal::Journal;
-    use larry_demo::runtime::projection::{FoldProjection, ProjectionBackend};
-    use larry_demo::runtime::replay;
+    use lgwks_larry::contracts::state::RunState;
+    use lgwks_larry::runtime::journal::Journal;
+    use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
+    use lgwks_larry::runtime::replay;
 
     let (state, origin) = fixture()?;
     let scratch = TempDir::new()?;

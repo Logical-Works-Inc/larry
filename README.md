@@ -55,7 +55,7 @@ expiry is never consent.
   - `larry limits`, `larry floor`, `larry withdraw` and `larry task`: a tenant's command limits (ADR 0181), the
     proof floor of a repository (ADR 0215), its running tasks (ADR 0221), each session's step checkpoint (ADR 0244).
   - `larry code` runs one stdin program in the code mode sandbox (ADR 0232); `larry model` one completion (`net.egress`).
-  - `larry run <instruction>`: no screen, JSON lines out, `y` on stdin runs; embed: `larry::embed::run` (ADR 0241, 0242).
+  - `larry run <instruction>`: no screen, JSON lines out, `y` on stdin runs; embed: `lgwks_larry::embed::run` (ADR 0241, 0242).
   - `larry route`: `add`, `list`, `remove`, `default` and `resolve` the routes a tenant owns: where its model
     calls go, which `LARRY_KEY_<TAG>_*` variable holds the key, and the country where the provider processes the
     data (ADR 0039, ADR 0085).
@@ -94,8 +94,8 @@ route `env`. With neither, a task with a goal is refused as `executor_not_connec
 
 ## Embed it
 
-Add `larry = { package = "lgwks_larry", version = "0.0.5" }`, implement `larry::embed::Host` (only `approve` is
-required) and call `larry::embed::run`. Each step runs in a confined copy, and the folder changes only when your
+Add `lgwks_larry = { version = "0.0.5" }`, implement `lgwks_larry::embed::Host` (only `approve` is
+required) and call `lgwks_larry::embed::run`. Each step runs in a confined copy, and the folder changes only when your
 host says yes. Read [Embed Larry](/docs/embedding.md); it also has the `larry run` line protocol for any other
 language. What each release changes: [the changelog](/docs/changelog.md).
 

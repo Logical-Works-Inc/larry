@@ -29,18 +29,18 @@ You get the same session as bare `larry` and `larry acp`, through one of two doo
 
 ## Rust
 
-Add the crate. The package is `lgwks_larry`; name it `larry` in your manifest.
+Add the crate. The package is `lgwks_larry`, and its library carries the same name.
 
 ```toml
 [dependencies]
-larry = { package = "lgwks_larry", version = "0.0.5" }
+lgwks_larry = { version = "0.0.5" }
 ```
 
 Write a host. Only `approve` is required.
 
 ```rust
-use larry::embed::{self, Host};
-use larry::executor::{ExecError, Settings, process_env};
+use lgwks_larry::embed::{self, Host};
+use lgwks_larry::executor::{ExecError, Settings, process_env};
 
 struct ReadOnly;
 
