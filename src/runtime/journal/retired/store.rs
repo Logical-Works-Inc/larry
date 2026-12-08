@@ -57,6 +57,10 @@ const IN_ORDER: &str = "SELECT kind, id, tenant, run, state, batch FROM answers 
 const FIND: &str = "SELECT kind, id, tenant, run, state FROM answers \
     WHERE kind = ?1 AND id = ?2 AND batch <= ?3";
 
+/// The rows of a batch a lost commit left behind, which the next batch
+/// replaces.
+const DELETE_PAST: &str = "DELETE FROM answers WHERE batch >= ?1";
+
 /// Separates this digest chain from every other use of the hash.
 const DOMAIN: &[u8] = b"larry.journal.retired.v1";
 
@@ -293,9 +297,10 @@ impl Store {
             let rows = self.lock()?;
             let change = Transaction::new_unchecked(&rows, TransactionBehavior::Immediate)
                 .map_err(refused)?;
-            change
-                .execute("DELETE FROM answers WHERE batch >= ?1", [batch])
-                .map_err(refused)?;
+            {
+                let mut delete = change.prepare_cached(DELETE_PAST).map_err(refused)?;
+                delete.execute([batch]).map_err(refused)?;
+            }
             {
                 let mut insert = change.prepare_cached(INSERT).map_err(refused)?;
                 for answer in &answers {
