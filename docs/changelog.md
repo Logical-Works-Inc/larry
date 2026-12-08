@@ -15,23 +15,20 @@ sources: [larry#910, larry#744, larry#862, larry#861, larry#917, larry#886, larr
 
 Newest first. Each entry says what you will notice, then where it came from.
 
+## Unreleased: one installed program, one public set of commands
+
+- `cargo install` builds only `larry`; `larry-demo`, `larry-local-ci`, `larry-rerank` and `larry eval` leave, the repository gates run as `cargo nextest` tests, and CI calls them. (Director 2026-12-02, #903, ADR 0260)
+
 ## 0.0.5 (2026-12-05): one crate, a serve door three times faster, the journal key kept
 
-Install with `cargo +1.100.0 install lgwks_larry --version 0.0.5 --locked`; embed with
-`larry = { package = "lgwks_larry", version = "0.0.5" }`.
+Install with `cargo +1.100.0 install lgwks_larry --version 0.0.5 --locked`; embed with `larry = { package = "lgwks_larry", version = "0.0.5" }`.
 
-- One crate: `lgwks_larry` carries the runtime and the contracts as `larry::runtime` and
-  `larry::contracts`; `lgwks_larry_runtime` and `lgwks_larry_contracts` stay at 0.0.4. (ADR 0253)
-- Faster: `larry serve` reuses its store connections per store. 10,000 submits on 4 cores: p50
-  18.7 to 5.8 ms, p99 95 to 36 ms, wall 14.4 to 4.7 s, peak RSS 58 to 31 MiB. (#910, ADR 0252)
-- Fixed: no confined command can read the host's journal key file: a key under a system root is
-  refused before anything runs, and a `PATH` directory holding it grants nothing. (#744)
-- Fixed: the runtime folds exactly the event its journal stored, and `Journal::record` returns
-  that `&Event`, not `()`. (#862)
-- Fixed: `RuntimeSettings::validate` refuses `max_runs_per_tick` past 65,536 by name; a zero tick,
-  offline bound or budget still builds a paused, fenced or spend-nothing host. (#861)
-- Contributors: `lgwks_deps` 9.1.1; `parking_lot` 0.12.5 leases connections, already in the lock
-  (gap logicalworks-crates#1212).
+- One crate: `lgwks_larry` carries the runtime and the contracts as `larry::runtime` and `larry::contracts`; `lgwks_larry_runtime` and `lgwks_larry_contracts` stay at 0.0.4. (ADR 0253)
+- Faster: `larry serve` reuses its store connections per store. 10,000 submits on 4 cores: p50 18.7 to 5.8 ms, p99 95 to 36 ms, wall 14.4 to 4.7 s, peak RSS 58 to 31 MiB. (#910, ADR 0252)
+- Fixed: no confined command can read the host's journal key file: a key under a system root is refused before anything runs, and a `PATH` directory holding it grants nothing. (#744)
+- Fixed: the runtime folds exactly the event its journal stored, and `Journal::record` returns that `&Event`, not `()`. (#862)
+- Fixed: `RuntimeSettings::validate` refuses `max_runs_per_tick` past 65,536 by name; a zero tick, offline bound or budget still builds a paused, fenced or spend-nothing host. (#861)
+- Contributors: `lgwks_deps` 9.1.1; `parking_lot` 0.12.5 leases connections, already in the lock (gap logicalworks-crates#1212).
 
 ## 0.0.4 (2026-12-02): checkpoints, a faster door, bounded questions and recovery
 

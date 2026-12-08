@@ -1,9 +1,34 @@
 //! The session's read step (larry#586): the model asks to read a file, the person
 //! approves it, and the model is shown the BLAKE3 digest an anchored edit will
 //! name. A path outside the session's copy is a typed refusal the model retries
-//! from, and neither read changes the folder.
+//! from, and neither read changes the folder. What the session's copy holds never
+//! takes the answer off the screen either (larry#814).
 
 use super::*;
+
+/// A folder holding a link ends a task with the model's answer on screen: the
+/// notice that the link was left as it is stands beside the answer, never in its
+/// place (larry#515, larry#814, CWE-59).
+#[test]
+fn tui_journey_a_secondary_fault_never_replaces_the_answer() -> Journey {
+    let (state, work) = fixture()?;
+    std::os::unix::fs::symlink("src/lib.rs", work.path().join("alias.rs"))?;
+    let ran = frame_in(
+        &state,
+        work,
+        scripted(814, &[r#"{"done":"answer-814 stands"}"#]),
+        Box::new(|pty, _, _| {
+            pty.wait_for(journey::READY)?;
+            pty.send("say hello\r")?;
+            pty.wait_for("not accepted")?;
+            pty.wait_for("answer-814")?;
+            pty.wait_for("the link")?;
+            Ok(())
+        }),
+    )?;
+    assert_exited(&ran.status, "Ctrl+C on an empty box exits 0");
+    Ok(())
+}
 
 /// A terminal session's command runs in a copy beneath the state directory, so
 /// `pwd` prints a host path: no request holds it, and the output still arrives

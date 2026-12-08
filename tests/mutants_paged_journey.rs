@@ -16,16 +16,16 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
-use std::process::Output;
 
 use mutants_case::{
-    Check, Run, child, judge, link, mutant, no_mutants, published, read, write_honest,
+    Check, Judged, Run, judge, judge_named, link, mutant, no_mutants, published, read, write_honest,
 };
 use rng::Rng;
 use temp_dir::TempDir;
 
-/// `gh run download <run> --repo <repo> --name <name> --dir <dir>`, from a directory.
-const GH: &str = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FAKE_LOG\"\n[ -e \"$FAKE_REMOTE/$7\" ] || exit 1\nexec /bin/cp -R \"$FAKE_REMOTE/$7\" \"$9\"\n";
+/// `gh run download <run> --repo <repo> --name <name> --dir <dir>`, from the run directory
+/// beside the `bin/` the script sits in.
+const GH: &str = "#!/bin/sh\nbase=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd)\nprintf '%s\\n' \"$*\" >> \"$base/asked.log\"\n[ -e \"$base/remote/$7\" ] || exit 1\nexec /bin/cp -R \"$base/remote/$7\" \"$9\"\n";
 /// The artifacts one page of the download holds.
 const PAGE: usize = 100;
 /// The refusal of a run name the verdict will not hand to `gh`.
@@ -72,23 +72,15 @@ impl Cut {
         })
     }
 
-    /// The shipped binary as the verdict job runs it, naming the judged run.
-    fn judge(&self, repo: &str, run: &str) -> Check<Output> {
-        let artifacts = self.dir.join("artifacts");
-        let jobs = self.dir.join("jobs.json");
-        Ok(child(&[
-            "mutants".as_ref(),
-            "verdict".as_ref(),
-            self.settings.as_os_str(),
-            artifacts.as_os_str(),
-            jobs.as_os_str(),
-        ])
-        .env("REPO", repo)
-        .env("RUN_ID", run)
-        .env("PATH", self.dir.join("bin"))
-        .env("FAKE_REMOTE", self.dir.join("remote"))
-        .env("FAKE_LOG", self.dir.join("asked.log"))
-        .output()?)
+    /// The library verdict as the verdict job runs it, naming the judged run and its `gh`.
+    fn judge(&self, repo: &str, run: &str) -> Judged {
+        judge_named(
+            &self.settings,
+            &self.dir,
+            repo,
+            run,
+            &self.dir.join("bin/gh"),
+        )
     }
 
     /// Each command line `gh` was run with.
@@ -111,7 +103,7 @@ impl Cut {
 }
 
 /// The last line the binary printed.
-fn last(output: &Output) -> Check<String> {
+fn last(output: &Judged) -> Check<String> {
     Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
         .last()
@@ -120,7 +112,7 @@ fn last(output: &Output) -> Check<String> {
 }
 
 /// Requires a refusal that names `why`, fail closed.
-fn refused(output: &Output, why: &str) -> Check {
+fn refused(output: &Judged, why: &str) -> Check {
     let said = String::from_utf8_lossy(&output.stderr);
     if output.status.code() != Some(1) || !said.contains(why) || !said.contains("(fail closed)") {
         return Err(format!("wanted {why:?}, got {:?}: {said}", output.status.code()).into());
@@ -161,7 +153,7 @@ fn the_verdict_fetches_the_artifacts_past_the_first_page() -> Check {
     };
     let cut = Cut::new(&run, &settings, &mut Rng(463))?;
     assert_eq!(cut.left_out.len(), 14, "56 shards upload 114 artifacts");
-    let output = cut.judge("Logical-Works-Inc/larry", "45502499188")?;
+    let output = cut.judge("Logical-Works-Inc/larry", "45502499188");
     assert!(
         output.status.success(),
         "{}",
@@ -202,7 +194,7 @@ fn sim_a_cut_download_gets_the_verdict_of_the_whole_run() -> Check {
         let path = write_honest(&whole_dir, &run, &settings)?;
         let whole = judge(&path, &whole_dir)?;
         let cut = Cut::new(&run, &settings, &mut rng)?;
-        let paged = cut.judge("a.b/c_d", "7")?;
+        let paged = cut.judge("a.b/c_d", "7");
         assert_eq!(
             (paged.status.code(), String::from_utf8_lossy(&paged.stdout)),
             (whole.status.code(), String::from_utf8_lossy(&whole.stdout)),
@@ -231,7 +223,7 @@ fn a_download_under_a_full_page_asks_nothing() -> Check {
         cut.dir.join("remote").join(name),
     )?;
     refused(
-        &cut.judge("o/r", "7")?,
+        &cut.judge("o/r", "7"),
         "9 outcomes artifacts for 5 shard(s) on 2 architectures",
     )?;
     assert_eq!(cut.asked()?, Vec::<String>::new(), "nothing was asked");
@@ -264,14 +256,14 @@ fn what_the_page_left_out_and_cannot_be_fetched_fails_closed() -> Check {
         ("o/r/s", "7"),
         ("o /r", "7"),
     ] {
-        refused(&cut.judge(repo, id)?, UNNAMED)?;
+        refused(&cut.judge(repo, id), UNNAMED)?;
     }
     assert_eq!(cut.asked()?, Vec::<String>::new(), "nothing was asked");
 
     let far = cut.dir.join("remote").join(cut.left_out_outcomes()?);
     fs::rename(&far, cut.dir.join("aside"))?;
     refused(
-        &cut.judge("o/r", "7")?,
+        &cut.judge("o/r", "7"),
         "could not be fetched: gh ended with",
     )?;
 
@@ -280,10 +272,10 @@ fn what_the_page_left_out_and_cannot_be_fetched_fails_closed() -> Check {
     let aside = linked.dir.join("aside");
     fs::rename(&far, &aside)?;
     link(&aside, &far)?;
-    refused(&linked.judge("o/r", "7")?, "is not a directory")?;
+    refused(&linked.judge("o/r", "7"), "is not a directory")?;
 
     let none = Cut::new(&no_mutants(), &settings, &mut rng)?;
-    let output = none.judge("o/r", "7")?;
+    let output = none.judge("o/r", "7");
     assert!(
         output.status.success(),
         "{}",

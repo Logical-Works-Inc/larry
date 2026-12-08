@@ -5,15 +5,15 @@
 use std::str::FromStr;
 use std::time::{Duration, SystemTime};
 
-use larry_demo::contracts::authority::SecurityEpoch;
-use larry_demo::contracts::binding::{EffectBinding, EffectTarget, PayloadHasher, ResolvedEffect};
-use larry_demo::contracts::command::{
+use lgwks_larry::contracts::authority::SecurityEpoch;
+use lgwks_larry::contracts::binding::{EffectBinding, EffectTarget, PayloadHasher, ResolvedEffect};
+use lgwks_larry::contracts::command::{
     Command, CommandAcceptance, CommandContent, CommandKind, accept,
 };
-use larry_demo::contracts::effect::{TerminalDisposition, TerminalReceipt};
-use larry_demo::contracts::error::CommandError;
-use larry_demo::contracts::event::{CausalRef, Event, EventKind, EventSequence};
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::effect::{TerminalDisposition, TerminalReceipt};
+use lgwks_larry::contracts::error::CommandError;
+use lgwks_larry::contracts::event::{CausalRef, Event, EventKind, EventSequence};
+use lgwks_larry::contracts::ids::{
     CommandId, ContentDigest, DigestKind, OperationId, RunId, TenantId,
 };
 use lgwks_std::json::serde::Serialize;

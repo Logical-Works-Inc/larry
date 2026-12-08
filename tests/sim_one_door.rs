@@ -9,16 +9,16 @@
 mod sim_kit;
 mod support;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{CommandId, ContentDigest, TenantId};
-use larry_demo::runtime::MAX_READY_WORK;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalKey};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::protocol::ProtocolError;
-use larry_demo::runtime::{DisplayedEffect, Runtime, restore};
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{CommandId, ContentDigest, TenantId};
+use lgwks_larry::runtime::MAX_READY_WORK;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalKey};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::protocol::ProtocolError;
+use lgwks_larry::runtime::{DisplayedEffect, Runtime, restore};
 
 use sim_kit::{Sim, replay, trace, work};
 use support::admitted::admitted;

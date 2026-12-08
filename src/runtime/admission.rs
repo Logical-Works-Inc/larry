@@ -639,6 +639,15 @@ where
         // admitted.
         let is_new = !self.runs.contains_key(&run)
             || matches!(self.projection.run_state(run), None | Some(RunState::Draft));
+        // The per-run ceiling is checked before the run advances and before its
+        // last transition is journalled, so effect N+1 on a run already at the
+        // ceiling is refused `EffectLimitReached` with nothing written (larry#863).
+        if self.projection.effect_count(run) >= MAX_EFFECTS_PER_RUN {
+            return Err(RuntimeError::EffectLimitReached {
+                run,
+                capacity: MAX_EFFECTS_PER_RUN,
+            });
+        }
         self.track_run(run, tenant)?;
 
         if is_new {
@@ -646,13 +655,6 @@ where
         }
         self.advance(run, TransitionEvent::Start)?;
         self.advance(run, TransitionEvent::EnterReconciling)?;
-
-        if self.projection.effect_count(run) >= MAX_EFFECTS_PER_RUN {
-            return Err(RuntimeError::EffectLimitReached {
-                run,
-                capacity: MAX_EFFECTS_PER_RUN,
-            });
-        }
         // A question bound to this effect is the only way past it: an
         // approval covering its exact content and scopes, never a timeout
         // (D25, E30).
@@ -699,12 +701,13 @@ where
         let boundary = display.map(|shown| shown.boundary(pinned.request.clone()));
         self.record_intent(run, intent, authorization, boundary.as_ref())?;
         // One budget per tenant (larry#208): the cost comes out of this run's
-        // own tenant's counter, never a pool the other tenants share.
-        let remaining = self
-            .budgets
-            .entry(tenant)
-            .or_insert(self.settings.initial_budget);
-        *remaining = remaining.saturating_sub(proposal.cost());
+        // own tenant's counter, never a pool the other tenants share. The
+        // counter is seeded from the remainder a tenant with no counter left,
+        // so a returning tenant starts where its retired runs ended instead of
+        // reading a fresh budget (larry#864, larry#489).
+        let remaining = self.remaining_budget(tenant);
+        self.budgets
+            .insert(tenant, remaining.saturating_sub(proposal.cost()));
         report.authorized.push(intent.operation());
         self.live.insert(
             intent.operation(),

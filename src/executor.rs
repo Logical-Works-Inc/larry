@@ -65,12 +65,12 @@ use std::time::Duration;
 
 use crate::contracts::authority::Scope;
 use crate::contracts::ids::TenantId;
-pub(crate) use author::is_writable_path;
 use body::{TaskRun, finish_task, prepare_task};
 pub use ledger::checkpoints::{task_checkpoint, task_checkpoints};
 pub use ledger::limits::command_limits;
 use ledger::reports::Claim;
 pub(crate) use ledger::reports::Kept;
+pub(crate) use ledger::runs::withdraw_keyed;
 pub use ledger::runs::{running_tasks, withdraw_task};
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;
@@ -79,7 +79,6 @@ pub use proof::{Floor, FloorError, floor_of, set_floor};
 pub use rlimit::LimitError;
 pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
 use workspace::sweep;
-pub(crate) use workspace::{hold_origin, origin_lock_path};
 
 use crate::faults::{Event as FaultEvent, Faults};
 use crate::model::{ModelConfig, Route, is_proxy_variable};
@@ -103,9 +102,7 @@ pub(crate) use prepared::{Prepared, prepare};
 pub(crate) use receipt::Seal;
 pub use receipt::{MAX_REPORT_BYTES, ReceiptError, Verdict, verify};
 pub use session::SessionError;
-pub(crate) use session::{
-    Approval, Handoff, MAX_INSTRUCTION_BYTES, Observer, SessionDoor, Stop, run_session,
-};
+pub(crate) use session::{Approval, Handoff, MAX_INSTRUCTION_BYTES, Observer, Stop, run_session};
 pub(crate) use skills::skills_command;
 pub(crate) use task::Knobs;
 pub use task::{Task, TaskError};
@@ -421,7 +418,7 @@ impl Settings {
         self.local
     }
 
-    /// The directory holding the ledger, the workspaces and `larry eval`'s origins.
+    /// The directory holding the ledger and the workspaces.
     pub(crate) fn state_dir(&self) -> &std::path::Path {
         self.state_dir.as_path()
     }
@@ -459,16 +456,6 @@ impl Settings {
         Ok(())
     }
 
-    /// The `PATH` acceptance commands and git run under.
-    pub(crate) fn path_env(&self) -> &str {
-        self.path.as_str()
-    }
-
-    /// Longest an acceptance command may run before its group is killed.
-    pub(crate) const fn timeout(&self) -> Duration {
-        self.timeout
-    }
-
     /// The route a task naming `named` (or none) sends its model calls to: the
     /// named route, else the tenant's default, else the environment's, else a
     /// refusal. Nothing is sent to resolve it.
@@ -478,9 +465,10 @@ impl Settings {
         })
     }
 
-    /// The route `larry eval` scores: what a task naming none resolves to.
-    pub(crate) fn arm_route(&self) -> Result<Route, ExecError> {
-        self.route(&self.ledger()?, None)
+    /// Makes `dir`, whose files are written, a one-commit repository: the test fixtures' origin.
+    #[cfg(test)]
+    pub(crate) fn seed_origin(&self, dir: &std::path::Path) -> Result<(), ExecError> {
+        workspace::seed_origin(&self.state_dir, &self.path, dir)
     }
 
     /// The model configuration for calls over `route`: its key is read now, from
@@ -495,20 +483,6 @@ impl Settings {
         ModelConfig::for_route(route, &|name: &str| (self.read)(name))
             .map(|config| config.public_only(judged))
             .map_err(ExecError::ModelConfig)
-    }
-
-    /// Makes `dir`, whose files are written, a one-commit repository under these settings.
-    pub(crate) fn seed_origin(&self, dir: &std::path::Path) -> Result<(), ExecError> {
-        workspace::seed_origin(&self.state_dir, &self.path, dir)
-    }
-
-    /// Removes the origins a dead `larry eval` left under the state directory. An origin
-    /// that cannot be settled is reported and kept, never a refusal of the eval (larry#334).
-    pub(crate) fn sweep_origins(&self) -> Result<(), ExecError> {
-        for fault in workspace::sweep_origins(&self.faults, &self.state_dir)? {
-            fault.report(&self.faults);
-        }
-        Ok(())
     }
 }
 
@@ -554,18 +528,6 @@ pub(crate) fn execute_watched(
         settings.is_local(),
     )?;
     execute_prepared(task, settings, limits, &prepared, &repository, watch)
-}
-
-/// Runs an evaluator-owned origin. Public task execution refuses every state-directory path;
-/// this crate-private route is narrower still, accepting only a canonical origin beneath the
-/// evaluator's own `<state>/eval` directory.
-pub(crate) fn execute_eval(task: &Task, settings: &Settings) -> Result<Report, ExecError> {
-    // The tenant's ceilings decide first, as on the public door: a shell, base, timeout or
-    // deadline past one is refused before the ledger opens (larry#439).
-    let limits = settings.ceilings.limits(task, settings.timeout)?;
-    let prepared = prepare(settings)?;
-    let repo = Ledger::authorized_eval_repo(settings.state_dir(), task.repo())?;
-    execute_prepared(task, settings, limits, &prepared, &repo, Watch::unwatched())
 }
 
 /// Executes after the caller has supplied a repository authorized for this route.

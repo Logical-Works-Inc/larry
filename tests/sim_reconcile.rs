@@ -8,14 +8,14 @@ mod support;
 
 use std::time::Duration;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::effect::{
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::effect::{
     EffectOutcome, MAX_EFFECT_ATTEMPTS, ReconciliationStrategy, TerminalDisposition,
 };
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::TickReport;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::TickReport;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
 
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, replay, work};
@@ -417,7 +417,7 @@ fn sim_reconcile_failed_never_retries() -> Outcome {
 /// E19/E56: an unknown reconciles after a crash with a fresh owner script.
 #[test]
 fn sim_reconcile_unknown_reconciles_after_crash() -> Outcome {
-    use larry_demo::runtime::restore;
+    use lgwks_larry::runtime::restore;
     use support::{clock, settings};
     replay(120_u64..128, |_| -> Sim<(usize, usize)> {
         let mut rt: TestRuntime = mk_rec(ScriptedOwner::scripted([unknown(operation(17))]))?;
@@ -540,7 +540,7 @@ fn sim_reconcile_human_success_authorizes_at_gate() -> Outcome {
 /// A `FileRead` runtime over `owner` on `clock`, which the test keeps a handle
 /// to so it can move time past the authority's validity.
 fn timed_reader(owner: ScriptedOwner, clock: lgwks_bot::kernel::clock::Clock) -> Sim<TestRuntime> {
-    Ok(larry_demo::runtime::Runtime::new(
+    Ok(lgwks_larry::runtime::Runtime::new(
         support::settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
         owner,
         clock,
@@ -553,11 +553,11 @@ fn timed_reader(owner: ScriptedOwner, clock: lgwks_bot::kernel::clock::Clock) ->
 /// (larry#182). Virtual clock, no sleep, every seed a different lease.
 #[test]
 fn sim_lease_expiry_matches_the_pinned_lease_for_every_seed() -> Outcome {
-    use larry_demo::contracts::authority::BudgetUnit;
-    use larry_demo::contracts::replay::{
+    use lgwks_bot::kernel::clock::Clock;
+    use lgwks_larry::contracts::authority::BudgetUnit;
+    use lgwks_larry::contracts::replay::{
         CapabilitySnapshot, DenialReason, PolicySnapshot, ValiditySnapshot,
     };
-    use lgwks_bot::kernel::clock::Clock;
 
     replay(184_u64..192, |seed| -> Sim<(bool, usize)> {
         let at = support::epoch()?;
@@ -569,7 +569,7 @@ fn sim_lease_expiry_matches_the_pinned_lease_for_every_seed() -> Outcome {
         let valid_until = at
             .checked_add(Duration::from_secs(lease))
             .ok_or("fixture validity overflow")?;
-        let settings = larry_demo::runtime::RuntimeSettings::with_defaults(
+        let settings = lgwks_larry::runtime::RuntimeSettings::with_defaults(
             PolicySnapshot::new(1, [Scope::FileRead].into_iter().collect()),
             CapabilitySnapshot::new([Scope::FileRead].into_iter().collect()),
             ValiditySnapshot::new(valid_until),
@@ -578,7 +578,7 @@ fn sim_lease_expiry_matches_the_pinned_lease_for_every_seed() -> Outcome {
         );
         let clock = Clock::virtual_at(at.duration_since(std::time::SystemTime::UNIX_EPOCH)?);
         let mut runtime: TestRuntime =
-            larry_demo::runtime::Runtime::new(settings, ScriptedOwner::new(), clock.clone())?;
+            lgwks_larry::runtime::Runtime::new(settings, ScriptedOwner::new(), clock.clone())?;
         let early = proposal(
             run(26),
             tenant(26),
@@ -712,7 +712,7 @@ fn sim_reconcile_a_fenced_unknown_records_at_most_the_attempt_budget() -> Outcom
 /// the restored retry is refused by the estate rule, not replayed.
 #[test]
 fn sim_reconcile_a_restored_retry_past_expiry_never_redispatches() -> Outcome {
-    use larry_demo::runtime::restore;
+    use lgwks_larry::runtime::restore;
     use support::settings;
     replay(176_u64..184, |_| -> Sim<(usize, usize)> {
         let early = support::clock()?;

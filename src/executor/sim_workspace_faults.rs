@@ -1,7 +1,6 @@
 //! Seeded adversarial fault injection through the workspace's own seams (larry#575): a git that
-//! cannot start or refuses a step, a diff stream that lies, a tree that cannot be removed and
-//! origin locks that cannot be taken or removed. Each answer is asserted as its exact typed
-//! error, and one seed drives every draw.
+//! cannot start or refuses a step, a diff stream that lies and a tree that cannot be removed.
+//! Each answer is asserted as its exact typed error, and one seed drives every draw.
 
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -12,10 +11,8 @@ use super::super::super::ExecError;
 use super::super::super::sim_tree::{Scratch, path_env, scratch};
 #[cfg(unix)]
 use super::super::mode::reset_with;
-use super::super::{
-    DiffSink, STREAM_CHUNK, Workspace, hold_origin, origin_lock_path, pump, seed_origin,
-};
-use super::{sweep, sweep_origins};
+use super::super::{DiffSink, STREAM_CHUNK, Workspace, pump, seed_origin};
+use super::sweep;
 use crate::faults::Fault;
 use crate::faults::tests::collected;
 
@@ -287,74 +284,18 @@ fn a_diff_byte_count_that_would_wrap_is_refused() {
     assert_eq!(refused, Err("the diff is longer than u64 bytes".to_owned()));
 }
 
-/// A second holder of an origin's lock is refused with `WouldBlock`, so two evals never share
-/// one origin, and a lock under a missing folder is a typed fault (CWE-667, larry#214).
-#[test]
-fn sim_a_second_holder_of_an_origin_is_refused_while_the_first_lives() -> TestResult {
-    for seed in SEEDS {
-        let state = state_directory()?;
-        let eval = state.join("eval");
-        std::fs::create_dir_all(&eval)?;
-        let name = format!("origin-{seed:x}-0");
-        let first = hold_origin(&eval, &name)?;
-        match hold_origin(&eval, &name) {
-            Err(ExecError::Workspace(error)) => {
-                assert_eq!(error.kind(), ErrorKind::WouldBlock, "seed {seed:#x}");
-                assert_eq!(
-                    error.to_string(),
-                    "the origin is already held by a live eval",
-                    "seed {seed:#x}"
-                );
-            }
-            other => return Err(format!("seed {seed:#x}: a second holder: {other:?}").into()),
-        }
-        drop(first);
-        hold_origin(&eval, &name)?;
-        match hold_origin(&state.join("absent"), &name) {
-            Err(ExecError::Workspace(error)) => {
-                assert_eq!(error.kind(), ErrorKind::NotFound, "seed {seed:#x}");
-            }
-            other => return Err(format!("seed {seed:#x}: no folder, no lock: {other:?}").into()),
-        }
-    }
-    Ok(())
-}
-
 /// A sweep folder that is a file is a typed fault, never an empty folder read as "nothing to
 /// sweep" (CWE-754, larry#334).
 #[test]
 fn sim_a_sweep_folder_that_is_a_file_is_a_typed_fault() -> TestResult {
     let state = state_directory()?;
     std::fs::write(state.join("ws"), b"a file")?;
-    std::fs::write(state.join("eval"), b"a file")?;
-    for refused in [sweep(&state, &[], |_name| Ok(false)), sweep_origins(&state)] {
-        match refused {
-            Err(ExecError::Workspace(error)) => {
-                assert_eq!(error.kind(), ErrorKind::NotADirectory);
-            }
-            other => return Err(format!("a file was swept as a folder: {other:?}").into()),
+    match sweep(&state, &[], |_name| Ok(false)) {
+        Err(ExecError::Workspace(error)) => {
+            assert_eq!(error.kind(), ErrorKind::NotADirectory);
         }
+        other => return Err(format!("a file was swept as a folder: {other:?}").into()),
     }
-    Ok(())
-}
-
-/// A stale lock that cannot be removed (a directory by the lock's name, which refuses even
-/// root) is kept as one typed fault naming it, and the sweep still removes the rest
-/// (larry#334).
-#[test]
-fn sim_a_lock_that_cannot_be_removed_is_one_typed_fault() -> TestResult {
-    let state = state_directory()?;
-    let eval = state.join("eval");
-    let stuck = eval.join("origin-stuck.lock");
-    std::fs::create_dir_all(&stuck)?;
-    let _kept = hold_origin(&eval, "origin-stuck.lock")?;
-    let stale = origin_lock_path(&eval, "origin-stale");
-    std::fs::write(&stale, b"")?;
-    let faults = sweep_origins(&state)?;
-    let named: Vec<&Path> = faults.iter().map(|fault| fault.entry.as_path()).collect();
-    assert_eq!(named, [stuck.as_path()], "only the stuck lock is a fault");
-    assert!(stuck.is_dir(), "the stuck entry is kept");
-    assert!(!stale.exists(), "the stale lock beside it is removed");
     Ok(())
 }
 

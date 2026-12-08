@@ -1,4 +1,4 @@
-//! The task a planner door renders (`larry mcp`, `larry eval`): one task document parsed by the
+//! The task a planner door renders (`larry mcp`): one task document parsed by the
 //! one parser, so every door shares one digest for the run (ADR 0008). The planner may set the
 //! shell, base, per-command timeout and whole-task deadline, each bounded later by the
 //! tenant's ceiling (larry#439, ADR 0111).
@@ -27,8 +27,9 @@ pub(crate) struct Knobs<'arg> {
 }
 
 impl Task {
-    /// The task `larry eval` hands over: `repo` at `HEAD`, the brief, and each acceptance
-    /// command run as `sh -c <command>`.
+    /// The task a test hands over: `repo` at `HEAD`, the brief, and each acceptance command run
+    /// as `sh -c <command>`. Test-only since the eval entry point left (larry#903).
+    #[cfg(test)]
     pub(crate) fn shell(
         repo: &str,
         goal: &str,
@@ -38,7 +39,7 @@ impl Task {
         Task::shell_via(repo, goal, files, acceptance, None, Knobs::default())
     }
 
-    /// [`Task::shell`] over the route `route` names, when it names one, and whatever `knobs`
+    /// The task a brief hands over, over the route `route` names, when it names one, and whatever `knobs`
     /// sets: the planner picks them, and the document carries each under the run's digest.
     pub(crate) fn shell_via(
         repo: &str,

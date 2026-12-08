@@ -47,15 +47,6 @@ pub(crate) enum SimError {
     /// An export the helper needs was refused (larry#609).
     #[error("export: {0}")]
     Export(#[from] crate::tui::ExportError),
-    /// A TLS session or its settings failed (larry#505).
-    #[error("TLS: {0}")]
-    Tls(#[from] rustls::Error),
-    /// A test certificate could not be read (larry#505).
-    #[error("PEM: {0}")]
-    Pem(#[from] rustls::pki_types::pem::Error),
-    /// A fixed server name did not parse (larry#505).
-    #[error("server name: {0}")]
-    Name(#[from] rustls::pki_types::InvalidDnsNameError),
     /// `larry serve` refused settings the helper made (larry#505).
     #[error("serve: {0}")]
     Serve(#[from] crate::serve::ServeError),

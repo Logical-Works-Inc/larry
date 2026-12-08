@@ -8,16 +8,16 @@ mod support;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::event::{Event, EventKind};
-use larry_demo::contracts::ids::{ContentDigest, TenantId, WorkerId};
-use larry_demo::contracts::replay::DenialReason;
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
-use larry_demo::runtime::protocol::{PrincipalIssuer, ProtocolOffer};
-use larry_demo::runtime::{Answer, Decision, Question, Runtime, Subject, restore};
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::event::{Event, EventKind};
+use lgwks_larry::contracts::ids::{ContentDigest, TenantId, WorkerId};
+use lgwks_larry::contracts::replay::DenialReason;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
+use lgwks_larry::runtime::protocol::{PrincipalIssuer, ProtocolOffer};
+use lgwks_larry::runtime::{Answer, Decision, Question, Runtime, Subject, restore};
 
 use support::admitted::admitted;
 use support::{

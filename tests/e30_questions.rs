@@ -13,20 +13,20 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{CommandId, ContentDigest, RunId, TenantId, WorkerId};
-use larry_demo::contracts::replay::DenialReason;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalKey};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
-use larry_demo::runtime::protocol::{
+use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{CommandId, ContentDigest, RunId, TenantId, WorkerId};
+use lgwks_larry::contracts::replay::DenialReason;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalKey};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
+use lgwks_larry::runtime::protocol::{
     PrincipalIssuer, ProtocolCapability, ProtocolError, ProtocolOffer, ProtocolVersionRange,
 };
-use larry_demo::runtime::{Answer, Decision, Question, QuestionError, Runtime, Subject, restore};
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::runtime::{Answer, Decision, Question, QuestionError, Runtime, Subject, restore};
 
 use support::admitted::admitted;
 use support::temp_dir::TempDir;
@@ -119,12 +119,12 @@ mod serde_body {
     pub(crate) trait Body {
         fn bytes(&self) -> Result<Vec<u8>, lgwks_std::json::Error>;
     }
-    impl Body for larry_demo::runtime::Question {
+    impl Body for lgwks_larry::runtime::Question {
         fn bytes(&self) -> Result<Vec<u8>, lgwks_std::json::Error> {
             lgwks_std::json::to_vec(self)
         }
     }
-    impl Body for larry_demo::runtime::Answer {
+    impl Body for lgwks_larry::runtime::Answer {
         fn bytes(&self) -> Result<Vec<u8>, lgwks_std::json::Error> {
             lgwks_std::json::to_vec(self)
         }
@@ -453,7 +453,7 @@ fn e30_pending_questions_refuse_past_their_bound_and_recover() -> Outcome {
         let run_id = admitted(RunId::from_bytes, wide(index, 0x51));
         let id = admitted(CommandId::from_bytes, wide(index, 0x52));
         let op = admitted(
-            larry_demo::contracts::ids::OperationId::from_bytes,
+            lgwks_larry::contracts::ids::OperationId::from_bytes,
             wide(index, 0x53),
         );
         let subject = Subject::new(run_id, op, ContentDigest::over(&[&[byte]]), schema());

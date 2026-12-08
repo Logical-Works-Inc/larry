@@ -10,13 +10,12 @@
 //! # Example
 //!
 //! A host that lets the model read files and nothing else, and keeps the folder unchanged.
-//! The package is `lgwks_larry`; name it `larry` in your manifest:
-//! `larry = { package = "lgwks_larry", version = "0.0.5" }`.
+//! The package is `lgwks_larry`, and its library carries the same name:
+//! `lgwks_larry = { version = "0.0.5" }`.
 //!
 //! ```no_run
-//! # use larry_demo as larry;
-//! use larry::embed::{self, Event, Host};
-//! use larry::executor::{ExecError, Settings, process_env};
+//! use lgwks_larry::embed::{self, Event, Host};
+//! use lgwks_larry::executor::{ExecError, Settings, process_env};
 //!
 //! /// Says yes to reads only, and writes down how each step ended.
 //! struct ReadOnly {
@@ -50,8 +49,7 @@
 use std::path::Path;
 
 use crate::executor::{
-    Approval, ExecError, Handoff, Isolation, Observer, Report, SessionDoor, Settings, Stop,
-    run_session,
+    Approval, ExecError, Handoff, Isolation, Observer, Report, Settings, Stop, run_session,
 };
 
 /// Most bytes of the change's diff the adapter holds for the hand-off: the session offers at
@@ -142,7 +140,6 @@ pub fn run(
         settings,
         Isolation::workspace(),
         &mut adapter,
-        SessionDoor::Tenant,
     )?;
     let stop = ended.stop.name();
     let refusal = match ended.stop {

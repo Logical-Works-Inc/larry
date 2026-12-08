@@ -59,7 +59,7 @@ impl World {
         let dir = state.display().to_string();
         let mut keys = Vec::with_capacity(tenants.len());
         for &tenant in tenants {
-            larry_demo::executor::provision_tenant(
+            lgwks_larry::executor::provision_tenant(
                 |name| match name {
                     "LARRY_STATE_DIR" => Some(dir.clone()),
                     "LARRY_TENANT" => Some(String::from(tenant)),
@@ -153,7 +153,7 @@ impl World {
     }
 
     /// The pids of the process groups the executor has live.
-    fn live_groups(&self) -> Result<Vec<i32>, Box<dyn Error>> {
+    pub(super) fn live_groups(&self) -> Result<Vec<i32>, Box<dyn Error>> {
         let ledger = self.ledger()?;
         let mut statement = ledger.prepare("SELECT pid FROM live_groups")?;
         let rows = statement.query_map([], |row| row.get::<_, i64>(0))?;
@@ -165,7 +165,7 @@ impl World {
     }
 
     /// Waits until `count` commands are running.
-    fn await_commands(&self, count: usize) -> Result<Vec<i32>, Box<dyn Error>> {
+    pub(super) fn await_commands(&self, count: usize) -> Result<Vec<i32>, Box<dyn Error>> {
         await_retrying("the held commands are running", PATIENCE, || {
             let live = self.live_groups()?;
             Ok((live.len() >= count).then_some(live))

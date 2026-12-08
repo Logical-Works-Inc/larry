@@ -17,7 +17,7 @@ use super::super::super::edit::digest_of;
 use super::super::super::sim_gateway::{Reply, Scripted, StubGateway, TestResult};
 use super::super::super::sim_tree::{Scratch, scratch};
 use super::super::super::{Platform, Settings, gate, identity};
-use super::super::{Approval, Ended, Handoff, Isolation, Observer, SessionDoor, Stop, run_session};
+use super::super::{Approval, Ended, Handoff, Isolation, Observer, Stop, run_session};
 use super::HOST_POLICY;
 use crate::json_at::At;
 
@@ -136,7 +136,6 @@ fn session_of(asked: Vec<Reply>, fence: Option<String>) -> TestResult<Ran> {
             &settings,
             Isolation::Host,
             &mut observer,
-            SessionDoor::Tenant,
         )?)
     })?;
     Ok(Ran {
@@ -311,7 +310,6 @@ fn sim_a_withdrawal_of_the_apply_leaves_the_folder_unchanged() -> TestResult {
                 &settings,
                 Isolation::Workspace(Platform::host()),
                 &mut Applies,
-                SessionDoor::Tenant,
             )?)
         })?;
         let report = ended.report.json();
@@ -350,7 +348,6 @@ fn sim_a_journal_cut_during_a_session_command_restores_its_finished_steps() -> T
             &settings,
             Isolation::Host,
             &mut observer,
-            SessionDoor::Tenant,
         )?)
     })?;
     let task_id = ended

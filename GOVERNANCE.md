@@ -72,21 +72,21 @@ evidence. No background policy writer, model-backed hook or daemon exists or is 
   `larry-runtime` API lands only once a package depends on the runtime (larry#68 step 4).
 - `lgwks-deps check .` (lgwks_deps 9.2.0): every direct dependency has a schema-3 row in `contract/APPROVED.toml`
   with its license, retirement plan and cost; the suite runs that audit too (`tests/deps_register.rs`, ADR 0197).
-- `larry governance` in CI and locally (ADR 0010): frontmatter, local links, unique contiguous R, D, E, C and axis
+- The governance test in CI and locally (`tests/repository_gates.rs`, ADR 0010, ADR 0260): frontmatter, local links, unique contiguous R, D, E, C and axis
   inventories that cannot shrink, requirement-to-decision-and-falsifier mapping, execution-cell allocation,
   log.md inventory agreement, the crash-case fraction, four diagrams in the specification, the owner and
   memory anchors in AGENTS.md, reranker receipts (SHA-256 or BLAKE3, never both, ADR 0013), the tracker render,
   a temp path named by a process id outside the two test guards (larry#267, larry#293, larry#311, ADR 0051, ADR 0061, ADR 0063) and
   the 120-line law on every governed document; a split document is read as its index and parts (ADR 0015).
-  Its negative controls run in the workspace tests. It checks structure, never runtime behaviour, Mermaid
+  Its seeded violations run in the same test target. It checks structure, never runtime behaviour, Mermaid
   rendering or prose truth.
 - Cargo lanes in CI: fmt, clippy with every lint at `forbid`, and the workspace tests on
-  `cargo nextest run --workspace --locked`, the `cargo local-ci` tests lane (larry#154).
+  `cargo nextest run --workspace --locked` (larry#154).
 - `issue-link` in CI: a PR whose `closingIssuesReferences` is empty fails (larry#103, ADR 0012).
 - `mutants` in CI (larry#310, ADR 0064, ADR 0066): on a PR only, hosted only, a plan over a rename-aware diff, up
   to 96 shards of 3 on the changed lines (a plan past 288 fails by name), and one `verdict` that fails under 60% of
   viable mutants caught, or when any shard did not run.
-- `larry mascot --check` in CI and locally: `docs/larry-mascot.svg` equals the render of the one grid (ADR 0014).
+- The mascot render test in CI and locally: `docs/larry-mascot.svg` equals the render of the one grid (`tests/repository_gates.rs`, ADR 0014, ADR 0260).
 
 ## CI and platform enforcement
 
@@ -100,7 +100,7 @@ never claim enforcement GitHub does not apply.
 
 ## Open governance debt
 
-- larry#53 closed 2026-11-07: no Python is tracked or run in CI or `cargo local-ci` (ADR 0010 to 0015).
+- larry#53 closed 2026-11-07: no Python is tracked or run in CI (ADR 0010 to 0015).
 - larry#68 Track 1: row 1 (clock, ADR 0016), row 2 (the journal file on `RecordJournal`, ADR 0023), row 3
   (the fence on `broker`, ADR 0024), row 4 (gate, ADR 0018) and row 5 (effect retry, ADR 0017) run on
   lgwks_bot. Rows 6 and 7 (#79 projection, #80 tick and consumer) stay review-only until they land.

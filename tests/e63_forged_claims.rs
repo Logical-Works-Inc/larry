@@ -5,40 +5,40 @@ mod support;
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use larry_demo::contracts::authority::{BudgetUnit, Scope};
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{EffectOutcome, ReconciliationStrategy};
-use larry_demo::contracts::ids::{CommandId, OperationId, RunId, TenantId};
-use larry_demo::contracts::replay::{
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{EffectOutcome, ReconciliationStrategy};
+use lgwks_larry::contracts::ids::{CommandId, OperationId, RunId, TenantId};
+use lgwks_larry::contracts::replay::{
     CapabilitySnapshot, DenialReason, PolicySnapshot, ValiditySnapshot,
 };
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
-use larry_demo::runtime::{Runtime, RuntimeSettings, TickReport};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
+use lgwks_larry::runtime::{Runtime, RuntimeSettings, TickReport};
 use support::Client;
 use support::admitted::admitted;
 
-type TestRuntime = Runtime<larry_demo::runtime::projection::FoldProjection, ScriptedOwner>;
+type TestRuntime = Runtime<lgwks_larry::runtime::projection::FoldProjection, ScriptedOwner>;
 
 const HOSTILE_SEEDS: u64 = 1_000;
 
 /// Runs one hostile proposal through the public runtime and returns its trace digest.
 fn run_seed(
     seed: u64,
-) -> Result<(bool, larry_demo::contracts::ids::ContentDigest), Box<dyn std::error::Error>> {
+) -> Result<(bool, lgwks_larry::contracts::ids::ContentDigest), Box<dyn std::error::Error>> {
     let run = admitted(RunId::from_bytes, id_bytes(seed, 0x31));
     let authenticated_tenant = admitted(TenantId::from_bytes, id_bytes(seed, 0x41));
     let claimed_tenant = admitted(TenantId::from_bytes, id_bytes(seed, 0x51));
     let operation = admitted(OperationId::from_bytes, id_bytes(seed, 0x61));
     let command_id = admitted(CommandId::from_bytes, id_bytes(seed, 0x71));
     let (required_scope, cost, expected_denial) = hostile_case(seed);
-    let proposal = larry_demo::runtime::payload::WorkProposal::new(
+    let proposal = lgwks_larry::runtime::payload::WorkProposal::new(
         run,
         claimed_tenant,
         operation,
         [required_scope].into_iter().collect(),
         cost,
-        larry_demo::contracts::authority::BudgetUnit::Requests,
+        lgwks_larry::contracts::authority::BudgetUnit::Requests,
         ReconciliationStrategy::Queryable,
     );
     let serialized = lgwks_std::json::to_vec(&proposal)?;
@@ -121,7 +121,7 @@ fn trace_digest(
     authorized: bool,
     report: &TickReport,
     runtime: &TestRuntime,
-) -> Result<larry_demo::contracts::ids::ContentDigest, Box<dyn std::error::Error>> {
+) -> Result<lgwks_larry::contracts::ids::ContentDigest, Box<dyn std::error::Error>> {
     let mut trace = Vec::with_capacity(36);
     trace.extend_from_slice(&seed.to_le_bytes());
     trace.extend_from_slice(tenant.as_bytes());
@@ -134,7 +134,7 @@ fn trace_digest(
     trace.push(u8::from(!runtime.owner().dispatched().is_empty()));
     trace.push(u8::from(!runtime.owner().reconciled().is_empty()));
     trace.push(u8::from(!runtime.projection().receipts().is_empty()));
-    Ok(larry_demo::contracts::ids::ContentDigest::over(&[&trace]))
+    Ok(lgwks_larry::contracts::ids::ContentDigest::over(&[&trace]))
 }
 
 /// A refused proposal authorizes nothing, reports the exact refusal and leaves
@@ -314,7 +314,7 @@ fn e63_a_proof_past_its_lease_is_refused_before_the_owner_is_reached()
     let run = admitted(RunId::from_bytes, [0x91; 16]);
     let tenant = admitted(TenantId::from_bytes, [0x92; 16]);
     let operation = admitted(OperationId::from_bytes, [0x93; 16]);
-    let proposal = larry_demo::runtime::payload::WorkProposal::new(
+    let proposal = lgwks_larry::runtime::payload::WorkProposal::new(
         run,
         tenant,
         operation,
@@ -334,7 +334,7 @@ fn e63_a_proof_past_its_lease_is_refused_before_the_owner_is_reached()
     )?;
     // The clock starts where the live constructor places it, so the 60 s lease and the
     // runtime's tick sit on the host's own timeline rather than 1970 (larry#182).
-    let placed = larry_demo::runtime::live_clock()?.now();
+    let placed = lgwks_larry::runtime::live_clock()?.now();
     let at = SystemTime::UNIX_EPOCH
         .checked_add(placed)
         .ok_or("fixture epoch is outside the platform time range")?;
@@ -358,7 +358,7 @@ fn e63_a_proof_past_its_lease_is_refused_before_the_owner_is_reached()
     // One lease plus one second: a fresh command is refused on the tick for authority alone.
     clock.advance(Duration::from_secs(61))?;
     let later_operation = admitted(OperationId::from_bytes, [0x9b; 16]);
-    let later = larry_demo::runtime::payload::WorkProposal::new(
+    let later = lgwks_larry::runtime::payload::WorkProposal::new(
         admitted(RunId::from_bytes, [0x9c; 16]),
         tenant,
         later_operation,
@@ -406,7 +406,7 @@ fn e63_a_proof_past_its_lease_is_refused_before_the_owner_is_reached()
 fn e63_two_tenants_never_share_a_proof() -> Result<(), Box<dyn std::error::Error>> {
     let operation = admitted(OperationId::from_bytes, [0x95; 16]);
     let granted =
-        larry_demo::runtime::owner::fixture::ScriptedOwner::scripted([EffectOutcome::Succeeded {
+        lgwks_larry::runtime::owner::fixture::ScriptedOwner::scripted([EffectOutcome::Succeeded {
             operation,
         }]);
     let mut authorized = runtime_for(granted, &[Scope::FileRead])?;
@@ -415,7 +415,7 @@ fn e63_two_tenants_never_share_a_proof() -> Result<(), Box<dyn std::error::Error
         (&mut authorized, admitted(TenantId::from_bytes, [0xa1; 16])),
         (&mut denied, admitted(TenantId::from_bytes, [0xb1; 16])),
     ] {
-        let proposal = larry_demo::runtime::payload::WorkProposal::new(
+        let proposal = lgwks_larry::runtime::payload::WorkProposal::new(
             admitted(RunId::from_bytes, [0x96; 16]),
             tenant,
             operation,

@@ -11,17 +11,17 @@ mod support;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
-use larry_demo::contracts::authority::{Grant, Scope};
-use larry_demo::contracts::effect::{EffectIntent, ReconciliationStrategy, TerminalReceipt};
-use larry_demo::contracts::event::Event;
-use larry_demo::contracts::ids::{OperationId, RunId, TenantId, WorkerId};
-use larry_demo::contracts::replay::{EffectRequest, ReplayRecord};
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::Journal;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::{EffectPhase, FoldProjection, ProjectionBackend};
-use larry_demo::runtime::{Runtime, TickItem};
+use lgwks_larry::contracts::authority::{Grant, Scope};
+use lgwks_larry::contracts::effect::{EffectIntent, ReconciliationStrategy, TerminalReceipt};
+use lgwks_larry::contracts::event::Event;
+use lgwks_larry::contracts::ids::{OperationId, RunId, TenantId, WorkerId};
+use lgwks_larry::contracts::replay::{EffectRequest, ReplayRecord};
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::Journal;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::{EffectPhase, FoldProjection, ProjectionBackend};
+use lgwks_larry::runtime::{Runtime, TickItem};
 
 use sim_kit::{Sim, replay};
 use support::{

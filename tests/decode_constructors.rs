@@ -9,19 +9,19 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use admitted::admitted;
-use larry_demo::contracts::authority::{
+use lgwks_larry::contracts::authority::{
     Budget, BudgetUnit, Grant, MAX_DELEGATION_DEPTH, Scope, SecurityEpoch,
 };
-use larry_demo::contracts::binding::{EffectBinding, EffectTarget, PayloadHasher, ResolvedEffect};
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{
+use lgwks_larry::contracts::binding::{EffectBinding, EffectTarget, PayloadHasher, ResolvedEffect};
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{
     EffectIntent, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
 };
-use larry_demo::contracts::error::{AuthorityError, OrderingError};
-use larry_demo::contracts::event::{
+use lgwks_larry::contracts::error::{AuthorityError, OrderingError};
+use lgwks_larry::contracts::event::{
     CausalRef, Event, EventKind, EventSequence, MAX_CAUSAL_PARENTS,
 };
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::ids::{
     CommandId, ContentDigest, EffectId, OperationId, RunId, TenantId, WorkerId,
 };
 use lgwks_std::json::serde::Serialize;

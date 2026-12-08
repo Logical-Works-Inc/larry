@@ -8,7 +8,7 @@ use std::error::Error;
 use std::path::Path;
 use std::thread::ScopedJoinHandle;
 
-use larry_demo::executor::routes::{self, RouteCliError};
+use lgwks_larry::executor::routes::{self, RouteCliError};
 use lgwks_std::json::{self, Value};
 
 #[path = "route_key.rs"]

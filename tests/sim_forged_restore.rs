@@ -19,23 +19,23 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{
     EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
 };
-use larry_demo::contracts::event::EventKind;
-use larry_demo::contracts::ids::{CommandId, ContentDigest, TenantId, WorkerId};
-use larry_demo::contracts::state::{RunState, TransitionEvent};
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalEntry, JournalKey};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::{
+use lgwks_larry::contracts::event::EventKind;
+use lgwks_larry::contracts::ids::{CommandId, ContentDigest, TenantId, WorkerId};
+use lgwks_larry::contracts::state::{RunState, TransitionEvent};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry, JournalKey};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::{
     CommandRefusal, OutcomePayload, ReceiptPayload, TransitionPayload,
 };
-use larry_demo::runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_demo::runtime::protocol::{PrincipalIssuer, ProtocolOffer};
-use larry_demo::runtime::{Answer, Decision, Question, QuestionError, Subject, restore};
+use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
+use lgwks_larry::runtime::protocol::{PrincipalIssuer, ProtocolOffer};
+use lgwks_larry::runtime::{Answer, Decision, Question, QuestionError, Subject, restore};
 use lgwks_std::json::Value;
 
 use support::admitted::admitted;

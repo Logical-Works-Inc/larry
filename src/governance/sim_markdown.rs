@@ -667,7 +667,7 @@ fn sim_a_row_in_a_codebook_part_is_read_as_the_codebook() -> SimResult {
         "\n| `governance::documents` |",
         "\n| `governance::tracker` |",
         "\n| `executor::identity` |",
-        "\n| `serve`, `serve::error`, `serve::observe`, `serve::tls`, `serve::front` |",
+        "\n| `serve`, `serve::error`, `serve::observe`, `serve::tls` |",
     ] {
         assert!(!index.contains(row), "the index holds no row: {row:?}");
         assert!(whole.contains(row), "a part's row is read: {row:?}");

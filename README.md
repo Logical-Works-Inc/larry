@@ -55,12 +55,10 @@ expiry is never consent.
   - `larry limits`, `larry floor`, `larry withdraw` and `larry task`: a tenant's command limits (ADR 0181), the
     proof floor of a repository (ADR 0215), its running tasks (ADR 0221), each session's step checkpoint (ADR 0244).
   - `larry code` runs one stdin program in the code mode sandbox (ADR 0232); `larry model` one completion (`net.egress`).
-  - `larry run <instruction>`: no screen, JSON lines out, `y` on stdin runs; embed: `larry::embed::run` (ADR 0241, 0242).
+  - `larry run <instruction>`: no screen, JSON lines out, `y` on stdin runs; embed: `lgwks_larry::embed::run` (ADR 0241, 0242).
   - `larry route`: `add`, `list`, `remove`, `default` and `resolve` the routes a tenant owns: where its model
     calls go, which `LARRY_KEY_<TAG>_*` variable holds the key, and the country where the provider processes the
     data (ADR 0039, ADR 0085).
-  - `larry eval`: scores one model arm over a matched task set, such as `eval/matched-v1.json` (ADR 0009).
-    Set `LARRY_EVAL_PRICE_IN` and `_OUT`, and `_CACHED` and `_CACHE_WRITE` for cache rates (ADR 0043).
   - `larry serve`: the HTTP host on `LARRY_SERVE_ADDR` (default `127.0.0.1:8787`) over `LARRY_STATE_DIR`;
     `larry serve key <tenant>` prints a tenant's bearer key once, `GET /healthz` is open liveness,
     `GET /t/{tenant}/healthz` the keyed tenant probe, `POST /t/{tenant}/tasks` runs a task (ADR 0228),
@@ -68,8 +66,9 @@ expiry is never consent.
     `LARRY_SERVE_TLS_KEY` naming PEM files it serves TLS only; without them every non-loopback bind is refused.
     `larry serve revoke <tenant>` revokes a key, and startup refuses past 65,536 keys (ADR 0021, ADR 0022,
     ADR 0040, ADR 0188, ADR 0192).
-  - `larry governance`, `larry tracker`, `larry mascot` and `larry mutants`: the repository's own document,
-    tracker, mascot and mutation verdict checks (ADR 0010, ADR 0014, ADR 0098).
+Nothing else is installed: the repository's document, tracker, mascot and mutation verdict checks are
+`cargo nextest` tests (`tests/repository_gates.rs`), never commands a user runs (Director 2026-12-02,
+larry#903; ADR 0260).
 
 ## Install
 
@@ -94,8 +93,8 @@ route `env`. With neither, a task with a goal is refused as `executor_not_connec
 
 ## Embed it
 
-Add `larry = { package = "lgwks_larry", version = "0.0.5" }`, implement `larry::embed::Host` (only `approve` is
-required) and call `larry::embed::run`. Each step runs in a confined copy, and the folder changes only when your
+Add `lgwks_larry = { version = "0.0.5" }`, implement `lgwks_larry::embed::Host` (only `approve` is
+required) and call `lgwks_larry::embed::run`. Each step runs in a confined copy, and the folder changes only when your
 host says yes. Read [Embed Larry](/docs/embedding.md); it also has the `larry run` line protocol for any other
 language. What each release changes: [the changelog](/docs/changelog.md).
 
@@ -116,5 +115,4 @@ authority, journal and receipt safeguards; they apply Canadian law. This is not 
 Add a route as above, then run `cargo run --locked --bin larry` in a folder. Type a task and press Enter.
 Larry asks before each command; answer `y`, `a` (always) or `n`. The folder changes only after you say yes to
 the final diff. `/help` lists the slash commands; Esc stops the running command; Ctrl-C quits.
-`cargo run --locked --bin larry-demo` is the old JSON fixture driver: synthetic data, nothing runs (larry#147).
 The checks a change must pass are in [AGENTS.md](AGENTS.md), under Gates.

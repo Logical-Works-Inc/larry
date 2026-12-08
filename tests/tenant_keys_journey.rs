@@ -172,7 +172,7 @@ fn key_id_of(report: &Value) -> Result<u64, Box<dyn Error>> {
 /// Provisions `tenant`'s policy and repository root in `state`: named tenants
 /// start with no rows, so a journey names what its tenants may run.
 fn provision_as(state: &Path, tenant: &str, root: &Path) -> TestResult {
-    larry_demo::executor::provision_tenant(
+    lgwks_larry::executor::provision_tenant(
         |name| match name {
             "LARRY_STATE_DIR" => Some(state.to_string_lossy().into_owned()),
             "LARRY_TENANT" => Some(tenant.to_owned()),
@@ -537,7 +537,7 @@ fn one_dir_through_relative_absolute_and_symlink_paths_is_one_tenant() -> TestRe
     let link = parent.path().join("link");
     std::os::unix::fs::symlink(&state, &link)?;
     // The root is provisioned once, through the absolute spelling.
-    larry_demo::executor::provision_tenant(
+    lgwks_larry::executor::provision_tenant(
         |name| match name {
             "LARRY_STATE_DIR" => Some(state.to_string_lossy().into_owned()),
             _ => None,

@@ -7,10 +7,10 @@ mod seed;
 mod sim_kit;
 mod support;
 
-use larry_demo::contracts::command::CommandAcceptance;
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::runtime::consumer::{ConsumerLimits, CursorError, MAX_PAGE_BYTES};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::contracts::command::CommandAcceptance;
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::runtime::consumer::{ConsumerLimits, CursorError, MAX_PAGE_BYTES};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, reopen, replay, work};
@@ -479,7 +479,7 @@ fn sim_consumer_reconciling_facts_are_observable() -> Outcome {
         assert_state(
             runtime.projection(),
             run(19),
-            larry_demo::contracts::state::RunState::Reconciling,
+            lgwks_larry::contracts::state::RunState::Reconciling,
         )?;
         assert_eq!(
             drain(&mut runtime, 1)?,

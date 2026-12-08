@@ -23,8 +23,8 @@ use lgwks_std::json::Value;
 use lgwks_std::json::{Deserialize, Serialize};
 
 use crate::executor::{
-    Approval, ExecError, Handoff, Isolation, Observer, Report, SessionDoor, Settings, Stop,
-    StreamCallback, run_init, run_session,
+    Approval, ExecError, Handoff, Isolation, Observer, Report, Settings, Stop, StreamCallback,
+    run_init, run_session,
 };
 
 /// Events one session may have in flight to the frame.
@@ -139,6 +139,9 @@ pub(crate) enum Event {
     },
     /// A message for the person: the summary, or why the session stopped.
     Said(String),
+    /// A secondary fault: told beside the task's outcome, never in its place (larry#515,
+    /// larry#814).
+    Fault(String),
     /// A piece of the text the model is writing (larry#508).
     Draft(String),
     /// The session ended with this change in its copy of the folder; the frame answers
@@ -190,7 +193,7 @@ impl Relay {
         let events = self.events.clone();
         settings.hosted_by(move |event| {
             events
-                .try_send(Event::Said(event.fault.to_string()))
+                .try_send(Event::Fault(event.fault.to_string()))
                 .is_ok()
         })
     }
@@ -343,14 +346,7 @@ impl Worker {
     ) -> std::io::Result<Self> {
         Self::start(always, move |relay| {
             let settings = relay.host(settings);
-            match run_session(
-                &instruction,
-                &cwd,
-                &settings,
-                isolation,
-                relay,
-                SessionDoor::Tenant,
-            ) {
+            match run_session(&instruction, &cwd, &settings, isolation, relay) {
                 Ok(done) => {
                     relay.send(Event::Receipt(receipt_of(&done.report)));
                     Ok(done.stop)
@@ -530,7 +526,7 @@ mod tests {
         hosted.faults().emit(Fault::TreeGone);
         assert_eq!(
             events.try_recv().ok(),
-            Some(Event::Said(Fault::TreeGone.to_string())),
+            Some(Event::Fault(Fault::TreeGone.to_string())),
             "the frame is told"
         );
         Ok(())

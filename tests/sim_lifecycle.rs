@@ -7,18 +7,18 @@ mod seed;
 mod sim_kit;
 mod support;
 
-use larry_demo::contracts::authority::{Grant, Scope};
-use larry_demo::contracts::effect::{EffectOutcome, ReconciliationStrategy, TerminalDisposition};
-use larry_demo::contracts::event::EventKind;
-use larry_demo::contracts::ids::{ContentDigest, RunId, WorkerId};
-use larry_demo::contracts::replay::DenialReason;
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
+use lgwks_larry::contracts::authority::{Grant, Scope};
+use lgwks_larry::contracts::effect::{EffectOutcome, ReconciliationStrategy, TerminalDisposition};
+use lgwks_larry::contracts::event::EventKind;
+use lgwks_larry::contracts::ids::{ContentDigest, RunId, WorkerId};
+use lgwks_larry::contracts::replay::DenialReason;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
 
-use larry_demo::runtime::{Runtime, TickReport};
+use lgwks_larry::runtime::{Runtime, TickReport};
 
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, reopen, replay, work};

@@ -632,6 +632,71 @@ fn sim_an_owner_refusal_at_the_handoff_restores_the_witness_and_counts_nothing()
     Ok(())
 }
 
+// Source: Cell 05 (every bound refuses past its ceiling and writes nothing) and larry#863. The
+// per-run effect ceiling is checked before the run advances, so effect N+1 on a run already
+// holding the maximum is refused as `EffectLimitReached` and the journal is unchanged. On
+// origin/main the advances ran first, journaling `Start` and `EnterReconciling` before the check,
+// so the "journals nothing" assertion fails there.
+#[test]
+fn sim_the_effect_ceiling_refuses_before_the_run_advances() -> Outcome {
+    use crate::contracts::authority::SecurityEpoch;
+    use crate::contracts::state::TransitionEvent;
+    use crate::runtime::MAX_EFFECTS_PER_RUN;
+    use crate::runtime::projection::ProjectionBackend;
+
+    for seed in 0..4_u64 {
+        let tenant = admitted(TenantId::from_bytes, ids(1, seed));
+        let run = admitted(RunId::from_bytes, ids(2, seed));
+        let mut runtime = memory(ScriptedOwner::new())?;
+        runtime.track_run(run, tenant)?;
+        runtime.advance(run, TransitionEvent::Admit)?;
+        for slot in 0..MAX_EFFECTS_PER_RUN {
+            let offset = u64::try_from(slot)?.saturating_add(1);
+            let operation = admitted(OperationId::from_bytes, ids(3, offset));
+            let intent = EffectIntent::new(
+                admitted(crate::contracts::ids::EffectId::from_bytes, ids(5, offset)),
+                operation,
+                run,
+                tenant,
+                ReconciliationStrategy::Queryable,
+                SecurityEpoch::INITIAL,
+            );
+            let record = crate::runtime::gate::authorize(&authorized_pinned(operation)?)?;
+            runtime.record_intent(run, intent, record, None)?;
+        }
+        assert_eq!(
+            runtime.projection().effect_count(run),
+            MAX_EFFECTS_PER_RUN,
+            "seed {seed}: the run holds the ceiling before the refusing effect"
+        );
+        let operation = admitted(OperationId::from_bytes, ids(3, 9_999));
+        let body = work_body(run, tenant, operation);
+        let next = command(
+            admitted(CommandId::from_bytes, ids(4, 9_999)),
+            CommandKind::Submit,
+            &body,
+        )?;
+        let before = runtime.journal().len();
+        let at = epoch_plus(0)?;
+        let mut report = TickReport::default();
+        let refused = runtime.admit_work(&next, &body, None, at, &mut report);
+        assert!(
+            matches!(
+                refused,
+                Err(RuntimeError::EffectLimitReached { run: got, capacity })
+                    if got == run && capacity == MAX_EFFECTS_PER_RUN
+            ),
+            "seed {seed}: effect N+1 is refused as the effect limit: {refused:?}"
+        );
+        assert_eq!(
+            runtime.journal().len(),
+            before,
+            "seed {seed}: the refusal journals nothing"
+        );
+    }
+    Ok(())
+}
+
 /// Pinned inputs that authorize one unit of `FileRead` for `operation`.
 fn authorized_pinned(
     operation: OperationId,

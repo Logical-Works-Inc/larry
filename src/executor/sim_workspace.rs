@@ -1,18 +1,16 @@
-//! Seeded adversarial simulations of the two sweeps (larry#87, larry#182 defect
-//! 3, larry#214): a workspace survives exactly when the caller's live list names
-//! it, an origin survives exactly when a live eval holds its lock, a file is
-//! nobody's, and a second sweep removes nothing more.
+//! Seeded adversarial simulations of the workspace sweep (larry#87, larry#182
+//! defect 3, larry#214): a workspace survives exactly when the caller's live list
+//! names it, a file is nobody's, and a second sweep removes nothing more.
 //!
-//! The oracle is a reference model, never this code's output: the live list for
-//! the workspaces, and the lock each origin carries. One seed drives
-//! every draw, so a failing seed replays exactly.
+//! The oracle is a reference model, never this code's output: the live list. One
+//! seed drives every draw, so a failing seed replays exactly.
 
 use lgwks_std::seeded::Seeded;
 
 use super::super::ExecError;
 #[cfg(unix)]
 use super::mode::reset_with;
-use super::{SweepFault, hold_origin, origin_lock_path, strands, sweep_dir};
+use super::{SweepFault, strands, sweep_dir};
 use crate::faults::tests::collected;
 use crate::faults::{Fault, Faults};
 
@@ -32,18 +30,10 @@ fn sweep(
     super::sweep(&Faults::operator(Some(state)), state, live, owner_live)
 }
 
-/// [`super::sweep_origins`] reporting on the operator's channel of `state`.
-fn sweep_origins(state: &std::path::Path) -> Result<Vec<SweepFault>, ExecError> {
-    super::sweep_origins(&Faults::operator(Some(state)), state)
-}
-
 /// [`super::remove_workspace`] reporting on a channel of no directory.
 fn remove_workspace(root: &std::path::Path) -> Result<(), ExecError> {
     super::remove_workspace(root, &Faults::operator(None))
 }
-
-/// A pid no live process holds: the largest positive `i32` less one.
-const DEAD_PID: i32 = 2_147_483_646;
 
 /// The seeds the sweep models replay.
 const SEEDS: [u64; 4] = [
@@ -72,24 +62,6 @@ fn drawn_live(
         }
     }
     Ok(live)
-}
-
-/// The clock-fool: an origin whose eval holds its lock is kept, and an origin nobody
-/// holds is removed, whatever pid its name carries (larry#214: the lock, not the pid).
-#[test]
-fn sim_sweep_keeps_this_eval_and_removes_a_dead_ones_origin() -> TestResult {
-    let state = scratch_directory()?;
-    let eval = state.join("eval");
-    let mine_name = format!("origin-{}-0", std::process::id());
-    let mine = eval.join(&mine_name);
-    let dead = eval.join(format!("origin-{DEAD_PID}-0"));
-    std::fs::create_dir_all(&mine)?;
-    std::fs::create_dir_all(&dead)?;
-    let _held = hold_origin(&eval, &mine_name)?;
-    sweep_origins(&state)?;
-    assert!(mine.is_dir(), "a running eval keeps its locked origin");
-    assert!(!dead.exists(), "an origin nobody holds is removed");
-    Ok(())
 }
 
 /// The neighbour and the fat-finger client: for every seed a workspace directory
@@ -135,53 +107,6 @@ fn sim_the_sweep_keeps_exactly_the_named_live_runs_for_every_seed() -> TestResul
             );
         }
         assert!(kept_file.is_file(), "seed {seed}: a file is never removed");
-    }
-    Ok(())
-}
-
-/// The monkey: an origin nobody holds the lock of is removed whatever its name
-/// carries, and the one a live eval holds is kept, for every seed's own drawn pid
-/// (larry#214: a pid in a name proves nothing).
-#[test]
-fn sim_an_origin_without_a_held_lock_is_removed_for_every_seed() -> TestResult {
-    let names: [&str; 7] = [
-        "origin-",
-        "origin-0-0",
-        "origin--1-0",
-        "origin-abc-0",
-        "origin-2147483647-0",
-        "origin-21474836470-0",
-        "origin-99999999-0",
-    ];
-    for seed in SEEDS {
-        let state = scratch_directory()?;
-        let eval = state.join("eval");
-        std::fs::create_dir_all(&eval)?;
-        let mut seeded = Seeded::from_seed(seed);
-        for name in names {
-            std::fs::create_dir_all(eval.join(name))?;
-        }
-        let own = format!("origin-{}-{}", std::process::id(), seeded.index(9)?);
-        std::fs::create_dir_all(eval.join(&own))?;
-        let _held = hold_origin(&eval, &own)?;
-        let pid = i32::try_from(seeded.below(2_147_483_646)?)?;
-        let foreign = format!("origin-{pid}-0");
-        std::fs::create_dir_all(eval.join(&foreign))?;
-        sweep_origins(&state)?;
-        for name in names {
-            assert!(
-                !eval.join(name).exists(),
-                "seed {seed}: {name} is held by nobody and is removed"
-            );
-        }
-        assert!(
-            eval.join(&own).is_dir(),
-            "seed {seed}: the origin under a held lock is kept"
-        );
-        assert!(
-            !eval.join(&foreign).exists(),
-            "seed {seed}: {foreign} with no lock is removed whatever its pid"
-        );
     }
     Ok(())
 }
@@ -293,40 +218,6 @@ fn sim_every_probe_fault_is_kept_and_every_dead_neighbour_is_removed() -> TestRe
             ws.join(format!("run-{index}")).is_dir(),
             index % 2 == 1,
             "run-{index}: a probe fault is kept and a dead workspace is removed"
-        );
-    }
-    Ok(())
-}
-
-/// Interleaved lock faults: an origin lock that cannot be opened (a symlink loop, `ELOOP` even
-/// for root) is kept as a fault, and every unheld lock beside it is still removed (larry#334).
-#[cfg(unix)]
-#[test]
-fn sim_every_unreadable_origin_lock_is_kept_and_every_unheld_one_removed() -> TestResult {
-    let state = scratch_directory()?;
-    let eval = state.join("eval");
-    std::fs::create_dir_all(&eval)?;
-    let locks: Vec<_> = (0..INTERLEAVED)
-        .map(|index| origin_lock_path(&eval, &format!("origin-{DEAD_PID}-{index}")))
-        .collect();
-    for (index, lock) in locks.iter().enumerate() {
-        if index % 2 == 1 {
-            std::os::unix::fs::symlink(lock, lock)?;
-        } else {
-            std::fs::write(lock, b"")?;
-        }
-    }
-    let faults = sweep_origins(&state)?;
-    assert_eq!(
-        faults.len(),
-        PAIRS,
-        "each unreadable lock is one typed fault"
-    );
-    for (index, lock) in locks.iter().enumerate() {
-        assert_eq!(
-            lock.symlink_metadata().is_ok(),
-            index % 2 == 1,
-            "lock {index}: an unreadable lock is kept and an unheld one is removed"
         );
     }
     Ok(())

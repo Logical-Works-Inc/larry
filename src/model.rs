@@ -38,9 +38,7 @@ pub(crate) use limiter::{Book, Budget, Change, Limiter, MAX_KEYS as MAX_BUDGET_K
 pub use route::RouteError;
 #[cfg(test)]
 pub(crate) use route::tenant_namespace;
-pub(crate) use route::{
-    DEFAULT_PRICE_VERSION, Draft, Kind, MAX_ROUTES, Route, Table, is_route_id, resolve,
-};
+pub(crate) use route::{Draft, Kind, MAX_ROUTES, Route, Table, is_route_id, resolve};
 pub(crate) use route_transport::is_proxy_variable;
 pub(crate) use select::{Policy, Selection, query_of, select};
 pub(crate) use wire::structured_content;

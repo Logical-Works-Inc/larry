@@ -35,7 +35,7 @@ const START_CALLS: [&str; 4] = [
 /// The shipped doors that read the operator's real environment by design: their
 /// key is the person's own, and every journey that drives them goes through a
 /// spawn helper that names a key file of its own.
-const PRODUCTION_DOORS: [&str; 12] = [
+const PRODUCTION_DOORS: [&str; 11] = [
     "src/executor.rs",
     "src/executor/keys.rs",
     "src/acp.rs",
@@ -43,7 +43,6 @@ const PRODUCTION_DOORS: [&str; 12] = [
     "src/mcp/tools.rs",
     "src/serve/submit.rs",
     "src/bin/larry.rs",
-    "src/bin/larry/eval_cli.rs",
     "src/bin/larry/run_cli.rs",
     "src/bin/larry/serve_cli.rs",
     "src/tui.rs",
@@ -52,17 +51,16 @@ const PRODUCTION_DOORS: [&str; 12] = [
 
 /// The spell of a test file that starts the shipped binary itself, however it is
 /// wrapped: direct, under `sh -c`, under `/usr/bin/time`, or behind a wrapper
-/// argv. `larry-local-ci` never reaches the executor, so its own spell is out.
+/// argv. `larry` is the package's one binary.
 const COMMAND_SPELL: &str = "env!(\"CARGO_BIN_EXE_larry\")";
 /// The support builders that start every `larry` child one way; each names the
 /// key file it injects beside a state directory in the child's environment.
-const BUILDERS: [&str; 6] = [
+const BUILDERS: [&str; 5] = [
     "tests/support/larry_cli.rs",
     "tests/support/larry_child.rs",
     "tests/support/serve_cli.rs",
     "tests/support/route_spawn.rs",
     "tests/support/pty.rs",
-    "tests/support/eval_arm.rs",
 ];
 
 /// Every `.rs` file under `src/` and `tests/`, as `(relative path, bytes)`,

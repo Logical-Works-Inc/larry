@@ -456,6 +456,7 @@ impl App {
                 };
             }
             Event::Said(text) => self.said = Some(text),
+            Event::Fault(text) => self.push(Entry::Notice(Style::WARN, sanitize(&text, false))),
             Event::Review(summary) => {
                 // The names in a diff are the folder's, not Larry's: each line is made safe.
                 self.push(Entry::Info(

@@ -9,16 +9,16 @@ mod support;
 
 use std::time::Duration;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{ContentDigest, WorkerId};
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::protocol::{
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{ContentDigest, WorkerId};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::protocol::{
     PrincipalProof, ProtocolCapability, ProtocolError, ProtocolOffer, ProtocolVersionRange,
 };
-use larry_demo::runtime::{Answer, Decision, Question, Subject, restore};
+use lgwks_larry::runtime::{Answer, Decision, Question, Subject, restore};
 
 use support::admitted::admitted;
 use support::{

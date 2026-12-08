@@ -1,13 +1,14 @@
 name: mutants verdict
 # The mutation lane's one verdict (larry#387, ADR 0098). GitHub runs a
 # `workflow_run` workflow from the default branch's copy of this file, so the
-# checkout below is main, the `larry` it builds is main's, and the floor and caps
-# it reads are main's mutants.yml. A pull request that edits mutants.yml, its
-# jobs or its floor is still judged by main. Nothing of the pull request is
-# checked out, built or run here: its run's artifacts and job list are data that
-# `larry mutants verdict` reads with fixed bounds and fails closed on. The one
-# write is a commit status on the judged head commit. It never takes the trigger
-# that hands a pull request the base repository's token.
+# checkout below is main, the test it runs is main's, and the floor and caps it
+# reads are main's mutants.yml. A pull request that edits mutants.yml, its jobs
+# or its floor is still judged by main. Nothing of the pull request is checked
+# out, built or run here: its run's artifacts and job list are data that
+# `the_workflow_judges_the_downloaded_run` reads with fixed bounds and fails
+# closed on (larry#903, ADR 0265). The one write is a commit status on the
+# judged head commit. It never takes the trigger that hands a pull request the
+# base repository's token.
 on:
   workflow_run:
     workflows: [mutants]
@@ -56,8 +57,6 @@ jobs:
         with:
           shared-key: mutants-verdict
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - if: ${{ github.event.action == 'completed' }}
-        run: cargo build --locked --bin larry
       # A missing artifact is judged by the verdict, so a download that finds
       # nothing is not allowed to stop the job before it posts a status.
       - if: ${{ github.event.action == 'completed' }}
@@ -70,6 +69,11 @@ jobs:
           github-token: ${{ github.token }}
       - name: Judge the run and post the verdict
         if: ${{ github.event.action == 'completed' }}
+        env:
+          LARRY_MUTANTS_SETTINGS: .github/workflows/mutants.yml
+          LARRY_MUTANTS_ARTIFACTS: artifacts
+          LARRY_MUTANTS_JOBS: jobs.json
+          LARRY_MUTANTS_LOG: verdict.report
         run: |
           set -uo pipefail
           rc=0
@@ -79,9 +83,13 @@ jobs:
             jq -s . jobs.lines > jobs.json || rc=1
           fi
           if [ "$rc" -eq 0 ]; then
-            target/debug/larry mutants verdict .github/workflows/mutants.yml artifacts jobs.json > verdict.log 2>&1 || rc=$?
+            cargo test --locked --test repository_gates the_workflow_judges_the_downloaded_run \
+              -- --nocapture > verdict.log 2>&1 || rc=$?
           else
             echo "the judged run's jobs could not be listed (fail closed)" > verdict.log
+          fi
+          if [ -f verdict.report ]; then
+            cat verdict.report >> verdict.log
           fi
           cat verdict.log
           cat verdict.log >> "$GITHUB_STEP_SUMMARY"

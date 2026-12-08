@@ -10,19 +10,19 @@ mod support;
 
 use std::time::SystemTime;
 
-use larry_demo::contracts::authority::{Scope, SecurityEpoch};
-use larry_demo::contracts::binding::{BindingError, ResolvedEffect};
-use larry_demo::contracts::effect::{
-    EffectIntent, EffectOutcome, MAX_EFFECT_ATTEMPTS, ReconciliationStrategy,
-};
-use larry_demo::runtime::FenceRefusal;
-use larry_demo::runtime::Runtime;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::owner::EffectOwner;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::{FoldProjection, ProjectionBackend};
 use lgwks_bot::kernel::cap::Auth;
 use lgwks_bot::kernel::cap::Cap;
+use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
+use lgwks_larry::contracts::binding::{BindingError, ResolvedEffect};
+use lgwks_larry::contracts::effect::{
+    EffectIntent, EffectOutcome, MAX_EFFECT_ATTEMPTS, ReconciliationStrategy,
+};
+use lgwks_larry::runtime::FenceRefusal;
+use lgwks_larry::runtime::Runtime;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::owner::EffectOwner;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
 
 use seed::step;
 use sim_kit::read_work;

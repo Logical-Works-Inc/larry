@@ -13,20 +13,20 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use atomic::{AtomicOwner, holder};
-use larry_demo::contracts::authority::{Budget, BudgetUnit, Grant, Scope};
-use larry_demo::contracts::binding::{BindingError, BindingField};
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{EffectIntent, ReconciliationStrategy, TerminalReceipt};
-use larry_demo::contracts::event::{Event, EventKind};
-use larry_demo::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
-use larry_demo::contracts::replay::{EffectRequest, ReplayRecord};
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::CommandRefusal;
-use larry_demo::runtime::projection::{EffectPhase, FoldProjection, ProjectionBackend};
-use larry_demo::runtime::{Runtime, TickItem, restore};
+use lgwks_larry::contracts::authority::{Budget, BudgetUnit, Grant, Scope};
+use lgwks_larry::contracts::binding::{BindingError, BindingField};
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{EffectIntent, ReconciliationStrategy, TerminalReceipt};
+use lgwks_larry::contracts::event::{Event, EventKind};
+use lgwks_larry::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
+use lgwks_larry::contracts::replay::{EffectRequest, ReplayRecord};
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::CommandRefusal;
+use lgwks_larry::runtime::projection::{EffectPhase, FoldProjection, ProjectionBackend};
+use lgwks_larry::runtime::{Runtime, TickItem, restore};
 use lgwks_std::json::serde::Deserialize;
 use support::admitted;
 
@@ -52,7 +52,7 @@ fn work(
     op: u8,
     cost: u64,
     strategy: ReconciliationStrategy,
-) -> larry_demo::runtime::payload::WorkProposal {
+) -> lgwks_larry::runtime::payload::WorkProposal {
     proposal(
         run(run_byte),
         tenant(who),
@@ -64,7 +64,7 @@ fn work(
 }
 
 /// A command with no scope and no cost, for a cancellation or a correction.
-fn idle(run_byte: u8, who: u8, op: u8) -> larry_demo::runtime::payload::WorkProposal {
+fn idle(run_byte: u8, who: u8, op: u8) -> lgwks_larry::runtime::payload::WorkProposal {
     proposal(
         run(run_byte),
         tenant(who),
@@ -77,7 +77,7 @@ fn idle(run_byte: u8, who: u8, op: u8) -> larry_demo::runtime::payload::WorkProp
 
 /// Whether `report` holds a refusal for `item` that `judge` accepts.
 fn refused(
-    report: &larry_demo::runtime::TickReport,
+    report: &lgwks_larry::runtime::TickReport,
     item: TickItem,
     judge: impl Fn(&RuntimeError) -> bool,
 ) -> bool {

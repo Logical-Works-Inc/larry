@@ -1,4 +1,4 @@
-//! `larry run <instruction>`: the headless session, built only on `larry_demo::embed`
+//! `larry run <instruction>`: the headless session, built only on `lgwks_larry::embed`
 //! (larry#882, ADR 0241). One JSON line per event on stdout; each approval and the hand-off
 //! read as one line on stdin, where `y` or `yes` runs and anything else, or end of input,
 //! declines. The sealed report is the last line; exit 0 only on `end_turn`.
@@ -7,8 +7,8 @@ use std::ffi::OsString;
 use std::io::{self, BufRead, Read, Write};
 use std::process::ExitCode;
 
-use larry_demo::embed::{self, Event, Host};
-use larry_demo::executor::{ExecError, Settings, process_env};
+use lgwks_larry::embed::{self, Event, Host};
+use lgwks_larry::executor::{ExecError, Settings, process_env};
 use lgwks_std::json::{Value, json};
 
 use super::{Refusal, failed};

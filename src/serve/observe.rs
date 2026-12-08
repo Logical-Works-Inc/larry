@@ -14,9 +14,10 @@
 //!
 //! `App::observe` tells of every answer on one thread of the edge's own, after the caller may
 //! have it. A refused bearer and a route's own answer have their line from the authenticator
-//! and the handler, so only the other answers get an `answered` line. A submit and a receipt
-//! ask are two of those: the door counts each and its `answered` line carries the status the
-//! client got, the edge's own included (larry#835, larry#836, larry#504). The host's totals are
+//! and the handler, so only the other answers get an `answered` line. A submit, a cancel, a
+//! receipt ask and a workspace ask are those others: the door counts each and its `answered`
+//! line carries the status the client got, the edge's own included (larry#835, larry#836,
+//! larry#837, larry#484, larry#504). The host's totals are
 //! one `request_totals` line on each reload and at the stop; a tenant's metrics count only the
 //! answers the edge admitted it for.
 //!
@@ -39,13 +40,19 @@ use lgwks_std::json::json;
 use super::keys::{MAX_TENANT_KEYS, is_tenant};
 use super::receipts::{LIST_PATH as RECEIPTS_PATH, READ_PATH as RECEIPT_PATH};
 use super::requests::Requests;
-use super::submit::PATH as TASKS_PATH;
+use super::submit::{CANCEL_PATH, PATH as TASKS_PATH};
 use super::workspace::PATH as WORKSPACE_PATH;
 use super::{HEALTH_PATH, METRICS_PATH, ServeError, WHOAMI_PATH};
 
 /// The routes answered on the command pool: their status is the door's or the
 /// edge's, so only the observer's line says it.
-const ON_POOL: [&str; 4] = [TASKS_PATH, RECEIPTS_PATH, RECEIPT_PATH, WORKSPACE_PATH];
+const ON_POOL: [&str; 5] = [
+    TASKS_PATH,
+    CANCEL_PATH,
+    RECEIPTS_PATH,
+    RECEIPT_PATH,
+    WORKSPACE_PATH,
+];
 
 /// Event lines that may wait for the writer.
 const EVENT_ROOM: usize = 4_096;
@@ -110,6 +117,8 @@ pub(super) enum Route {
     Receipt,
     /// The tenant's work board and its continues.
     Workspace,
+    /// A cancel of a running task.
+    Cancel,
 }
 
 impl Route {
@@ -123,6 +132,7 @@ impl Route {
             Self::Receipts => RECEIPTS_PATH,
             Self::Receipt => RECEIPT_PATH,
             Self::Workspace => WORKSPACE_PATH,
+            Self::Cancel => CANCEL_PATH,
         }
     }
 
@@ -137,6 +147,7 @@ impl Route {
             Some(RECEIPTS_PATH) => RECEIPTS_PATH,
             Some(RECEIPT_PATH) => RECEIPT_PATH,
             Some(WORKSPACE_PATH) => WORKSPACE_PATH,
+            Some(CANCEL_PATH) => CANCEL_PATH,
             Some(_) | None => UNMATCHED,
         }
     }
@@ -197,6 +208,8 @@ struct Tenant {
     receipt: u64,
     /// Workspace reads and continues answered, whatever the status.
     workspace: u64,
+    /// Cancels answered, whatever the status.
+    cancel: u64,
 }
 
 /// One line for the writer.
@@ -416,6 +429,7 @@ impl Observed {
             Route::Receipts => |own| &mut own.receipts,
             Route::Receipt => |own| &mut own.receipt,
             Route::Workspace => |own| &mut own.workspace,
+            Route::Cancel => |own| &mut own.cancel,
         };
         let mut state = self.lock();
         self.count(&mut state, tenant, slot);
@@ -430,9 +444,8 @@ impl Observed {
         }
     }
 
-    /// One line of the host's own: the TLS front's refused accept and its tally
-    /// at the stop, or the request totals. It has the reload's room, so event lines
-    /// never crowd it out, and one that cannot be written is counted.
+    /// One line of the host's own, the request totals. It has the reload's room, so
+    /// event lines never crowd it out, and one that cannot be written is counted.
     pub(super) fn host_line(&self, line: &lgwks_std::json::Value) {
         let room = self.event_room.saturating_add(RELOAD_ROOM);
         self.lock().push(
@@ -488,6 +501,7 @@ impl Observed {
                 WHOAMI_PATH: own.whoami,
                 METRICS_PATH: own.metrics,
                 TASKS_PATH: own.tasks,
+                CANCEL_PATH: own.cancel,
                 RECEIPTS_PATH: own.receipts,
                 RECEIPT_PATH: own.receipt,
                 WORKSPACE_PATH: own.workspace,

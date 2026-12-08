@@ -17,7 +17,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mutants_case::{
-    Check, Run, judge, larry, link, mutant, no_mutants, outcomes, published, read, write_honest,
+    Check, Run, judge, judge_arguments, judge_named, link, mutant, no_mutants, outcomes, published,
+    read, write_honest,
 };
 use rng::Rng;
 use temp_dir::TempDir;
@@ -54,11 +55,13 @@ fn the_verdict_runs_from_the_default_branch_and_runs_nothing_of_the_pull_request
     );
     assert!(
         verdict.contains("run-id: ${{ github.event.workflow_run.id }}")
-            && verdict.contains("cargo build --locked --bin larry")
             && verdict.contains(
-                "target/debug/larry mutants verdict .github/workflows/mutants.yml artifacts jobs.json"
-            ),
-        "main's larry judges the run's artifacts and job list against main's settings"
+                "cargo test --locked --test repository_gates the_workflow_judges_the_downloaded_run"
+            )
+            && verdict.contains("LARRY_MUTANTS_SETTINGS: .github/workflows/mutants.yml")
+            && verdict.contains("LARRY_MUTANTS_ARTIFACTS: artifacts")
+            && verdict.contains("LARRY_MUTANTS_JOBS: jobs.json"),
+        "main's test judges the run's artifacts and job list against main's settings"
     );
     assert!(
         verdict.contains("context=\"mutants / verdict\""),
@@ -553,10 +556,10 @@ fn sim_a_pass_implies_a_viable_mutant_caught_at_the_floor() -> Check {
             dir.join("jobs.json").into_os_string(),
         ];
         let mut report = Vec::new();
-        let passed = larry_demo::mutants::run(&command, &mut report)?;
+        let passed = lgwks_larry::mutants::run(&command, &mut report)?;
         let report = String::from_utf8(report)?;
         let mut again = Vec::new();
-        larry_demo::mutants::run(&command, &mut again)?;
+        lgwks_larry::mutants::run(&command, &mut again)?;
         assert!(
             report.as_bytes() == again,
             "seed {seed}: one run, one report"
@@ -589,6 +592,22 @@ fn sim_a_pass_implies_a_viable_mutant_caught_at_the_floor() -> Check {
     Ok(())
 }
 
+/// A run is judged with the judged run and its `gh` named directly, never through the process
+/// environment (larry#903): the library takes the source.
+#[test]
+fn a_named_run_is_judged_without_the_process_environment() -> Check {
+    let settings = read(".github/workflows/mutants.yml")?;
+    let dir = TempDir::new()?;
+    let path = write_honest(&dir, &no_mutants(), &settings)?;
+    let output = judge_named(&path, &dir, "o/r", "7", Path::new("/bin/false"));
+    assert!(
+        output.status.success(),
+        "a whole run asks no gh: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
 /// A run with no mutant on the changed lines passes and says so; the verdict refuses a command
 /// line that is not `verdict <settings> <artifacts> <jobs.json>` before reading anything.
 #[test]
@@ -609,8 +628,8 @@ fn no_mutants_pass_and_a_wrong_command_line_is_refused() -> Check {
         &["mutants", "verdict", "a", "b"],
     ];
     for args in wrong {
-        let words: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
-        let output = larry(&words)?;
+        let words: Vec<std::ffi::OsString> = args.iter().map(std::ffi::OsString::from).collect();
+        let output = judge_arguments(&words);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.code() == Some(1) && stderr.contains("usage: larry mutants verdict"),

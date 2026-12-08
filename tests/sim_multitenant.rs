@@ -7,15 +7,15 @@ mod seed;
 mod sim_kit;
 mod support;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::CommandAcceptance;
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::CommandAcceptance;
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
 
-use larry_demo::runtime::TickReport;
+use lgwks_larry::runtime::TickReport;
 
 use seed::step;
 use sim_kit::{Offer, Sim, read_work, reader, reopen, replay, work};
@@ -135,7 +135,7 @@ fn sim_multitenant_receipts_carry_their_tenant() -> Outcome {
 /// E63: an envelope tenant that disagrees with the run's tenant is refused.
 #[test]
 fn sim_multitenant_run_tenant_mismatch_refused() -> Outcome {
-    use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
+    use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
     replay(16_u64..24, |_| -> Sim<TenantTally> {
         let mut rt = mk_tenant(ScriptedOwner::scripted([succeeded(operation(5))]))?;
         tender(
@@ -187,12 +187,12 @@ fn sim_multitenant_foreign_cancel_refused() -> Outcome {
         )?;
         let before = tenant_tally(&rt);
         let foreign = read_work(7, 1, ReconciliationStrategy::IdempotentRetrySafe);
-        let cmd = larry_demo::contracts::command::Command::new(
+        let cmd = lgwks_larry::contracts::command::Command::new(
             command_id(8),
             tenant(2),
             Vec::new(),
-            larry_demo::contracts::command::CommandContent::new(
-                larry_demo::contracts::command::CommandKind::Cancel,
+            lgwks_larry::contracts::command::CommandContent::new(
+                lgwks_larry::contracts::command::CommandKind::Cancel,
                 lgwks_std::json::to_vec(&foreign)?.into_boxed_slice(),
             ),
         )?;
@@ -246,7 +246,7 @@ fn sim_multitenant_revoke_is_per_operation() -> Outcome {
 /// E37: one tenant's denial leaves the other tenant's run complete.
 #[test]
 fn sim_multitenant_denial_is_per_tenant() -> Outcome {
-    use larry_demo::contracts::replay::DenialReason;
+    use lgwks_larry::contracts::replay::DenialReason;
     replay(40_u64..48, |_| -> Sim<TenantTally> {
         let mut rt = mk_tenant(ScriptedOwner::scripted([succeeded(operation(11))]))?;
         let tick = tender(

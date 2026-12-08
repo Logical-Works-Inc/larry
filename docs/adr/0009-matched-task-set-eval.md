@@ -6,14 +6,14 @@ resource: /docs/adr/0009-matched-task-set-eval.md
 tags: [larry, adr, eval, cost, benchmark]
 generated: {by: claude-code, at: 2026-11-07}
 verified: {by: claude-code, method: cargo nextest run --workspace --locked; tests/eval_journey.rs against the mock model}
-status: accepted
+status: superseded by ADR 0260
 stale_after: 2027-02-07
 sources: [larry#87, larry#95, ADR 0008, SWE-bench, Artificial Analysis coding-agent method]
 ---
 
 # 0009: larry eval scores one arm over one matched task set
 
-Status: accepted, 2026-11-07 (larry#87)
+Status: superseded by ADR 0260 (larry#903, Director 2026-12-02); accepted 2026-11-07 (larry#87).
 
 ## Context
 

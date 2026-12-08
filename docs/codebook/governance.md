@@ -17,7 +17,7 @@ sources: [/CODEBOOK.md, larry#763]
 
 | Module | Owns |
 |---|---|
-| `governance`, `governance::temp_paths`, | `larry governance`: the structural checker over the governed documents and its report (ADR 0010); the temp-path rule: a process id names a temp directory only in the two test guards (`executor::sim_tree::scratch` and `tests/support/temp_dir.rs`), |
+| `governance`, `governance::temp_paths`, | The governance test: the structural checker over the governed documents and its report (ADR 0010, ADR 0260); the temp-path rule: a process id names a temp directory only in the two test guards (`executor::sim_tree::scratch` and `tests/support/temp_dir.rs`), |
 | `governance::temp_paths::snapshot`, | refused elsewhere in test code by parsing every source with `lgwks_ast` and judging one function item at a time, through any `use` path, alias, `self` import, glob or `::std` prefix; the roots are the workspace members read from the root `Cargo.toml` (`[workspace] members` read past its TOML comments (larry#611, |
 | `governance::temp_paths::follow`, | ADR 0144), a trailing `*` glob, and the root `[package]`), so every member's `src` and `tests` are read, a missing root is a typed refusal naming it, and `#[path]` and `include!` modules are followed and inherit the test code that names them; a reader budget is refused by name and the walk never follows a symlink; |
 | `governance::temp_paths::syntax`, | the checked parse runs on every source, unchanged trees and their verdicts are reused only within one workspace snapshot under a 16 MiB exact-byte cache in `temp_paths::snapshot`, changed bytes are reparsed and re-analysed, |
@@ -28,9 +28,9 @@ sources: [/CODEBOOK.md, larry#763]
 | `governance::inventory` | The R, D, E, C and axis inventories, traceability, cells, log drift, crash cases |
 | `governance::error` | Every refusal that stops a check, printed in the Python checker's wording |
 | `governance::receipts` | The reranker receipts' shape, SHA-256 (retained) or BLAKE3 (ADR 0013) |
-| `governance::tracker` | `larry tracker`: the tracker page rendered from `tools/tracker/tracker.json` |
+| `governance::tracker` | The tracker test: the page rendered from `tools/tracker/tracker.json` |
 | `governance::pyjson`, `governance::pystr`, | JSON printed as CPython's `json.dumps`; the CPython `str` semantics the messages need; the one bounded reader every governance read, a session's file read (larry#606) and the read of a brief's files (larry#617) call, holding the root and every directory with `lgwks_std::fs::capability::Dir`, |
 | `governance::read` | opening the final component no-follow and non-blocking, judging the opened descriptor (regular, within the bound) and reading through `take(limit + 1)`, so a link or FIFO swapped in after the check is refused (larry#336, larry#359, ADR 0069, ADR 0074) |
 | `governance::patterns` | Every checker regex, compiled once, searched as Python's `\w`, `\s` and `\b` read |
-| `governance::sim_*`, `governance::tests`, | Seeded ports of the Python controls, parser references, bounds and two-root checks; the controls over a governed fixture tree the tests write for themselves, also included by path into `tests/governance_journey.rs`; `sim_governance` mutates documents in memory only (larry#270) |
+| `governance::sim_*`, `governance::tests`, | Seeded ports of the Python controls, parser references, bounds and two-root checks; the controls over a governed fixture tree the tests write for themselves, and the shipped tree read by `tests/repository_gates.rs`; `sim_governance` mutates documents in memory only (larry#270) |
 | `governance::fixture` | and `sim_governance::sim_refusals` holds what its controls themselves refuse (larry#554); the adversarial sims of one module each: `governance::sim_sections`, `governance::receipts::sim_receipts`, `governance::temp_paths::sim_manifest` and `governance::tracker::sim_pages` (larry#554) |

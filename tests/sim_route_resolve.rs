@@ -21,9 +21,9 @@ mod route_cli;
 use std::path::Path;
 use std::sync::Barrier;
 
-use larry_demo::executor::routes::RouteCliError;
-use larry_demo::executor::{Task, TaskError};
-use larry_demo::model::RouteError;
+use lgwks_larry::executor::routes::RouteCliError;
+use lgwks_larry::executor::{Task, TaskError};
+use lgwks_larry::model::RouteError;
 use lgwks_std::json::{Value, json};
 use lgwks_std::seeded::Seeded;
 use route_cli::{GATEWAY, POOL, TempDir, TestResult, add, joined, listed, parse, route_run};

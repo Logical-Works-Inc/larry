@@ -6,14 +6,14 @@
 
 mod support;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::CommandAcceptance;
-use larry_demo::contracts::effect::{ReconciliationStrategy, TerminalDisposition};
-use larry_demo::contracts::replay::DenialReason;
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::projection::{EffectPhase, ProjectionBackend};
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::CommandAcceptance;
+use lgwks_larry::contracts::effect::{ReconciliationStrategy, TerminalDisposition};
+use lgwks_larry::contracts::replay::DenialReason;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::projection::{EffectPhase, ProjectionBackend};
 
 use support::{
     Client, TestRuntime, assert_state, cancel, command_id, operation, proposal, run, runtime,
@@ -303,7 +303,7 @@ fn permanent_unknown_is_its_own_terminal_disposition() -> Result<(), Box<dyn std
 #[test]
 fn definitive_failure_is_terminal() -> Result<(), Box<dyn std::error::Error>> {
     let mut rt = runtime_with(
-        ScriptedOwner::scripted([larry_demo::contracts::effect::EffectOutcome::Failed {
+        ScriptedOwner::scripted([lgwks_larry::contracts::effect::EffectOutcome::Failed {
             operation: operation(7),
         }]),
         &[Scope::FileRead],
@@ -404,10 +404,10 @@ fn cancellation_of_untracked_run_is_refused() -> Result<(), Box<dyn std::error::
 /// completion second.
 #[test]
 fn cancellation_records_request_before_completion() -> Result<(), Box<dyn std::error::Error>> {
-    use larry_demo::contracts::event::EventKind;
-    use larry_demo::contracts::state::TransitionEvent;
-    use larry_demo::runtime::journal::JournalEntry;
-    use larry_demo::runtime::payload::TransitionPayload;
+    use lgwks_larry::contracts::event::EventKind;
+    use lgwks_larry::contracts::state::TransitionEvent;
+    use lgwks_larry::runtime::journal::JournalEntry;
+    use lgwks_larry::runtime::payload::TransitionPayload;
 
     let mut rt = runtime()?;
     let body = proposal(
@@ -454,7 +454,7 @@ fn a_full_journal_backpressures_admission() -> Result<(), Box<dyn std::error::Er
     let mut settings = support::settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
     settings.journal_capacity = 3;
     let mut rt: TestRuntime =
-        larry_demo::runtime::Runtime::new(settings, ScriptedOwner::new(), { support::clock()? })?;
+        lgwks_larry::runtime::Runtime::new(settings, ScriptedOwner::new(), { support::clock()? })?;
     let body = read_once(1);
     rt.submit(submit(command_id(1), &body)?)?;
 
@@ -463,7 +463,7 @@ fn a_full_journal_backpressures_admission() -> Result<(), Box<dyn std::error::Er
     assert!(
         matches!(
             result,
-            Err(larry_demo::runtime::error::RuntimeError::JournalFull { capacity: 3 })
+            Err(lgwks_larry::runtime::error::RuntimeError::JournalFull { capacity: 3 })
         ),
         "expected a typed JournalFull refusal, got {result:?}"
     );
