@@ -24,8 +24,9 @@
 //! - [`mcp`] and [`acp`]: the MCP server and the Agent Client Protocol agent.
 //! - [`serve`]: `larry serve`, the HTTP host with per-tenant keys.
 //! - [`tui`]: the terminal frontend behind bare `larry`.
-//! - [`eval`], [`governance`], [`mutants`], [`rerank`], [`mascot`]: the repository's own tools.
-//! - [`demo`]: the effect-free fixture behind the `larry-demo` binary (larry#872).
+//! - [`governance`], [`mutants`], [`rerank`], [`mascot`]: the repository's own gates, run by
+//!   its `cargo nextest` tests, never by a consumer entry point (larry#903).
+//! - [`demo`]: the effect-free DEMO fixture domain.
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -41,7 +42,6 @@ pub mod contracts;
 pub mod demo;
 mod diff_lines;
 pub mod embed;
-pub mod eval;
 pub mod executor;
 mod faults;
 pub mod governance;
@@ -62,6 +62,8 @@ pub(crate) mod sim_error;
 pub(crate) mod sim_lanes;
 #[cfg(test)]
 mod sim_lanes_tests;
+#[cfg(test)]
+mod stats;
 pub mod tui;
 
 /// Distinguishes the temporary files of concurrent replacements inside one process.
@@ -127,8 +129,8 @@ fn sync_directory(directory: &Path) -> io::Result<()> {
     fs::File::open(directory)?.sync_all()
 }
 
-/// Writes `program: message` and a newline to standard error: the one diagnostic line the
-/// `larry-local-ci` and `larry-rerank` binaries print before a failing exit.
+/// Writes `program: message` and a newline to standard error: the one diagnostic line a
+/// failing program prints before its exit.
 pub fn diagnose(program: &str, message: &str) -> std::io::Result<()> {
     let mut stderr = std::io::stderr().lock();
     stderr.write_all(program.as_bytes())?;

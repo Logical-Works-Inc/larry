@@ -213,7 +213,10 @@ fn header(
     let directory = tilde(cwd, home);
     let (model, blocked) = match *settings {
         Ok(ref settings) => {
-            let model = match settings.arm_route() {
+            let model = match settings
+                .ledger()
+                .and_then(|ledger| settings.route(&ledger, None))
+            {
                 Ok(route) => Ok(route.model().to_owned()),
                 Err(cause) => Err(format!("none ({cause})")),
             };

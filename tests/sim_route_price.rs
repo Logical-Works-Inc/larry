@@ -1,6 +1,6 @@
 //! Seeded simulations of versioned route prices (larry#204), through `larry
 //! route`'s own entry point, the code the shipped binary calls. Source: the
-//! tenant route table, SQLite upsert atomicity for the 256-route cap, the eval
+//! tenant route table, SQLite upsert atomicity for the 256-route cap, the route
 //! price grammar (dollars per million tokens, at most ten thousand) and ISO
 //! 3166-1 alpha-2. Requirement proved: `price` sets micro-dollar rates and
 //! bumps the revision on every set, re-adding a route keeps its table, every

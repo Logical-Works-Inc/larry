@@ -1,17 +1,15 @@
 //! The mutants verdict's shared case builders (larry#565): one generated or hostile run,
-//! its artifacts, job list and settings, and the shipped binary that judges them. Both
+//! its artifacts, job list and settings, and the library verdict that judges them. Both
 //! `tests/mutants_verdict_journey.rs` (the generated-fault suite) and
 //! `tests/mutants_hostile_journey.rs` (the hostile-shape and boundary suite) build every
 //! case here, so the builders have one home. Source: GitHub's `workflow_run` jobs API and
 //! cargo-mutants 27.1.0's `outcomes.json` and `--list --json` shapes; the lane's rule is
-//! ADR 0098 (larry#387).
+//! ADR 0098 (larry#387). The verdict is a `cargo nextest` test's library call, never a
+//! `larry` subcommand (Director 2026-12-02, larry#903).
 
-#[path = "coverage.rs"]
-mod coverage;
-
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
 /// Failures propagate instead of panicking.
 pub(crate) type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -23,35 +21,98 @@ pub(crate) fn read(relative: &str) -> Check<String> {
     )?)
 }
 
-/// The shipped binary as `child`: cleared env, only the runner's own names pass, and the
-/// coverage profile rides along through the one support helper (Director 2026-11-27).
-pub(crate) fn child(args: &[&std::ffi::OsStr]) -> Command {
-    let runner = std::env::vars_os().filter(|pair| {
-        let name = pair.0.to_string_lossy();
-        name.starts_with("NEXTEST_") || name.starts_with("LGWKS_MUTANT")
-    });
-    let mut child = Command::new(env!("CARGO_BIN_EXE_larry"));
-    child.args(args).env_clear().envs(runner);
-    coverage::forward(&mut child);
-    child
+/// The exit status of a library verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Exit(i32);
+
+impl Exit {
+    /// Whether the lane passed.
+    pub(crate) const fn success(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The status the `larry mutants verdict` command exited with: 0 pass, 2 under the floor
+    /// or judged apart, 1 fail closed.
+    pub(crate) const fn code(self) -> Option<i32> {
+        if self.0 >= 0 { Some(self.0) } else { None }
+    }
 }
 
-/// The shipped binary with `args`, a cleared environment and nothing on stdin.
-pub(crate) fn larry(args: &[&std::ffi::OsStr]) -> Check<Output> {
-    Ok(child(args).output()?)
+/// What the command printed and exited with, as the journeys assert it.
+#[derive(Debug)]
+pub(crate) struct Judged {
+    /// The exit status the command had.
+    pub(crate) status: Exit,
+    /// Its standard output.
+    pub(crate) stdout: Vec<u8>,
+    /// Its standard error.
+    pub(crate) stderr: Vec<u8>,
 }
 
-/// `larry mutants verdict` over the run written under `dir`.
-pub(crate) fn judge(settings: &Path, dir: &Path) -> Check<Output> {
-    let artifacts = dir.join("artifacts");
-    let jobs = dir.join("jobs.json");
-    larry(&[
-        "mutants".as_ref(),
-        "verdict".as_ref(),
-        settings.as_os_str(),
-        artifacts.as_os_str(),
-        jobs.as_os_str(),
-    ])
+impl Judged {
+    /// The result a library verdict produces: `Ok(true)` passes, `Ok(false)` fails under the
+    /// floor, and a refusal fails closed with its one line on standard error.
+    fn of(result: Result<bool, lgwks_larry::mutants::VerdictError>, stdout: Vec<u8>) -> Self {
+        match result {
+            Ok(true) => Self {
+                status: Exit(0),
+                stdout,
+                stderr: Vec::new(),
+            },
+            Ok(false) => Self {
+                status: Exit(2),
+                stdout,
+                stderr: Vec::new(),
+            },
+            Err(error) => Self {
+                status: Exit(1),
+                stdout,
+                stderr: format!("{error}\n").into_bytes(),
+            },
+        }
+    }
+}
+
+/// The four arguments a verdict reads.
+pub(crate) fn arguments(settings: &Path, dir: &Path) -> [OsString; 4] {
+    [
+        OsString::from("verdict"),
+        settings.into(),
+        dir.join("artifacts").into(),
+        dir.join("jobs.json").into(),
+    ]
+}
+
+/// Judges `args` through the library, naming no run: a download under a page asks nothing.
+pub(crate) fn judge_arguments(args: &[OsString]) -> Judged {
+    let mut out = Vec::new();
+    let result = lgwks_larry::mutants::run(args, &mut out);
+    Judged::of(result, out)
+}
+
+/// The library verdict over the run written under `dir`.
+pub(crate) fn judge(settings: &Path, dir: &Path) -> Check<Judged> {
+    if settings.as_os_str().is_empty() || dir.as_os_str().is_empty() {
+        return Err("a verdict needs a settings file and a run directory".into());
+    }
+    Ok(judge_arguments(&arguments(settings, dir)))
+}
+
+/// The library verdict over the run written under `dir`, with the judged run and its `gh`
+/// named directly, so a test never writes `REPO` or `RUN_ID`.
+pub(crate) fn judge_named(settings: &Path, dir: &Path, repo: &str, run: &str, gh: &Path) -> Judged {
+    let Some(source) = lgwks_larry::mutants::Source::new(repo, run, gh) else {
+        return Judged {
+            status: Exit(1),
+            stdout: Vec::new(),
+            stderr:
+                b"larry mutants verdict: REPO or RUN_ID does not name a judged run (fail closed)\n"
+                    .to_vec(),
+        };
+    };
+    let mut out = Vec::new();
+    let result = lgwks_larry::mutants::run_with(&arguments(settings, dir), &mut out, Some(&source));
+    Judged::of(result, out)
 }
 
 /// A setting the lane publishes, read from its own file.

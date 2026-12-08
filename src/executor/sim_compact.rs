@@ -20,12 +20,12 @@ use lgwks_std::seeded::Seeded;
 
 use super::super::session::sim::text;
 use super::{Answer, Conversation, KEEP_EXCHANGES, MAX_RECORD_LINES, Overflow, Said, quarters};
-use crate::eval::percentile;
 use crate::model::{
     MAX_MESSAGES, Message, ModelClient, ModelError, Request, Role, ToolCall, WindowRefusal,
     sim_config,
 };
 use crate::sim_error::SimError;
+use crate::stats::percentile;
 
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn StdError>>;

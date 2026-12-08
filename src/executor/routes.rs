@@ -18,8 +18,63 @@ use lgwks_macros::Error;
 use lgwks_std::json::{Value, json};
 
 use super::{ExecError, Ledger, state_dir};
-use crate::eval::PriceFault;
 use crate::model::{Draft, Kind, Route, RouteError, Table, env_route, is_route_id, resolve};
+
+/// Highest price accepted: 10,000 dollars per million tokens, in micro-dollars.
+const MAX_PRICE_MICRO: u64 = 10_000_000_000;
+/// Micro-dollars in one dollar.
+const MICRO_PER_USD: u64 = 1_000_000;
+/// Fraction digits a price may carry: one micro-dollar per million tokens.
+const PRICE_DIGITS: usize = 6;
+
+/// Why a `larry route price` rate was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum PriceFault {
+    /// Not a plain decimal: digits, then optionally `.` and digits.
+    #[error("is not a plain decimal like 0.30")]
+    Malformed,
+    /// More than six fraction digits: finer than a micro-dollar per million tokens.
+    #[error("has more than 6 fraction digits")]
+    TooPrecise,
+    /// Above 10,000 dollars per million tokens.
+    #[error("is over 10000 dollars per million tokens")]
+    TooLarge,
+}
+
+/// The value of an all-ASCII-digit string, `None` past `u64::MAX`.
+fn decimal(digits: &str) -> Option<u64> {
+    digits.bytes().try_fold(0_u64, |value, byte| {
+        value
+            .checked_mul(10)?
+            .checked_add(u64::from(byte.checked_sub(b'0')?))
+    })
+}
+
+/// Parses dollars per million tokens (`0.30`, `15`, `2.5`) into micro-dollars.
+fn parse_price(text: &str) -> Result<u64, PriceFault> {
+    let (whole, fraction) = match text.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (text, None),
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    if !digits(whole) || fraction.is_some_and(|part| !digits(part)) {
+        return Err(PriceFault::Malformed);
+    }
+    let fraction = match fraction {
+        Some(part) if part.len() > PRICE_DIGITS => return Err(PriceFault::TooPrecise),
+        Some(part) => format!("{part:0<6}"),
+        None => String::from("000000"),
+    };
+    let micro = decimal(whole)
+        .and_then(|units| units.checked_mul(MICRO_PER_USD))
+        .and_then(|scaled| scaled.checked_add(decimal(&fraction)?))
+        .ok_or(PriceFault::TooLarge)?;
+    if micro > MAX_PRICE_MICRO {
+        return Err(PriceFault::TooLarge);
+    }
+    Ok(micro)
+}
 
 /// The most country codes one tenant may allow.
 const MAX_RESIDENCY_CODES: usize = 64;
@@ -368,7 +423,7 @@ fn price(
 
 /// `text` as micro-dollars per million tokens, or the price refusal naming `flag`.
 fn price_rate(text: &str, flag: &'static str) -> Result<u64, RouteCliError> {
-    crate::eval::parse_price(text.trim()).map_err(|fault| RouteCliError::Price { flag, fault })
+    parse_price(text.trim()).map_err(|fault| RouteCliError::Price { flag, fault })
 }
 
 /// One route as the JSON listing prints it.

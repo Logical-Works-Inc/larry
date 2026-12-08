@@ -17,8 +17,8 @@ sources: [/CODEBOOK.md, larry#763]
 
 | Module | Owns |
 |---|---|
-| `mascot`, `mascot::webp`, `mascot::sim` | `larry mascot`: the one pixel grid, its SVG, preview and pet package (ADR 0014); the lossless VP8L encoder of the pet spritesheet (RFC 9649), seeded round trips, the SVG check |
-| `mutants`, `mutants::read`, `mutants::fetch` | `larry mutants verdict`: the mutation lane's one verdict, run by `mutants-verdict.yml` on `workflow_run` from main's build; main's floor and caps, the floor per architecture, where an architecture with no viable mutant fails (larry#519), parity and its typed fail-closed refusals; |
+| `mascot`, `mascot::webp`, `mascot::sim` | The mascot gate: the one pixel grid, its SVG, preview and pet package (ADR 0014); the lossless VP8L encoder of the pet spritesheet (RFC 9649), seeded round trips, the SVG check. `tests/repository_gates.rs` runs it; it is no subcommand (ADR 0260) |
+| `mutants`, `mutants::read`, `mutants::fetch` | The mutation lane's one verdict: run by `mutants-verdict.yml` on `workflow_run` through the `the_workflow_judges_the_downloaded_run` test from main's build; main's floor and caps, the floor per architecture, where an architecture with no viable mutant fails (larry#519), parity and its typed fail-closed refusals; |
 |  | `mutants::read` the plan, outcomes, jobs and artifact directories, each file through `governance::read` (larry#387, ADR 0098); `fetch` completes a download cut at one page of 100 artifacts: in the verdict job (`REPO`, `RUN_ID`) it asks `gh run download` for each artifact the plan names and the download lacks (larry#463) |
-| `rerank`, `src/bin/larry-rerank.rs` | `larry-rerank` (feature `rerank`, one ranked request and its printed receipt): the request, its bounds, the ranking and the create-exclusive receipt, whole by link; its revision is the snapshot label, not a weights digest (larry#340, ADR 0013) |
-| `rerank::qwen`, `rerank::sim` | The pinned Qwen3 reranker on Candle and its tokenizer, feature `rerank` only; the seeded ports |
+|  | a test names the run and its `gh` through `mutants::Source` instead of the environment (larry#903) |
+| `rerank`, `rerank::qwen`, `rerank::sim` | The local reranker (feature `rerank`): one ranked request and its create-exclusive receipt (ADR 0013), and the pinned Qwen3 reranker on Candle with its tokenizer and seeded ports. No binary (ADR 0260) |

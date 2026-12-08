@@ -6,14 +6,14 @@ resource: /docs/adr/0101-a-stopped-eval-arm-keeps-its-card.md
 tags: [larry, adr, eval, scorecard]
 generated: {by: claude-code, at: 2026-11-24}
 verified: {by: claude-code, method: an_infrastructure_fault_stops_the_arm_and_prints_the_outcomes_before_it red then green, 2026-11-24}
-status: accepted
+status: superseded by ADR 0260
 stale_after: 2027-05-24
 sources: [larry#399, larry#321, larry#87, larry#396]
 ---
 
 # 0101: A stopped eval arm keeps its card
 
-Status: accepted, 2026-11-24 (larry#399). Extends ADR 0009.
+Status: superseded by ADR 0260 (larry#903, Director 2026-12-02); accepted 2026-11-24 (larry#399). Extends ADR 0009.
 
 ## Context
 

@@ -19,9 +19,9 @@ use super::receipt::Seal;
 use super::recovery::{JOURNALS_DIR, journal_path};
 use super::sim_tree::{Shape, origin, scratch, settings};
 use super::{ExecError, Task, execute, identity};
-use crate::eval::percentile;
 use crate::faults::tests::collected;
 use crate::faults::{Event, Fault, Faults};
+use crate::stats::percentile;
 
 /// What every simulation here returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -53,7 +53,7 @@ type Told = (
 );
 
 /// Every fault holding `entry`, `refused` and `stranded`.
-fn every_fault(entry: &str, refused: &str, stranded: u64) -> [Told; 10] {
+fn every_fault(entry: &str, refused: &str, stranded: u64) -> [Told; 9] {
     let at = || std::path::PathBuf::from(entry);
     let why = || refused.to_owned();
     let held = || ("entry", Value::from(entry));
@@ -98,15 +98,6 @@ fn every_fault(entry: &str, refused: &str, stranded: u64) -> [Told; 10] {
             },
             "sweep",
             "kept",
-            vec![held(), cause()],
-        ),
-        (
-            Fault::OriginKept {
-                entry: at(),
-                refused: why(),
-            },
-            "sweep",
-            "origin-kept",
             vec![held(), cause()],
         ),
         (

@@ -36,9 +36,7 @@ use std::time::Duration;
 use lgwks_macros::Error;
 use lgwks_std::json::{Map, Value, json};
 
-use crate::executor::{
-    ExecError, Isolation, Observer, SessionDoor, Settings, container_proof, run_session,
-};
+use crate::executor::{ExecError, Isolation, Observer, Settings, container_proof, run_session};
 use crate::faults::Faults;
 use crate::mcp::wire::{self, Envelope, Frame};
 
@@ -664,7 +662,6 @@ impl Agent<'_> {
             &settings,
             self.host.isolation,
             &mut updates,
-            SessionDoor::Tenant,
         ) {
             Ok(ended) => {
                 // A prompt cancelled at the ask for its change is cancelled, however

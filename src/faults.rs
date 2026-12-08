@@ -59,15 +59,6 @@ pub(crate) enum Fault {
         /// The refusal.
         refused: String,
     },
-    /// A `larry eval` origin could not be removed, so the next run's sweep owns it
-    /// (larry#527, ADR 0178).
-    #[error("the eval origin {entry:?} was kept: {refused}")]
-    OriginKept {
-        /// The origin kept.
-        entry: PathBuf,
-        /// The refusal.
-        refused: String,
-    },
     /// A recovery kept a journal for the next start.
     #[error("the recovery kept {entry:?}: {refused}")]
     RecoveryKept {
@@ -124,10 +115,6 @@ impl Fault {
                 ref entry,
                 ref refused,
             } => json!({ "sweep": "kept", "entry": shown(entry), "refused": refused }),
-            Self::OriginKept {
-                ref entry,
-                ref refused,
-            } => json!({ "sweep": "origin-kept", "entry": shown(entry), "refused": refused }),
             Self::RecoveryKept {
                 ref entry,
                 ref refused,

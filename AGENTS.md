@@ -44,8 +44,8 @@ INVARIANTS.md and the plan before the first edit.
 - Locate code with `codegraph`, recall estate memory with `wwfd query`, read with the Read tool.
 - Before an owned edit: `design-gate.mjs research` then `design-gate.mjs plan` from the repository root.
 - The reranker mandate (pre/post receipts) is retired by the Python ban (2026-10-13); no new receipt is
-  required. `larry-rerank` (`--features rerank`, ADR 0013) ranks with the pinned local Qwen3 when wanted,
-  and `larry governance` checks every receipt, retained SHA-256 or new BLAKE3, is well formed.
+  required. The `rerank` module (`--features rerank`, ADR 0013) ranks with the pinned local Qwen3 when
+  wanted, and the governance test checks every receipt, retained SHA-256 or new BLAKE3, is well formed.
 - Answer implementation questions from the repository's own text before asking the Director.
 
 ## Dependencies
@@ -67,14 +67,14 @@ cargo build --bins --locked
 cargo nextest run --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
-target/debug/larry governance && target/debug/larry tracker --check && target/debug/larry mascot --check
 lgwks-deps check .   # cargo install lgwks_deps --version 9.0.0 --locked --bin lgwks-deps; tests/deps_register.rs audits too
 git diff --check
 ```
-The checker, tracker, PTY journeys, reranker and mascot are Rust (ADR 0010, 0011, 0013, 0014), so CI runs no
-Python; `larry tracker` and `larry mascot --svg` regenerate. Agents may not run Python locally. `cargo local-ci`
-mirrors CI. Each CI job picks its runner from `github.event.repository.private`: the self-hosted Mac while
-private, `ubuntu-latest` once public, never self-hosted when public (larry#116). Launch the demo with
+The document, tracker, mascot and mutation verdict checks are `cargo nextest` tests (`tests/repository_gates.rs`)
+the suite above runs, never subcommands a user types (Director 2026-12-02, larry#903; ADR 0260). The checker,
+PTY journeys and reranker are Rust (ADR 0010, 0011, 0013, 0014), so CI runs no Python. Agents may not run Python
+locally. Each CI job picks its runner from `github.event.repository.private`: the self-hosted Mac while private,
+`ubuntu-latest` once public, never self-hosted when public (larry#116). Launch Larry with
 `cargo run --locked --bin larry`; fixture runs are not backend, device or fleet acceptance.
 
 ## Size law

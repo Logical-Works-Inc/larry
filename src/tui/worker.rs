@@ -23,8 +23,8 @@ use lgwks_std::json::Value;
 use lgwks_std::json::{Deserialize, Serialize};
 
 use crate::executor::{
-    Approval, ExecError, Handoff, Isolation, Observer, Report, SessionDoor, Settings, Stop,
-    StreamCallback, run_init, run_session,
+    Approval, ExecError, Handoff, Isolation, Observer, Report, Settings, Stop, StreamCallback,
+    run_init, run_session,
 };
 
 /// Events one session may have in flight to the frame.
@@ -346,14 +346,7 @@ impl Worker {
     ) -> std::io::Result<Self> {
         Self::start(always, move |relay| {
             let settings = relay.host(settings);
-            match run_session(
-                &instruction,
-                &cwd,
-                &settings,
-                isolation,
-                relay,
-                SessionDoor::Tenant,
-            ) {
+            match run_session(&instruction, &cwd, &settings, isolation, relay) {
                 Ok(done) => {
                     relay.send(Event::Receipt(receipt_of(&done.report)));
                     Ok(done.stop)

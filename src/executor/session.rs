@@ -218,7 +218,7 @@ pub(crate) struct Ended {
 }
 
 /// The `authored` usage array of a sealed session report: one entry per model
-/// completion, so `larry eval` prices a session task like a brief (larry#217).
+/// completion, so a session task's usage is priced like a brief's (larry#217).
 fn authored_usage(usage: &[Option<Usage>]) -> Vec<Value> {
     usage
         .iter()
@@ -247,16 +247,6 @@ pub(super) fn denial(report: &Report) -> String {
     }
 }
 
-/// Which authorization a terminal session runs under: the tenant door or the
-/// narrower evaluator route beneath `<state>/eval` (larry#207).
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum SessionDoor {
-    /// A person's door: the tenant allowlist, open until its first root row.
-    Tenant,
-    /// An evaluator-owned origin: only beneath `<state>/eval`.
-    Eval,
-}
-
 /// Runs a terminal session on `instruction` in `cwd`, reporting through `observer`.
 /// A refusal by the gate seals a report that ran nothing; a fault outside the
 /// session's doing (the ledger, a process group) is a typed error.
@@ -266,26 +256,18 @@ pub(crate) fn run_session(
     settings: &Settings,
     isolation: Isolation,
     observer: &mut dyn Observer,
-    door: SessionDoor,
 ) -> Result<Ended, ExecError> {
     check(instruction, cwd).map_err(ExecError::Session)?;
     // A host that cannot confine refuses here, before the ledger, the model or a copy.
     isolation.check()?;
     let prepared = super::prepared::prepare(settings)?;
-    let repository = match door {
-        SessionDoor::Tenant => prepared.ledger.authorized_repo(
-            prepared.tenant_text.as_str(),
-            settings.state_dir(),
-            cwd,
-            settings.is_local(),
-        )?,
-        SessionDoor::Eval => Ledger::authorized_eval_repo(settings.state_dir(), cwd)?,
-    };
-    // An evaluator's session reads the origin's skills, never a person's.
-    let home = match door {
-        SessionDoor::Tenant => settings.skills_home(),
-        SessionDoor::Eval => None,
-    };
+    let repository = prepared.ledger.authorized_repo(
+        prepared.tenant_text.as_str(),
+        settings.state_dir(),
+        cwd,
+        settings.is_local(),
+    )?;
+    let home = settings.skills_home();
     run_session_prepared(
         instruction,
         (&repository, home),
@@ -512,7 +494,6 @@ mod issue207_tests {
                 &settings,
                 Isolation::Host,
                 &mut observer,
-                super::super::SessionDoor::Tenant,
             ),
             Err(super::super::ExecError::RepoNotAllowed { .. })
         ));

@@ -15,8 +15,8 @@ use super::super::sim_gateway::{Cancel, Reply, Scripted, StubGateway, TestResult
 use super::super::sim_tree::scratch;
 use super::super::{ExecError, Ledger, Platform, Settings};
 use super::{
-    Approval, Ended, Handoff, Isolation, MAX_INSTRUCTION_BYTES, Observer, SessionDoor,
-    SessionError, Stop, authored_usage, check, run_session,
+    Approval, Ended, Handoff, Isolation, MAX_INSTRUCTION_BYTES, Observer, SessionError, Stop,
+    authored_usage, check, run_session,
 };
 use crate::json_at::At;
 use crate::model::{Draft, Kind, Route, Usage, tenant_namespace};
@@ -124,7 +124,6 @@ fn session_of(
             &settings,
             Isolation::Host,
             &mut observer,
-            SessionDoor::Tenant,
         )?)
     })?;
     Ok(Ran {
@@ -301,36 +300,20 @@ fn sim_a_refused_session_names_its_cause_before_dialling() -> TestResult {
     let settings = settings(&state, gateway.url(), HOST_POLICY, "openai-chat")?;
     let mut observer = Scripted::new(Vec::new());
     let ((), requests) = gateway.serve_while(Vec::new(), || {
-        let mut run = |instruction: &str, cwd: &Path, isolation, door| {
-            run_session(instruction, cwd, &settings, isolation, &mut observer, door)
+        let mut run = |instruction: &str, cwd: &Path, isolation| {
+            run_session(instruction, cwd, &settings, isolation, &mut observer)
         };
         for (instruction, cwd, want) in cases {
-            let got = run(instruction, cwd, Isolation::Host, SessionDoor::Tenant);
+            let got = run(instruction, cwd, Isolation::Host);
             assert!(
                 matches!(got, Err(ExecError::Session(ref refused)) if *refused == want),
                 "{want}: {got:?}"
             );
         }
-        let unconfined = run(
-            "read this",
-            &work,
-            Isolation::Workspace(Platform::Other),
-            SessionDoor::Tenant,
-        );
+        let unconfined = run("read this", &work, Isolation::Workspace(Platform::Other));
         assert!(
             matches!(unconfined, Err(ExecError::Confine(_))),
             "{unconfined:?}"
-        );
-        let no_eval = run("read this", &work, Isolation::Host, SessionDoor::Eval);
-        assert!(
-            matches!(no_eval, Err(ExecError::StateDir(_))),
-            "{no_eval:?}"
-        );
-        std::fs::create_dir_all(state.join("eval"))?;
-        let outside = run("read this", &work, Isolation::Host, SessionDoor::Eval);
-        assert!(
-            matches!(outside, Err(ExecError::RepoInsideState { ref repo }) if *repo == *work),
-            "{outside:?}"
         );
         Ok(())
     })?;
@@ -458,7 +441,6 @@ fn sim_a_route_template_leads_the_system_turn() -> TestResult {
             &settings,
             Isolation::Host,
             &mut observer,
-            SessionDoor::Tenant,
         )?)
     })?;
     assert!(matches!(ended.stop, Stop::EndTurn), "{:?}", ended.stop);

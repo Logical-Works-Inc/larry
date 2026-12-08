@@ -496,44 +496,6 @@ fn sim_each_unusable_path_gets_its_own_refusal() -> TestResult {
     Ok(())
 }
 
-/// An evaluator origin is admitted only beneath `<state>/eval`: outside it, a
-/// link leading out of it, a missing origin and a state with no evaluator
-/// directory are each refused typed (CWE-59, larry#207, larry#635).
-#[test]
-fn sim_an_evaluator_origin_stays_beneath_its_directory() -> TestResult {
-    let state = sim_tree::scratch("sim-policy-eval-state")?;
-    let scratch = sim_tree::scratch("sim-policy-eval-outside")?;
-    let outside = std::fs::canonicalize(&scratch)?;
-
-    let no_eval = Ledger::authorized_eval_repo(&state, &outside);
-    assert!(
-        matches!(no_eval, Err(ExecError::StateDir(ref cause))
-            if cause.kind() == std::io::ErrorKind::NotFound),
-        "{no_eval:?}"
-    );
-    let origin = state.join("eval/origin");
-    std::fs::create_dir_all(&origin)?;
-    std::os::unix::fs::symlink(&outside, state.join("eval/escape"))?;
-    assert_eq!(
-        Ledger::authorized_eval_repo(&state, &origin)?,
-        std::fs::canonicalize(&origin)?
-    );
-    for asked in [outside.clone(), state.join("eval/escape")] {
-        let got = Ledger::authorized_eval_repo(&state, &asked);
-        assert!(
-            matches!(got, Err(ExecError::RepoInsideState { ref repo }) if *repo == outside),
-            "{got:?}"
-        );
-    }
-    let absent = state.join("eval/missing");
-    let got = Ledger::authorized_eval_repo(&state, &absent);
-    assert!(
-        matches!(got, Err(ExecError::RepoPath { ref repo, .. }) if *repo == absent),
-        "{got:?}"
-    );
-    Ok(())
-}
-
 /// A stored policy row is read as exactly the scopes it names: an absent or
 /// blank row denies all, one unknown name refuses the whole row, a row past its
 /// bound or of the wrong type is never read as a grant, and one tenant's row is

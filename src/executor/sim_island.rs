@@ -546,7 +546,6 @@ fn sim_island_refused_confinement_starts_nothing() -> TestResult {
         &rig.settings,
         isolation,
         &mut observer,
-        crate::executor::SessionDoor::Tenant,
     );
     assert!(matches!(
         ended,

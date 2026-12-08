@@ -3,16 +3,6 @@
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 5 }
 
-# The governance latency budget (larry#224) is a wall-clock figure, so it runs alone in its own
-# group: another test's load must never decide it. It measures the shipped binary on a fixture
-# tree the test writes (larry#270), never the live checkout.
-[test-groups]
-governance-latency = { max-threads = 1 }
-
-[[profile.default.overrides]]
-filter = "test(governance_check_latency_and_peak_rss_stay_in_budget)"
-test-group = "governance-latency"
-
 # Each test here took 9 s or more under the full suite's load (larry#415), so it starts first and
 # finishes under the short tests; before, the 100,000-run runtime sims started last. Toronto, 8
 # cores: 103.7 s and 104.1 s without, 92.2 s and 91.5 s with. Raising every 3 s test as well ran
@@ -26,5 +16,5 @@ duplicate_behind_a_full_pending_set|refuses_a_new_tenant_at_the_cap|thousand_ask
 past_its_step_bound|marks_the_hung_one_down|init_reports_p50|sim_exec_gate_matches_the_scope_rule|\
 tick_with_cancelling_runs|wider_byte_quota|sim_same_seed_same_route_trace_hash|\
 cannot_re_tenant_an_intent|fills_ready_and_tenant_b_still_admits|\
-concurrent_tenants_are_all_answered|governance_once_passes_the_shipped_tree/)"""
+concurrent_tenants_are_all_answered|the_shipped_tree_passes_the_governance_gate/)"""
 priority = 100
