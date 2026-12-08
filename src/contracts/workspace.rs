@@ -1,9 +1,11 @@
-//! Bounded workspace projection and the real Continue dispatch boundary.
+//! The pure workspace projection types and the real Continue owner boundary.
 //!
-//! R20/R44/R51/R52/R64, D14/D25/D28: surfaces share one coordinator,
-//! while Moo owns workspace claims and effects. This disposable projection
-//! is not durable admission, a memory store, or an authority issuer. A
-//! selection and an explicit Continue command must call the same method.
+//! R20/R44/R51/R52/R64, D14/D25/D28: surfaces share one coordinator, while Moo owns
+//! workspace claims and effects. This module is the pure half of that boundary and owns
+//! no state, reads no clock and performs no I/O (docs/invariants/04-contracts.md): the
+//! projection is a validated value and the owner is a trait the caller hands in. The
+//! stateful coordinator that binds requests to identities is
+//! [`crate::runtime::workspace::ContinueCoordinator`] (larry#484, ADR 0258).
 //!
 //! Reuse: baseline/fence refusal adapted from forge-harness
 //! `crates/forge-runtime/src/coordinator/scheduler/moo.rs:201-239`.
@@ -308,148 +310,6 @@ impl MooWorkspaceAdapter for MissingMooAdapter {
         _version: WorkVersion,
     ) -> Result<ContinueOutcome, WorkspaceError> {
         Ok(ContinueOutcome::AwaitingDependency)
-    }
-}
-
-/// What the owner may hold of one Continue. It only moves away from
-/// `NotAdmitted`: a later refusal cannot take back what an earlier attempt of
-/// unknown outcome may have admitted.
-#[derive(Debug, Clone, Copy)]
-enum Held {
-    /// Every answer so far admitted nothing: disconnected or refused.
-    NotAdmitted,
-    /// An error or a mismatched receipt leaves admission open.
-    Unknown,
-    /// The validated owner acknowledgement.
-    Queued(ContinueReceipt),
-}
-
-/// Retained identity and acknowledgement for one bounded retry slot.
-#[derive(Debug)]
-struct Attempt {
-    /// Immutable request content for conflict detection.
-    request: ContinueRequest,
-    /// Original baseline and fence binding.
-    version: WorkVersion,
-    /// What the owner may hold.
-    held: Held,
-}
-
-/// Single Continue route shared by selection, keyboard and explicit commands.
-///
-/// Owns at most 256 descriptors and 256 retry identities until view teardown.
-/// It never evicts an identity the owner may hold to admit more work; when the
-/// history is full, one the owner certainly did not admit gives up its slot.
-/// Durable retry identity across restart belongs to the owner, not this
-/// disposable view.
-#[derive(Debug)]
-pub struct ContinueCoordinator {
-    /// Disposable authenticated projection.
-    board: WorkBoard,
-    /// Bounded identity history, never silently evicted.
-    attempts: BTreeMap<CommandId, Attempt>,
-}
-
-impl ContinueCoordinator {
-    /// Takes ownership of an already-scoped projection.
-    #[must_use]
-    pub fn new(board: WorkBoard) -> Self {
-        Self {
-            board,
-            attempts: BTreeMap::new(),
-        }
-    }
-
-    /// Current read-only projection.
-    #[must_use]
-    pub const fn board(&self) -> &WorkBoard {
-        &self.board
-    }
-
-    /// Receives later snapshots through the board's validated update boundary.
-    pub fn board_mut(&mut self) -> &mut WorkBoard {
-        &mut self.board
-    }
-
-    /// Issues Continue to the real owner boundary, or reports its absence.
-    ///
-    /// # Errors
-    /// Refuses wrong scope, unknown/terminal/cancelling work, stale revision,
-    /// changed content under one command ID, capacity exhaustion, mismatched
-    /// owner receipts, and owner errors. Every refusal preserves observed run
-    /// state. A queued replay returns its original receipt without redispatch.
-    pub fn continue_work(
-        &mut self,
-        adapter: &mut impl MooWorkspaceAdapter,
-        request: ContinueRequest,
-    ) -> Result<ContinueOutcome, WorkspaceError> {
-        if request.scope != self.board.scope {
-            return Err(WorkspaceError::ScopeMismatch);
-        }
-        if let Some(attempt) = self.attempts.get(&request.command) {
-            if attempt.request != request {
-                return Err(WorkspaceError::ConflictingRetry);
-            }
-            if let Held::Queued(receipt) = attempt.held {
-                return Ok(ContinueOutcome::Queued(receipt));
-            }
-        }
-        let item = self
-            .board
-            .get(request.run)
-            .ok_or(WorkspaceError::MissingWork)?;
-        if item.version.revision != request.expected_revision {
-            return Err(WorkspaceError::StaleWork);
-        }
-        if item.state.is_terminal() {
-            return Err(WorkspaceError::TerminalWork);
-        }
-        if item.state == RunState::Cancelling {
-            return Err(WorkspaceError::CancellingWork);
-        }
-        let version = item.version;
-        if !self.attempts.contains_key(&request.command) {
-            self.make_room()?;
-        }
-        let attempt = self.attempts.entry(request.command).or_insert(Attempt {
-            request,
-            version,
-            held: Held::NotAdmitted,
-        });
-        attempt.version.verify_current(version)?;
-        match adapter.continue_work(request, version) {
-            Ok(ContinueOutcome::Queued(receipt)) => {
-                if receipt.request != request || receipt.version != version {
-                    attempt.held = Held::Unknown;
-                    return Err(WorkspaceError::InvalidReceipt);
-                }
-                attempt.held = Held::Queued(receipt);
-                Ok(ContinueOutcome::Queued(receipt))
-            }
-            Ok(ContinueOutcome::AwaitingDependency) => Ok(ContinueOutcome::AwaitingDependency),
-            Err(WorkspaceError::OwnerRefused) => Err(WorkspaceError::OwnerRefused),
-            // Any other error may follow an admission, so the identity is kept.
-            Err(cause) => {
-                attempt.held = Held::Unknown;
-                Err(cause)
-            }
-        }
-    }
-
-    /// Leaves a slot for one new identity, taking it from a Continue the owner
-    /// never admitted when the history is full.
-    fn make_room(&mut self) -> Result<(), WorkspaceError> {
-        if self.attempts.len() < MAX_WORK_ITEMS {
-            return Ok(());
-        }
-        let spent = self
-            .attempts
-            .iter()
-            .find(|&(_, attempt)| matches!(attempt.held, Held::NotAdmitted))
-            .map(|(command, _)| *command)
-            .ok_or(WorkspaceError::CapacityExceeded)?;
-        self.attempts.remove(&spent);
-        Ok(())
     }
 }
 

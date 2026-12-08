@@ -17,11 +17,18 @@
 
 mod error;
 mod front;
+mod keys;
 mod observe;
 mod receipts;
 mod requests;
 mod submit;
 mod tls;
+mod workspace;
+
+pub use error::ServeError;
+
+use keys::MAX_TENANT_KEYS;
+pub use keys::{issue_key, revoke_key};
 
 use std::collections::BTreeMap;
 use std::io;
@@ -34,8 +41,6 @@ use lgwks_bot::rt::sync::CancellationToken;
 use lgwks_std::hash::Digest;
 
 use crate::executor::{ExecError, admit_name, state_ledger};
-
-pub use error::ServeError;
 use observe::{Heard, Observed, Refusal, Route};
 
 /// The variable naming the address `larry serve` binds.
@@ -61,18 +66,6 @@ const METRICS_PATH: &str = "/metrics";
 
 /// The app's name on the edge.
 const APP_NAME: &str = "larry";
-
-/// The mark every issued key starts with, so a leaked one is recognisable.
-const KEY_PREFIX: &str = "lk_";
-
-/// Random bytes in a key: 256 bits.
-const KEY_BYTES: usize = 32;
-
-/// Tenants with a key: the edge's own tenant ceiling.
-const MAX_TENANT_KEYS: u32 = 65_536;
-
-/// A tenant name is 1..=64 bytes, as the edge reads it.
-const MAX_TENANT_BYTES: usize = 64;
 
 /// The probe's fixed body: no clock, version, counter or tenant data.
 const HEALTH_BODY: &str = "{\"status\":\"ok\",\"service\":\"larry\"}";
@@ -241,80 +234,6 @@ fn keyed(snapshot: &RwLock<Keys>, tenant: &str) -> bool {
     }
 }
 
-/// Whether `name` is a tenant name the edge reads.
-fn is_tenant(name: &str) -> bool {
-    (1..=MAX_TENANT_BYTES).contains(&name.len())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-}
-
-/// Refuses a tenant name the edge would refuse, before any store is touched.
-fn check_tenant(name: &str) -> Result<(), ServeError> {
-    if is_tenant(name) {
-        Ok(())
-    } else {
-        Err(ServeError::BadTenant {
-            value: String::from(name),
-        })
-    }
-}
-
-/// `larry serve key <tenant>`: draw a key for `tenant`, store its digest in the
-/// state directory and return the key, which is never stored or shown again.
-///
-/// # Errors
-///
-/// [`ServeError::BadTenant`] for a name the edge would refuse,
-/// [`ServeError::ReservedTenant`] for one that spells the nil or max UUID,
-/// [`ServeError::Entropy`] when the OS has none, [`ServeError::KeysFull`] for a
-/// new tenant when the store holds 65,536 keys (a rotation still
-/// succeeds), and [`ServeError::Store`] when the store fails.
-pub fn issue_key(
-    read: impl Fn(&str) -> Option<String>,
-    tenant: &str,
-) -> Result<String, ServeError> {
-    check_tenant(tenant)?;
-    // Not part of `check_tenant`: a revoke must still remove a key an older
-    // build stored under such a name.
-    admit_name(tenant).map_err(|cause| ServeError::ReservedTenant { cause })?;
-    let secret = lgwks_std::random::bytes::<KEY_BYTES>().map_err(ServeError::Entropy)?;
-    let key = format!("{KEY_PREFIX}{}", lgwks_std::hex::encode(secret));
-    let digest = lgwks_std::hash::blake3(key.as_bytes()).to_hex();
-    let written = state_ledger(&read)
-        .and_then(|ledger| ledger.set_tenant_key(tenant, &digest, MAX_TENANT_KEYS))
-        .map_err(ServeError::Store)?;
-    if !written {
-        return Err(ServeError::KeysFull {
-            cap: MAX_TENANT_KEYS,
-        });
-    }
-    Ok(key)
-}
-
-/// `larry serve revoke <tenant>`: delete the tenant's key digest from the state
-/// directory's store. A running host refuses the key from its next SIGHUP, and a
-/// stopped one at its next start.
-///
-/// # Errors
-///
-/// [`ServeError::BadTenant`] for a name the edge would refuse,
-/// [`ServeError::NoKey`] when the tenant holds no key, and [`ServeError::Store`]
-/// when the store fails.
-pub fn revoke_key(read: impl Fn(&str) -> Option<String>, tenant: &str) -> Result<(), ServeError> {
-    check_tenant(tenant)?;
-    let removed = state_ledger(&read)
-        .and_then(|ledger| ledger.remove_tenant_key(tenant))
-        .map_err(ServeError::Store)?;
-    if removed {
-        Ok(())
-    } else {
-        Err(ServeError::NoKey {
-            tenant: String::from(tenant),
-        })
-    }
-}
-
 /// The routes Larry answers itself, each a transition on its tenant's cell, behind
 /// the key check. `observed` is told of each refusal by the check, of each request a
 /// route answers, and of every answer the edge wrote.
@@ -331,8 +250,9 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
                     .to_string()
                     .into_bytes(),
                 Route::Metrics => observed.metrics(who.as_str()),
-                // A submit and a receipt ask are answered on the command pool, by `submit`.
-                Route::Tasks | Route::Receipts | Route::Receipt => Vec::new(),
+                // A submit, a receipt ask and a workspace ask are answered on the command
+                // pool, by `submit`.
+                Route::Tasks | Route::Receipts | Route::Receipt | Route::Workspace => Vec::new(),
             };
             vec![Effect::reply(200, body)]
         }
@@ -536,9 +456,9 @@ mod tests {
 
     use lgwks_std::seeded::Seeded;
 
+    use super::keys::check_tenant;
     use super::{
-        ADDR_VAR, HEALTH_BODY, Keys, ServeError, Settings, app, check_tenant, default_addr, judge,
-        keyed, observe,
+        ADDR_VAR, HEALTH_BODY, Keys, ServeError, Settings, app, default_addr, judge, keyed, observe,
     };
 
     /// Keys for each of `names`, each holding `lk_<name>`.

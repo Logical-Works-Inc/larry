@@ -9,9 +9,6 @@
 //! tenant's allowlist or the running cap refuses is refused with a typed body and writes
 //! nothing.
 
-#[path = "../support/deadline.rs"]
-mod deadline;
-
 use std::error::Error;
 use std::io::{self, Write as _};
 use std::net::SocketAddr;
@@ -19,10 +16,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use deadline::{PATIENCE, await_group_exit, await_retrying};
 use lgwks_deps::storefront::rusqlite::{Connection, OpenFlags};
 use lgwks_std::json::{self, Value, json};
 
+use super::deadline::{PATIENCE, await_group_exit, await_retrying};
 use super::events::ps;
 use super::serve_cli::{Serving, TempDir, exchange, get, issue_key};
 use super::{TestResult, origin, percentile_line};

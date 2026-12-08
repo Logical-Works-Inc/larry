@@ -41,6 +41,8 @@ sources: [/CODEBOOK.md, larry#763]
 | `runtime::reconcile` | Stage 3 reconciliation and stage 4 cancellation, which walks the live table once for every cancelling run together (larry#839) |
 | `runtime::reach` | The one owner reach: the warrant, the checked `cap::Auth` proof and required capabilities, the handoff re-check, owner proof read, call and count (larry#76, #77, #461) |
 | `runtime::retry` | The retry decision on `lgwks_bot::retry` over `fence::effect_key` (larry#78, ADR 0017) |
+| `runtime::workspace` | The one Continue route every surface shares: the stateful coordinator, its at most 256 retry identities and the slot a Continue the owner certainly did not admit gives up (larry#846, ADR 0233); the pure types stay in `contracts::workspace`, simulated in `runtime::workspace::sim` |
+|  | the TUI front and the serve host hold one coordinator per view generation over `executor::workspace_view`'s projection of the ledger's live rows, and the absent owner admits nothing (larry#484, ADR 0258) |
 | `runtime::writers`, `runtime::retire` | Every journal writer and the run-state `advance`; `retire` picks the sealed runs a full run table, or a journal short of room, lets go (larry#489, larry#764) |
 
 ## Invariants the module map carries

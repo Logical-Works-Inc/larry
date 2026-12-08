@@ -93,7 +93,7 @@ impl Ledger {
 
     /// `tenant`'s live runs as (task id, repository, withdrawn), oldest first. A row whose run
     /// holds no lock any more was left by a run that sealed nothing or was killed: it is dropped.
-    fn live_runs(
+    pub(in crate::executor) fn live_runs(
         &self,
         state: &Path,
         tenant: &str,
@@ -201,6 +201,26 @@ pub fn withdraw_task(
         return Ok(false);
     };
     ledger.withdraw_run(&state, &tenant, task_id)
+}
+
+/// The live rows the ledger holds: (task id, repository, withdrawn), oldest first.
+pub(in crate::executor) type LiveRows = Vec<(String, String, bool)>;
+
+/// The selected tenant's live rows beside its row text, or an empty list beside empty
+/// text when no run ever made a store (a question about work never creates one).
+/// The surface projection maps these into the workspace board (larry#484, ADR 0258).
+///
+/// # Errors
+///
+/// The state directory, tenant and store refusals.
+pub(in crate::executor) fn workspace_rows(
+    read: &impl Fn(&str) -> Option<String>,
+) -> Result<(String, LiveRows), ExecError> {
+    let Some((ledger, state, tenant)) = existing(read)? else {
+        return Ok((String::new(), Vec::new()));
+    };
+    let rows = ledger.live_runs(&state, &tenant)?;
+    Ok((tenant, rows))
 }
 
 /// Seeded simulations of many tenants withdrawing runs over one store (larry#772).

@@ -36,14 +36,16 @@ use std::time::Duration;
 use lgwks_bot::app::Answered;
 use lgwks_std::json::json;
 
+use super::keys::{MAX_TENANT_KEYS, is_tenant};
 use super::receipts::{LIST_PATH as RECEIPTS_PATH, READ_PATH as RECEIPT_PATH};
 use super::requests::Requests;
 use super::submit::PATH as TASKS_PATH;
-use super::{HEALTH_PATH, MAX_TENANT_KEYS, METRICS_PATH, ServeError, WHOAMI_PATH, is_tenant};
+use super::workspace::PATH as WORKSPACE_PATH;
+use super::{HEALTH_PATH, METRICS_PATH, ServeError, WHOAMI_PATH};
 
 /// The routes answered on the command pool: their status is the door's or the
 /// edge's, so only the observer's line says it.
-const ON_POOL: [&str; 3] = [TASKS_PATH, RECEIPTS_PATH, RECEIPT_PATH];
+const ON_POOL: [&str; 4] = [TASKS_PATH, RECEIPTS_PATH, RECEIPT_PATH, WORKSPACE_PATH];
 
 /// Event lines that may wait for the writer.
 const EVENT_ROOM: usize = 4_096;
@@ -106,6 +108,8 @@ pub(super) enum Route {
     Receipts,
     /// A read of one of them.
     Receipt,
+    /// The tenant's work board and its continues.
+    Workspace,
 }
 
 impl Route {
@@ -118,6 +122,7 @@ impl Route {
             Self::Tasks => TASKS_PATH,
             Self::Receipts => RECEIPTS_PATH,
             Self::Receipt => RECEIPT_PATH,
+            Self::Workspace => WORKSPACE_PATH,
         }
     }
 
@@ -131,6 +136,7 @@ impl Route {
             Some(TASKS_PATH) => TASKS_PATH,
             Some(RECEIPTS_PATH) => RECEIPTS_PATH,
             Some(RECEIPT_PATH) => RECEIPT_PATH,
+            Some(WORKSPACE_PATH) => WORKSPACE_PATH,
             Some(_) | None => UNMATCHED,
         }
     }
@@ -189,6 +195,8 @@ struct Tenant {
     receipts: u64,
     /// Receipt reads answered, whatever the status.
     receipt: u64,
+    /// Workspace reads and continues answered, whatever the status.
+    workspace: u64,
 }
 
 /// One line for the writer.
@@ -407,6 +415,7 @@ impl Observed {
             Route::Tasks => |own| &mut own.tasks,
             Route::Receipts => |own| &mut own.receipts,
             Route::Receipt => |own| &mut own.receipt,
+            Route::Workspace => |own| &mut own.workspace,
         };
         let mut state = self.lock();
         self.count(&mut state, tenant, slot);
@@ -481,6 +490,7 @@ impl Observed {
                 TASKS_PATH: own.tasks,
                 RECEIPTS_PATH: own.receipts,
                 RECEIPT_PATH: own.receipt,
+                WORKSPACE_PATH: own.workspace,
             },
             "requests_total": own.requests.total(),
             "request_seconds": own.requests.seconds(),
