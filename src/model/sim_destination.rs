@@ -12,7 +12,9 @@ use std::time::Duration;
 use lgwks_bot::kernel::clock::Clock;
 use lgwks_std::seeded::Seeded;
 
-use super::{Lookup, table};
+use lgwks_std::http::Options;
+
+use super::{Dialling, Lookup, table};
 use crate::model::config::sim_route_config;
 use crate::model::route_transport::is_public_address;
 use crate::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role, RouteError};
@@ -178,6 +180,37 @@ fn sim_a_table_never_answers_a_plaintext_route() -> Result<(), Box<dyn Error>> {
     let (reached, outcome) = dialled(&listener, || complete(plain))?;
     assert!(reached, "the system resolver reached loopback: {outcome:?}");
     assert_eq!(asked.load(Ordering::SeqCst), 0, "the table was not asked");
+    Ok(())
+}
+
+/// lgwks_std 6 dials direct unless asked (crates#1169, ADR 0110 there): a call nothing judges
+/// still leaves through the operator's proxy, and a judged or table-answered https call never
+/// does, because a proxy resolves the name itself (larry#930).
+#[test]
+fn sim_the_environment_proxy_applies_only_where_nothing_judges_the_dial()
+-> Result<(), Box<dyn Error>> {
+    let proxied = |dialling: &Dialling, url: &str| {
+        format!("{:?}", dialling.applied(url, Options::default())).contains("Environment")
+    };
+    let free = Dialling::answered_by(None);
+    let mut judged = Dialling::answered_by(None);
+    judged.require_public(true);
+    let answered = Dialling::answered_by(Some(table("gateway.example=1.1.1.1")?));
+    for url in ["https://gateway.example/v1", "http://localhost:8080/v1"] {
+        assert!(
+            proxied(&free, url),
+            "{url}: an unjudged call takes the proxy"
+        );
+        assert!(!proxied(&judged, url), "{url}: a judged call never does");
+    }
+    assert!(
+        !proxied(&answered, "https://gateway.example/v1"),
+        "a table-answered https call takes no proxy"
+    );
+    assert!(
+        proxied(&answered, "http://localhost:8080/v1"),
+        "a table never answers plaintext, so that call is unjudged"
+    );
     Ok(())
 }
 

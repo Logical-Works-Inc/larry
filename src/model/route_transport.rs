@@ -148,10 +148,9 @@ fn is_port(text: &str) -> bool {
     text.parse::<u16>().is_ok()
 }
 
-/// The variables ureq 3.5.2 takes a proxy from, in the order it tries them. The
-/// client under `lgwks_std::http` reads them for every scheme and address; only a
-/// call that sets an address rule or a lookup uses none (`super::destination`), and
-/// there is no setting of its own to stop it (gap logicalworks-crates#1169).
+/// The variables a proxy is taken from. `lgwks_std::http` reads them only under
+/// `Proxy::Environment`, which `super::destination` asks for on a call with no address
+/// rule and no lookup (larry#930, crates#1169); it then never proxies a loopback target.
 const PROXY_VARIABLES: [&str; 6] = [
     "ALL_PROXY",
     "all_proxy",
