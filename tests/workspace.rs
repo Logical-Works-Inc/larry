@@ -8,9 +8,9 @@
 mod admitted;
 
 use admitted::admitted;
-use larry_demo::contracts::ids::{ContentDigest, RunId, TenantId, WorkspaceId};
-use larry_demo::contracts::state::RunState;
-use larry_demo::contracts::workspace::{
+use lgwks_larry::contracts::ids::{ContentDigest, RunId, TenantId, WorkspaceId};
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::contracts::workspace::{
     ContinueOutcome, ContinueRequest, MissingMooAdapter, MooWorkspaceAdapter, WorkBoard, WorkItem,
     WorkVersion, WorkspaceError, WorkspaceScope,
 };
@@ -56,7 +56,7 @@ fn the_workspace_surface_answers_an_outside_caller() -> TestResult {
     assert_eq!(
         owner.continue_work(
             ContinueRequest::new(
-                admitted(larry_demo::contracts::ids::CommandId::from_bytes, [7; 16]),
+                admitted(lgwks_larry::contracts::ids::CommandId::from_bytes, [7; 16]),
                 scope,
                 run,
                 6

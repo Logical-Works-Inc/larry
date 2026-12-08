@@ -345,7 +345,7 @@ fn a_receipt_from_another_state_dir_is_untrusted() -> TestResult {
     let (first_state, origin) = fixture()?;
     let second_state = TempDir::new()?;
     let second_state_text = second_state.path().to_string_lossy().into_owned();
-    larry_demo::executor::provision_tenant(
+    lgwks_larry::executor::provision_tenant(
         |name| (name == "LARRY_STATE_DIR").then(|| second_state_text.clone()),
         "file.read,file.write,process.spawn,model.invoke,model.command",
         &[origin.path()],

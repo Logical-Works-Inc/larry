@@ -16,22 +16,22 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use admitted::admitted;
-use larry_demo::contracts::authority::{
+use lgwks_larry::contracts::authority::{
     AttenuationRequest, Budget, BudgetUnit, Grant, ResourcePolicy, Scope, SecurityEpoch,
 };
-use larry_demo::contracts::binding::{
+use lgwks_larry::contracts::binding::{
     BindingError, BindingField, EffectBinding, EffectTarget, PayloadHasher, ResolvedEffect,
 };
-use larry_demo::contracts::error::AuthorityError;
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::error::AuthorityError;
+use lgwks_larry::contracts::ids::{
     CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId, WorkspaceId,
 };
-use larry_demo::contracts::replay::{
+use lgwks_larry::contracts::replay::{
     BudgetSnapshot, CapabilitySnapshot, Decision, DenialReason, EffectRequest, PinnedInputs,
     PolicySnapshot, ReplayRecord, ValiditySnapshot, capability, decide, replay_log,
 };
-use larry_demo::contracts::state::RunState;
-use larry_demo::contracts::workspace::{
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::contracts::workspace::{
     ContinueReceipt, ContinueRequest, MissingMooAdapter, MooWorkspaceAdapter, WorkBoard, WorkItem,
     WorkVersion, WorkspaceError, WorkspaceScope,
 };
@@ -143,7 +143,7 @@ fn sim_workspace_scope_and_version_roundtrip_assert_exact_bindings() -> Outcome 
     };
     assert_eq!(
         awaiting,
-        larry_demo::contracts::workspace::ContinueOutcome::AwaitingDependency
+        lgwks_larry::contracts::workspace::ContinueOutcome::AwaitingDependency
     );
     // A receipt binds the exact request, version and operation it names.
     let request = ContinueRequest::new(
@@ -557,7 +557,7 @@ fn sim_security_epoch_display_grant_depth_and_policy_accessors() -> Outcome {
         instant(900)?,
     );
     assert_eq!(
-        larry_demo::contracts::authority::attenuate(&root, &full, &request),
+        lgwks_larry::contracts::authority::attenuate(&root, &full, &request),
         Err(AuthorityError::DelegationDepthExceeded { depth: 4, max: 3 }),
         "attenuation past the bound is refused the same way"
     );
@@ -579,7 +579,7 @@ fn sim_security_epoch_display_grant_depth_and_policy_accessors() -> Outcome {
         0,
     )?;
     assert_eq!(
-        larry_demo::contracts::authority::attenuate(
+        lgwks_larry::contracts::authority::attenuate(
             &bare,
             &ResourcePolicy::new(scopes(&[])),
             &request,

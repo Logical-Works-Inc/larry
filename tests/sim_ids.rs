@@ -6,8 +6,8 @@
 use std::fmt::{Debug, Display};
 use std::str::FromStr;
 
-use larry_demo::contracts::error::IdError;
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::error::IdError;
+use lgwks_larry::contracts::ids::{
     CommandId, EffectId, OperationId, RunId, TenantId, WorkerId, WorkspaceId,
 };
 use lgwks_std::json::serde::Serialize;

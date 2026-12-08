@@ -20,22 +20,22 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::time::Duration;
 
-use larry_demo::contracts::authority::{Scope, SecurityEpoch};
-use larry_demo::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
+use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{
     CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId,
 };
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::consumer::{ConsumerCursor, ConsumerLimits, CursorError};
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalEntry, JournalKey};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
-use larry_demo::runtime::protocol::{
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::consumer::{ConsumerCursor, ConsumerLimits, CursorError};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry, JournalKey};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
+use lgwks_larry::runtime::protocol::{
     PrincipalIssuer, ProtocolCapability, ProtocolOffer, ProtocolVersionRange,
 };
-use larry_demo::runtime::{
+use lgwks_larry::runtime::{
     Admission, Question, Runtime, RuntimeSettings, Subject, TickReport, restore,
 };
 use support::admitted::admitted;

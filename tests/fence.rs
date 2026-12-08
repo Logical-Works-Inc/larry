@@ -11,15 +11,15 @@ mod support;
 
 use std::time::Duration;
 
-use larry_demo::contracts::authority::{Scope, SecurityEpoch};
-use larry_demo::contracts::effect::{EffectOutcome, ReconciliationStrategy};
-use larry_demo::contracts::event::EventKind;
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::FenceRefusal;
-use larry_demo::runtime::journal::JournalEntry;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::{EffectPhase, ProjectionBackend};
-use larry_demo::runtime::{Runtime, restore};
+use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
+use lgwks_larry::contracts::effect::{EffectOutcome, ReconciliationStrategy};
+use lgwks_larry::contracts::event::EventKind;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::FenceRefusal;
+use lgwks_larry::runtime::journal::JournalEntry;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::{EffectPhase, ProjectionBackend};
+use lgwks_larry::runtime::{Runtime, restore};
 
 use fence_kit::{
     open_retry_safe_effect, runtime_at, settings_at, settings_that_outlive_a_year, work, work_in,
@@ -195,8 +195,8 @@ const YEAR: Duration = Duration::from_secs(365 * 24 * 3_600);
 /// What a fresh probe meets once a slept history is restored under a clock placed at `placed`:
 /// the fence's refusals, the reaches the owner saw and the offline allowance spent.
 type Probe = (
-    Vec<(larry_demo::contracts::ids::OperationId, FenceRefusal)>,
-    Vec<larry_demo::contracts::ids::OperationId>,
+    Vec<(lgwks_larry::contracts::ids::OperationId, FenceRefusal)>,
+    Vec<lgwks_larry::contracts::ids::OperationId>,
     u32,
 );
 

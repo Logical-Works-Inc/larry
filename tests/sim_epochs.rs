@@ -9,10 +9,10 @@ mod seed;
 mod sim_kit;
 mod support;
 
-use larry_demo::contracts::authority::{Scope, SecurityEpoch};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 
 use seed::step;
 use sim_kit::{Offer, Sim, offer_runs, read_work, reader, replay, work};
@@ -30,7 +30,7 @@ fn advance(seed: &mut u64) -> u64 {
 }
 
 /// Trace counts plus the generation the fence stands at.
-fn epoch_tally(runtime: &TestRuntime) -> Result<(usize, u64), larry_demo::runtime::FenceError> {
+fn epoch_tally(runtime: &TestRuntime) -> Result<(usize, u64), lgwks_larry::runtime::FenceError> {
     Ok((runtime.journal().len(), runtime.fence().epoch()?.value()))
 }
 
@@ -161,7 +161,7 @@ fn sim_epochs_stranded_stays_stranded_after_reauthenticate() -> Outcome {
     replay(40_u64..48, |_| -> Sim<(usize, u64)> {
         let mut bounded = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         bounded.offline_dispatch_bound = 1;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             bounded,
             ScriptedOwner::scripted([succeeded(operation(7))]),
             support::clock()?,
@@ -201,8 +201,11 @@ fn sim_epochs_advance_to_max_then_refuses() -> Outcome {
         let drive = || -> Result<bool, Box<dyn std::error::Error>> {
             let mut topped = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
             topped.security_epoch = SecurityEpoch::new(u64::MAX.saturating_sub(2));
-            let mut runtime: TestRuntime =
-                larry_demo::runtime::Runtime::new(topped, ScriptedOwner::new(), support::clock()?)?;
+            let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
+                topped,
+                ScriptedOwner::new(),
+                support::clock()?,
+            )?;
             let max = runtime.fence_mut().advance_epoch()?;
             assert_eq!(
                 max,
@@ -262,7 +265,7 @@ fn sim_epochs_zero_bound_fences_first_reach() -> Outcome {
     replay(64_u64..72, |_| -> Sim<(usize, u64)> {
         let mut bounded = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         bounded.offline_dispatch_bound = 0;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             bounded,
             ScriptedOwner::scripted([succeeded(operation(10))]),
             support::clock()?,
@@ -288,7 +291,7 @@ fn sim_epochs_status_query_open_when_bound_spent() -> Outcome {
     replay(72_u64..80, |_| -> Sim<(usize, u64)> {
         let mut bounded = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         bounded.offline_dispatch_bound = 0;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             bounded,
             ScriptedOwner::scripted([unknown(operation(11)), unknown(operation(11))]),
             support::clock()?,
@@ -468,7 +471,7 @@ fn sim_epochs_high_bound_counts_every_reach() -> Outcome {
     replay(124_u64..132, |seed| -> Sim<((usize, u64), u32)> {
         let mut loose = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         loose.offline_dispatch_bound = u32::MAX;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             loose,
             ScriptedOwner::scripted([
                 succeeded(operation(19)),

@@ -1,7 +1,7 @@
 [package]
 # Published as `lgwks_larry` (larry#884, ADR 0242), below 1.0 by the Director's order; the library
-# keeps the name `larry_demo` below, so a consumer writes
-# `larry = { package = "lgwks_larry", version = "0.0.5" }` and imports `larry::embed`.
+# keeps Cargo's default and carries the same name, so a consumer who adds the package with no
+# rename writes `lgwks_larry::embed` (ADR 0259 proposed).
 name = "lgwks_larry"
 version = "0.0.5"
 edition.workspace = true
@@ -14,9 +14,6 @@ keywords = ["agent", "terminal", "sandbox", "llm", "mcp"]
 categories = ["command-line-utilities", "development-tools"]
 # Only what builds the crate and its binaries: the docs, tests and repository tooling stay in git.
 include = ["/src/**", "/assets/**", "/build.rs", "/Cargo.toml", "/LICENSE", "/README.md"]
-
-[lib]
-name = "larry_demo"
 
 [workspace]
 # One repository, one crate (the Director, 2026-12-05: "1 RUNTIME 1 CRATE", ADR 0253): the
@@ -157,8 +154,10 @@ required-features = ["rerank"]
 lgwks_std = { workspace = true, features = ["json", "hash"] }
 # The crate itself with `fixture` on, so the integration tests drive the scripted owner; Cargo
 # turns a dev-dependency's features on for test targets only, and drops a path-only
-# dev-dependency from the published manifest.
-larry_demo = { package = "lgwks_larry", path = ".", features = ["fixture"] }
+# dev-dependency from the published manifest. It is keyed by the package's own name, which is
+# the library's: cargo-deny's krates 0.22 panics on a self dev-dependency renamed away from
+# the library name (`larry_fixture` broke `cargo deny check advisories` on PR #936).
+lgwks_larry = { path = ".", features = ["fixture"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 # Test support only: the ledger lock test reads the waiter's thread CPU clock (larry#398), and a

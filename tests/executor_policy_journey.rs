@@ -52,7 +52,7 @@ fn unprovisioned() -> TestResult<(TempDir, TempDir)> {
 
 fn fixture() -> TestResult<(TempDir, TempDir)> {
     let (state, origin) = unprovisioned()?;
-    larry_demo::executor::provision_tenant(
+    lgwks_larry::executor::provision_tenant(
         |name| (name == "LARRY_STATE_DIR").then(|| state.path().to_string_lossy().into_owned()),
         "file.read,file.write,process.spawn,model.invoke,model.command",
         &[origin.path()],

@@ -8,7 +8,7 @@
 
 use std::io::{self, Cursor, Write};
 
-use larry_demo::embed::{Event, Host};
+use lgwks_larry::embed::{Event, Host};
 use lgwks_std::json::{self, Value};
 use lgwks_std::seeded::Seeded;
 

@@ -10,9 +10,9 @@
 
 use std::path::Path;
 
-use larry_demo::executor::ExecError;
-use larry_demo::executor::routes::{self, RouteCliError};
 use lgwks_deps::storefront::rusqlite::{Connection, OpenFlags};
+use lgwks_larry::executor::ExecError;
+use lgwks_larry::executor::routes::{self, RouteCliError};
 
 /// Characters of the tenant text that make the tag (ADR 0085).
 const TENANT_TAG_CHARS: usize = 16;

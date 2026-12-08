@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use json_at::At as _;
-use larry_demo::executor::code::{
+use lgwks_larry::executor::code::{
     Bound, Bounds, CodeEnd, CodeRun, CodeTools, ToolRefused, run_code,
 };
 use lgwks_std::json::{Value, json};

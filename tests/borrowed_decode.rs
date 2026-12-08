@@ -10,11 +10,11 @@ use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
 
 use admitted::admitted;
-use larry_demo::contracts::authority::{BudgetUnit, Scope};
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
+use lgwks_larry::contracts::ids::{
     CommandId, ContentDigest, EffectId, OperationId, RunId, TenantId, WorkerId, WorkspaceId,
 };
-use larry_demo::contracts::replay::{
+use lgwks_larry::contracts::replay::{
     BudgetSnapshot, CapabilitySnapshot, Decision, DenialReason, EffectRequest, PinnedInputs,
     PolicySnapshot, ReplayRecord, ValiditySnapshot, decide,
 };

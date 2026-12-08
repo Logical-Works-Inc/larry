@@ -16,23 +16,23 @@ mod support;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use larry_demo::contracts::authority::{BudgetUnit, Scope};
-use larry_demo::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{EffectOutcome, ReconciliationStrategy};
-use larry_demo::contracts::event::{Event, EventKind, EventSequence};
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
+use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{EffectOutcome, ReconciliationStrategy};
+use lgwks_larry::contracts::event::{Event, EventKind, EventSequence};
+use lgwks_larry::contracts::ids::{
     CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId,
 };
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::Journal;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::projection::ProjectionBackend;
-use larry_demo::runtime::protocol::{
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::Journal;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::projection::ProjectionBackend;
+use lgwks_larry::runtime::protocol::{
     MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, ProtocolCapability, ProtocolOffer,
     ProtocolVersionRange,
 };
-use larry_demo::runtime::{Question, Runtime, Subject, restore};
+use lgwks_larry::runtime::{Question, Runtime, Subject, restore};
 use support::admitted::admitted;
 use support::{
     Client, TestRuntime, assert_state, clock, command_id, epoch, operation, proposal, run, runtime,
@@ -155,11 +155,11 @@ fn sim_a_full_share_is_refused_at_the_door() -> Outcome {
 // and nothing is recorded for an effect that never exists.
 #[test]
 fn sim_run_at_effect_capacity_refuses_one_more() -> Outcome {
-    use larry_demo::contracts::replay::{
+    use lgwks_larry::contracts::replay::{
         BudgetSnapshot, CapabilitySnapshot, EffectRequest, PinnedInputs, PolicySnapshot,
         ValiditySnapshot,
     };
-    use larry_demo::runtime::payload::IntentPayload;
+    use lgwks_larry::runtime::payload::IntentPayload;
     let tenant = tenant(5);
     let run = run(5);
     // Sixty-four reservations for one run, recorded directly: sequential
@@ -187,13 +187,13 @@ fn sim_run_at_effect_capacity_refuses_one_more() -> Outcome {
                     .ok_or("time")?,
             ),
         );
-        let intent = larry_demo::contracts::effect::EffectIntent::new(
-            admitted(larry_demo::contracts::ids::EffectId::from_bytes, op_bytes),
+        let intent = lgwks_larry::contracts::effect::EffectIntent::new(
+            admitted(lgwks_larry::contracts::ids::EffectId::from_bytes, op_bytes),
             operation,
             run,
             tenant,
             ReconciliationStrategy::Queryable,
-            larry_demo::contracts::authority::SecurityEpoch::INITIAL,
+            lgwks_larry::contracts::authority::SecurityEpoch::INITIAL,
         );
         journal.record(Event::new(
             tenant,
@@ -203,9 +203,9 @@ fn sim_run_at_effect_capacity_refuses_one_more() -> Outcome {
             EventKind::EffectIntentRecorded,
             lgwks_std::json::to_vec(&IntentPayload::new(
                 intent,
-                larry_demo::contracts::replay::ReplayRecord::new(
+                lgwks_larry::contracts::replay::ReplayRecord::new(
                     pinned,
-                    larry_demo::contracts::replay::Decision::Authorized,
+                    lgwks_larry::contracts::replay::Decision::Authorized,
                 ),
             ))?
             .into_boxed_slice(),
@@ -363,7 +363,7 @@ fn sim_cross_tenant_pendings_refused_at_promote() -> Outcome {
     assert!(
         !tick.refused().iter().any(|entry| matches!(
             &entry.0,
-            larry_demo::runtime::TickItem::Command(id) if *id == command_id(70)
+            lgwks_larry::runtime::TickItem::Command(id) if *id == command_id(70)
         )),
         "the first tenant still reduces: {:?}",
         tick.refused()
@@ -587,10 +587,10 @@ fn sim_clock_at_its_ceiling_still_admits() -> Outcome {
 // refuses the reconciliation record typed instead of dropping history.
 #[test]
 fn sim_full_journal_refuses_the_reconciliation_record() -> Outcome {
-    use larry_demo::contracts::replay::{
+    use lgwks_larry::contracts::replay::{
         BudgetSnapshot, CapabilitySnapshot, PinnedInputs, PolicySnapshot, ValiditySnapshot,
     };
-    use larry_demo::runtime::payload::{IntentPayload, OutcomePayload};
+    use lgwks_larry::runtime::payload::{IntentPayload, OutcomePayload};
     let tenant = tenant(13);
     let run = run(13);
     let operation = operation(13);
@@ -598,7 +598,7 @@ fn sim_full_journal_refuses_the_reconciliation_record() -> Outcome {
         .checked_add(Duration::from_secs(3_600))
         .ok_or("time")?;
     let pinned = PinnedInputs::new(
-        larry_demo::contracts::replay::EffectRequest::new(
+        lgwks_larry::contracts::replay::EffectRequest::new(
             operation,
             [Scope::FileRead].into_iter().collect(),
             1,
@@ -610,17 +610,20 @@ fn sim_full_journal_refuses_the_reconciliation_record() -> Outcome {
         CapabilitySnapshot::new([Scope::FileRead].into_iter().collect()),
         ValiditySnapshot::new(validity),
     );
-    let effect = larry_demo::contracts::effect::EffectIntent::new(
-        admitted(larry_demo::contracts::ids::EffectId::from_bytes, [0x33; 16]),
+    let effect = lgwks_larry::contracts::effect::EffectIntent::new(
+        admitted(
+            lgwks_larry::contracts::ids::EffectId::from_bytes,
+            [0x33; 16],
+        ),
         operation,
         run,
         tenant,
         ReconciliationStrategy::Queryable,
-        larry_demo::contracts::authority::SecurityEpoch::INITIAL,
+        lgwks_larry::contracts::authority::SecurityEpoch::INITIAL,
     );
-    let authorization = larry_demo::contracts::replay::ReplayRecord::new(
+    let authorization = lgwks_larry::contracts::replay::ReplayRecord::new(
         pinned,
-        larry_demo::contracts::replay::Decision::Authorized,
+        lgwks_larry::contracts::replay::Decision::Authorized,
     );
     let mut journal = Journal::new(2)?;
     journal.record(Event::new(
@@ -726,7 +729,7 @@ fn sim_resubmission_to_an_evicted_completed_run_is_refused() -> Outcome {
     assert_state(
         runtime.projection(),
         run(16),
-        larry_demo::contracts::state::RunState::Completed,
+        lgwks_larry::contracts::state::RunState::Completed,
     )?;
     // A second run of the same tenant evicts the sealed first row.
     let second = proposal(
@@ -754,7 +757,7 @@ fn sim_resubmission_to_an_evicted_completed_run_is_refused() -> Outcome {
     assert!(
         refused.refused().iter().any(|entry| matches!(
             entry.0,
-            larry_demo::runtime::TickItem::Command(id) if id == command_id(162)
+            lgwks_larry::runtime::TickItem::Command(id) if id == command_id(162)
         )),
         "the resubmission is refused: {:?}",
         refused.refused()

@@ -5,15 +5,15 @@
 use std::time::{Duration, SystemTime};
 
 use super::admitted::admitted;
-use larry_demo::contracts::authority::SecurityEpoch;
-use larry_demo::contracts::binding::{
-    BindingError, BindingField, EffectTarget, PayloadHasher, ResolvedEffect,
-};
-use larry_demo::contracts::effect::{EffectIntent, EffectOutcome};
-use larry_demo::contracts::ids::{OperationId, TenantId, WorkerId};
-use larry_demo::runtime::owner::{EffectOwner, validate_proof};
 use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::gate::GrantSet;
+use lgwks_larry::contracts::authority::SecurityEpoch;
+use lgwks_larry::contracts::binding::{
+    BindingError, BindingField, EffectTarget, PayloadHasher, ResolvedEffect,
+};
+use lgwks_larry::contracts::effect::{EffectIntent, EffectOutcome};
+use lgwks_larry::contracts::ids::{OperationId, TenantId, WorkerId};
+use lgwks_larry::runtime::owner::{EffectOwner, validate_proof};
 
 /// Host-authenticated holder the display journeys share: the identity every
 /// grant names, without sharing the grants themselves across tenants.
@@ -201,12 +201,12 @@ impl EffectOwner for AtomicOwner {
 #[cfg(test)]
 mod tests {
     use super::{AtomicOwner, GrantSet, admitted, holder, resolved, swapped_field};
-    use larry_demo::contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
-    use larry_demo::contracts::binding::BindingError;
-    use larry_demo::contracts::effect::ReconciliationStrategy;
-    use larry_demo::contracts::ids::{OperationId, RunId, TenantId, WorkerId};
-    use larry_demo::runtime::owner::EffectOwner;
-    use larry_demo::runtime::payload::WorkProposal;
+    use lgwks_larry::contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
+    use lgwks_larry::contracts::binding::BindingError;
+    use lgwks_larry::contracts::effect::ReconciliationStrategy;
+    use lgwks_larry::contracts::ids::{OperationId, RunId, TenantId, WorkerId};
+    use lgwks_larry::runtime::owner::EffectOwner;
+    use lgwks_larry::runtime::payload::WorkProposal;
     use std::time::{Duration, SystemTime};
 
     /// The atomic fixtures build what they name: a holder, a field oracle, a

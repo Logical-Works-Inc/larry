@@ -18,9 +18,9 @@ use std::error::Error;
 use std::path::Path;
 use std::sync::Barrier;
 
-use larry_demo::executor::routes::RouteCliError;
-use larry_demo::model::RouteError;
 use lgwks_deps::storefront::rusqlite::Connection;
+use lgwks_larry::executor::routes::RouteCliError;
+use lgwks_larry::model::RouteError;
 use lgwks_std::hash::Hasher;
 use lgwks_std::seeded::Seeded;
 use route_cli::{GATEWAY, POOL, TempDir, TestResult, add, joined, listed, parse, route_run};

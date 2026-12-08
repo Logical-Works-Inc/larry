@@ -9,14 +9,14 @@ use std::fmt::Debug;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::CommandAcceptance;
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::ContentDigest;
-use larry_demo::runtime::journal::{Journal, JournalEntry, JournalKey};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::{TickReport, restore};
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::CommandAcceptance;
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::ContentDigest;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry, JournalKey};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::{TickReport, restore};
 
 use crate::support::temp_dir::TempDir;
 use crate::support::{

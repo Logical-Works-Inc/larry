@@ -15,24 +15,24 @@ mod atomic;
 use std::time::{Duration, SystemTime};
 
 use atomic::AtomicOwner;
-use larry_demo::contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
-use larry_demo::contracts::binding::{
+use lgwks_bot::kernel::cap::Cap;
+use lgwks_larry::contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
+use lgwks_larry::contracts::binding::{
     BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, PayloadHasher, ResolvedEffect,
 };
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
-use larry_demo::contracts::event::EventSequence;
-use larry_demo::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
-use larry_demo::runtime::Runtime;
-use larry_demo::runtime::consumer::{
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
+use lgwks_larry::contracts::event::EventSequence;
+use lgwks_larry::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
+use lgwks_larry::runtime::Runtime;
+use lgwks_larry::runtime::consumer::{
     ConsumerCursor, ConsumerLimits, ConsumerPage, ConsumerRecord, CursorError,
 };
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::JournalEntry;
-use larry_demo::runtime::owner::EffectOwner;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::FoldProjection;
-use lgwks_bot::kernel::cap::Cap;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::JournalEntry;
+use lgwks_larry::runtime::owner::EffectOwner;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::FoldProjection;
 use support::admitted::{self, admitted};
 use support::{
     Client, clock, command_id, epoch, operation, proposal, run, runtime, settings, submit, tenant,
@@ -67,7 +67,7 @@ fn display_grant(
 fn display_command(number: u8, tenant: TenantId) -> Result<Command, Box<dyn std::error::Error>> {
     let first = tenant.as_bytes()[0].wrapping_add(number);
     let bytes = [first; 16];
-    let body = larry_demo::runtime::payload::WorkProposal::new(
+    let body = lgwks_larry::runtime::payload::WorkProposal::new(
         admitted(RunId::from_bytes, bytes),
         tenant,
         admitted(OperationId::from_bytes, bytes),
@@ -93,7 +93,7 @@ fn display_command(number: u8, tenant: TenantId) -> Result<Command, Box<dyn std:
 // out-of-range bound is refused.
 #[test]
 fn sim_consumer_page_getters_and_causal_parents() -> Outcome {
-    use larry_demo::contracts::event::CausalRef;
+    use lgwks_larry::contracts::event::CausalRef;
     let tenant = tenant(3);
     let mut runtime = runtime()?;
     let parent = CausalRef::new(run(3), EventSequence::FIRST);
@@ -402,7 +402,7 @@ fn sim_owner_defaults_refuse_and_report_nothing() -> Outcome {
         }
     }
     let intent = EffectIntent::new(
-        admitted(larry_demo::contracts::ids::EffectId::from_bytes, [1; 16]),
+        admitted(lgwks_larry::contracts::ids::EffectId::from_bytes, [1; 16]),
         operation(6),
         run(6),
         tenant(6),
@@ -412,13 +412,13 @@ fn sim_owner_defaults_refuse_and_report_nothing() -> Outcome {
     let mut bare = BareOwner;
     assert_eq!(
         bare.resolve(&intent),
-        Err(larry_demo::contracts::binding::BindingError::UnsupportedOwner),
+        Err(lgwks_larry::contracts::binding::BindingError::UnsupportedOwner),
         "a bare resolve performs nothing"
     );
     let proof = lgwks_bot::kernel::gate::GrantSet::empty().issue(&[])?;
     assert_eq!(
         bare.dispatch(&intent, &proof, &[], SystemTime::UNIX_EPOCH),
-        Err(larry_demo::contracts::binding::BindingError::UnsupportedOwner),
+        Err(lgwks_larry::contracts::binding::BindingError::UnsupportedOwner),
         "a bare dispatch performs nothing"
     );
     assert_eq!(
@@ -448,7 +448,7 @@ fn sim_owner_defaults_refuse_and_report_nothing() -> Outcome {
         )?;
     assert_eq!(
         scripted.dispatch(&intent, &lapsed, &[], SystemTime::UNIX_EPOCH),
-        Err(larry_demo::contracts::binding::BindingError::Expired),
+        Err(lgwks_larry::contracts::binding::BindingError::Expired),
         "a lapsed proof is refused before the send"
     );
     Ok(())

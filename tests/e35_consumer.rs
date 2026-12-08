@@ -11,19 +11,19 @@ mod support;
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
-use larry_demo::contracts::authority::BudgetUnit;
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{CommandId, ContentDigest, OperationId, RunId, TenantId};
-use larry_demo::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
-use larry_demo::runtime::consumer::{
+use lgwks_larry::contracts::authority::BudgetUnit;
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{CommandId, ContentDigest, OperationId, RunId, TenantId};
+use lgwks_larry::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
+use lgwks_larry::runtime::consumer::{
     Consumer, ConsumerCursor, ConsumerLimits, CursorError, MAX_PAGE_BYTES, MAX_PAGE_ITEMS,
 };
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::projection::FoldProjection;
-use larry_demo::runtime::{Runtime, RuntimeSettings, restore};
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::projection::FoldProjection;
+use lgwks_larry::runtime::{Runtime, RuntimeSettings, restore};
 use support::Client;
 use support::admitted::admitted;
 
@@ -382,8 +382,8 @@ fn e35_changed_recorded_bytes_refuse_restore() -> TestResult {
         .ok_or("corrupt accepted history refuses restore")?;
     assert!(
         matches!(
-            error.downcast_ref::<larry_demo::runtime::error::RuntimeError>(),
-            Some(larry_demo::runtime::error::RuntimeError::Codec(_))
+            error.downcast_ref::<lgwks_larry::runtime::error::RuntimeError>(),
+            Some(lgwks_larry::runtime::error::RuntimeError::Codec(_))
         ),
         "changed bytes refuse restore with their codec cause: {error}"
     );

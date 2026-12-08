@@ -1,31 +1,31 @@
 //! Shared fixtures for the runtime's public-interface falsifiers.
 //!
-//! These build *real* `larry_demo::contracts` values and drive the runtime through
+//! These build *real* `lgwks_larry::contracts` values and drive the runtime through
 //! its public surface only. They are not owner evidence: nothing here reaches
 //! Moo, Sentinel, Nova or a network, and the owner is always the scripted
-//! fixture double in `larry_demo::runtime::owner::fixture`.
+//! fixture double in `lgwks_larry::runtime::owner::fixture`.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use larry_demo::contracts::authority::{BudgetUnit, Scope};
-use larry_demo::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{EffectOutcome, ReconciliationStrategy};
-use larry_demo::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
-use larry_demo::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::owner::EffectOwner;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_demo::runtime::protocol::{
+use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
+use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{EffectOutcome, ReconciliationStrategy};
+use lgwks_larry::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
+use lgwks_larry::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::owner::EffectOwner;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
+use lgwks_larry::runtime::protocol::{
     MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, PrincipalIssuer, ProtocolCapability, ProtocolOffer,
     ProtocolVersionRange,
 };
-use larry_demo::runtime::{DisplayedEffect, Runtime, RuntimeSettings};
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::runtime::{DisplayedEffect, Runtime, RuntimeSettings};
 
 #[path = "temp_dir.rs"]
 pub(crate) mod temp_dir;

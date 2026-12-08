@@ -8,14 +8,14 @@ use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use larry_demo::executor::mcp_servers::{ServerError, run as mcp_run};
-use larry_demo::executor::routes::{RouteCliError, run as route_run};
-use larry_demo::executor::{
+use lgwks_larry::executor::mcp_servers::{ServerError, run as mcp_run};
+use lgwks_larry::executor::routes::{RouteCliError, run as route_run};
+use lgwks_larry::executor::{
     ExecError, MAX_REPORT_BYTES, Report, Settings, Task, Verdict, admit_egress, command_limits,
     execute, process_env, rotate_receipt_key, state_public_key, trusted_key, verify,
     verify_state_report,
 };
-use larry_demo::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
+use lgwks_larry::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
 use lgwks_macros::Error;
 
 /// `larry governance` and `larry tracker`, split out by responsibility (ADR 0065).
@@ -47,7 +47,7 @@ mod task_cli;
 mod code_cli;
 use code_cli::code_run;
 
-/// `larry run`, the headless session built on `larry_demo::embed` (larry#882, ADR 0241).
+/// `larry run`, the headless session built on `lgwks_larry::embed` (larry#882, ADR 0241).
 #[path = "larry/run_cli.rs"]
 mod run_cli;
 use run_cli::run_run;
@@ -162,7 +162,7 @@ static COMMANDS: [Subcommand; 20] = [
             let stdin = io::BufReader::new(io::stdin());
             ran(
                 "ACP agent failed",
-                larry_demo::acp::serve(stdin, io::stdout().lock()),
+                lgwks_larry::acp::serve(stdin, io::stdout().lock()),
             )
         },
     },
@@ -230,14 +230,14 @@ static COMMANDS: [Subcommand; 20] = [
         name: "mascot",
         summary: "draw the pixel mascot's SVG, preview and pet package",
         env: NO_ENV,
-        run: |rest| ran("", larry_demo::mascot::run(rest, &mut io::stdout().lock())),
+        run: |rest| ran("", lgwks_larry::mascot::run(rest, &mut io::stdout().lock())),
     },
     Subcommand {
         name: "mutants",
         summary: "`mutants verdict <settings> <artifacts> <jobs.json>` judges one mutation run from its data",
         env: NO_ENV,
         run: |rest| {
-            larry_demo::mutants::run(rest, &mut io::stdout().lock())
+            lgwks_larry::mutants::run(rest, &mut io::stdout().lock())
                 .map(verdict_status)
                 .map_err(failed(""))
         },
@@ -330,7 +330,7 @@ enum ModelCheck {
     Exchange(#[source] ModelError),
     /// The host's clock reads before the Unix epoch, so no retry budget can be timed (larry#436).
     #[error("model clock: {0}")]
-    Clock(#[source] larry_demo::runtime::error::RuntimeError),
+    Clock(#[source] lgwks_larry::runtime::error::RuntimeError),
     /// The reply could not be written to standard output.
     #[error("model reply unwritable: {0}")]
     Reply(#[source] io::Error),
@@ -354,7 +354,7 @@ fn model_once() -> Result<(), ModelCheck> {
     // Before the key is read: a refused prompt never leaves this host.
     admit_egress(&env).map_err(ModelCheck::Env)?;
     let config = ModelConfig::from_env(env).map_err(ModelCheck::Config)?;
-    let clock = larry_demo::runtime::live_clock().map_err(ModelCheck::Clock)?;
+    let clock = lgwks_larry::runtime::live_clock().map_err(ModelCheck::Clock)?;
     let client = ModelClient::new(config, clock, pause);
     let completion: Completion = client
         .complete(&[Message::new(Role::User, prompt)])
@@ -431,7 +431,7 @@ fn run_mcp(rest: &[OsString]) -> Result<ExitCode, Refusal> {
     }
     bare(rest)?;
     // Task runners write too, so the server takes the handle, not one thread's lock.
-    let served = larry_demo::mcp::serve(io::stdin().lock(), io::stdout());
+    let served = lgwks_larry::mcp::serve(io::stdin().lock(), io::stdout());
     ran("MCP server failed", served)
 }
 
@@ -611,7 +611,7 @@ fn bounded(args: impl IntoIterator<Item = OsString>) -> Result<Vec<OsString>, Re
 fn main() -> ExitCode {
     let outcome = bounded(std::env::args_os().skip(1)).and_then(|args| match args.split_first() {
         // A bare `larry` is the terminal session; help's first paragraph names it.
-        None => ran("larry", larry_demo::tui::run()),
+        None => ran("larry", lgwks_larry::tui::run()),
         // The table is the dispatcher: a word runs only through the row help prints.
         Some((word, rest)) => match word.to_str().and_then(find) {
             Some(row) => (row.run)(rest),
@@ -642,9 +642,9 @@ mod tests {
     fn every_command_refusal_keeps_its_source() {
         use std::error::Error as _;
 
-        use larry_demo::eval::{EvalError, PriceError};
-        use larry_demo::executor::ExecError;
-        use larry_demo::model::ModelError;
+        use lgwks_larry::eval::{EvalError, PriceError};
+        use lgwks_larry::executor::ExecError;
+        use lgwks_larry::model::ModelError;
 
         let model = ModelCheck::Prompt(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
         assert!(model.source().is_some(), "model prompt");

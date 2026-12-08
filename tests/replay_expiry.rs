@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use admitted::admitted;
-use larry_demo::contracts::authority::{BudgetUnit, Scope};
-use larry_demo::contracts::ids::OperationId;
-use larry_demo::contracts::replay::{
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
+use lgwks_larry::contracts::ids::OperationId;
+use lgwks_larry::contracts::replay::{
     BudgetSnapshot, CapabilitySnapshot, Decision, DenialReason, EffectRequest, PolicySnapshot,
     ValiditySnapshot, decide,
 };

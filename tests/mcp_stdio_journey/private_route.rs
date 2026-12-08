@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::path::Path;
 
-use larry_demo::executor::routes;
+use lgwks_larry::executor::routes;
 
 use crate::json_at::At;
 use crate::mcp_support::{Session, TestResult};

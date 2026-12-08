@@ -8,16 +8,16 @@ use std::io::Write;
 use std::time::SystemTime;
 
 use admitted::admitted;
-use larry_demo::contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
-use larry_demo::contracts::command::{CommandContent, CommandKind};
-use larry_demo::contracts::effect::{
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
+use lgwks_larry::contracts::command::{CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{
     EffectIntent, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
 };
-use larry_demo::contracts::event::{CausalRef, Event, EventKind, EventSequence};
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::event::{CausalRef, Event, EventKind, EventSequence};
+use lgwks_larry::contracts::ids::{
     ContentDigest, DigestKind, EffectId, OperationId, RunId, TenantId,
 };
-use larry_demo::contracts::replay::{
+use lgwks_larry::contracts::replay::{
     BudgetSnapshot, CapabilitySnapshot, Decision, DenialReason, EffectRequest, PinnedInputs,
     PolicySnapshot, ReplayRecord, ValiditySnapshot, replay_log,
 };

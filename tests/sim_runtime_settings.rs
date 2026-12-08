@@ -16,21 +16,21 @@ mod support;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use larry_demo::contracts::authority::{BudgetUnit, Scope};
-use larry_demo::contracts::binding::MAX_BOUND_FIELD_BYTES;
-use larry_demo::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::{CommandId, OperationId, RunId, TenantId};
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::Journal;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::projection::{FoldProjection, ProjectionBackend};
-use larry_demo::runtime::protocol::{
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
+use lgwks_larry::contracts::binding::MAX_BOUND_FIELD_BYTES;
+use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::{CommandId, OperationId, RunId, TenantId};
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::Journal;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
+use lgwks_larry::runtime::protocol::{
     ProtocolCapability, ProtocolError, ProtocolOffer, ProtocolVersionRange,
 };
-use larry_demo::runtime::{Runtime, RuntimeSettings, restore};
+use lgwks_larry::runtime::{Runtime, RuntimeSettings, restore};
 
 use support::admitted::admitted;
 use support::{Client, TestRuntime, clock, proposal, settings, submit, tenant};

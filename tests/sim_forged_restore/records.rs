@@ -4,9 +4,9 @@
 
 use std::path::Path;
 
-use larry_demo::contracts::event::{EventKind, EventSequence};
-use larry_demo::contracts::ids::{CommandId, RunId};
 use lgwks_bot::kernel::journal::RecordJournal;
+use lgwks_larry::contracts::event::{EventKind, EventSequence};
+use lgwks_larry::contracts::ids::{CommandId, RunId};
 use lgwks_std::json::Value;
 use lgwks_std::json::serde::Serialize;
 use lgwks_std::json::serde::de::DeserializeOwned;

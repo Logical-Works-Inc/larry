@@ -22,7 +22,7 @@ use std::num::{IntErrorKind, ParseIntError};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use larry_demo::mutants::run;
+use lgwks_larry::mutants::run;
 use lgwks_std::json;
 use mutants_case::{
     Check, Run, child, judge, link, mutant, no_mutants, published, read, write_honest,
