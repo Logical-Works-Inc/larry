@@ -1256,9 +1256,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_ast"
-version = "6.1.2"
+version = "6.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aff930e04f42afd2c29ce2be3fac4fe5096d2c241fa0fc9684faec5c76b44f1"
+checksum = "4b1b3e490a47116e15b284afe17e627f693461495d745ebaf6d229a5b2ecaa85"
 dependencies = [
  "ast-grep-core",
  "ast-grep-language",
@@ -1270,9 +1270,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_bot"
-version = "11.0.0"
+version = "11.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3268ebc0ed1a630511e5c7c863249c7bbf5622bfd758cdb759ca5d81a50dbab"
+checksum = "1b0326cb61f1b9d8c6419e479f8b8fa9c36ee40399048853f80aa25307e60aef"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
@@ -1282,9 +1282,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_deps"
-version = "9.2.0"
+version = "9.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c682dc99a1a36d770c8bd60ebd9385a6311c1cfa0168fa1d4c913d27ee0beacb"
+checksum = "8ee89dd133d9333a4bd837930d6e7e2876004415c30b2f24ca720f70c2b29643"
 dependencies = [
  "axum",
  "candle-core",
@@ -1321,9 +1321,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_macros"
-version = "2.1.5"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2910b096fe37160630190c22238bf69c6292cc0e155e4d0376eee01d18fc7d4"
+checksum = "14554dbc5e6b5b547d514534c66ff9c3c58a26aa9a0338464f78fcf2c9fb9c1e"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
@@ -1332,9 +1332,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_std"
-version = "6.0.0"
+version = "6.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9011ad8f3cb6d385a893b6969c190c817b255f27e6e5d632fa7a33e990e739f8"
+checksum = "3e0870974d0727ea70ce80713f37a69ca274dcbbcb2c65c2e9aad49cc9c9880f"
 dependencies = [
  "blake3",
  "ed25519-dalek",
