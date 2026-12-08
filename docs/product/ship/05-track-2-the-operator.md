@@ -19,7 +19,7 @@ sources: [/docs/product/SHIP.md, larry#871]
 - [ ] #89 tenant keys and human sign-in. Proof: two identities on one run id at once. Service keys: #168, PR #169.
 - [ ] #90 runtime API over the durable journal. Proof: two tenants under kill -9 of `larry serve`. #835 (part 1 of #90) a tenant submits a task with `POST /t/{tenant}/tasks` (ADR 0228): PR #844, the four submit journeys failed before, 102 of 102 serve tests pass on oracle, 10,000 submits with 0 errors, p99 104.9 ms at box load 3.5. #836 (part 2 of #90)
   - a tenant lists and reads its kept sealed reports with `GET /t/{tenant}/receipts` and `POST /t/{tenant}/receipts/read` (ADR 0237): PR #852, the receipt journey failed before, 203 of 203 serve, report, checklist, ADR and help tests pass on oracle with main's answer observer (ADR 0231), 10,000 asks with 0 errors, p50 14.2 ms, p99 46.9 ms,
-  - peak RSS 37,856 KiB. #837 (part 3 of #90) a tenant cancels its running task with `POST /t/{tenant}/tasks/cancel` through the one withdraw fence (ADR 0262): PR #937, the cancel journey failed before,
+  - peak RSS 37,856 KiB. #837 (part 3 of #90) a tenant cancels its running task with `POST /t/{tenant}/tasks/cancel` through the one withdraw fence (ADR 0262): PR #940, the cancel journey failed before,
   - 3192 of 3192 tests pass on toronto, 24 cancels p50 0.85 ms, p95 6.07 ms, p99 11.26 ms, serve peak RSS 19,848 KiB.
 - [ ] #91 out-of-band approval mail. Proof: an impersonated approval is refused with a typed error.
 - [ ] #115 phone surface over the runtime API (after #90). Proof: a replayed approval is refused.
