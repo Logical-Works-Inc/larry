@@ -64,9 +64,10 @@ lgwks_std = { version = "=6.0.0", default-features = false }
 lgwks_bot = { version = "=11.0.0", default-features = false }
 # The dependency-admission storefront. The larry package opts into `sqlite`; the
 # published storefront owns that dependency and its transitive admission. 9.2.0 is the newest
-# release, and its `edge-tls` feature serves `lgwks_bot` 11's TLS (larry#930); 9.0.0 shipped
-# rusqlite's statement `cache` (larry#909); 7.2.0 (larry#189) set the ledger's `sqlite::open`
-# and `sqlite::migrate` API.
+# release, its `edge-tls` feature serves `lgwks_bot` 11's TLS (larry#930), and since 11.0.0 the
+# lock holds this one lgwks_deps (10.1.0 pulled 8.0.0 too); 9.0.0 shipped rusqlite's statement
+# `cache` (larry#909); 7.2.0 (larry#189) set the ledger's `sqlite::open` and `sqlite::migrate`
+# API.
 lgwks_deps = { version = "=9.2.0", default-features = false }
 # The estate's one Rust reader (larry#293, ADR 0061). The governance temp-path rule parses
 # test sources with its tree-sitter grammar and takes its byte, node, depth and time bounds;

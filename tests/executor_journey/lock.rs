@@ -137,9 +137,19 @@ fn an_unopenable_run_lock_never_refuses_the_next_run() -> TestResult {
         );
         await_group_exit(pid)?;
         assert_eq!(ledger_rows(&db)?, 0, "{fault:?}: the healed run is reaped");
+        let task = journal
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or("the journal names its task")?;
         assert!(
-            journal.with_extension("recovered").exists(),
-            "{fault:?}: the healed run's journal is recovered"
+            !journal.with_extension("recovered").exists(),
+            "{fault:?}: the healed run's evidence is the store's row, not a file"
+        );
+        let (kind, _bytes) =
+            crate::evidence(state.path(), task)?.ok_or("the healed run's journal is kept")?;
+        assert_eq!(
+            kind, 0,
+            "{fault:?}: the healed run's journal is recovered evidence"
         );
         drop(hold);
     }

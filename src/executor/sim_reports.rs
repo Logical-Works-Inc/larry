@@ -528,12 +528,17 @@ fn sim_a_store_from_before_the_tenant_column_keeps_its_reports() -> TestResult {
     store.execute_batch(
         "DROP INDEX reports_tenant; DROP TABLE report_usage; DROP TRIGGER report_added; \
          DROP TRIGGER report_filled; DROP TRIGGER report_removed; \
+         DROP TRIGGER evidence_added; DROP TRIGGER evidence_removed; \
+         DROP INDEX run_evidence_tenant; DROP TABLE run_evidence; DROP TABLE evidence_usage; \
          ALTER TABLE reports DROP COLUMN tenant; \
          ALTER TABLE reports DROP COLUMN bytes; ALTER TABLE reports DROP COLUMN kept_at; \
          ALTER TABLE reports DROP COLUMN held; ALTER TABLE live_groups DROP COLUMN tenant; \
          ALTER TABLE tenant_command_limits DROP COLUMN report_rows; \
          ALTER TABLE tenant_command_limits DROP COLUMN report_mib; \
          ALTER TABLE tenant_command_limits DROP COLUMN report_days; \
+         ALTER TABLE tenant_command_limits DROP COLUMN evidence_rows; \
+         ALTER TABLE tenant_command_limits DROP COLUMN evidence_mib; \
+         ALTER TABLE tenant_command_limits DROP COLUMN evidence_days; \
          INSERT INTO tenant_command_limits VALUES ('alpha', 64, 1, 1, 16, 1, 16, 4); \
          INSERT INTO reports (task_id, task_digest, report) VALUES ('before', 'd', X'6F6C64'); \
          PRAGMA user_version = 17;",

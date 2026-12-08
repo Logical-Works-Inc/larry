@@ -6,9 +6,12 @@
 //! executor left is recovered by the next start: replayed (a torn tail taken
 //! back), restored with an owner that reaches nothing, ticked once so the
 //! reservation it proves settles as `OutcomeUnknown` under `RequiresHuman`, and
-//! kept as `<task>.recovered`, or `<task>.refused` when its bytes are refused.
+//! kept as evidence in the store's `run_evidence` table, under the tenant's row,
+//! byte and day quota (larry#502, ADR 0257). The journals directory then holds
+//! only a live run's journal and lock, so a host whose runs keep dying does not
+//! collect one file for each of them.
 //!
-//! Liveness is the journal's own lock, never a process id: a task name is one
+//! Liveness is the run's file lock, never a process id: a task name is one
 //! canonical UUID text that a container cannot reuse, so no pid can
 //! claim another run's evidence (larry#182 defect 3). Recovery's owner reaches
 //! nothing, so a recovered task's body never runs again.
@@ -24,26 +27,31 @@ use std::time::SystemTime;
 use crate::contracts::authority::Scope;
 use crate::contracts::binding::{BindingError, ResolvedEffect};
 use crate::contracts::effect::{EffectIntent, EffectOutcome};
+use crate::contracts::ids::TenantId;
 use crate::runtime::error::RuntimeError;
 use crate::runtime::owner::{EffectOwner, validate_proof};
-use crate::runtime::projection::FoldProjection;
-use crate::runtime::restore;
+use crate::runtime::projection::{FoldProjection, ProjectionBackend};
+use crate::runtime::{RuntimeSettings, restore};
 use lgwks_bot::kernel::cap::{Auth, Cap};
+use lgwks_bot::kernel::clock::Clock;
 use lgwks_bot::kernel::journal::JournalError;
 
 use super::ExecError;
 use super::gate::{lease_start, session_settings, with_expiry};
 use super::journal_key::HostKey;
 use super::ledger::Ledger;
+use super::ledger::evidence::Evidence;
 use crate::faults::{Fault, Faults};
 
 /// The directory under the state directory that holds the task journals.
 pub(super) const JOURNALS_DIR: &str = "journals";
 /// The extension of a running task's journal.
 const JOURNAL_EXT: &str = "journal";
-/// The extension a recovered journal is kept under.
+/// The extension a journal was kept under before the store held the evidence: a state
+/// directory this build upgrades reads them into the store once, then removes them
+/// (larry#502).
 const RECOVERED_EXT: &str = "recovered";
-/// The extension a journal whose bytes the store refused is kept under.
+/// The extension a refused journal was kept under before the store held the evidence.
 const REFUSED_EXT: &str = "refused";
 /// The most journals one start recovers, fewest failed attempts first; the rest
 /// wait for the next start, so a backlog never stalls a task without bound.
@@ -233,52 +241,40 @@ fn live_between(
 }
 
 /// The denial line a retry is answered with when `task_id`'s run already has evidence this
-/// state directory kept: a journal a killed executor left, which the recovery set aside as
-/// `<task>.recovered`, or as `<task>.refused` when its bytes were refused. A retry that derives
-/// this run id is answered from that evidence and never runs the body again, because the
-/// earlier run's outcome is exactly what nobody observed (larry#182 defect 3, larry#394).
+/// state directory kept in its store: the journal a killed executor left, recovered as
+/// unknown or refused when its bytes were refused. A retry that derives this run id is
+/// answered from that row and never runs the body again, because the earlier run's outcome
+/// is exactly what nobody observed (larry#182 defect 3, larry#394, larry#502).
 ///
 /// # Errors
 ///
-/// [`ExecError::Journals`] when the evidence cannot be stat'ed, so an unreadable
-/// directory is never read as absent (larry#334).
+/// [`ExecError::Sql`] when the store cannot be read, so an unreadable store is never read
+/// as an absent row (larry#334).
 pub(super) fn recovered_evidence(
-    state: &Path,
+    ledger: &Ledger,
+    tenant: &str,
     task_id: &str,
 ) -> Result<Option<&'static str>, ExecError> {
-    let path = journal_path(state, task_id);
-    for (ext, line) in [
-        (
-            RECOVERED_EXT,
-            "gate: the run was recovered from its journal as unknown",
-        ),
-        (
-            REFUSED_EXT,
-            "gate: the run's journal was refused and set aside; its outcome is unknown",
-        ),
-    ] {
-        if path
-            .with_extension(ext)
-            .try_exists()
-            .map_err(ExecError::Journals)?
-        {
-            return Ok(Some(line));
-        }
-    }
-    Ok(None)
+    Ok(ledger.evidence(tenant, task_id)?.map(Evidence::line))
 }
 
 /// Whether anything of `task_id`'s run still stands among the journals: the journal itself
-/// or the evidence a recovery kept of it.
+/// or the evidence the store keeps of it.
 ///
 /// # Errors
 ///
-/// [`ExecError::Journals`] when a path cannot be stat'ed.
-pub(super) fn stands(state: &Path, task_id: &str) -> Result<bool, ExecError> {
+/// [`ExecError::Journals`] when the journal cannot be stat'ed, and the store's error when
+/// its rows cannot be read.
+pub(super) fn stands(
+    ledger: &Ledger,
+    state: &Path,
+    tenant: &str,
+    task_id: &str,
+) -> Result<bool, ExecError> {
     let journal = journal_path(state, task_id)
         .try_exists()
         .map_err(ExecError::Journals)?;
-    Ok(journal || recovered_evidence(state, task_id)?.is_some())
+    Ok(journal || recovered_evidence(ledger, tenant, task_id)?.is_some())
 }
 
 /// The owner a recovered run is restored with. The task body died with the
@@ -330,16 +326,30 @@ const fn unknown(intent: &EffectIntent) -> EffectOutcome {
 }
 
 /// Replays, restores and ticks one journal a dead executor left, so the
-/// reservation it proves is recorded as settled before the file is set aside.
-fn recover_one(path: &Path, policy: &BTreeSet<Scope>, key: &HostKey) -> Result<(), RuntimeError> {
-    // One clock: the lease starts at its reading and the restored runtime ticks on it (larry#436).
-    let clock = crate::runtime::live_clock()?;
-    // A session's bounds: they hold whatever a task's journal or a session's holds (larry#771).
-    let run_settings = with_expiry(session_settings(policy), lease_start(&clock)?)?;
-    let journal = key.open(path, run_settings.journal_capacity)?;
-    let mut runtime = restore::<FoldProjection, _>(run_settings, Recovered, clock, journal)?;
+/// reservation it proves is recorded as settled before the file is set aside, and answers
+/// the tenant its journal named, `None` when it named none (larry#502).
+///
+/// `settings` and `clock` are the sweep's own, built once: every journal of one start is
+/// recovered under one lease and one clock reading (larry#436), so a full window costs one
+/// settings build rather than one for each of its 1,024 journals.
+fn recover_journal(
+    path: &Path,
+    settings: &RuntimeSettings,
+    clock: &Clock,
+    key: &HostKey,
+) -> Result<Option<TenantId>, RuntimeError> {
+    let journal = key.open(path, settings.journal_capacity)?;
+    let mut runtime =
+        restore::<FoldProjection, _>(settings.clone(), Recovered, clock.clone(), journal)?;
     runtime.tick()?;
-    Ok(())
+    // A session's journal holds every run of that tenant, so the first it tracks names the
+    // tenant of all of them; a journal that died before its first entry names none.
+    let projection = runtime.projection();
+    Ok(projection
+        .runs()
+        .keys()
+        .next()
+        .and_then(|run| projection.run_tenant(*run)))
 }
 
 /// Why one journal was left in place for the next start.
@@ -351,6 +361,10 @@ pub(super) enum KeptCause {
     /// Its run lock cannot be opened or tried, so nothing says its run is gone (larry#591).
     #[error("run lock cannot be opened: {0}")]
     RunLock(#[source] std::io::Error),
+    /// Its bytes cannot be read for the store: a link, a device or a file past the journal's
+    /// own byte ceiling (larry#502).
+    #[error("its journal cannot be read for the store: {0}")]
+    Evidence(#[source] std::io::Error),
 }
 
 /// One journal the recovery left as `<task>.journal`, so the next start tries again.
@@ -376,7 +390,7 @@ impl KeptJournal {
 /// What one recovery sweep did: how many journals it set aside, and the ones it kept.
 #[derive(Debug, Default)]
 pub(super) struct Recovery {
-    /// Journals renamed to `<task>.recovered` or `<task>.refused`.
+    /// Journals the store now holds evidence of, and whose file is gone.
     pub(super) set_aside: usize,
     /// Journals left as `<task>.journal`, each reported once, for the next start.
     pub(super) kept: Vec<KeptJournal>,
@@ -391,24 +405,34 @@ impl Recovery {
     }
 }
 
+/// The evidence a recovery keeps in the store: one sweep's window and a state directory's
+/// old evidence files, a file of the module (larry#502, ADR 0257).
+mod evidence;
+use evidence::{EvidenceWindow, adopt_legacy, evidence_bytes, evidence_limit};
+
 /// Recovers every task journal a killed executor left under `state`, at most
 /// [`MAX_RECOVERED`], ordered by the failed attempts `ledger` records and then by name: a
 /// journal kept for a passing fault waits behind every one tried fewer times, so kept ones
 /// never fill the window ahead of a fresh one and take turns among themselves (larry#866).
 ///
-/// A journal another executor still holds is skipped: its lock is the proof
-/// it is live. A recovered journal is kept as `<task>.recovered`; one whose
-/// bytes the store or the replay refuses ([`RuntimeError::refuses_the_record`]) is
-/// kept as `<task>.refused`, so a damaged file is evidence, never a reason every
-/// later task fails. Any other fault (the device, a lock probe, an unopenable run
-/// lock, the clock, a setting, a capacity) leaves the file a journal and is returned
-/// as one typed fault, so the next start recovers it and a keyed retry still opens
-/// it rather than running the body again (larry#394, larry#591).
+/// A journal another executor still holds is skipped: its run lock is the proof it is live.
+/// A recovered journal's bytes go into the store as its run's evidence; one whose bytes the
+/// store or the replay refuses ([`RuntimeError::refuses_the_record`]) goes in as refused
+/// evidence, so a damaged file is evidence, never a reason every later task fails. Any other
+/// fault (the device, a lock probe, an unopenable run lock, the clock, a setting, a capacity)
+/// leaves the file a journal and is returned as one typed fault, so the next start recovers
+/// it and a keyed retry still opens it rather than running the body again (larry#394,
+/// larry#591).
+///
+/// Evidence a state directory kept as a file before the store held it (ADR 0257) is read
+/// into the store and its file removed, once, so an upgraded host does not keep its old
+/// pile forever.
 ///
 /// # Errors
 ///
-/// [`ExecError::Journals`] when the directory cannot be listed or a journal
-/// cannot be renamed, and the ledger's error when the attempts cannot be read or written.
+/// [`ExecError::Journals`] when the directory cannot be listed or a journal cannot be
+/// removed, the store's errors, and the ledger's error when the attempts cannot be read or
+/// written.
 pub(super) fn recover(
     faults: &Faults,
     state: &Path,
@@ -427,6 +451,17 @@ pub(super) fn recover(
         .collect::<Result<Vec<PathBuf>, ExecError>>()?;
     // The recovery's own open is the liveness proof, so a lock another executor
     // takes between the listing and the open is still respected.
+    let legacy: Vec<PathBuf> = paths
+        .iter()
+        .filter(|path| {
+            matches!(
+                path.extension().and_then(OsStr::to_str),
+                Some(RECOVERED_EXT | REFUSED_EXT)
+            )
+        })
+        .cloned()
+        .collect();
+    adopt_legacy(ledger, faults, state, legacy, evidence_limit(policy))?;
     paths.retain(|path| path.extension() == Some(OsStr::new(JOURNAL_EXT)));
     let attempts = ledger.recovery_attempts()?;
     // A journal never tried has no row, and `None` sorts first.
@@ -435,7 +470,18 @@ pub(super) fn recover(
         (tried, path.clone())
     });
     paths.truncate(MAX_RECOVERED);
-    sweep_window(&mut recovery, faults, paths, policy, key)?;
+    sweep_window(
+        &mut recovery,
+        ledger,
+        state,
+        faults,
+        paths,
+        Swept {
+            policy,
+            key,
+            claimed: false,
+        },
+    )?;
     note_attempts(&recovery, state, ledger, attempts.into_keys())?;
     Ok(recovery)
 }
@@ -471,39 +517,94 @@ fn note_attempts(
     ledger.note_recovery(&kept, &gone)
 }
 
+/// What one start's sweep runs under: the host's policy and key, and whether the caller
+/// already holds the run's own lock. A keyed retry holds its run's lock while it settles the
+/// journal that run left, so the liveness probe would read its own lock as a live run and the
+/// journal must be settled without one (larry#500).
+#[derive(Clone, Copy)]
+struct Swept<'a> {
+    /// The host's policy, which bounds a journal's bytes and its hold gate.
+    policy: &'a BTreeSet<Scope>,
+    /// The host's key, which opens each journal for the task its name is.
+    key: &'a HostKey,
+    /// Whether the caller already holds the run's own lock (larry#500).
+    claimed: bool,
+}
+
 /// Recovers each journal of one start's window, in its order.
 fn sweep_window(
     recovery: &mut Recovery,
+    ledger: &Ledger,
+    state: &Path,
     faults: &Faults,
     paths: Vec<PathBuf>,
-    policy: &BTreeSet<Scope>,
-    key: &HostKey,
+    swept: Swept<'_>,
 ) -> Result<(), ExecError> {
+    let limit = evidence_limit(swept.policy);
+    // One clock and one lease for the whole window: every journal this start recovers is
+    // settled on the timeline it was read at (larry#436).
+    let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
+    let settings = with_expiry(session_settings(swept.policy), lease_start(&clock)?)
+        .map_err(ExecError::Gate)?;
+    let mut window = EvidenceWindow::default();
     for path in paths {
         // A live run holds its lock for its whole life; one that finished removed its journal
         // before its lock, so a journal gone once the lock is held settled on its own (larry#456).
         // A lock that cannot be opened keeps its journal and the sweep goes on (larry#591).
-        let guard = match RunLock::probe(&path) {
-            Ok(Probe::Live) => continue,
-            Ok(Probe::NoLock) => None,
+        let lock = match RunLock::probe(&path) {
+            Ok(Probe::Live) if !swept.claimed => continue,
+            Ok(Probe::Live | Probe::NoLock) => None,
             Ok(Probe::Free(guard)) => Some(guard),
             Err(fault) => {
                 recovery.keep(faults, path, KeptCause::RunLock(fault));
                 continue;
             }
         };
-        if !path.try_exists().map_err(ExecError::Journals)?
-            || !set_aside(recovery, faults, path, policy, key)?
-        {
+        if !path.try_exists().map_err(ExecError::Journals)? {
             continue;
         }
-        // The dead run's lock goes with its journal, so its evidence is one entry.
-        if let Some(lock) = guard {
-            lock.release()?;
+        // A listed journal always names its task; a caller that passed a path with no stem is
+        // answered under the path's own text rather than dropped, so the sweep never stops.
+        let task_id = match task_of(&path) {
+            Some(task_id) => task_id,
+            None => path.to_string_lossy().into_owned(),
+        };
+        // The journal is recovered first and read after: its bytes hold the tick that
+        // settled the reservation, which is the evidence a later replay shows (larry#75).
+        let (evidence, tenant) = match recover_journal(&path, &settings, &clock, swept.key) {
+            Ok(tenant) => {
+                let named = match tenant {
+                    Some(tenant) => lgwks_std::hex::encode(tenant.as_bytes()),
+                    None => String::new(),
+                };
+                (Evidence::Recovered, named)
+            }
+            Err(RuntimeError::Durable(JournalError::Locked { .. })) => continue,
+            Err(refusal) if refusal.refuses_the_record() => (Evidence::Refused, String::new()),
+            Err(cause) => {
+                recovery.keep(faults, path, KeptCause::Journal(cause));
+                continue;
+            }
+        };
+        let journal = match evidence_bytes(state, &path, limit) {
+            Ok(journal) => journal,
+            Err(fault) => {
+                recovery.keep(faults, path, KeptCause::Evidence(fault));
+                continue;
+            }
+        };
+        if window.hold(evidence::Draft {
+            task_id,
+            tenant,
+            evidence,
+            journal,
+            path,
+            lock,
+        }) {
+            window.flush(ledger, recovery)?;
         }
-        recovery.set_aside = recovery.set_aside.saturating_add(1);
     }
-    Ok(())
+    window.flush(ledger, recovery)
 }
 
 /// Recovers the one journal `task_id` left, on a host whose sweep ran at an earlier start: a
@@ -512,41 +613,33 @@ fn sweep_window(
 ///
 /// # Errors
 ///
-/// [`ExecError::Journals`] when the journal cannot be stat'ed or renamed.
+/// [`ExecError::Journals`] when the journal cannot be stat'ed or removed, and the store's
+/// error when its evidence cannot be written.
 pub(super) fn settle_own(
     faults: &Faults,
     state: &Path,
     policy: &BTreeSet<Scope>,
     key: &HostKey,
+    ledger: &Ledger,
     task_id: &str,
 ) -> Result<(), ExecError> {
     let path = journal_path(state, task_id);
     if path.try_exists().map_err(ExecError::Journals)? {
-        set_aside(&mut Recovery::default(), faults, path, policy, key)?;
+        let mut recovery = Recovery::default();
+        sweep_window(
+            &mut recovery,
+            ledger,
+            state,
+            faults,
+            vec![path],
+            Swept {
+                policy,
+                key,
+                claimed: true,
+            },
+        )?;
     }
     Ok(())
-}
-
-/// Recovers one dead run's journal and renames it to its evidence; `false` when it stays a
-/// journal, held by another executor or kept and reported.
-fn set_aside(
-    recovery: &mut Recovery,
-    faults: &Faults,
-    path: PathBuf,
-    policy: &BTreeSet<Scope>,
-    key: &HostKey,
-) -> Result<bool, ExecError> {
-    let kept_as = match recover_one(&path, policy, key) {
-        Ok(()) => RECOVERED_EXT,
-        Err(RuntimeError::Durable(JournalError::Locked { .. })) => return Ok(false),
-        Err(refusal) if refusal.refuses_the_record() => REFUSED_EXT,
-        Err(cause) => {
-            recovery.keep(faults, path, KeptCause::Journal(cause));
-            return Ok(false);
-        }
-    };
-    std::fs::rename(&path, path.with_extension(kept_as)).map_err(ExecError::Journals)?;
-    Ok(true)
 }
 
 /// Seeded adversarial simulations of the recovery (larry#182 defect 3).

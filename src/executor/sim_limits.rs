@@ -324,6 +324,8 @@ fn sim_a_store_at_the_earlier_steps_gains_the_limit_row() -> TestResult {
     database.execute_batch(
         "DROP TABLE tenant_command_limits; DROP INDEX reports_tenant; DROP TABLE report_usage; \
          DROP TRIGGER report_added; DROP TRIGGER report_filled; DROP TRIGGER report_removed; \
+         DROP TRIGGER evidence_added; DROP TRIGGER evidence_removed; \
+         DROP INDEX run_evidence_tenant; DROP TABLE run_evidence; DROP TABLE evidence_usage; \
          ALTER TABLE reports DROP COLUMN tenant; ALTER TABLE reports DROP COLUMN bytes; \
          ALTER TABLE reports DROP COLUMN kept_at; ALTER TABLE reports DROP COLUMN held; \
          ALTER TABLE live_groups DROP COLUMN tenant; PRAGMA user_version = 14;",

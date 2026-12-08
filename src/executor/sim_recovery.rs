@@ -26,8 +26,7 @@ use lgwks_std::seeded::Seeded;
 use super::super::ExecError;
 use super::super::gate::{finish, lease_start, policy, task_settings, with_expiry};
 use super::{
-    JOURNALS_DIR, KeptCause, Recovered, RunLock, journal_live, journal_path, live_between,
-    recovered_evidence, run_held,
+    JOURNALS_DIR, KeptCause, Recovered, RunLock, journal_live, journal_path, live_between, run_held,
 };
 use crate::admitted::admitted;
 use crate::faults::Faults;
@@ -35,14 +34,18 @@ use crate::faults::Faults;
 /// The keyed journals these simulations write and the refusals of the ones they did not.
 #[path = "sim_recovery/keyed.rs"]
 mod keyed;
-use keyed::{HOST, admitted_but_never_ticked, recover};
+use keyed::{HOST, admitted_but_never_ticked, evidence, read_evidence_bytes, recover};
 
 /// The recovery window under journals that keep failing (larry#866).
 #[path = "sim_recovery/sim_window.rs"]
 mod window;
 
+/// The evidence a million dead runs keep in the store (larry#502).
+#[path = "sim_recovery/sim_evidence.rs"]
+mod evidence;
+
 /// What every simulation here returns.
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 /// The seeds the recovery model replays.
 const SEEDS: [u64; 4] = [
@@ -151,7 +154,7 @@ fn sim_a_held_run_lock_is_live_before_its_journal_is_locked() -> TestResult {
         "the starting run keeps its journal"
     );
     assert!(
-        recovered_evidence(&state, dead)?.is_some(),
+        evidence(&state, dead)?.is_some(),
         "the sweep goes on past the held run to the dead one"
     );
     lock.release()?;
@@ -257,14 +260,16 @@ fn sim_recover_skips_a_held_journal_and_sets_every_other_aside() -> TestResult {
         "a live journal stays where it is"
     );
     assert!(
-        journal_path(&state, dead_id)
-            .with_extension("recovered")
-            .exists(),
-        "a dead run's journal is kept as recovered"
+        !journal_path(&state, dead_id).exists(),
+        "a dead run's journal is set aside, not renamed to a file"
     );
     assert!(
-        broken.with_extension("refused").exists(),
-        "a journal whose bytes are refused is kept as refused"
+        evidence(&state, dead_id)?.is_some_and(|line| line.contains("recovered")),
+        "a dead run's journal is kept as recovered evidence in the store"
+    );
+    assert!(
+        evidence(&state, broken_id)?.is_some_and(|line| line.contains("refused")),
+        "a journal whose bytes are refused is kept as refused evidence"
     );
     assert!(note.exists(), "a file that is not a journal is left alone");
     drop(held);
@@ -310,8 +315,8 @@ fn sim_a_dead_journal_directory_is_set_aside_exactly_for_every_seed() -> TestRes
             let id = &entry.0;
             let kept_as = if entry.1 { "recovered" } else { "refused" };
             assert!(
-                journal_path(&state, id).with_extension(kept_as).exists(),
-                "seed {seed}: {id} is kept as {kept_as}"
+                evidence(&state, id)?.is_some_and(|line| line.contains(kept_as)),
+                "seed {seed}: {id} is kept as {kept_as} evidence"
             );
             assert!(
                 !journal_path(&state, id).exists(),
@@ -414,15 +419,15 @@ fn sim_each_recovery_fault_class_keeps_or_sets_aside_its_journal() -> TestResult
         );
         assert!(faulted_path.exists(), "seed {seed}: it stays a journal");
         assert!(
-            recovered_evidence(&state, &damaged)?.is_some_and(|line| line.contains("refused")),
+            evidence(&state, &damaged)?.is_some_and(|line| line.contains("refused")),
             "seed {seed}: a refused journal is evidence"
         );
         assert!(
-            recovered_evidence(&state, &sound)?.is_some_and(|line| line.contains("recovered")),
+            evidence(&state, &sound)?.is_some_and(|line| line.contains("recovered")),
             "seed {seed}: a recovered journal is evidence"
         );
         assert_eq!(
-            recovered_evidence(&state, &faulted)?,
+            evidence(&state, &faulted)?,
             None,
             "seed {seed}: a kept journal is no set-aside evidence yet"
         );
@@ -434,7 +439,7 @@ fn sim_each_recovery_fault_class_keeps_or_sets_aside_its_journal() -> TestResult
         );
         assert!(second.kept.is_empty(), "seed {seed}: nothing is kept twice");
         assert!(
-            recovered_evidence(&state, &faulted)?.is_some(),
+            evidence(&state, &faulted)?.is_some(),
             "seed {seed}: the cleared journal is recovered evidence"
         );
         assert!(
@@ -672,18 +677,22 @@ fn sim_a_command_a_dead_run_never_reduced_is_recovered_without_success() -> Test
             "seed {seed:#x}: nothing is left over"
         );
         assert_eq!(
-            recovered_evidence(&state, &id)?,
+            evidence(&state, &id)?,
             Some("gate: the run was recovered from its journal as unknown"),
             "seed {seed:#x}: a keyed retry is answered from the evidence"
         );
-        let kept = journal_path(&state, &id).with_extension("recovered");
+        let kept = read_evidence_bytes(&state, &id)?; // The journal's records are keyed for the task its name is (larry#487), so the
+        // evidence is replayed under the same name in a state directory of its own.
+        let replay_root = scratch_directory()?;
+        let replay = journal_path(&replay_root, &id);
+        std::fs::write(&replay, &kept)?;
         let clock = crate::runtime::live_clock()?;
         let replay_settings = with_expiry(task_settings(&scopes), lease_start(&clock)?)?;
         let runtime = restore::<FoldProjection, _>(
             replay_settings,
             Recovered,
             clock,
-            HOST.open(&kept, capacity)?,
+            HOST.open(&replay, capacity)?,
         )?;
         assert_eq!(
             runtime.projection().run_state(run),
@@ -695,8 +704,8 @@ fn sim_a_command_a_dead_run_never_reduced_is_recovered_without_success() -> Test
 }
 
 /// The hidden file: a journal whose lock cannot be probed is a typed journal error, never
-/// "dead", and evidence whose directory cannot be searched is a typed journals error, never
-/// "absent" (larry#334).
+/// "dead", and the evidence is the store's row, so a journals directory this process cannot
+/// search neither hides it nor answers a typed journals fault (larry#334, larry#502).
 #[cfg(unix)]
 #[test]
 fn sim_a_probe_error_is_typed_and_never_dead_or_absent() -> TestResult {
@@ -722,17 +731,12 @@ fn sim_a_probe_error_is_typed_and_never_dead_or_absent() -> TestResult {
         }
     }
     std::fs::set_permissions(&journals, std::fs::Permissions::from_mode(0o000))?;
-    let hidden = recovered_evidence(&state, id);
+    let hidden = evidence(&state, id);
     std::fs::set_permissions(&journals, std::fs::Permissions::from_mode(0o700))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    match hidden {
-        Err(ExecError::Journals(_)) => {}
-        Ok(found) => {
-            return Err(format!("a stat error answered absent={}", found.is_none()).into());
-        }
-        Err(other) => {
-            return Err(format!("the stat error is not typed as a journals error: {other}").into());
-        }
-    }
+    assert_eq!(
+        hidden?, None,
+        "a journals directory that cannot be searched hides no store row"
+    );
     Ok(())
 }

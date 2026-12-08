@@ -128,7 +128,20 @@ fn a_retry_across_the_upgrade_is_answered_from_what_the_earlier_build_kept() -> 
             .is_some_and(|line| line.contains("recovered")),
         "the earlier build's recovered journal answers the retry"
     );
-    fs::remove_file(&recovered)?;
+    assert!(
+        !recovered.exists(),
+        "the earlier build's evidence file is read into the store once and removed"
+    );
+    let adopted: i64 = store.query_row(
+        "SELECT COUNT(*) FROM run_evidence WHERE task_id = ?1",
+        [&former],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        adopted, 1,
+        "the earlier build's evidence is the store's row"
+    );
+    store.execute("DELETE FROM run_evidence", [])?;
 
     store.execute("DELETE FROM reports", [])?;
     let kept = journals.join(format!("{former}.journal"));
@@ -150,6 +163,7 @@ fn a_retry_across_the_upgrade_is_answered_from_what_the_earlier_build_kept() -> 
 
     // With no evidence left the key is the new request it looks like, under the new id.
     store.execute("DELETE FROM reports", [])?;
+    store.execute("DELETE FROM run_evidence", [])?;
     let fresh = report_of(&run()?)?;
     assert_eq!(text_of(&fresh, "task_id")?, current);
     assert_eq!(fs::read_to_string(&count)?, "ran\nran\n");
