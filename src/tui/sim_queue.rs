@@ -4,10 +4,68 @@
 //! drives every key and session event; no clock, no terminal.
 
 use super::app::{App, Effect, Input, Key};
-use super::cells::OUTPUT_TAIL;
+use super::cells::{Entry, OUTPUT_TAIL};
 use super::pending::{JOBS_BOUND, Pending};
 use super::sim_parts::{header, shown};
+use super::sim_tui::Seeded;
+use super::style::Style;
 use super::worker::{Decision, Ended, Event};
+
+/// A secondary fault is told beside the answer wherever it arrives around it: the
+/// answer stays the task's entry, every fault is its own warning in the order it
+/// came, and an escape in a fault's text never reaches the transcript (larry#515,
+/// larry#814, CWE-150).
+#[test]
+fn sim_a_fault_never_replaces_the_answer() {
+    for seed in 0..256 {
+        let mut stream = Seeded::new(seed);
+        let faults = 1 + stream.pick(6);
+        let answered = stream.pick(faults + 1);
+        let mut app = fresh_app();
+        enter(&mut app, "task");
+        let mut told = Vec::new();
+        for step in 0..=faults {
+            if step == answered {
+                app.handle(Input::Worker(Event::Said(String::from("the answer"))));
+            }
+            if step < faults {
+                let text = format!("fault {step}\u{1b}[2J");
+                app.handle(Input::Worker(Event::Fault(text)));
+                told.push(Entry::Notice(Style::WARN, format!("fault {step}[2J")));
+            }
+        }
+        app.handle(Input::Worker(Event::Ended(Ended::Done)));
+        told.push(Entry::Said(String::from("the answer")));
+        let after_the_task: Vec<Entry> = app
+            .entries()
+            .iter()
+            .skip_while(|entry| !matches!(entry, Entry::User(_)))
+            .skip(1)
+            .cloned()
+            .collect();
+        assert_eq!(after_the_task, told, "seed {seed}");
+    }
+}
+
+/// A fault the app shows is one warning line: a newline in its text is dropped, so a
+/// multi-line fault never paints rows the person did not see come from it (larry#814).
+#[test]
+fn sim_app_keeps_a_fault_on_one_line() {
+    for seed in 0..64 {
+        let mut stream = Seeded::new(seed);
+        let breaks = 1 + stream.pick(4);
+        let text = (0..=breaks)
+            .map(|part| format!("part {part}"))
+            .collect::<Vec<_>>();
+        let mut app = fresh_app();
+        app.handle(Input::Worker(Event::Fault(text.join("\n"))));
+        assert_eq!(
+            app.entries().back(),
+            Some(&Entry::Notice(Style::WARN, text.concat())),
+            "seed {seed}"
+        );
+    }
+}
 
 /// An empty frame at the simulation size.
 fn fresh_app() -> App {
