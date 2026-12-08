@@ -73,35 +73,48 @@ impl Journal {
             .iter()
             .flat_map(|retiring| retiring.1.commands.iter().copied())
             .collect();
-        let history = std::mem::take(&mut self.entries);
-        let numbers = std::mem::take(&mut self.sequences);
-        self.bytes = 0;
-        self.starved = false;
-        for (entry, sequence) in history.into_iter().zip(numbers) {
-            let gone = match entry {
+        // One walk folds in place: the journal keeps its own allocation, the
+        // command index is rebuilt on the way, and nothing moves twice
+        // (larry#415). Where the sequences end the entries end with them, as
+        // the paired append leaves them.
+        let held = self.entries.len().min(self.sequences.len());
+        let mut write = 0_usize;
+        let mut bytes = 0_usize;
+        self.command_index.clear();
+        for read in 0..held {
+            let Some(entry) = self.entries.get(read) else {
+                break;
+            };
+            let gone = match *entry {
                 JournalEntry::Command(ref command) => commands.contains(&command.id()),
                 JournalEntry::Event(ref event) => runs.contains(&event.run()),
             };
             if gone {
-                self.retired.shed(entry_tenant(&entry));
-            } else {
-                self.bytes = self.bytes.saturating_add(decoded_size(&entry));
-                self.entries.push(entry);
-                self.sequences.push(sequence);
+                self.retired.shed(entry_tenant(entry));
+                continue;
             }
+            bytes = bytes.saturating_add(decoded_size(entry));
+            if write != read {
+                self.entries.swap(write, read);
+                self.sequences.swap(write, read);
+            }
+            if let Some(at_write) = self.entries.get(write) {
+                match *at_write {
+                    JournalEntry::Command(ref command) => {
+                        self.command_index.insert(command.id(), write);
+                    }
+                    JournalEntry::Event(_) => {}
+                }
+            }
+            write = write.saturating_add(1);
         }
+        self.entries.truncate(write);
+        self.sequences.truncate(write);
+        self.bytes = bytes;
+        self.starved = false;
         for run in &runs {
             self.last_sequence.remove(run);
         }
-        self.command_index = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| match *entry {
-                JournalEntry::Command(ref command) => Some((command.id(), index)),
-                JournalEntry::Event(_) => None,
-            })
-            .collect();
         // A recorded principal leaves with its answer, so the map stays bounded
         // by the entries (larry#486).
         self.principals
@@ -329,7 +342,7 @@ mod tests {
     use crate::contracts::ids::{CommandId, RunId, TenantId, WorkerId};
     use crate::contracts::state::RunState;
 
-    use super::super::Journal;
+    use super::super::{Journal, JournalEntry};
     use super::{Sealed, Tombstone};
     use crate::runtime::error::RuntimeError;
 
@@ -447,6 +460,59 @@ mod tests {
                 journal.retired().spent().get(&tenant),
                 Some(&u64::from(seed))
             );
+        }
+        Ok(())
+    }
+
+    /// larry#415: a retirement folds the journal's own allocation back into
+    /// itself, so a long-lived runtime pays no reallocation ladder per
+    /// retirement: the allocation the entries grew on the way up is the one it
+    /// keeps after a retirement that leaves fewer entries than a doubling step
+    /// holds.
+    #[test]
+    fn sim_a_retirement_keeps_the_journals_own_allocation() -> Outcome {
+        let tenant = TenantId::from_bytes([7; 16])?;
+        let mut journal = Journal::new(256)?;
+        // Sixty-five events of sixty-five runs: the entries hold in a
+        // 128-slot allocation, one doubling past sixty-four.
+        for index in 1_u64..=65 {
+            let run = RunId::from_bytes([u8::try_from(index)?.saturating_add(10); 16])?;
+            journal.record(Event::new(
+                tenant,
+                run,
+                EventSequence::FIRST,
+                Vec::new(),
+                EventKind::CommandAccepted,
+                vec![7].into_boxed_slice(),
+            )?)?;
+        }
+        let full = journal.entries_capacity();
+        // The first run retires: sixty-four entries stay, fewer than one
+        // doubling holds.
+        let first = RunId::from_bytes([11; 16])?;
+        let kept = Tombstone {
+            sealed: Sealed {
+                tenant,
+                state: RunState::Completed,
+            },
+            commands: Vec::new(),
+            operations: Vec::new(),
+            spent: 0,
+        };
+        journal.retire(&[(first, kept)])?;
+        assert_eq!(journal.len(), 64, "one event left");
+        assert_eq!(journal.last_sequence(first), None, "its sequence left");
+        // The fold reuses the allocation: the entries never regrow from
+        // scratch, and those that stay keep their order.
+        assert!(
+            journal.entries_capacity() >= full,
+            "the retirement dropped the journal's own allocation: {full} then {}",
+            journal.entries_capacity()
+        );
+        let second = RunId::from_bytes([12; 16])?;
+        match *journal.entries().first().ok_or("an event stayed")? {
+            JournalEntry::Event(ref event) => assert_eq!(event.run(), second, "order kept"),
+            JournalEntry::Command(_) => return Err("a command stayed".into()),
         }
         Ok(())
     }

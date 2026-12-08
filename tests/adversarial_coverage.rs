@@ -32,8 +32,8 @@ use larry_demo::contracts::replay::{
 };
 use larry_demo::contracts::state::RunState;
 use larry_demo::contracts::workspace::{
-    ContinueReceipt, ContinueRequest, MissingMooAdapter, WorkBoard, WorkItem, WorkVersion,
-    WorkspaceError, WorkspaceScope,
+    ContinueReceipt, ContinueRequest, MissingMooAdapter, MooWorkspaceAdapter, WorkBoard, WorkItem,
+    WorkVersion, WorkspaceError, WorkspaceScope,
 };
 
 /// Fallible test outcome; setup failures propagate instead of panicking.
@@ -117,10 +117,12 @@ fn sim_workspace_scope_and_version_roundtrip_assert_exact_bindings() -> Outcome 
         assert_eq!(version_of(stored), version);
     }
     // One selection through the disconnected boundary stays awaiting
-    // dependency: no owner, no fabricated success.
+    // dependency: no owner, no fabricated success. The coordinator that
+    // answers is the runtime's; its constructors execute out of line in
+    // `runtime::workspace::sim` (`the_coordinator_is_the_runtime_home_the_surfaces_share`).
     let board = WorkBoard::new(scope(1, 1));
     let mut missing = MissingMooAdapter::default();
-    let missing_outcome = {
+    let awaiting = {
         let mut board = board;
         board.upsert(WorkItem::new(
             scope(1, 1),
@@ -129,19 +131,18 @@ fn sim_workspace_scope_and_version_roundtrip_assert_exact_bindings() -> Outcome 
             version,
             RunState::Admitted,
         )?)?;
-        let mut controller = larry_demo::contracts::workspace::ContinueCoordinator::new(board);
-        controller.continue_work(
-            &mut missing,
+        missing.continue_work(
             ContinueRequest::new(
                 admitted(CommandId::from_bytes, [7; 16]),
                 scope(1, 1),
                 admitted(RunId::from_bytes, [7; 16]),
                 u64::MAX,
             ),
+            WorkVersion::new(4, ContentDigest::over(&[b"held"]), 0),
         )?
     };
     assert_eq!(
-        missing_outcome,
+        awaiting,
         larry_demo::contracts::workspace::ContinueOutcome::AwaitingDependency
     );
     // A receipt binds the exact request, version and operation it names.

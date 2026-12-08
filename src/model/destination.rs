@@ -9,7 +9,7 @@ use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use lgwks_std::http::Options;
+use lgwks_std::http::{Options, Proxy};
 
 use super::ModelError;
 use super::route_transport::is_public_address;
@@ -51,10 +51,14 @@ impl Dialling {
         self.public_only
     }
 
-    /// `options` for one call to `base_url`, with the rule and the lookup this client holds.
+    /// `options` for one call to `base_url`, with the rule and the lookup this client holds. A
+    /// call with neither leaves through the proxy the environment names: lgwks_std 6 dials
+    /// direct unless asked (crates#1169), and an operator behind a proxy needs it (larry#930).
     pub(super) fn applied(&self, base_url: &str, mut options: Options) -> Options {
+        let mut judged = false;
         if self.public_only {
             options = options.address_rule(is_public_address);
+            judged = true;
         }
         // A plaintext route is loopback by its written name (larry#588): no table moves it
         // off this host.
@@ -65,8 +69,13 @@ impl Dialling {
         {
             let lookup = Arc::clone(lookup);
             options = options.lookup(move |host| lookup(host));
+            judged = true;
         }
-        options
+        if judged {
+            options
+        } else {
+            options.proxy(Proxy::Environment)
+        }
     }
 }
 

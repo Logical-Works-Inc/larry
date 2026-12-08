@@ -496,6 +496,14 @@ impl Journal {
         self.capacity
     }
 
+    /// The allocation the entries hold, for the tests that guard a
+    /// retirement's reuse of it (larry#415).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn entries_capacity(&self) -> usize {
+        self.entries.capacity()
+    }
+
     /// Whether one more entry would exceed the ceiling.
     #[must_use]
     pub fn is_full(&self) -> bool {

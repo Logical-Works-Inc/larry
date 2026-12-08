@@ -21,6 +21,10 @@ mod serve_cli;
 
 #[path = "support/coverage.rs"]
 mod coverage;
+#[path = "support/deadline.rs"]
+pub(crate) mod deadline;
+#[path = "support/larry_cli.rs"]
+pub(crate) mod larry_cli;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
 #[path = "support/pki.rs"]
@@ -40,6 +44,8 @@ mod origin;
 mod receipts;
 #[path = "serve_journey/submit.rs"]
 mod submit;
+#[path = "serve_journey/workspace.rs"]
+mod workspace;
 // The one temp guard of this binary: `origin` loads it and `serve_cli` takes it from here.
 use origin::temp_dir;
 

@@ -35,6 +35,11 @@ mod sim_tui;
 mod stop;
 mod style;
 mod worker;
+mod workspace;
+
+#[cfg(test)]
+#[path = "tui/sim_workspace.rs"]
+mod workspace_sim;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
@@ -47,15 +52,17 @@ use crossterm::terminal;
 use lgwks_bot::rt::sync::CancellationToken;
 use lgwks_macros::Error;
 
-use crate::executor::{ExecError, Isolation, Settings, process_env};
+use crate::executor::{ExecError, Isolation, Settings, process_env, workspace_view};
 use app::{App, Effect, Input, Key};
 use buffer::{Frame, render};
-use cells::Header;
+use cells::{Entry, Header};
 #[cfg(test)]
 pub(crate) use export::ExportError;
 use session_store::SessionStore;
 use stop::{Stop, Watch};
+use style::Style;
 use worker::{Ended, Event, Worker};
+use workspace::WorkspaceCommand;
 
 /// How long the loop waits for a key while a session runs: the spinner's step.
 const BUSY_WAIT: Duration = Duration::from_millis(100);
@@ -276,6 +283,7 @@ pub fn run() -> Result<(), TuiError> {
     // drop reaps the session, and a listing's drop ends its servers.
     let mut worker: Option<Worker> = None;
     let mut listing: Option<mcp::Listing> = None;
+    let mut work = workspace::Front::new();
     let mut screen = Terminal::enter().map_err(TuiError::Terminal)?;
     let stopped = Arc::new(AtomicBool::new(false));
     let done = CancellationToken::new();
@@ -286,7 +294,7 @@ pub fn run() -> Result<(), TuiError> {
         let outcome = drive(
             &mut app,
             &mut screen,
-            (&mut worker, &mut listing),
+            (&mut worker, &mut listing, &mut work),
             &settings,
             &cwd,
             &mut store,
@@ -341,7 +349,11 @@ fn pace(busy: bool, listing: bool) -> Duration {
 fn drive(
     app: &mut App,
     screen: &mut Terminal,
-    (worker, listing): (&mut Option<Worker>, &mut Option<mcp::Listing>),
+    (worker, listing, work): (
+        &mut Option<Worker>,
+        &mut Option<mcp::Listing>,
+        &mut workspace::Front,
+    ),
     settings: &Result<Settings, ExecError>,
     cwd: &Path,
     store: &mut SessionStore,
@@ -429,6 +441,7 @@ fn drive(
                 Effect::Session(command) => store.command(app, command),
                 Effect::Export(target) => store.export(app, &target),
                 Effect::Skills(words) => store.skills(app, &words),
+                Effect::Workspace(command) => workspace_ask(app, work, command),
                 // A listing under way answers this ask too.
                 Effect::Mcp if listing.is_none() => match mcp::Listing::start() {
                     Ok(started) => *listing = Some(started),
@@ -464,4 +477,27 @@ fn start(
     };
     app.handle(Input::Worker(Event::Ended(Ended::Failed(failed))));
     None
+}
+
+/// Answers `/work`: the listing re-reads the tenant's live rows (the one read here);
+/// a continue needs none, the view generation it continues is the one the list showed
+/// (larry#484, ADR 0258).
+fn workspace_ask(app: &mut App, work: &mut workspace::Front, command: WorkspaceCommand) {
+    let read = match process_env() {
+        Ok(read) => read,
+        Err(cause) => {
+            app.push(Entry::Notice(Style::BAD, format!("/work: {cause}")));
+            return;
+        }
+    };
+    match command {
+        WorkspaceCommand::Continue(number) => work.continued(app, number),
+        WorkspaceCommand::List => {
+            let name = read("LARRY_TENANT").filter(|value| !value.is_empty());
+            match workspace_view::snapshot(&read) {
+                Ok((tenant, rows)) => work.listed(app, name.as_deref(), &tenant, &rows),
+                Err(cause) => app.push(Entry::Notice(Style::BAD, format!("/work: {cause}"))),
+            }
+        }
+    }
 }
