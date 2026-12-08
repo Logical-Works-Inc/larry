@@ -71,6 +71,7 @@ pub use ledger::checkpoints::{task_checkpoint, task_checkpoints};
 pub use ledger::limits::command_limits;
 use ledger::reports::Claim;
 pub(crate) use ledger::reports::Kept;
+pub(crate) use ledger::runs::withdraw_keyed;
 pub use ledger::runs::{running_tasks, withdraw_task};
 pub(crate) use ledger::sessions::NewSession;
 pub use ledger::sessions::SessionStoreError;

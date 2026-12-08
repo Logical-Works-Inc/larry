@@ -9,14 +9,18 @@
 //! sealed report per key, so a retry reads that report and runs nothing.
 //!
 //! The same door and pool answer a tenant's list and read of its receipts
-//! ([`super::receipts`], larry#836): the route writes which of them a command asks.
+//! ([`super::receipts`], larry#836) and its `POST /t/{tenant}/tasks/cancel`
+//! (larry#837, ADR 0262): the route writes which of them a command asks. A cancel
+//! carries the task it submitted, from which the executor derives that tenant's
+//! keyed run id, and goes through the one withdrawal fence `larry withdraw` uses.
 //!
 //! The operator owns these:
 //!
 //! | Metric | Unit | Alert |
 //! |---|---|---|
 //! | `served_total` of `/tasks` | submits answered, by tenant | none |
-//! | `a submit of <tenant> failed` on standard error | host faults | any |
+//! | `served_total` of `/tasks/cancel` | cancels answered, by tenant | none |
+//! | `a submit of <tenant> failed` or `a cancel of <tenant> failed` on standard error | host faults | any |
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -37,11 +41,16 @@ use lgwks_std::json::{Value, json};
 use super::observe::{Observed, Route, report};
 use super::receipts;
 use super::workspace as workspace_route;
-use crate::executor::{ExecError, Report, Settings, Shelves, Task, execute, named_tenant};
+use crate::executor::{
+    ExecError, Report, Settings, Shelves, Task, execute, named_tenant, withdraw_keyed,
+};
 use crate::model::RouteError;
 
 /// The submit route's path below the tenant prefix.
 pub(super) const PATH: &str = "/tasks";
+
+/// The cancel route's path below the tenant prefix.
+pub(super) const CANCEL_PATH: &str = "/tasks/cancel";
 
 /// The name of the handler a command's answer goes to.
 const TAG: &str = "tasks";
@@ -91,6 +100,8 @@ enum Ask {
     Board,
     /// Continue one of the board's tasks.
     Continue,
+    /// Withdraw a running task.
+    Cancel,
 }
 
 impl Ask {
@@ -102,6 +113,7 @@ impl Ask {
             Self::Read => b'r',
             Self::Board => b'b',
             Self::Continue => b'c',
+            Self::Cancel => b'w',
         }
     }
 
@@ -112,6 +124,7 @@ impl Ask {
             Self::List => Route::Receipts,
             Self::Read => Route::Receipt,
             Self::Board | Self::Continue => Route::Workspace,
+            Self::Cancel => Route::Cancel,
         }
     }
 
@@ -131,6 +144,7 @@ impl Ask {
             Self::Read,
             Self::Board,
             Self::Continue,
+            Self::Cancel,
         ]
         .into_iter()
         .find(|ask| ask.byte() == byte)
@@ -138,8 +152,9 @@ impl Ask {
     }
 }
 
-/// `app` with the submit and receipt routes. A route hands its body whole to the command
-/// pool, and a [`Door`] over `env` answers it there, counting each answer in `observed`.
+/// `app` with the submit, cancel, receipt and workspace routes. A route hands its body whole
+/// to the command pool, and a [`Door`] over `env` answers it there, counting each answer in
+/// `observed`.
 pub(super) fn mount(
     app: App<()>,
     env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
@@ -147,6 +162,7 @@ pub(super) fn mount(
 ) -> App<()> {
     let routes = [
         (Method::POST, PATH, Ask::Submit),
+        (Method::POST, CANCEL_PATH, Ask::Cancel),
         (Method::GET, receipts::LIST_PATH, Ask::List),
         (Method::POST, receipts::LIST_PATH, Ask::List),
         (Method::POST, receipts::READ_PATH, Ask::Read),
@@ -229,8 +245,7 @@ struct Submission {
     versions: ProtocolVersionRange,
     /// The capabilities it offers that this host knows.
     capabilities: BTreeSet<ProtocolCapability>,
-    /// The task document, with its members in their one sorted order, so a retry has the
-    /// same digest however the client ordered them.
+    /// The task document, as [`task_of`] reads it.
     task: Vec<u8>,
 }
 
@@ -291,12 +306,34 @@ impl Submission {
                 None => return Err(BodyFault::Capabilities),
             }
         }
-        let task = document.get("task").ok_or(BodyFault::NoTask)?;
+        let task = task_of(&document)?;
         Ok(Self {
             versions,
             capabilities,
-            task: task.to_string().into_bytes(),
+            task,
         })
+    }
+}
+
+/// The task document a body's `document` carries, with its members in their one sorted
+/// order, so a retry and a cancel have the digest of the submit however the client
+/// ordered them.
+fn task_of(document: &Value) -> Result<Vec<u8>, BodyFault> {
+    let task = document.get("task").ok_or(BodyFault::NoTask)?;
+    Ok(task.to_string().into_bytes())
+}
+
+/// The keyed task `bytes` hold, confined as every task over HTTP is, or the answer that
+/// refuses it.
+fn keyed(bytes: &[u8]) -> Result<Task, Answer> {
+    match Task::parse(bytes) {
+        Ok(task) if task.idempotency_key().is_some() => Ok(task.confining_acceptance()),
+        Ok(_) => Err(Answer::refused(
+            400,
+            "task",
+            "an HTTP task names an idempotency_key, so a retry never runs it twice",
+        )),
+        Err(cause) => Err(Answer::refused(400, "task", &cause.to_string())),
     }
 }
 
@@ -498,16 +535,9 @@ impl Door {
                 }),
             );
         }
-        let task = match Task::parse(&submission.task) {
-            Ok(task) if task.idempotency_key().is_some() => task.confining_acceptance(),
-            Ok(_) => {
-                return Answer::refused(
-                    400,
-                    "task",
-                    "an HTTP task names an idempotency_key, so a retry never runs it twice",
-                );
-            }
-            Err(cause) => return Answer::refused(400, "task", &cause.to_string()),
+        let task = match keyed(&submission.task) {
+            Ok(task) => task,
+            Err(refused) => return refused,
         };
         let _held = match self.slot(tenant) {
             Ok(held) => held,
@@ -528,6 +558,28 @@ impl Door {
                 reported(sealed.bytes(), named("task_id"), named("task_digest"))
             }
             Err(cause) => failed(tenant, &cause),
+        }
+    }
+
+    /// The answer to `tenant`'s cancel of the task `body` carries: the one withdrawal
+    /// fence `larry withdraw` uses, over the run that submitting that document names.
+    /// Another tenant's ask names another run, so it changes nothing.
+    fn cancel(&self, tenant: &str, body: &[u8]) -> Answer {
+        let task = lgwks_std::json::from_slice(body)
+            .map_err(BodyFault::NotJson)
+            .and_then(|document| task_of(&document));
+        let task = match task {
+            Ok(bytes) => keyed(&bytes),
+            Err(fault) => Err(Answer::refused(400, "bad_request", &fault.to_string())),
+        };
+        let task = match task {
+            Ok(task) => task,
+            Err(refused) => return refused,
+        };
+        match withdraw_keyed(&self.shelves, self.named(tenant), &task) {
+            Ok(Some(task_id)) => Answer::json(200, &json!({ "withdrawn": task_id })),
+            Ok(None) => Answer::refused(404, "not_running", "no run of that task is running"),
+            Err(cause) => host_fault("cancel", tenant, &cause),
         }
     }
 }
@@ -560,6 +612,7 @@ impl Provider for Door {
                         .continue_work(&typed, &self.named(tenant), body),
                     Err(cause) => Answer::refused(500, "host_fault", &cause.to_string()),
                 },
+                Ask::Cancel => self.cancel(tenant, body),
             }
         } else {
             Answer::refused(401, "unauthorized", "name yourself")
