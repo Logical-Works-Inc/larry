@@ -6,7 +6,7 @@ resource: /docs/adr/0257-run-evidence-in-the-store.md
 tags: [larry, adr, executor, recovery, quota]
 generated: {by: claude-code, at: 2026-12-07}
 verified: {by: claude-code, method: a million-run simulation and keyed journeys on the Toronto build box, 2026-12-07}
-status: stable
+status: accepted
 stale_after: 2027-01-07
 sources: [src/executor/recovery.rs, src/executor/ledger/evidence.rs, src/executor/rlimit.rs, larry#502, larry#781]
 ---
@@ -15,7 +15,9 @@ sources: [src/executor/recovery.rs, src/executor/ledger/evidence.rs, src/executo
 
 ## Status
 
-Accepted, 2026-12-07 (larry#502).
+Accepted by the Director, 2026-12-08 (larry#502).
+Approved-By: AskUserQuestion d47124da-eb64-4dab-8432-2ff044a424eb/toolu_01GMh3Qe1dFbHPTmokNac5be
+Director answer: "Accept (Recommended)"
 
 ## Context
 
