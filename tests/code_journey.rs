@@ -7,12 +7,16 @@
 
 #[path = "support/coverage.rs"]
 mod coverage;
+#[path = "support/journal_key.rs"]
+mod journal_key;
 #[path = "support/json_at.rs"]
 mod json_at;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
 #[path = "support/larry_guard.rs"]
 mod larry_guard;
+// `larry_cli` after the supports it draws on: coverage for the profile
+// forward, larry_guard for the held child and journal_key for the key file.
+#[path = "support/larry_cli.rs"]
+mod larry_cli;
 
 use std::error::Error;
 

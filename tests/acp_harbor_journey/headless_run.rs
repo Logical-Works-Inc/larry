@@ -25,9 +25,15 @@ use crate::origin::{TempDir, fixture};
 /// What `larry run` needs: the confined workspace's scopes and the model.
 const RUN_POLICY: &str = "file.read,file.write,process.spawn,model.invoke,net.egress";
 
-/// `larry <args>` in `work` under `state` and `mock`, its journal key under `home`, every
-/// stream piped.
-fn larry(state: &Path, work: &Path, mock: &Handle, home: &Path, args: &[&str]) -> Command {
+/// `larry <args>` in `work` under `state` and `mock`, its journal key beside the
+/// state directory (larry#913), every stream piped.
+fn larry(
+    state: &Path,
+    work: &Path,
+    mock: &Handle,
+    home: &Path,
+    args: &[&str],
+) -> TestResult<Command> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
     command
         .args(args)
@@ -44,8 +50,9 @@ fn larry(state: &Path, work: &Path, mock: &Handle, home: &Path, args: &[&str]) -
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::journal_key::keyed_command(&mut command, &[("LARRY_STATE_DIR", state.as_os_str())])?;
     crate::coverage::forward(&mut command);
-    command
+    Ok(command)
 }
 
 /// Runs `larry run <args>` in `work` under `state` and `mock`, with `input` on stdin.
@@ -58,7 +65,7 @@ fn larry_run(
 ) -> TestResult<Output> {
     // The journal key lives under HOME, which must sit outside the state directory.
     let home = TempDir::new()?;
-    let mut command = larry(state, work, mock, home.path(), &["run"]);
+    let mut command = larry(state, work, mock, home.path(), &["run"])?;
     command.args(args);
     let mut child = command.spawn()?;
     child
@@ -205,7 +212,7 @@ fn a_run_killed_at_its_second_ask_leaves_the_checkpoint_of_the_first() -> TestRe
             mock,
             home.path(),
             &["run", "two"],
-        );
+        )?;
         let mut child = command.spawn()?;
         let mut answers = child.stdin.take().ok_or("the child's stdin")?;
         let stdout = BufReader::new(child.stdout.take().ok_or("the child's stdout")?);
@@ -231,7 +238,7 @@ fn a_run_killed_at_its_second_ask_leaves_the_checkpoint_of_the_first() -> TestRe
         mock_model::run(scripted(12, &[]), |mock| -> TestResult<Value> {
             let mut args = args.to_vec();
             args.insert(0, "task");
-            let output = larry(state.path(), work.path(), mock, home.path(), &args).output()?;
+            let output = larry(state.path(), work.path(), mock, home.path(), &args)?.output()?;
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(0), "{stderr}");
             Ok(json::from_str(String::from_utf8(output.stdout)?.trim())?)

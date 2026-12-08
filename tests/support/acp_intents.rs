@@ -13,11 +13,13 @@ use crate::TestResult;
 use crate::acp_agent::prompt;
 use crate::acp_session::{SESSION_POLICY, operator, scripted, start};
 use crate::coverage::forward;
+use crate::journal_key;
 use crate::json_at::At;
 use crate::mock_model::{self, Config, Fault};
 use crate::origin::fixture;
 
-/// What `larry withdraw` over `state` lists as running.
+/// What `larry withdraw` over `state` lists as running. The child names the
+/// journal key file beside the state directory (larry#913).
 fn listed_to_withdraw(state: &Path) -> TestResult<Value> {
     let mut withdraw = Command::new(env!("CARGO_BIN_EXE_larry"));
     withdraw
@@ -26,6 +28,7 @@ fn listed_to_withdraw(state: &Path) -> TestResult<Value> {
         .env("PATH", std::env::var("PATH")?)
         .env("LARRY_STATE_DIR", state)
         .stdin(Stdio::null());
+    journal_key::keyed_command(&mut withdraw, &[("LARRY_STATE_DIR", state.as_os_str())])?;
     forward(&mut withdraw);
     let output = withdraw.output()?;
     let stderr = String::from_utf8_lossy(&output.stderr);

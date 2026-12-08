@@ -516,9 +516,13 @@ mod tests {
     {
         let state = crate::executor::sim_tree::scratch("worker-fault")?;
         let (text, path) = (state.to_string_lossy().into_owned(), std::env::var("PATH")?);
+        let key = crate::executor::sim_tree::key_file(&state)?
+            .display()
+            .to_string();
         let settings = Settings::from_env(move |name| match name {
             "LARRY_STATE_DIR" => Some(text.clone()),
             "PATH" => Some(path.clone()),
+            "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
             _ => None,
         })?;
         let (relay, events) = relay(None, false, false);

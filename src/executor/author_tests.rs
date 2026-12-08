@@ -61,17 +61,23 @@ fn a_fenced_reply_is_written_as_its_body_with_a_final_newline() {
 }
 
 /// The settings over `state_dir` whose model is at `url`, with `extra` set too.
+/// The start names the key file beside its own tree (larry#913).
 fn settings_at(
     state_dir: &std::path::Path,
     url: String,
     extra: Option<(&'static str, &'static str)>,
 ) -> Result<Settings, ExecError> {
+    let key = crate::executor::sim_tree::key_file(state_dir)
+        .map_err(ExecError::StateDir)?
+        .display()
+        .to_string();
     let mut table = vec![
         ("LARRY_STATE_DIR", state_dir.to_string_lossy().into_owned()),
         ("PATH", String::from("/usr/bin:/bin")),
         ("LARRY_MODEL_URL", url),
         ("LARRY_MODEL", String::from("test-model")),
         ("LARRY_MODEL_KEY", String::from("test-key")),
+        ("LARRY_JOURNAL_KEY_FILE", key),
     ];
     table.extend(extra.map(|(name, value)| (name, String::from(value))));
     Settings::from_env(move |name: &str| {

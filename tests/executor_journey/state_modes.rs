@@ -48,6 +48,9 @@ fn modes_of_an_open_umask_run(state: &Path) -> Result<Vec<(PathBuf, u32)>, Box<d
     make_fifo(&hold)?;
     let acceptance = format!(r#"[["sh","-c","cat < {}"]]"#, hold.display());
     let task = task_json(origin.path(), "HEAD", &acceptance);
+    // The key file beside the state tree, never the operator's home: the `sh`
+    // wrapper builds the child itself, so it names the key the shared support
+    // would inject (larry#913).
     let mut command = Command::new("sh");
     command
         .args(["-c", r#"umask 000 && exec "$0" exec"#])
@@ -55,6 +58,7 @@ fn modes_of_an_open_umask_run(state: &Path) -> Result<Vec<(PathBuf, u32)>, Box<d
         .env_clear()
         .env("PATH", path_with(scratch.path())?)
         .env("LARRY_STATE_DIR", state);
+    crate::journal_key::keyed_command(&mut command, &[("LARRY_STATE_DIR", state.as_os_str())])?;
     forward(&mut command);
     command
         .stdin(Stdio::piped())

@@ -29,7 +29,11 @@ const SEEN: &str = "seen\n";
 const EDITED: &str = "edited\n";
 
 /// Settings over `state` with the model at `url` and the host fence action `fence`.
+/// The start names the key file beside its own tree (larry#913).
 fn fenced(state: &Path, url: &str, fence: Option<String>) -> TestResult<Settings> {
+    let key = crate::executor::sim_tree::key_file(state)?
+        .display()
+        .to_string();
     let table = [
         (
             "LARRY_STATE_DIR",
@@ -42,6 +46,7 @@ fn fenced(state: &Path, url: &str, fence: Option<String>) -> TestResult<Settings
         ("LARRY_MODEL_KEY", Some(String::from("sim-intent-key"))),
         ("LARRY_MODEL_ATTEMPTS", Some(String::from("1"))),
         ("LARRY_FENCE_CONTROL", fence),
+        ("LARRY_JOURNAL_KEY_FILE", Some(key)),
     ];
     Ok(Settings::from_env(move |name| {
         table

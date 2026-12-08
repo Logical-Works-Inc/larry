@@ -12,11 +12,9 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-#[path = "stdin_feed.rs"]
-mod stdin_feed;
-use stdin_feed::feed_stdin;
-
 use crate::coverage::forward;
+use crate::journal_key;
+use crate::larry_cli::stdin_feed::feed_stdin;
 use crate::larry_guard::Larry;
 
 /// What every journey returns.
@@ -88,7 +86,8 @@ pub(super) fn rss_tool() -> Option<(&'static str, &'static str)> {
 }
 
 /// Starts `larry eval` under `env` with only PATH besides, under `rss_tool` when `timed`
-/// and present; untimed, the child is `larry` itself, so a kill reaches it.
+/// and present; untimed, the child is `larry` itself, so a kill reaches it. The child names
+/// the journal key file beside its state directory (larry#913).
 pub(super) fn spawn_arm(env: &[(&'static str, OsString)], timed: bool) -> TestResult<Larry> {
     let binary = env!("CARGO_BIN_EXE_larry");
     let mut command = match rss_tool().filter(|_| timed) {
@@ -99,11 +98,13 @@ pub(super) fn spawn_arm(env: &[(&'static str, OsString)], timed: bool) -> TestRe
         }
         None => Command::new(binary),
     };
-    let child = command
+    command
         .arg("eval")
         .env_clear()
         .env("PATH", std::env::var("PATH")?)
-        .envs(env.iter().map(|entry| (entry.0, entry.1.as_os_str())))
+        .envs(env.iter().map(|entry| (entry.0, entry.1.as_os_str())));
+    journal_key::keyed_command(&mut command, env)?;
+    let child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

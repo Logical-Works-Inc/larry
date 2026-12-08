@@ -362,6 +362,19 @@ fn the_serve_count_line_names_the_pull_request_that_shipped_it() -> TestResult {
     Ok(())
 }
 
+/// The receipt-ask lease is ticked with its own pull request (larry#415): the part landed
+/// before #415 could close, so its line names the pull request that shipped it and the
+/// numbers it measured on Oracle.
+#[test]
+fn the_receipt_ask_lease_line_names_the_pull_request_that_shipped_it() -> TestResult {
+    let checklist = checklist()?;
+    assert!(
+        checklist.contains("(part of larry#910): PR #926,"),
+        "the receipt-ask lease line names PR #926"
+    );
+    Ok(())
+}
+
 #[test]
 fn an_adr_past_the_floor_with_no_line_is_named_and_an_older_one_is_not() {
     let sample = "- [x] #1 a fix (ADR 0092): PR #2. #3 another (ADR 0094).";

@@ -12,7 +12,7 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use crate::runtime::error::RuntimeError;
@@ -29,6 +29,16 @@ const DEFAULT_KEY_FILE: &str = ".config/larry/journal.key";
 const TASK_DOMAIN: &[u8] = b"larry.journal.key.v1\0";
 /// The longest key file: 32 bytes as hex digits and one newline.
 const MAX_KEY_FILE: u64 = 65;
+/// Between a key file's name and a mark's digest: the whole name is
+/// `<key file>.adopted.<64 hex digits>`.
+const ADOPTED_SUFFIX: &str = ".adopted.";
+/// The hex digits of a mark's digest (BLAKE3, 32 bytes).
+const MARK_DIGEST_DIGITS: usize = 64;
+/// The most marks one start's prune reads (larry#913, ADR 0256): a scan past it
+/// would let one crowded directory grow a start's cost without bound.
+const MAX_PRUNE_MARKS: usize = 1024;
+/// The most bytes one mark's content is read with: it names one path.
+const MAX_MARK_BYTES: u64 = 4096;
 
 /// Why the host's journal key could not be used.
 #[derive(Debug, Error)]
@@ -105,8 +115,9 @@ pub(crate) struct HostKey {
     bytes: [u8; 32],
     /// The file it was read from; `None` for a key made in memory.
     file: Option<PathBuf>,
-    /// While a state directory is being adopted: the mark that ends the adoption.
-    adopting: Option<PathBuf>,
+    /// While a state directory is being adopted: the mark that ends the
+    /// adoption, and the directory the mark names.
+    adopting: Option<(PathBuf, PathBuf)>,
 }
 
 impl fmt::Debug for HostKey {
@@ -146,35 +157,99 @@ impl HostKey {
                 path: file.to_path_buf(),
             });
         };
-        let directory = lgwks_std::hash::blake3(state.as_os_str().as_encoded_bytes());
-        let mut name = own.to_os_string();
-        name.push(".adopted.");
-        name.push(lgwks_std::hex::encode(directory.as_bytes()));
-        let mark = file.with_file_name(name);
+        let mark = file.with_file_name(mark_name(own, state));
         key.file = Some(file.to_path_buf());
         if !mark.try_exists().map_err(|cause| io_fault(&mark, cause))? {
-            key.adopting = Some(mark);
+            key.adopting = Some((mark, state.to_path_buf()));
         }
         Ok(key)
     }
 
     /// Ends the adoption of the state directory [`HostKey::for_start`] named:
     /// from here on its journals open only keyed. Starts that end it at once
-    /// all succeed.
+    /// all succeed. The mark carries the state directory's path as its content,
+    /// so a later start can prune the marks of directories that are gone
+    /// (larry#913, ADR 0256); a path that is not text carries none.
     ///
     /// # Errors
     ///
     /// [`KeyFault::Io`] when the mark cannot be made, so a directory never
     /// stays open to unkeyed journals unnoticed.
     pub(crate) fn end_adoption(&self) -> Result<(), KeyFault> {
-        let Some(mark) = self.adopting.as_deref() else {
+        let adopting = self
+            .adopting
+            .as_ref()
+            .map(|adopting| (adopting.0.as_path(), adopting.1.as_path()));
+        let Some((mark, state)) = adopting else {
             return Ok(());
         };
         match owner_only::new_file(mark) {
-            Ok(_) => Ok(()),
+            Ok(mut file) => {
+                if let Some(text) = state.to_str() {
+                    file.write_all(text.as_bytes())
+                        .and_then(|()| file.sync_all())
+                        .map_err(|cause| io_fault(mark, cause))?;
+                }
+                Ok(())
+            }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
             Err(cause) => Err(io_fault(mark, cause)),
         }
+    }
+
+    /// Prunes the adoption marks whose state directory no longer exists
+    /// (larry#913): at most [`MAX_PRUNE_MARKS`] of this key file's directory,
+    /// in name order, so one start's cost is bounded however crowded the
+    /// directory grew. A mark that names no directory, or one whose directory
+    /// cannot be asked for, is kept: the prune removes only what it can prove
+    /// gone, and the operator clears the rest.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyFault::Io`] when the directory cannot be listed or a lost mark
+    /// cannot be removed.
+    pub(crate) fn prune_lost(&self) -> Result<(), KeyFault> {
+        let Some(file) = self.file.as_deref() else {
+            return Ok(());
+        };
+        let (Some(directory), Some(own)) = (file.parent(), file.file_name()) else {
+            return Ok(());
+        };
+        let mut prefix = own.to_os_string();
+        prefix.push(ADOPTED_SUFFIX);
+        let mut marks = Vec::new();
+        for entry in fs::read_dir(directory).map_err(|cause| io_fault(directory, cause))? {
+            let entry = entry.map_err(|cause| io_fault(directory, cause))?;
+            let name = entry.file_name();
+            let bytes = name.as_encoded_bytes();
+            let suffix = bytes.len().checked_sub(prefix.as_encoded_bytes().len());
+            let is_mark =
+                bytes.starts_with(prefix.as_encoded_bytes()) && suffix == Some(MARK_DIGEST_DIGITS);
+            if is_mark {
+                marks.push(entry.path());
+            }
+        }
+        marks.sort();
+        for mark in marks.into_iter().take(MAX_PRUNE_MARKS) {
+            let Some(state) = read_mark_state(&mark)? else {
+                continue;
+            };
+            // A mark whose content is not the directory its own name digests
+            // is kept: an edited mark cannot unseal a live directory's journals.
+            if mark.file_name() != Some(mark_name(own, &state).as_os_str()) {
+                continue;
+            }
+            // A directory the start cannot ask for is kept: the prune removes
+            // only what it can prove gone (larry#913, ADR 0256).
+            if matches!(state.try_exists(), Ok(false)) {
+                match fs::remove_file(&mark) {
+                    Ok(()) => {}
+                    Err(cause) if cause.kind() == io::ErrorKind::NotFound => {}
+                    Err(cause) => return Err(io_fault(&mark, cause)),
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The key in the file `read` names, or the one under the home directory,
@@ -246,11 +321,40 @@ impl HostKey {
     }
 }
 
+/// The adopted-mark name of key file `own` for the state directory `state`:
+/// the key file's own name, `.adopted.`, then the hex BLAKE3 of the path bytes.
+fn mark_name(own: &std::ffi::OsStr, state: &Path) -> std::ffi::OsString {
+    let directory = lgwks_std::hash::blake3(state.as_os_str().as_encoded_bytes());
+    let mut name = own.to_os_string();
+    name.push(ADOPTED_SUFFIX);
+    name.push(lgwks_std::hex::encode(directory.as_bytes()));
+    name
+}
+
 /// A [`KeyFault::Io`] naming `path`.
 fn io_fault(path: &Path, cause: io::Error) -> KeyFault {
     KeyFault::Io {
         path: path.to_path_buf(),
         cause,
+    }
+}
+
+/// The state directory path a mark's content names, when it names one: a mark
+/// an older binary wrote (empty) or one whose content is not text names none,
+/// and a prune keeps both (larry#913).
+fn read_mark_state(mark: &Path) -> Result<Option<PathBuf>, KeyFault> {
+    let file = match fs::File::open(mark) {
+        Ok(file) => file,
+        Err(cause) if cause.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(cause) => return Err(io_fault(mark, cause)),
+    };
+    let mut text = Vec::new();
+    file.take(MAX_MARK_BYTES)
+        .read_to_end(&mut text)
+        .map_err(|cause| io_fault(mark, cause))?;
+    match String::from_utf8(text) {
+        Ok(text) => Ok((!text.is_empty()).then(|| PathBuf::from(text))),
+        Err(_bytes) => Ok(None),
     }
 }
 
@@ -411,3 +515,8 @@ mod owner_only {
         false
     }
 }
+
+/// Seeded simulations of the key marks a start leaves (larry#913).
+#[cfg(test)]
+#[path = "sim_key_marks.rs"]
+mod sim;

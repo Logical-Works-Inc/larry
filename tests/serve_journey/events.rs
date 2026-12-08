@@ -94,9 +94,8 @@ fn unobserved(mut body: Value) -> Result<Value, Box<dyn Error>> {
     Ok(body)
 }
 
-/// The metrics body a tenant is owed: its refusals as missing and wrong, its answers
-/// as health, whoami and metrics, the host's reloads as ok and failed, and no dropped
-/// line.
+/// The metrics body a tenant is owed, with unasked routes (`/tasks`, `/receipts`,
+/// `/receipts/read`, `/workspace`) reading zero and no line dropped.
 fn counts(tenant: &str, refusals: [u64; 2], answers: [u64; 3], reloads: [u64; 2]) -> Value {
     let [ok, failed] = reloads;
     let [missing, wrong] = refusals;
@@ -106,7 +105,7 @@ fn counts(tenant: &str, refusals: [u64; 2], answers: [u64; 3], reloads: [u64; 2]
         "auth_refused_total": { "missing_bearer": missing, "wrong_key": wrong },
         "served_total": {
             "/healthz": health, "/whoami": whoami, "/metrics": read,
-            "/tasks": 0, "/receipts": 0, "/receipts/read": 0,
+            "/tasks": 0, "/receipts": 0, "/receipts/read": 0, "/workspace": 0,
         },
         "reload_total": { "ok": ok, "failed": failed },
         "events_dropped_total": 0,
