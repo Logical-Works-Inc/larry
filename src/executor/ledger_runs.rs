@@ -9,7 +9,7 @@ use lgwks_deps::storefront::rusqlite::{self, OptionalExtension as _};
 use lgwks_std::json::{Value, json};
 
 use super::Ledger;
-use crate::executor::{ExecError, recovery, state_dir};
+use crate::executor::{ExecError, Shelves, Task, identity, recovery, state_dir};
 
 /// Schema of the running tasks, ledger step 20.
 pub(super) const RUNNING_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS running_tasks(tenant TEXT NOT NULL, \
@@ -221,6 +221,37 @@ pub(in crate::executor) fn workspace_rows(
     };
     let rows = ledger.live_runs(&state, &tenant)?;
     Ok((tenant, rows))
+}
+
+/// Withdraws, as [`withdraw_task`] does, the running run of the keyed `task` as the
+/// tenant `read` selects: the run a submit of that document names, derived the same way
+/// the run derived it, so another tenant's ask names another run (larry#837). Answers its
+/// task id, or `None` when the tenant runs no such run.
+///
+/// # Errors
+///
+/// The state directory, tenant and store refusals.
+pub(crate) fn withdraw_keyed(
+    shelves: &Shelves,
+    read: impl Fn(&str) -> Option<String>,
+    task: &Task,
+) -> Result<Option<String>, ExecError> {
+    let state = state_dir(&read)?;
+    if !state
+        .join("executor.db")
+        .try_exists()
+        .map_err(ExecError::StateDir)?
+    {
+        return Ok(None);
+    }
+    let (ledger, tenant, tenant_text) = Ledger::open_selected_on(Some(shelves), &state, &read)?;
+    let task_id = identity::run_id(task, &tenant, |former| {
+        Ok(ledger.holds_report(&tenant_text, former)?
+            || recovery::stands(&ledger, &state, &tenant_text, former)?)
+    })?;
+    ledger
+        .withdraw_run(&state, &tenant_text, &task_id)
+        .map(|marked| marked.then_some(task_id))
 }
 
 /// Seeded simulations of many tenants withdrawing runs over one store (larry#772).

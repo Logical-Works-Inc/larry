@@ -34,6 +34,8 @@ mod tls;
 #[path = "support/tls_client.rs"]
 mod tls_client;
 
+#[path = "serve_journey/cancel.rs"]
+mod cancel;
 #[path = "serve_journey/events.rs"]
 mod events;
 #[path = "support/journal_key.rs"]
