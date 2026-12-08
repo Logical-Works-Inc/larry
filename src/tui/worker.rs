@@ -139,6 +139,9 @@ pub(crate) enum Event {
     },
     /// A message for the person: the summary, or why the session stopped.
     Said(String),
+    /// A secondary fault: told beside the task's outcome, never in its place (larry#515,
+    /// larry#814).
+    Fault(String),
     /// A piece of the text the model is writing (larry#508).
     Draft(String),
     /// The session ended with this change in its copy of the folder; the frame answers
@@ -190,7 +193,7 @@ impl Relay {
         let events = self.events.clone();
         settings.hosted_by(move |event| {
             events
-                .try_send(Event::Said(event.fault.to_string()))
+                .try_send(Event::Fault(event.fault.to_string()))
                 .is_ok()
         })
     }
@@ -530,7 +533,7 @@ mod tests {
         hosted.faults().emit(Fault::TreeGone);
         assert_eq!(
             events.try_recv().ok(),
-            Some(Event::Said(Fault::TreeGone.to_string())),
+            Some(Event::Fault(Fault::TreeGone.to_string())),
             "the frame is told"
         );
         Ok(())
