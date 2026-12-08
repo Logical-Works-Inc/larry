@@ -639,6 +639,15 @@ where
         // admitted.
         let is_new = !self.runs.contains_key(&run)
             || matches!(self.projection.run_state(run), None | Some(RunState::Draft));
+        // The per-run ceiling is checked before the run advances and before its
+        // last transition is journalled, so effect N+1 on a run already at the
+        // ceiling is refused `EffectLimitReached` with nothing written (larry#863).
+        if self.projection.effect_count(run) >= MAX_EFFECTS_PER_RUN {
+            return Err(RuntimeError::EffectLimitReached {
+                run,
+                capacity: MAX_EFFECTS_PER_RUN,
+            });
+        }
         self.track_run(run, tenant)?;
 
         if is_new {
@@ -646,13 +655,6 @@ where
         }
         self.advance(run, TransitionEvent::Start)?;
         self.advance(run, TransitionEvent::EnterReconciling)?;
-
-        if self.projection.effect_count(run) >= MAX_EFFECTS_PER_RUN {
-            return Err(RuntimeError::EffectLimitReached {
-                run,
-                capacity: MAX_EFFECTS_PER_RUN,
-            });
-        }
         // A question bound to this effect is the only way past it: an
         // approval covering its exact content and scopes, never a timeout
         // (D25, E30).
