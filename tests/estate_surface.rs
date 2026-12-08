@@ -92,6 +92,45 @@ fn larry_names_lgwks_bot_only_through_its_supported_paths() -> TestResult {
     Ok(())
 }
 
+/// The estate's app edge ends `larry serve`'s TLS (larry#930, ADR 0259): `lgwks_bot` is taken
+/// with its `tls` feature, `Tls::from_pem` builds the settings, `App::serve_tls` serves them,
+/// and the manifest names no direct `rustls` edge and the tree holds no second front.
+#[test]
+fn the_estate_edge_owns_serve_tls_and_no_direct_rustls_edge() -> TestResult {
+    let manifest = fs::read_to_string(root().join("Cargo.toml"))?;
+    let bot = manifest
+        .lines()
+        .find(|line| line.starts_with("lgwks_bot = { workspace = true, features = ["))
+        .ok_or("the larry package takes lgwks_bot with its features")?;
+    assert!(
+        bot.contains("\"tls\""),
+        "lgwks_bot is taken with its tls feature: {bot}"
+    );
+    let direct: Vec<&str> = manifest
+        .lines()
+        .filter(|line| line.starts_with("rustls"))
+        .collect();
+    assert!(
+        direct.is_empty(),
+        "the direct rustls edge is gone: {direct:?}"
+    );
+    let settings = fs::read_to_string(root().join("src").join("serve").join("tls.rs"))?;
+    assert!(
+        settings.contains("Tls::from_pem"),
+        "the certificate and key become the estate's Tls"
+    );
+    let host = fs::read_to_string(root().join("src").join("serve.rs"))?;
+    assert!(
+        host.contains("serve_tls"),
+        "the host serves through App::serve_tls"
+    );
+    assert!(
+        !root().join("src").join("serve").join("front.rs").exists(),
+        "the second TLS front is gone with the direct edge"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_support_path_is_found_and_a_kernel_or_app_path_is_not() {
     let spellings = support_paths();

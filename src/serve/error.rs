@@ -5,7 +5,7 @@ use std::io;
 use std::net::{AddrParseError, SocketAddr};
 use std::path::PathBuf;
 
-use lgwks_bot::app::AppError;
+use lgwks_bot::app::{AppError, TlsRefusal};
 use lgwks_macros::Error;
 use lgwks_std::hash::DigestParseError;
 
@@ -67,12 +67,13 @@ pub enum ServeError {
         /// What is wrong with it.
         reason: &'static str,
     },
-    /// TLS refused the certificate with the key, a mismatched pair for one.
-    #[error("serve: the TLS certificate and key are refused: {0}")]
-    TlsRefused(#[source] rustls::Error),
-    /// The TLS front could not start or failed.
-    #[error("serve: the TLS front: {0}")]
-    Front(#[source] io::Error),
+    /// The estate's edge refused the certificate with the key, a mismatched pair for one, and
+    /// names which part (larry#930, ADR 0264).
+    #[error("serve: the TLS certificate and key are refused: {refusal}")]
+    TlsRefused {
+        /// The part the estate's edge refused.
+        refusal: TlsRefusal,
+    },
     /// The state directory's store, which holds the key digests, failed.
     #[error("serve: key store: {0}")]
     Store(#[source] ExecError),

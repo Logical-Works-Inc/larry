@@ -484,8 +484,18 @@ fn the_codebook_names_the_serve_launcher_module() -> TestResult {
     );
     let serve = std::fs::read_to_string(root.join("docs/codebook/serve.md"))?;
     assert!(
-        serve.contains("`serve::front`"),
-        "the serve part names the TLS front the serve verbs start (larry#505)"
+        serve.contains("`serve::tls`") && serve.contains("App::serve_tls"),
+        "the serve part names the TLS load the serve verbs hand to the estate's edge (larry#930)"
+    );
+    // The TLS decision is ADR 0264: main holds 0259 for the library name (larry#872), and the
+    // deleted front is named nowhere in the map.
+    assert!(
+        serve.contains("larry#930, ADR 0264") && !serve.contains("larry#930, ADR 0259"),
+        "the serve part cites the estate TLS decision under its own number"
+    );
+    assert!(
+        !serve.contains("`serve::front`"),
+        "the deleted front is not in the map"
     );
     Ok(())
 }

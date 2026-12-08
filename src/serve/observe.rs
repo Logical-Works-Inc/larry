@@ -444,9 +444,8 @@ impl Observed {
         }
     }
 
-    /// One line of the host's own: the TLS front's refused accept and its tally
-    /// at the stop, or the request totals. It has the reload's room, so event lines
-    /// never crowd it out, and one that cannot be written is counted.
+    /// One line of the host's own, the request totals. It has the reload's room, so
+    /// event lines never crowd it out, and one that cannot be written is counted.
     pub(super) fn host_line(&self, line: &lgwks_std::json::Value) {
         let room = self.event_room.saturating_add(RELOAD_ROOM);
         self.lock().push(

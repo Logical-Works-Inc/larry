@@ -4,19 +4,17 @@
 //! certificate (larry#505, ADR 0192) and else on a loopback address only
 //! (larry#728, ADR 0188).
 //!
-//! Larry builds one [`App`] and serves it with `App::serve`, so the estate's
-//! edge owns the framing, the `/t/{tenant}/...` prefix, the body ceiling, the
-//! mailboxes and their refusals; Larry owns the routes, the keys, the address and
-//! the stop. The authenticator does no I/O, so it reads a snapshot of the
-//! digests; the signal watcher re-reads the store on SIGHUP and swaps it. The
-//! edge has no TLS, so with a certificate the edge takes a loopback port of its
-//! own and `front` takes the public one; without one a bearer key is only ever
-//! served inside this host. What the host did is said and counted by `observe`
-//! (larry#727, ADR 0189), which `App::observe` tells of every answer the edge
-//! writes (larry#504).
+//! Larry builds one [`App`] and serves it with `App::serve` or `App::serve_tls`,
+//! so the estate's edge owns the framing, the `/t/{tenant}/...` prefix, the body
+//! ceiling, the mailboxes, the TLS session and their refusals; Larry owns the
+//! routes, the keys, the certificate and key files, the address and the stop
+//! (larry#930, ADR 0264). The authenticator does no I/O, so it reads a snapshot
+//! of the digests; the signal watcher re-reads the store on SIGHUP and swaps it.
+//! Without a certificate a bearer key is only ever served inside this host. What
+//! the host did is said and counted by `observe` (larry#727, ADR 0189), which
+//! `App::observe` tells of every answer the edge writes (larry#504).
 
 mod error;
-mod front;
 mod keys;
 mod observe;
 mod receipts;
@@ -35,7 +33,7 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::sync::{Arc, RwLock};
 
-use lgwks_bot::app::{Answered, App, Effect, Method, Principal, RequestHeaders};
+use lgwks_bot::app::{Answered, App, Effect, Method, Principal, RequestHeaders, Tls};
 use lgwks_bot::rt::edge::EdgeStop;
 use lgwks_bot::rt::sync::CancellationToken;
 use lgwks_std::hash::Digest;
@@ -81,7 +79,7 @@ pub struct Settings {
     /// `LARRY_STATE_DIR`, the directory a reload reads the store from.
     state: String,
     /// The certificate and key the port speaks TLS with, when they are set.
-    tls: Option<Arc<rustls::ServerConfig>>,
+    tls: Option<Tls>,
 }
 
 impl Settings {
@@ -346,41 +344,24 @@ impl Signals {
     }
 }
 
-/// The public listener and what the TLS front needs to carry it to the edge.
-type Fronted = (TcpListener, SocketAddr, Arc<rustls::ServerConfig>);
-
-/// The listener the edge serves, and with a certificate the front before it: the
-/// edge then takes a loopback port the system picks.
-fn behind_front(
-    public: TcpListener,
-    tls: Option<Arc<rustls::ServerConfig>>,
-) -> Result<(TcpListener, Option<Fronted>), ServeError> {
-    let Some(config) = tls else {
-        return Ok((public, None));
-    };
-    let inner = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(ServeError::Front)?;
-    let edge = inner.local_addr().map_err(ServeError::Front)?;
-    Ok((inner, Some((public, edge, config))))
-}
-
 /// `larry serve`: bind, register the stop and reload signals, `announce` the origin
 /// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
 /// and drain, submitted runs included; runs and receipt reads use `env`. Each SIGHUP re-reads
 /// the key store and prints one reload line, and each refused bearer, answered route and
 /// other answer of the edge, submits and receipt asks among them, prints one event line;
 /// each SIGHUP and the stop print the request totals. With a certificate the origin is
-/// `https` and a stop prints one line counting how the TLS connections ended.
+/// `https`, and the estate's edge ends TLS (larry#930, ADR 0264).
 ///
-/// The signal watcher and the TLS front are scoped threads the scope joins before
-/// this returns. The line writer is joined too, unless its reader has stopped
-/// reading, when the process exit ends it.
+/// The signal watcher is a scoped thread the scope joins before this returns. The
+/// line writer is joined too, unless its reader has stopped reading, when the process
+/// exit ends it.
 ///
 /// # Errors
 ///
 /// [`ServeError::Bind`], [`ServeError::Signal`], [`ServeError::Announce`] from
-/// `announce`, [`ServeError::Front`] from the TLS front, [`ServeError::Watcher`]
-/// when the watcher panicked, [`ServeError::Writer`] when the line writer cannot
-/// start or panicked, or [`ServeError::Host`] from the edge.
+/// `announce`, [`ServeError::Watcher`] when the watcher panicked, [`ServeError::Writer`]
+/// when the line writer cannot start or panicked, or [`ServeError::Host`] from the
+/// edge.
 pub fn run(
     settings: Settings,
     env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
@@ -390,14 +371,14 @@ pub fn run(
         addr: settings.addr,
         cause,
     };
-    let public = TcpListener::bind(settings.addr).map_err(bind_error)?;
-    let local = public.local_addr().map_err(bind_error)?;
-    let (listener, fronted) = behind_front(public, settings.tls)?;
-    let scheme = if fronted.is_some() { "https" } else { "http" };
+    let listener = TcpListener::bind(settings.addr).map_err(bind_error)?;
+    let local = listener.local_addr().map_err(bind_error)?;
+    let scheme = tls::scheme(&settings.tls);
     let signals = Signals::register()?;
     announce(&format!("{scheme}://{local}"), settings.keys.digests.len())
         .map_err(ServeError::Announce)?;
     let state = settings.state;
+    let tls = settings.tls;
     let snapshot = Arc::new(RwLock::new(settings.keys));
     let (observed, writer) = observe::start()?;
     let app = submit::mount(app(Arc::clone(&snapshot), &observed), env, &observed);
@@ -413,36 +394,16 @@ pub fn run(
             closing.cancel();
             stop.stop();
         });
-        let front = fronted.map(|(public, edge, config)| {
-            let (closing, done) = (closing.clone(), done.clone());
-            let lines = Arc::clone(&observed);
-            scope.spawn(move || {
-                let limits = front::Limits::SERVE;
-                let said = move |line: &lgwks_std::json::Value| lines.host_line(line);
-                let served = lgwks_bot::rt::runtime::block_on(front::serve(
-                    public, edge, config, limits, closing, said,
-                ));
-                // A front that failed leaves no way in, so the host stops.
-                if served.is_err() {
-                    done.cancel();
-                }
-                served
-            })
-        });
-        let served = app.serve(listener, &stop).map_err(ServeError::Host);
+        let served = match tls {
+            Some(ref tls) => app.serve_tls(listener, tls, &stop),
+            None => app.serve(listener, &stop),
+        }
+        .map_err(ServeError::Host);
         closing.cancel();
         done.cancel();
         watcher.join().map_err(|panic| ServeError::Watcher {
             cause: crate::panic_text(&*panic),
         })?;
-        if let Some(front) = front {
-            let tally = front
-                .join()
-                .map_err(|panic| io::Error::other(crate::panic_text(&*panic)))
-                .and_then(|served| served)
-                .map_err(ServeError::Front)?;
-            observed.host_line(&tally.line());
-        }
         served
     });
     // The edge returned, so its observer has heard every answer.
