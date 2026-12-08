@@ -93,6 +93,7 @@ mod reconcile;
 mod retire;
 mod retry;
 mod settings;
+pub(crate) mod workspace;
 mod writers;
 
 pub use settings::RuntimeSettings;

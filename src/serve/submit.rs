@@ -36,7 +36,8 @@ use lgwks_std::json::{Value, json};
 
 use super::observe::{Observed, Route, report};
 use super::receipts;
-use crate::executor::{ExecError, Report, Settings, Shelves, Task, execute};
+use super::workspace as workspace_route;
+use crate::executor::{ExecError, Report, Settings, Shelves, Task, execute, named_tenant};
 use crate::model::RouteError;
 
 /// The submit route's path below the tenant prefix.
@@ -86,6 +87,10 @@ enum Ask {
     List,
     /// Read one of them.
     Read,
+    /// Read the tenant's work board.
+    Board,
+    /// Continue one of the board's tasks.
+    Continue,
 }
 
 impl Ask {
@@ -95,6 +100,8 @@ impl Ask {
             Self::Submit => b's',
             Self::List => b'l',
             Self::Read => b'r',
+            Self::Board => b'b',
+            Self::Continue => b'c',
         }
     }
 
@@ -104,6 +111,7 @@ impl Ask {
             Self::Submit => Route::Tasks,
             Self::List => Route::Receipts,
             Self::Read => Route::Receipt,
+            Self::Board | Self::Continue => Route::Workspace,
         }
     }
 
@@ -117,10 +125,16 @@ impl Ask {
     /// The ask and body a command's bytes hold.
     fn unframing(framed: &[u8]) -> Option<(Self, &[u8])> {
         let (&byte, body) = framed.split_first()?;
-        [Self::Submit, Self::List, Self::Read]
-            .into_iter()
-            .find(|ask| ask.byte() == byte)
-            .map(|ask| (ask, body))
+        [
+            Self::Submit,
+            Self::List,
+            Self::Read,
+            Self::Board,
+            Self::Continue,
+        ]
+        .into_iter()
+        .find(|ask| ask.byte() == byte)
+        .map(|ask| (ask, body))
     }
 }
 
@@ -136,6 +150,8 @@ pub(super) fn mount(
         (Method::GET, receipts::LIST_PATH, Ask::List),
         (Method::POST, receipts::LIST_PATH, Ask::List),
         (Method::POST, receipts::READ_PATH, Ask::Read),
+        (Method::GET, workspace_route::PATH, Ask::Board),
+        (Method::POST, workspace_route::PATH, Ask::Continue),
     ];
     routes
         .into_iter()
@@ -407,6 +423,8 @@ struct Door {
     /// The store connections every request's settings lease, kept for the door's life
     /// so a request never reopens a store another one opened (larry#910).
     shelves: Shelves,
+    /// Each keyed tenant's workspace view and its coordinator (larry#484, ADR 0258).
+    workspace: workspace_route::Host,
 }
 
 impl Door {
@@ -417,6 +435,7 @@ impl Door {
             running: Mutex::default(),
             observed,
             shelves: Shelves::default(),
+            workspace: workspace_route::Host::default(),
         }
     }
 
@@ -526,6 +545,15 @@ impl Provider for Door {
                 Ask::Submit => self.submit(tenant, body),
                 Ask::List => receipts::list(&self.named(tenant), tenant, body),
                 Ask::Read => receipts::read(&self.named(tenant), tenant, body),
+                Ask::Board | Ask::Continue => match named_tenant(tenant) {
+                    Ok(typed) if ask == Ask::Board => {
+                        self.workspace.board(&typed, &self.named(tenant))
+                    }
+                    Ok(typed) => self
+                        .workspace
+                        .continue_work(&typed, &self.named(tenant), body),
+                    Err(cause) => Answer::refused(500, "host_fault", &cause.to_string()),
+                },
             }
         } else {
             Answer::refused(401, "unauthorized", "name yourself")

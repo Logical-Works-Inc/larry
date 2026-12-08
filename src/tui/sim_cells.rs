@@ -28,10 +28,11 @@ const PINNED_SEEDS: u64 = 96;
 /// `/init` (larry#684) and `/mcp` (larry#685) in the popup and `/help`, once
 /// for the composer's cursor, which now sits on the cell of its character, a
 /// wrapped one, a newline after a full row and a combining mark's included
-/// (larry#799), and once for `/skills` in the popup and `/help` (larry#795): the
+/// (larry#799), and once for `/skills` in the popup and `/help` (larry#795),
+/// then once for `/work` in the popup and `/help` (larry#484): the
 /// heap assertions above, not this digest, carry the no-heap-text rule, so a
 /// paint change moves this digest and names its issue here.
-const PINNED: &str = "5c8f87f1cd39cd20c12c2c337b1c38934bd172180f177c75523b35ea8952c707";
+const PINNED: &str = "b0625516af75a420cefe041a1a41dc1f72ea4bc90cc06cea882af90d5861d5a7";
 
 /// One piece of a seeded line: its text, the columns it takes and whether a mark joins its cell.
 const PIECES: [(&str, usize, bool); 6] = [

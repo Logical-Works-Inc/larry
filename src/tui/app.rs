@@ -32,6 +32,7 @@ use super::session_store::Transcript;
 use super::sessions::Snapshot;
 use super::style::{Style, sanitize, sanitize_line};
 use super::worker::{Decision, Ended, Event};
+use super::workspace::WorkspaceCommand;
 
 /// Most transcript entries kept; the oldest goes first.
 pub(crate) const MAX_ENTRIES: usize = 512;
@@ -40,7 +41,7 @@ pub(crate) const MAX_ENTRIES: usize = 512;
 /// the newest line is always whole, and never the whole reply (larry#508).
 const DRAFT_TAIL: usize = 512;
 /// What `/help` prints.
-const HELP: [&str; 12] = [
+const HELP: [&str; 13] = [
     "Enter sends the task. Ctrl+J adds a new line. Enter while working queues the next turn (8).",
     "Larry asks before each command: y runs it, a runs it and stops asking, n declines.",
     "Esc stops a task. PgUp and PgDn scroll. Ctrl+C on an empty box quits.",
@@ -48,6 +49,7 @@ const HELP: [&str; 12] = [
     "/resume lists this folder's sessions; /resume 1 continues one. /new starts fresh.",
     "/fork copies this session; /fork 1 copies a listed one. /rename <name> names it.",
     "/export [file] writes this session as Markdown here. /recap sums it up.",
+    "/work lists this tenant's running tasks; /work continue <n> continues one.",
     "/ps lists background commands with their last lines. /stop ends them.",
     "/init proposes an AGENTS.md for this folder as a diff; y writes it.",
     "/skills lists the skills sent to the model; /skills off <name> and on <name> pick them.",
@@ -137,6 +139,8 @@ pub(crate) enum Effect {
     Skills(String),
     /// Ask each stored MCP server for its tools.
     Mcp,
+    /// The workspace ask `/work` made (larry#484, ADR 0258).
+    Workspace(WorkspaceCommand),
 }
 
 /// A command over the stored sessions (larry#256). Only an idle frame sends one.
@@ -166,8 +170,22 @@ fn driven(text: &str) -> Option<Effect> {
         "/export" => Effect::Export(rest),
         "/init" => Effect::Init,
         "/skills" => Effect::Skills(rest),
+        "/work" => Effect::Workspace(work_command(&rest)?),
         _ => return None,
     })
+}
+
+/// The `/work` command `rest` asks for: a listing, or a one-based continue of the last
+/// one. Any other shape is no command of Larry's, so the frame says so.
+fn work_command(rest: &str) -> Option<WorkspaceCommand> {
+    if rest.is_empty() {
+        return Some(WorkspaceCommand::List);
+    }
+    let number = rest.strip_prefix("continue ")?.trim();
+    match number.parse::<usize>() {
+        Ok(number) if number > 0 => Some(WorkspaceCommand::Continue(number)),
+        _ => None,
+    }
 }
 
 /// Where the machine is.
@@ -709,5 +727,28 @@ impl App {
         }
         self.begin(text.clone());
         vec![Effect::Start(text)]
+    }
+}
+
+/// `/work` parsing boundaries (larry#484, ADR 0258): an empty rest lists, a positive
+/// number continues that row, and zero, missing or non-numeric numbers are no command
+/// of Larry's, so the frame says so instead of continuing row zero.
+#[cfg(test)]
+mod work_command_tests {
+    use super::{WorkspaceCommand, work_command};
+
+    /// The list shape and every continue shape, valid or not.
+    #[test]
+    fn work_rest_parses_list_and_positive_continues_only() {
+        assert_eq!(work_command(""), Some(WorkspaceCommand::List));
+        assert_eq!(
+            work_command("continue 1"),
+            Some(WorkspaceCommand::Continue(1))
+        );
+        assert_eq!(work_command("continue 0"), None);
+        assert_eq!(work_command("continue "), None);
+        assert_eq!(work_command("continue"), None);
+        assert_eq!(work_command("continue x"), None);
+        assert_eq!(work_command("bogus"), None);
     }
 }

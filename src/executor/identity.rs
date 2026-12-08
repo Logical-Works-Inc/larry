@@ -18,7 +18,7 @@
 use std::path::Path;
 
 use crate::contracts::error::IdError;
-use crate::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
+use crate::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId, WorkspaceId};
 
 use super::ExecError;
 use super::Task;
@@ -38,6 +38,8 @@ const COMMAND_TAG: &[u8] = b"larry/executor/command/v1\0";
 const WORKER_TAG: &[u8] = b"larry/executor/worker/v1\0";
 /// The keyed run id's.
 const KEY_TAG: &[u8] = b"larry/executor/idempotency/v1\0";
+/// The workspace's.
+const WORKSPACE_TAG: &[u8] = b"larry/executor/workspace/v1\0";
 
 /// The first 16 bytes of the BLAKE3 digest over `parts`: the bytes a stable,
 /// reproducible identity is built from (as `digest_hex` hashes).
@@ -70,7 +72,7 @@ pub(crate) fn admit_name(name: &str) -> Result<(), IdError> {
     }
 }
 
-/// The tenant a name selects: validated like the edge validates it, then derived
+/// The tenant the executor runs as: validated like the edge validates it, then derived
 /// from the name alone, so a named tenant never depends on a path and survives
 /// every move of the state directory (larry#211).
 ///
@@ -79,7 +81,7 @@ pub(crate) fn admit_name(name: &str) -> Result<(), IdError> {
 /// [`ExecError::BadTenant`] when the name is empty, too long or carries a byte
 /// outside ascii letters, digits, `_` and `-`, and
 /// [`ExecError::ReservedTenant`] when it spells the nil or max UUID.
-pub(super) fn named_tenant(name: &str) -> Result<TenantId, ExecError> {
+pub(crate) fn named_tenant(name: &str) -> Result<TenantId, ExecError> {
     let valid = (1..=MAX_TENANT_NAME).contains(&name.len())
         && name
             .bytes()
@@ -121,6 +123,15 @@ pub(super) fn ids_of(task_id: &str) -> Result<(RunId, OperationId, CommandId), E
             .map_err(ExecError::Identifier)?,
         CommandId::from_bytes(identity16(&[COMMAND_TAG, bytes])).map_err(ExecError::Identifier)?,
     ))
+}
+
+/// The workspace id of one tenant's hosted work surface: derived from the tenant like
+/// the worker id, so one tenant names one workspace whatever the state directory's path
+/// (larry#211). Until Moo issues claim ids (Track 2), this one id is the scope Larry's
+/// surfaces serve, and its rows are the tenant's live tasks (larry#484, ADR 0258).
+pub(super) fn workspace_of(tenant: &TenantId) -> Result<WorkspaceId, ExecError> {
+    WorkspaceId::from_bytes(identity16(&[WORKSPACE_TAG, tenant.as_bytes()]))
+        .map_err(ExecError::Identifier)
 }
 
 /// The one identity of a run that carries no process id at all: a UUID version 7

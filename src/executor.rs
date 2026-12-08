@@ -54,6 +54,7 @@ mod skills;
 mod task;
 mod watch;
 mod workspace;
+pub(crate) mod workspace_view;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -89,7 +90,7 @@ pub(crate) use confine::Platform;
 pub(crate) use container::{ContainerProof, container_proof};
 pub use error::ExecError;
 pub use gate::admit_egress;
-pub(crate) use identity::admit_name;
+pub(crate) use identity::{admit_name, named_tenant};
 pub(crate) use init::run_init;
 pub(crate) use island::Isolation;
 use journal_key::HostKey;
