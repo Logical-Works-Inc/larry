@@ -15,15 +15,15 @@ mod support;
 
 use std::mem::size_of;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::event::{CausalRef, Event, EventKind, EventSequence};
-use larry_demo::contracts::ids::{CommandId, ContentDigest, RunId, TenantId};
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::Journal;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::FoldProjection;
-use larry_demo::runtime::{Runtime, RuntimeSettings, restore};
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::event::{CausalRef, Event, EventKind, EventSequence};
+use lgwks_larry::contracts::ids::{CommandId, ContentDigest, RunId, TenantId};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::Journal;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::FoldProjection;
+use lgwks_larry::runtime::{Runtime, RuntimeSettings, restore};
 use support::admitted::admitted;
 use support::{clock, seeded, settings, tenant};
 

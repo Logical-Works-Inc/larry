@@ -6,15 +6,16 @@ resource: /docs/adr/0259-the-library-ships-as-lgwks-larry.md
 tags: [larry, adr, release, crates-io, naming]
 generated: {by: claude-code, at: 2026-12-08}
 verified: {by: claude-code, method: the release-manifest test failing on main's source, then passing on the renamed tree, 2026-12-08}
-status: proposed
+status: accepted
 stale_after: 2027-06-01
 sources: [larry#872, larry#884, larry#882, ADR 0242, "https://doc.rust-lang.org/cargo/reference/cargo-targets.html", "https://github.com/tokio-rs/tokio/blob/master/README.md"]
 ---
 
 # 0259: the library ships under its package's name, lgwks_larry
 
-Status: proposed, 2026-12-08 (larry#872). The lead asks the Director; nothing here is
-accepted until that answer lands.
+Status: accepted by the Director, 2026-12-08 (larry#872).
+Approved-By: AskUserQuestion d47124da-eb64-4dab-8432-2ff044a424eb/toolu_01Q2WJYho8gxfy4czc7qFncZ
+Director answer: "Accept (Recommended)"
 
 ## Context
 
