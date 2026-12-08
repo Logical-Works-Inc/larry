@@ -49,11 +49,18 @@ pub(crate) enum Which {
     ReportMib,
     /// The days one of them is kept, after which a retry of its key runs again.
     ReportDays,
+    /// The rows of recovered or refused run evidence the store keeps for the tenant
+    /// (larry#502).
+    EvidenceRows,
+    /// The bytes of that evidence.
+    EvidenceMib,
+    /// The days each row is kept, after which a retry of its run may run again.
+    EvidenceDays,
 }
 
 impl Which {
     /// Every limit, in the order the row holds them.
-    pub(super) const ALL: [Which; 10] = [
+    pub(super) const ALL: [Which; 13] = [
         Which::AddressSpace,
         Which::Cpu,
         Which::Processes,
@@ -64,6 +71,9 @@ impl Which {
         Which::ReportRows,
         Which::ReportMib,
         Which::ReportDays,
+        Which::EvidenceRows,
+        Which::EvidenceMib,
+        Which::EvidenceDays,
     ];
 
     /// The one spelling `larry limits`, the store's column and a report use, with the least
@@ -80,6 +90,9 @@ impl Which {
             Self::ReportRows => ("report_rows", 1, 1_000_000),
             Self::ReportMib => ("report_mib", 1, 1_048_576),
             Self::ReportDays => ("report_days", 1, 36_500),
+            Self::EvidenceRows => ("evidence_rows", 1, 1_000_000),
+            Self::EvidenceMib => ("evidence_mib", 1, 1_048_576),
+            Self::EvidenceDays => ("evidence_days", 1, 36_500),
         }
     }
 
@@ -93,11 +106,11 @@ impl Which {
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LimitError {
-    /// A word is not `name=value` over one of the ten names.
+    /// A word is not `name=value` over one of the thirteen names.
     #[error(
         "limit `{given}` is not name=value; the names are address_space_mib, cpu_seconds, \
-         processes, open_files, file_size_mib, memory_mib, tasks, report_rows, report_mib \
-         and report_days"
+         processes, open_files, file_size_mib, memory_mib, tasks, report_rows, report_mib, \
+         report_days, evidence_rows, evidence_mib and evidence_days"
     )]
     NoSuchLimit {
         /// The word as given.
@@ -142,17 +155,18 @@ pub enum LimitError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CommandLimits {
     /// One value per limit.
-    values: [u64; 10],
+    values: [u64; 13],
 }
 
 impl CommandLimits {
     /// What a tenant's row holds until `larry limits` changes it: 8 GiB of address space,
     /// one hour of CPU, 8,192 processes, 4,096 open files, 4 GiB per file, 4 GiB of memory
-    /// and 4,096 tasks a command; 100,000 kept reports of 4 GiB in all, each for 30 days.
+    /// and 4,096 tasks a command; 100,000 kept reports of 4 GiB in all, each for 30 days, and
+    /// 100,000 rows of run evidence of 4 GiB in all, each for 30 days (larry#781, larry#502).
     /// An allocation or a file of 10 GiB is past it.
     pub(super) const SHIPPED: CommandLimits = CommandLimits {
         values: [
-            8_192, 3_600, 8_192, 4_096, 4_096, 4_096, 4_096, 100_000, 4_096, 30,
+            8_192, 3_600, 8_192, 4_096, 4_096, 4_096, 4_096, 100_000, 4_096, 30, 100_000, 4_096, 30,
         ],
     };
 
@@ -169,6 +183,9 @@ impl CommandLimits {
             rows,
             mib,
             days,
+            evidence_rows,
+            evidence_mib,
+            evidence_days,
         ] = self.values;
         match which {
             Which::AddressSpace => space,
@@ -181,6 +198,9 @@ impl CommandLimits {
             Which::ReportRows => rows,
             Which::ReportMib => mib,
             Which::ReportDays => days,
+            Which::EvidenceRows => evidence_rows,
+            Which::EvidenceMib => evidence_mib,
+            Which::EvidenceDays => evidence_days,
         }
     }
 

@@ -120,10 +120,19 @@ fn a_journal_rewritten_in_the_state_directory_is_set_aside_and_never_replayed() 
 
     let next = task_json(origin.path(), "HEAD", r#"[["true"]]"#);
     report_of(&spawn_larry_args(&["exec"], &env, next.as_bytes())?.wait_with_output()?)?;
+    assert!(
+        journals(state.path(), "refused")?.is_empty(),
+        "the rewritten journal's evidence is the store's row, not a file"
+    );
+    let task = journal
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or("the journal names its task")?;
+    let (kind, _bytes) =
+        crate::evidence(state.path(), task)?.ok_or("the rewritten journal is kept")?;
     assert_eq!(
-        journals(state.path(), "refused")?,
-        vec![journal.with_extension("refused")],
-        "the rewritten journal is set aside as refused"
+        kind, 1,
+        "the rewritten journal is set aside as refused evidence"
     );
     assert!(
         journals(state.path(), "recovered")?.is_empty(),
@@ -198,13 +207,18 @@ fn a_journal_from_before_the_key_is_recovered_once_and_refused_after() -> TestRe
         fs::remove_file(mark)?;
     }
 
+    let task = journal
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or("the journal names its task")?;
     let next = task_json(origin.path(), "HEAD", r#"[["true"]]"#);
     report_of(&spawn_larry_args(&["exec"], &env, next.as_bytes())?.wait_with_output()?)?;
-    assert_eq!(
-        journals(state.path(), "recovered")?,
-        vec![journal.with_extension("recovered")],
-        "the old journal restores on the first run"
+    assert!(
+        journals(state.path(), "recovered")?.is_empty(),
+        "the old journal's evidence is the store's row, not a file"
     );
+    let (kind, _bytes) = crate::evidence(state.path(), task)?.ok_or("the old journal restores")?;
+    assert_eq!(kind, 0, "the old journal restores on the first run");
     assert!(journals(state.path(), "refused")?.is_empty());
     assert_eq!(
         marks(scratch.path())?.len(),
@@ -213,14 +227,16 @@ fn a_journal_from_before_the_key_is_recovered_once_and_refused_after() -> TestRe
     );
 
     // The same unkeyed bytes, put back by a writer of the state directory.
-    fs::remove_file(journal.with_extension("recovered"))?;
+    crate::forget_evidence(state.path(), task)?;
     chained(&journal, &old)?;
     report_of(&spawn_larry_args(&["exec"], &env, next.as_bytes())?.wait_with_output()?)?;
-    assert_eq!(
-        journals(state.path(), "refused")?,
-        vec![journal.with_extension("refused")],
-        "an unkeyed journal is no longer an old one"
+    assert!(
+        journals(state.path(), "refused")?.is_empty(),
+        "the unkeyed journal's evidence is the store's row, not a file"
     );
+    let (kind, _bytes) =
+        crate::evidence(state.path(), task)?.ok_or("the unkeyed journal is kept")?;
+    assert_eq!(kind, 1, "an unkeyed journal is no longer an old one");
     assert!(journals(state.path(), "recovered")?.is_empty());
     Ok(())
 }
