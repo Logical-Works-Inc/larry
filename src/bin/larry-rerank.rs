@@ -34,7 +34,7 @@ fn main() -> ExitCode {
         RerankError::Usage(_) | RerankError::Argument(_) | RerankError::Number { .. } => 2,
         _ => 1,
     };
-    // The line is best effort; a stderr that refused it still ends FAILURE, as it did before.
+    // Both arms end FAILURE: the exit does not depend on whether stderr took the line.
     match lgwks_larry::diagnose("larry-rerank", &error.to_string()) {
         Ok(()) => ExitCode::from(code),
         Err(_) => ExitCode::FAILURE,
