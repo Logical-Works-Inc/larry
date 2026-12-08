@@ -97,26 +97,6 @@ blocker = "lgwks_std::fs::capability::Dir cannot reset a child's mode from its h
 cost = { cold_build_s = 3.90, crates = 3, binary_bytes = 10016454, measured = "2026-11-29", command = "Oracle aarch64, 4 cores, load 9.8 to 9.9, rustc 1.100.0, RUSTC_WRAPPER empty, fresh CARGO_TARGET_DIR, Larry's locked versions, features std,fs,event,stdio: cargo build --locked of an empty crate (median 0.29 s) and of the same crate with only this edge (median 4.19 s), 3 alternated rounds; packages from cargo tree --locked -e normal,build; rlib bytes under target/debug" }
 review = "2027-02-01"
 
-[[approved]]
-crate = "rustls"
-tier = "boundary"
-version = "=0.23.46"
-license = "Apache-2.0 OR ISC OR MIT"
-owner = "lgwks_larry"
-capability = "inbound-tls"
-source = "registry"
-allowed_consumers = "lgwks_larry"
-allowed_kinds = "normal"
-reason = "`larry serve` ends TLS itself, so a bearer key off loopback is encrypted (CWE-319, RFC 6750 section 5.3; larry#505, ADR 0192). lgwks_bot's app edge takes only a plain TcpListener, lgwks_std serves TLS only as a client, and lgwks_deps::tls re-exports no rustls item. rustls 0.23.46 with ring is already in the lock through lgwks_std's HTTP client, so this edge adds no crate. Estate gaps: Logical-Works-Inc/logicalworks-crates#1042 (TLS on the edge) and #1179 (rustls server types); retire this row when either closes the need."
-approved_by = "rust-guard GAP law (Director 2026-11-03): any reproducible, advisory-free OSS crate cited to an open gap issue"
-approved_on = "2026-11-28"
-review = "https://github.com/Logical-Works-Inc/logicalworks-crates/issues/1179"
-[approved.retire]
-replacement = "std::net"
-blocker = "lgwks_bot's app edge serves no TLS (logicalworks-crates#1042) and lgwks_deps re-exports no rustls server type (logicalworks-crates#1179), so std::net stands in for the estate path the check cannot name (logicalworks-crates#1153)."
-cost = { cold_build_s = 18.91, crates = 14, binary_bytes = 55432026, measured = "2026-11-29", command = "Oracle aarch64, 4 cores, load 9.4 to 10.1, rustc 1.100.0, RUSTC_WRAPPER empty, fresh CARGO_TARGET_DIR, Larry's locked versions, features ring,std,tls12: cargo build --locked of an empty crate (median 0.27 s) and of the same crate with only this edge (median 19.18 s), 3 alternated rounds; packages from cargo tree --locked -e normal,build; rlib bytes under target/debug" }
-review = "2027-02-01"
-
 # The code mode sandbox (larry#828, ADR 0232).
 [[approved]]
 crate = "wasmi"

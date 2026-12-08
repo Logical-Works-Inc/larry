@@ -9,8 +9,9 @@ use lgwks_deps::Refusal;
 
 /// The licence findings the checker raises on its own: it refuses an identifier that is only one
 /// choice of an `OR` beside an accepted one (SPDX 2.3.1 Annex D.4.2), logicalworks-crates#1181.
-/// Each pair is a crate and the identifiers named; it goes when the checker reads `OR`.
-const CHECKER_DEFECT: [(&str, &str); 2] = [("rustix", "LLVM-exception"), ("rustls", "ISC")];
+/// Each pair is a crate and the identifiers named; it goes when the checker reads `OR`. Rustls
+/// left its direct row with larry#930 (ADR 0259), so only the rustix pair is left.
+const CHECKER_DEFECT: [(&str, &str); 1] = [("rustix", "LLVM-exception")];
 
 /// Every refusal of the audit but two kinds: the checker's own `OR` findings, and an expired
 /// review, which is judged against the day it runs and so belongs to the command, not the suite.

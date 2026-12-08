@@ -1,18 +1,18 @@
-//! The certificate and key `larry serve` ends TLS with (larry#505, ADR 0192).
+//! The certificate and key `larry serve` ends TLS with (larry#505, ADR 0192), as the estate's
+//! app edge reads them (larry#930, ADR 0259).
 //!
 //! Both are read once, at start, from the two paths the settings name. A file must be a regular
 //! file of at most [`MAX_PEM_BYTES`], opened without blocking, so a FIFO or a device named by
 //! mistake is refused and never read. A link is followed, as certificate renewers publish
-//! through links. A refusal names the variable and the path, and never a byte of the file.
+//! through links. The bytes go to [`Tls::from_pem`], which parses the chain and key and refuses a
+//! pair that does not go together before the edge binds anything. A refusal names the variable
+//! and the path, and never a byte of the file.
 
 use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use rustls::ServerConfig;
-use rustls::pki_types::pem::{Error as PemError, PemObject as _};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use lgwks_bot::app::{AppError, Tls, TlsRefusal};
 
 use super::ServeError;
 
@@ -28,19 +28,19 @@ const MAX_PEM_BYTES: usize = 262_144;
 /// One byte past [`MAX_PEM_BYTES`], so a larger file is seen as larger.
 const READ_LIMIT: u64 = 262_145;
 
-/// The one protocol offered in ALPN: the edge behind the front speaks HTTP/1.1.
-const PROTOCOL: &[u8] = b"http/1.1";
+/// The scheme the serving line announces: `https` with a certificate and `http` without one.
+pub(super) fn scheme<T>(tls: &Option<T>) -> &'static str {
+    if tls.is_some() { "https" } else { "http" }
+}
 
-/// The server settings from `read`: `None` when neither path is set.
+/// The estate's TLS settings from `read`: `None` when neither path is set.
 ///
 /// # Errors
 ///
 /// [`ServeError::TlsHalf`] for one path without the other, [`ServeError::TlsRead`] for a file
-/// that cannot be read, [`ServeError::TlsPem`] for one that holds no usable PEM, and
-/// [`ServeError::TlsRefused`] for a certificate and key that do not go together.
-pub(super) fn load(
-    read: &impl Fn(&str) -> Option<String>,
-) -> Result<Option<Arc<ServerConfig>>, ServeError> {
+/// that cannot be read, [`ServeError::TlsPem`] for one that is not a readable regular file of
+/// the bound, and [`ServeError::TlsRefused`] for the part [`Tls::from_pem`] refused.
+pub(super) fn load(read: &impl Fn(&str) -> Option<String>) -> Result<Option<Tls>, ServeError> {
     let (cert, key) = match (read(CERT_VAR), read(KEY_VAR)) {
         (None, None) => return Ok(None),
         (Some(cert), Some(key)) => (PathBuf::from(cert), PathBuf::from(key)),
@@ -57,39 +57,23 @@ pub(super) fn load(
             });
         }
     };
-    let chain = certificates(&cert)?;
-    let private = private_key(&key)?;
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let mut config = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(ServeError::TlsRefused)?
-        .with_no_client_auth()
-        .with_single_cert(chain, private)
-        .map_err(ServeError::TlsRefused)?;
-    config.alpn_protocols = vec![PROTOCOL.to_vec()];
-    Ok(Some(Arc::new(config)))
-}
-
-/// Every certificate in `path`'s file, at least one.
-fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, ServeError> {
-    let bytes = read_pem(CERT_VAR, path)?;
-    let chain: Result<Vec<_>, PemError> = CertificateDer::pem_slice_iter(&bytes).collect();
-    match chain {
-        Ok(chain) if chain.is_empty() => Err(unusable(CERT_VAR, path, "holds no PEM certificate")),
-        Ok(chain) => Ok(chain),
-        // The PEM error is not carried on: it can quote the file's own bytes.
-        Err(_) => Err(unusable(CERT_VAR, path, "is not valid PEM")),
+    let chain = read_pem(CERT_VAR, &cert)?;
+    let private = read_pem(KEY_VAR, &key)?;
+    match Tls::from_pem(&chain, &private) {
+        Ok(tls) => Ok(Some(tls)),
+        Err(cause) => Err(refused(&cause)),
     }
 }
 
-/// The first private key in `path`'s file.
-fn private_key(path: &Path) -> Result<PrivateKeyDer<'static>, ServeError> {
-    let bytes = read_pem(KEY_VAR, path)?;
-    match PrivateKeyDer::from_pem_slice(&bytes) {
-        Ok(key) => Ok(key),
-        Err(PemError::NoItemsFound) => Err(unusable(KEY_VAR, path, "holds no PEM private key")),
-        // The PEM error is not carried on: it can quote the key's own bytes.
-        Err(_) => Err(unusable(KEY_VAR, path, "is not valid PEM")),
+/// Larry's refusal of the estate's `cause`: the part the estate names, never a byte of either
+/// file.
+fn refused(cause: &AppError) -> ServeError {
+    match *cause {
+        AppError::Tls { refusal } => ServeError::TlsRefused { refusal },
+        // `Tls::from_pem` answers only `Tls`; a future other cause is still a refusal.
+        _ => ServeError::TlsRefused {
+            refusal: TlsRefusal::Unusable,
+        },
     }
 }
 
@@ -135,4 +119,23 @@ fn open_without_blocking(path: &Path) -> io::Result<File> {
 #[cfg(not(unix))]
 fn open_without_blocking(path: &Path) -> io::Result<File> {
     File::open(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scheme;
+
+    #[test]
+    fn a_certificate_announces_https_and_none_announces_http() {
+        assert_eq!(
+            scheme(&None::<()>),
+            "http",
+            "a host with no certificate serves plaintext, on loopback only"
+        );
+        assert_eq!(
+            scheme(&Some(())),
+            "https",
+            "a host with a certificate serves TLS"
+        );
+    }
 }

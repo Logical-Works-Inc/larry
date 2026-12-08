@@ -8,6 +8,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+// The estate's TLS client types, the ones the app edge's `tls` feature compiles (larry#930):
+// Larry holds no direct `rustls` edge, so the storefront re-export stands in for it.
+use lgwks_deps::tokio_rustls::rustls;
 use rustls::client::Resumption;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
