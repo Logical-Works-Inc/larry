@@ -699,12 +699,13 @@ where
         let boundary = display.map(|shown| shown.boundary(pinned.request.clone()));
         self.record_intent(run, intent, authorization, boundary.as_ref())?;
         // One budget per tenant (larry#208): the cost comes out of this run's
-        // own tenant's counter, never a pool the other tenants share.
-        let remaining = self
-            .budgets
-            .entry(tenant)
-            .or_insert(self.settings.initial_budget);
-        *remaining = remaining.saturating_sub(proposal.cost());
+        // own tenant's counter, never a pool the other tenants share. The
+        // counter is seeded from the remainder a tenant with no counter left,
+        // so a returning tenant starts where its retired runs ended instead of
+        // reading a fresh budget (larry#864, larry#489).
+        let remaining = self.remaining_budget(tenant);
+        self.budgets
+            .insert(tenant, remaining.saturating_sub(proposal.cost()));
         report.authorized.push(intent.operation());
         self.live.insert(
             intent.operation(),

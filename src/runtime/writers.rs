@@ -49,13 +49,6 @@ where
             let count = self.run_counts.entry(tenant).or_insert(0);
             *count = count.saturating_add(1);
         }
-        // One budget per tenant (larry#208): a tenant enters the budget map
-        // only through a tracked run, so the map holds at most the run table's
-        // capacity of counters, and a restored tenant keeps the remainder the
-        // fold gave it.
-        self.budgets
-            .entry(tenant)
-            .or_insert(self.settings.initial_budget);
         Ok(())
     }
 
