@@ -113,8 +113,7 @@ fn every_hosted_lane_runs_its_tests_even_when_the_nextest_install_hangs() -> Che
         "cargo test --locked -p lgwks_larry --test e2e_journey",
     )?;
     // The test lane hung in the same download on PR #165's second run. Its
-    // nextest line is the one `cargo local-ci` runs (governance_journey's
-    // ci_runs_the_test_lane_local_ci_runs).
+    // nextest line is the one every local gate run uses.
     let ci = workflow("ci.yml")?;
     assert_lane(
         &ci,

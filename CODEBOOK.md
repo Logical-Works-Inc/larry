@@ -31,5 +31,5 @@ part, linked here. A seeded sim file is named in the row of the module it drives
 - [serve](/docs/codebook/serve.md): `larry serve`, its tenant keys, the tasks a tenant submits, the receipts it reads and the workspace it continues over HTTP, and what the host says and counts about each answer
 - [governance](/docs/codebook/governance.md)
 - [mascot, mutants and rerank](/docs/codebook/tools.md)
-- [library root and binary](/docs/codebook/launcher.md): the root, the `demo` fixture module and the one installed binary
+- [library root and binary](/docs/codebook/launcher.md): the root, the `demo` fixture module, the one installed binary and the repository gates as nextest tests
 - [shared test support](/docs/codebook/test-support.md)

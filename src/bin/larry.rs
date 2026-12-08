@@ -18,16 +18,6 @@ use larry_demo::executor::{
 use larry_demo::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
 use lgwks_macros::Error;
 
-/// `larry governance` and `larry tracker`, split out by responsibility (ADR 0065).
-#[path = "larry/governance_cli.rs"]
-mod governance_cli;
-use governance_cli::{governance_once, tracker_once};
-
-/// `larry eval`, split out by responsibility when a stopped arm's card took the path (larry#399).
-#[path = "larry/eval_cli.rs"]
-mod eval_cli;
-use eval_cli::eval_once;
-
 /// `larry floor`, split out by responsibility (larry#711, ADR 0215).
 #[path = "larry/floor_cli.rs"]
 mod floor_cli;
@@ -139,7 +129,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 20] = [
+static COMMANDS: [Subcommand; 15] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -207,40 +197,6 @@ static COMMANDS: [Subcommand; 20] = [
         summary: "print or set what each command may use: `limits [name=value ...]`",
         env: "LARRY_STATE_DIR, LARRY_TENANT",
         run: limits_run,
-    },
-    Subcommand {
-        name: "eval",
-        summary: "run a matched task set as one priced arm",
-        env: "LARRY_STATE_DIR, LARRY_JOURNAL_KEY_FILE, LARRY_POLICY, LARRY_EXEC_TIMEOUT_MS, LARRY_EXEC_OPEN, LARRY_MODEL_*, LARRY_KEY_*, LARRY_EVAL_PRICE_IN, LARRY_EVAL_PRICE_OUT, LARRY_EVAL_PRICE_CACHED, LARRY_EVAL_PRICE_CACHE_WRITE",
-        run: |rest| bare(rest).and_then(|()| ran("", eval_once())),
-    },
-    Subcommand {
-        name: "governance",
-        summary: "check the document structure and inventory",
-        env: NO_ENV,
-        run: |rest| governance_once(rest).map_err(failed("")),
-    },
-    Subcommand {
-        name: "tracker",
-        summary: "write or check tools/tracker/index.html",
-        env: NO_ENV,
-        run: |rest| tracker_once(rest).map_err(failed("")),
-    },
-    Subcommand {
-        name: "mascot",
-        summary: "draw the pixel mascot's SVG, preview and pet package",
-        env: NO_ENV,
-        run: |rest| ran("", larry_demo::mascot::run(rest, &mut io::stdout().lock())),
-    },
-    Subcommand {
-        name: "mutants",
-        summary: "`mutants verdict <settings> <artifacts> <jobs.json>` judges one mutation run from its data",
-        env: NO_ENV,
-        run: |rest| {
-            larry_demo::mutants::run(rest, &mut io::stdout().lock())
-                .map(verdict_status)
-                .map_err(failed(""))
-        },
     },
     Subcommand {
         name: "floor",
@@ -633,7 +589,6 @@ fn main() -> ExitCode {
 mod tests {
     use std::ffi::OsString;
 
-    use super::eval_cli::EvalRun;
     use super::{COMMANDS, Failed, MAX_ARGUMENTS, ModelCheck, Refusal, bounded, find, help_text};
 
     /// Every subcommand refusal keeps its cause as a source, never an empty `Error` impl
@@ -642,7 +597,6 @@ mod tests {
     fn every_command_refusal_keeps_its_source() {
         use std::error::Error as _;
 
-        use larry_demo::eval::{EvalError, PriceError};
         use larry_demo::executor::ExecError;
         use larry_demo::model::ModelError;
 
@@ -661,17 +615,6 @@ mod tests {
         let failed: Failed<std::io::Error> =
             Failed::Run(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
         assert!(failed.source().is_some(), "a failed subcommand");
-        let eval = EvalRun::Exec(ExecError::StateDirUnset);
-        assert!(eval.source().is_some(), "eval exec");
-        let eval = EvalRun::Price(PriceError::Missing { variable: "P" });
-        assert!(eval.source().is_some(), "eval price");
-        let eval = EvalRun::Eval(EvalError::ModelUnconfigured);
-        assert!(eval.source().is_some(), "eval task");
-        let eval = EvalRun::Unprinted {
-            stopped: Box::new(EvalError::ModelUnconfigured),
-            output: Box::new(ExecError::StateDirUnset),
-        };
-        assert!(eval.source().is_some(), "eval stopped and unprinted");
     }
 
     /// Every row is found by its own name and by no other, and help prints it

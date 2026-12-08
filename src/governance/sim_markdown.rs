@@ -665,8 +665,8 @@ fn sim_a_row_in_a_codebook_part_is_read_as_the_codebook() -> SimResult {
         "\n| `runtime::ingress` |",
         "\n| `executor::author` |",
         "\n| `governance::documents` |",
-        "\n| `eval::set` |",
-        "\n| `src/main.rs` |",
+        "\n| `governance::tracker` |",
+        "\n| `executor::identity` |",
         "\n| `serve`, `serve::error`, `serve::observe`, `serve::tls`, `serve::front` |",
     ] {
         assert!(!index.contains(row), "the index holds no row: {row:?}");
