@@ -11,6 +11,10 @@ stale_after: 2027-06-07
 sources: [larry#484, docs/invariants/03-runtime-2.md, docs/invariants/04-contracts.md, src/runtime/workspace.rs, src/executor/workspace_view.rs]
 ---
 
+Status: accepted by the Director, 2026-12-08 (larry#484).
+Approved-By: AskUserQuestion d47124da-eb64-4dab-8432-2ff044a424eb/toolu_019rybrW9Q4ESU5jwdKv4fQ2
+Director answer: "Accept (Recommended)"
+
 ## Context
 
 The Continue boundary (R20/R44/R51/R52/R64, D14/D25/D28) has no shipped caller:
