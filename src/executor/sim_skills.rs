@@ -367,7 +367,17 @@ fn sim_a_store_from_before_skills_gains_the_table() -> TestResult {
     let state = scratch("larry-skills-migrate")?;
     drop(Ledger::open(&state)?);
     let before = lgwks_deps::sqlite::open(&state.join("executor.db"))?;
-    before.execute_batch("DROP TABLE skills_off; PRAGMA user_version = 20;")?;
+    // A store at the twentieth step holds none of the later steps' tables: drop the run
+    // evidence a newer build added (larry#502), then let the open run them again.
+    before.execute_batch(
+        "DROP TABLE skills_off; \
+         DROP TRIGGER evidence_added; DROP TRIGGER evidence_removed; \
+         DROP INDEX run_evidence_tenant; DROP TABLE run_evidence; DROP TABLE evidence_usage; \
+         ALTER TABLE tenant_command_limits DROP COLUMN evidence_rows; \
+         ALTER TABLE tenant_command_limits DROP COLUMN evidence_mib; \
+         ALTER TABLE tenant_command_limits DROP COLUMN evidence_days; \
+         PRAGMA user_version = 20;",
+    )?;
     drop(before);
     let ledger = Ledger::open(&state)?;
     assert!(ledger.turn_skill_off("acme", "beta", MAX_OFF)?);

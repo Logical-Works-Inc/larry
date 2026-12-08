@@ -25,7 +25,7 @@ use super::super::super::gate::{lease_start, task_settings, with_expiry};
 use super::super::super::identity;
 use super::super::super::journal_key::HostKey;
 use super::super::super::{ExecError, Task};
-use super::super::{Recovered, Recovery, journal_path, stands};
+use super::super::{Recovered, Recovery, RunLock, journal_path, settle_own, stands};
 use super::{SEEDS, TestResult, scratch_directory, settings};
 use crate::admitted::admitted;
 use crate::faults::Faults;
@@ -43,6 +43,32 @@ pub(super) fn recover(state: &Path, policy: &BTreeSet<Scope>) -> Result<Recovery
         &HOST,
         &ledger,
     )
+}
+
+/// The tenant the simulated journals name, in the hex every store row carries.
+pub(super) fn tenant_text() -> String {
+    let tenant = admitted(TenantId::from_bytes, [9; 16]);
+    lgwks_std::hex::encode(tenant.as_bytes())
+}
+
+/// The evidence `state`'s store keeps of `id`, as a retry that derives the id reads it
+/// (larry#502).
+pub(super) fn evidence(state: &Path, id: &str) -> Result<Option<&'static str>, ExecError> {
+    let ledger = super::super::super::ledger::Ledger::open(state)?;
+    super::super::recovered_evidence(&ledger, &tenant_text(), id)
+}
+
+/// The journal bytes the store keeps as `id`'s evidence, read straight from the store: the
+/// evidence is the replay, so a test reads it the way an operator would (larry#502).
+pub(super) fn read_evidence_bytes(state: &Path, id: &str) -> TestResult<Vec<u8>> {
+    use lgwks_deps::storefront::rusqlite::{Connection, params};
+
+    let store = Connection::open(state.join("executor.db"))?;
+    Ok(store.query_row(
+        "SELECT journal FROM run_evidence WHERE task_id = ?1",
+        params![id],
+        |row| row.get::<_, Vec<u8>>(0),
+    )?)
 }
 
 /// Why a simulation could not leave a journal behind.
@@ -164,8 +190,12 @@ fn sim_a_journal_from_before_the_key_is_adopted_until_one_start_settles_the_stat
             let swept = super::super::recover(&faults, directory, &scopes, &start, &ledger)?;
             assert!(swept.kept.is_empty(), "seed {seed:#x}: nothing is kept");
             assert!(
-                journal_path(directory, id).with_extension(ends_as).exists(),
+                evidence(directory, id)?.is_some_and(|line| line.contains(ends_as)),
                 "seed {seed:#x}: the unkeyed journal {id} ends {ends_as}"
+            );
+            assert!(
+                !journal_path(directory, id).exists(),
+                "seed {seed:#x}: the unkeyed journal {id} is no longer a file"
             );
             start.end_adoption()?;
             start.end_adoption()?;
@@ -234,15 +264,11 @@ fn sim_two_tenants_keep_separate_journal_keys() -> TestResult {
             "seed {seed:#x}: both are set aside"
         );
         assert!(
-            journal_path(&state, &mine)
-                .with_extension("recovered")
-                .exists(),
+            evidence(&state, &mine)?.is_some_and(|line| line.contains("recovered")),
             "seed {seed:#x}: the tenant's own journal recovers"
         );
         assert!(
-            journal_path(&state, &theirs)
-                .with_extension("refused")
-                .exists(),
+            evidence(&state, &theirs)?.is_some_and(|line| line.contains("refused")),
             "seed {seed:#x}: the copy under the other tenant's run is refused"
         );
     }
@@ -250,27 +276,45 @@ fn sim_two_tenants_keep_separate_journal_keys() -> TestResult {
 }
 
 /// larry#497: an id an earlier build used stands exactly while its journal or the evidence
-/// kept of it is there, and another run's files never make it stand.
+/// the store keeps of it is there, and another run's files never make it stand (larry#502).
 #[test]
 fn sim_a_run_id_stands_only_while_its_own_files_are_there() -> TestResult {
+    use crate::executor::ledger::evidence::{Evidence, KeptRun};
+    use std::time::Duration;
+
     for seed in SEEDS {
         let mut rng = Seeded::from_seed(seed);
         let id = format!("018f0000-0000-7000-8004-{:012x}", rng.below(1 << 40)?);
         let other = format!("018f0000-0000-7000-8005-{:012x}", rng.below(1 << 40)?);
         let state = scratch_directory()?;
+        let ledger = super::super::super::ledger::Ledger::open(&state)?;
+        let tenant = tenant_text();
         let path = journal_path(&state, &id);
-        std::fs::create_dir_all(path.parent().ok_or("a journal has a directory")?)?;
-        assert!(!stands(&state, &id)?, "seed {seed:#x}: an empty state");
-        for extension in ["journal", "recovered", "refused"] {
-            let file = path.with_extension(extension);
-            std::fs::write(&file, b"")?;
-            assert!(stands(&state, &id)?, "seed {seed:#x}: {extension} stands");
+        let stands_for = |id: &str| stands(&ledger, &state, &tenant, id);
+        assert!(!stands_for(&id)?, "seed {seed:#x}: an empty state");
+        std::fs::write(&path, b"")?;
+        assert!(stands_for(&id)?, "seed {seed:#x}: its journal stands");
+        assert!(
+            !stands_for(&other)?,
+            "seed {seed:#x}: another run's journal never stands"
+        );
+        std::fs::remove_file(&path)?;
+        assert!(!stands_for(&id)?, "seed {seed:#x}: the journal gone");
+        for kept in [Evidence::Recovered, Evidence::Refused] {
+            ledger.keep_evidence(
+                &[KeptRun {
+                    task_id: &id,
+                    tenant: &tenant,
+                    evidence: kept,
+                    journal: b"",
+                }],
+                Duration::from_secs(1),
+            )?;
+            assert!(stands_for(&id)?, "seed {seed:#x}: {kept:?} evidence stands");
             assert!(
-                !stands(&state, &other)?,
-                "seed {seed:#x}: {extension} of another run"
+                !stands_for(&other)?,
+                "seed {seed:#x}: {kept:?} evidence of another run never stands"
             );
-            std::fs::remove_file(&file)?;
-            assert!(!stands(&state, &id)?, "seed {seed:#x}: {extension} gone");
         }
     }
     Ok(())
@@ -295,9 +339,7 @@ fn sim_a_leftover_journal_this_host_did_not_tag_is_set_aside_refused() -> TestRe
             "seed {seed:#x}: the moved journal is set aside"
         );
         assert!(
-            journal_path(&state, &moved)
-                .with_extension("refused")
-                .exists(),
+            evidence(&state, &moved)?.is_some_and(|line| line.contains("refused")),
             "seed {seed:#x}: another task's records are refused"
         );
 
@@ -308,9 +350,40 @@ fn sim_a_leftover_journal_this_host_did_not_tag_is_set_aside_refused() -> TestRe
         let swept = super::super::recover(&faults, &state, &scopes, &foreign, &ledger)?;
         assert_eq!(swept.set_aside, 1, "seed {seed:#x}: set aside once");
         assert!(
-            journal_path(&state, &id).with_extension("refused").exists(),
+            evidence(&state, &id)?.is_some_and(|line| line.contains("refused")),
             "seed {seed:#x}: another host's records are refused"
         );
     }
+    Ok(())
+}
+
+/// larry#500: a keyed retry that holds its run's lock still settles the journal its run left.
+/// The caller already holds the lock, so the sweep must not read it as a live run and leave
+/// the journal alone. The journal is gone after, and the retry is answered from the store's
+/// evidence (larry#502). Source: CWE-367.
+#[test]
+fn sim_a_retry_holding_its_lock_settles_its_journal_into_evidence() -> TestResult {
+    let (scopes, _capacity) = settings()?;
+    let state = scratch_directory()?;
+    let id = "018f0000-0000-7000-8000-000000000001";
+    admitted_but_never_ticked(&state, &scopes, id)?;
+    let _held = RunLock::take(&state, id)?.ok_or("the retry holds its run's lock")?;
+    let ledger = super::super::super::ledger::Ledger::open(&state)?;
+    settle_own(
+        &Faults::operator(Some(&state)),
+        &state,
+        &scopes,
+        &HOST,
+        &ledger,
+        id,
+    )?;
+    assert!(
+        !journal_path(&state, id).exists(),
+        "the run's own journal is settled, not left running"
+    );
+    assert!(
+        evidence(&state, id)?.is_some(),
+        "the settled journal answers the retry from the store"
+    );
     Ok(())
 }

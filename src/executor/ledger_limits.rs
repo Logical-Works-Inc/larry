@@ -17,19 +17,22 @@ pub(super) const LIMITS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tenant_comman
 
 /// The row's limit columns, in `Which::ALL` order.
 const SELECT: &str = "SELECT address_space_mib, cpu_seconds, processes, open_files, \
-    file_size_mib, memory_mib, tasks, report_rows, report_mib, report_days \
-    FROM tenant_command_limits WHERE tenant = ?1";
+    file_size_mib, memory_mib, tasks, report_rows, report_mib, report_days, evidence_rows, \
+    evidence_mib, evidence_days FROM tenant_command_limits WHERE tenant = ?1";
 
-/// Writes a whole row, over an earlier one only when `?12` is 1.
+/// Writes a whole row, over an earlier one only when `?15` is 1.
 const UPSERT: &str = "INSERT INTO tenant_command_limits (tenant, address_space_mib, \
     cpu_seconds, processes, open_files, file_size_mib, memory_mib, tasks, report_rows, \
-    report_mib, report_days) \
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT (tenant) DO UPDATE SET \
+    report_mib, report_days, evidence_rows, evidence_mib, evidence_days) \
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
+    ON CONFLICT (tenant) DO UPDATE SET \
     address_space_mib = excluded.address_space_mib, cpu_seconds = excluded.cpu_seconds, \
     processes = excluded.processes, open_files = excluded.open_files, \
     file_size_mib = excluded.file_size_mib, memory_mib = excluded.memory_mib, \
     tasks = excluded.tasks, report_rows = excluded.report_rows, \
-    report_mib = excluded.report_mib, report_days = excluded.report_days WHERE ?12 = 1";
+    report_mib = excluded.report_mib, report_days = excluded.report_days, \
+    evidence_rows = excluded.evidence_rows, evidence_mib = excluded.evidence_mib, \
+    evidence_days = excluded.evidence_days WHERE ?15 = 1";
 
 impl Ledger {
     /// The row `tenant`'s commands run under, written with the shipped values the first
@@ -63,7 +66,7 @@ impl Ledger {
         let stored = self
             .conn
             .query_row(SELECT, rusqlite::params![tenant], |row| {
-                let mut values = [0_i64; 10];
+                let mut values = [0_i64; 13];
                 for (column, value) in values.iter_mut().enumerate() {
                     *value = row.get(column)?;
                 }
@@ -89,7 +92,7 @@ impl Ledger {
         limits: CommandLimits,
         replace: bool,
     ) -> Result<(), ExecError> {
-        let mut row = [0_i64; 10];
+        let mut row = [0_i64; 13];
         for (slot, which) in row.iter_mut().zip(Which::ALL) {
             *slot = i64::try_from(limits.get(which)).map_err(unstorable(which))?;
         }
@@ -104,6 +107,9 @@ impl Ledger {
             reports,
             mib,
             days,
+            evidence_rows,
+            evidence_mib,
+            evidence_days,
         ] = row;
         self.conn
             .execute(
@@ -120,6 +126,9 @@ impl Ledger {
                     reports,
                     mib,
                     days,
+                    evidence_rows,
+                    evidence_mib,
+                    evidence_days,
                     i64::from(replace)
                 ],
             )

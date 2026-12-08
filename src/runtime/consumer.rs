@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use std::mem::size_of;
 
 use crate::contracts::command::Command;
-use crate::contracts::event::CausalRef;
-use crate::contracts::ids::{ContentDigest, DigestKind, TenantId};
+use crate::contracts::event::EventSequence;
+use crate::contracts::ids::{CommandId, ContentDigest, DigestKind, RunId, TenantId};
 use lgwks_macros::Error;
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
@@ -407,14 +407,45 @@ fn entry_digest(entry: &JournalEntry) -> ContentDigest {
     digest
 }
 
-/// Conservatively includes the full decoded enum, parent storage and payload:
-/// what a page accounts and what the journal's byte quota counts.
+/// The bytes one content digest holds: its BLAKE3 bytes and the rule it names.
+const DIGEST_BYTES: usize = size_of::<ContentDigest>();
+/// The bytes one kind's tag holds.
+const TAG_BYTES: usize = size_of::<u8>();
+/// The bytes one event sequence holds.
+const SEQUENCE_BYTES: usize = size_of::<EventSequence>();
+
+/// The fixed bytes a command entry holds, besides its payload and citations:
+/// its identity, its tenant, its kind's tag, its content digest and its
+/// envelope digest.
+const COMMAND_FIXED_BYTES: usize = size_of::<CommandId>()
+    .saturating_add(size_of::<TenantId>())
+    .saturating_add(TAG_BYTES)
+    .saturating_add(DIGEST_BYTES)
+    .saturating_add(DIGEST_BYTES);
+
+/// The fixed bytes an event entry holds, besides its payload and citations:
+/// its tenant, its run, its sequence, its kind's tag and its payload digest.
+const EVENT_FIXED_BYTES: usize = size_of::<TenantId>()
+    .saturating_add(size_of::<RunId>())
+    .saturating_add(SEQUENCE_BYTES)
+    .saturating_add(TAG_BYTES)
+    .saturating_add(DIGEST_BYTES);
+
+/// The bytes one causal citation holds: the run it names and its sequence.
+const CAUSAL_REF_BYTES: usize = size_of::<RunId>().saturating_add(SEQUENCE_BYTES);
+
+/// The decoded bytes an entry holds: its payload, its causal citations and the
+/// fixed fields of its kind (larry#869). It counts no in-memory struct's size
+/// and no page record the journal does not retain, so a journal of one-byte
+/// facts reaches the byte quota the host set.
 pub(crate) fn decoded_size(entry: &JournalEntry) -> usize {
     match *entry {
         JournalEntry::Command(ref command) => command_size(command),
-        JournalEntry::Event(ref event) => {
-            held_size(event.payload().len(), event.causal_parents().len())
-        }
+        JournalEntry::Event(ref event) => held_size(
+            event.payload().len(),
+            event.causal_parents().len(),
+            EVENT_FIXED_BYTES,
+        ),
     }
 }
 
@@ -423,15 +454,16 @@ pub(crate) fn command_size(command: &Command) -> usize {
     held_size(
         command.content().payload().len(),
         command.causal_parents().len(),
+        COMMAND_FIXED_BYTES,
     )
 }
 
-/// The decoded size of an entry holding `payload` bytes and `parents` parents.
-fn held_size(payload: usize, parents: usize) -> usize {
-    size_of::<JournalEntry>()
-        .saturating_add(size_of::<ConsumerRecord<'_>>())
+/// The decoded size of an entry holding `payload` bytes, `parents` causal
+/// citations and `fixed` bytes of its kind's fields.
+fn held_size(payload: usize, parents: usize, fixed: usize) -> usize {
+    fixed
         .saturating_add(payload)
-        .saturating_add(parents.saturating_mul(size_of::<CausalRef>()))
+        .saturating_add(parents.saturating_mul(CAUSAL_REF_BYTES))
 }
 
 /// Authenticates the scope first, then validates all checkpoint fields.

@@ -470,6 +470,31 @@ fn admit<'env, T: 'env>(
     }
 }
 
+/// What a keyed run's record answers, under the run's lock: the report the first run kept,
+/// or [`ExecError::StillRunning`] beside a live run, after settling the one journal that run
+/// left since this host's sweep (larry#834, larry#500). `None` when the run may go on.
+fn answered_from_record(
+    record: Record<'_>,
+    settings: &Settings,
+    task_id: &str,
+    locked: bool,
+) -> Result<Option<Report>, ExecError> {
+    // The claim was made before the lock: the first run may have ended in between, and it
+    // kept its report before it released the lock (larry#834).
+    if let Some(kept) = super::kept_report(record.ledger, settings, record.tenant, task_id)? {
+        return Ok(Some(kept));
+    }
+    if !locked {
+        return Err(ExecError::StillRunning);
+    }
+    if record.settle_own {
+        let key = settings.host_key()?.for_start(&settings.state_dir)?;
+        let (faults, state, policy) = (settings.faults(), &settings.state_dir, &settings.policy);
+        settle_own(faults, state, policy, &key, record.ledger, task_id)?;
+    }
+    Ok(None)
+}
+
 /// [`admit`] under the run's lock; `locked` is whether this call holds it.
 fn under_lock<'env, T: 'env>(
     subject: Subject<'env>,
@@ -489,23 +514,25 @@ fn under_lock<'env, T: 'env>(
         withdrawal,
         record,
     } = gate;
-    if let Some(record) = record {
-        // The claim was made before the lock: the first run may have ended in between, and it
-        // kept its report before it released the lock (larry#834).
-        if let Some(kept) = super::kept_report(record.ledger, settings, record.tenant, task_id)? {
-            return Ok(kept);
-        }
-        if !locked {
-            return Err(ExecError::StillRunning);
-        }
-        if record.settle_own {
-            let key = settings.host_key()?.for_start(&settings.state_dir)?;
-            let (faults, state, policy) =
-                (settings.faults(), &settings.state_dir, &settings.policy);
-            settle_own(faults, state, policy, &key, task_id)?;
-        }
+    let answered = match record {
+        Some(record) => answered_from_record(record, settings, task_id, locked)?,
+        None => None,
+    };
+    if let Some(kept) = answered {
+        return Ok(kept);
     }
-    if let Some(line) = recovered_evidence(&settings.state_dir, task_id)? {
+    // The evidence a dead run left is the store's row, read by key: a run with no idempotency
+    // key reads it through the one store this state directory has (larry#502).
+    let opened;
+    let ledger = match record {
+        Some(record) => record.ledger,
+        None => {
+            opened = settings.ledger()?;
+            &opened
+        }
+    };
+    let tenant_text = lgwks_std::hex::encode(tenant.as_bytes());
+    if let Some(line) = recovered_evidence(ledger, &tenant_text, task_id)? {
         // This request was already dispatched once and its executor died inside
         // it. The journal it left is the evidence, recovered or refused; the retry
         // answers from it and nothing here reaches the world again (larry#182
