@@ -328,8 +328,8 @@ fn a_plaintext_gateway_off_loopback_is_refused_and_no_connection_is_made() -> Te
     Ok(())
 }
 
-/// `lgwks_std::http` takes a proxy from the environment, loopback included
-/// (larry#602): a plaintext call is refused before it reaches the proxy, and
+/// A proxy variable beside a plaintext route is refused before anything is sent
+/// (larry#602), though lgwks_std 6 would dial loopback direct (larry#930), and the call
 /// goes straight to the gateway once `NO_PROXY` names the host.
 #[test]
 fn a_proxy_variable_never_carries_a_loopback_call() -> TestResult {
@@ -382,7 +382,7 @@ fn a_proxy_variable_never_carries_a_loopback_call() -> TestResult {
 /// literal with its brackets (RFC 3986 section 3.2.2, larry#615). Each list
 /// either reaches the `[::1]` gateway itself or is refused with nothing sent,
 /// and no plaintext call ever reaches the proxy. The https route, which Larry
-/// leaves to ureq, shows what ureq itself does with the two spellings.
+/// leaves to `lgwks_std::http`, goes to the loopback gateway direct under either spelling.
 #[test]
 fn a_proxy_never_carries_a_bracketed_loopback_call() -> TestResult {
     let proxy = TcpListener::bind(("127.0.0.1", 0))?;
@@ -435,7 +435,8 @@ fn a_proxy_never_carries_a_bracketed_loopback_call() -> TestResult {
             })?;
         }
     }
-    for (list, proxied) in [("::1", true), ("[::1]", false)] {
+    // lgwks_std 6 never proxies a loopback target, whichever spelling the list uses (larry#930).
+    for (list, proxied) in [("::1", false), ("[::1]", false)] {
         mock_model::run(bracketed(), |handle| {
             let mut env = operator(handle.addr());
             env.retain(|entry| entry.0 != "LARRY_MODEL_URL");
