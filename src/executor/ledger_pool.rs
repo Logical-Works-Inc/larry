@@ -199,7 +199,7 @@ impl Shelves {
 
     /// The connections `database`'s shelf holds.
     #[cfg(test)]
-    pub(super) fn shelved(&self, database: &Path) -> usize {
+    pub(crate) fn shelved(&self, database: &Path) -> usize {
         match self
             .shelves
             .lock()
@@ -213,7 +213,7 @@ impl Shelves {
 
     /// The stores that keep a shelf.
     #[cfg(test)]
-    pub(super) fn stores(&self) -> usize {
+    pub(crate) fn stores(&self) -> usize {
         self.shelves.lock().len()
     }
 }

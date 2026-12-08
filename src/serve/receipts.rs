@@ -20,7 +20,7 @@
 use lgwks_std::json::{Value, json};
 
 use super::submit::{Answer, host_fault, reported};
-use crate::executor::{Kept, tenant_store};
+use crate::executor::{ExecError, Kept, Ledger, Shelves, tenant_store};
 
 /// The list route's path below the tenant prefix.
 pub(super) const LIST_PATH: &str = "/receipts";
@@ -31,10 +31,18 @@ pub(super) const READ_PATH: &str = "/receipts/read";
 /// Receipts one page lists: about 20 KiB of answer, whatever the tenant keeps.
 const PAGE: usize = 100;
 
+/// The host's variables a receipt ask reads its store and tenant from.
+type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// The command's body as JSON, or the answer that refuses it.
 fn document(body: &[u8]) -> Result<Value, Answer> {
     lgwks_std::json::from_slice(body)
         .map_err(|cause| Answer::refused(400, "bad_request", &cause.to_string()))
+}
+
+/// The store `env` names, leased from `shelves`, for one receipt ask.
+fn store(env: Env<'_>, shelves: &Shelves) -> Result<(Ledger, String), ExecError> {
+    tenant_store(shelves, &|name: &str| env(name))
 }
 
 /// The place a `next` names: when the receipt it ended on was kept, and its id.
@@ -67,8 +75,9 @@ fn page_of(kept: &[Kept]) -> Value {
     json!({ "receipts": receipts, "next": next })
 }
 
-/// The answer to `tenant`'s list of `body`, over the store `env` names.
-pub(super) fn list(env: &impl Fn(&str) -> Option<String>, tenant: &str, body: &[u8]) -> Answer {
+/// The answer to `tenant`'s list of `body`, over the store `env` names, leased from
+/// `shelves`.
+pub(super) fn list(env: Env<'_>, shelves: &Shelves, tenant: &str, body: &[u8]) -> Answer {
     let asked = match document(body) {
         Ok(asked) => asked,
         Err(refused) => return refused,
@@ -92,7 +101,7 @@ pub(super) fn list(env: &impl Fn(&str) -> Option<String>, tenant: &str, body: &[
         },
     };
     // One past the page tells whether another page is owed.
-    let kept = tenant_store(env)
+    let kept = store(env, shelves)
         .and_then(|(ledger, owner)| ledger.kept_reports(&owner, after, PAGE.saturating_add(1)));
     match kept {
         Ok(kept) => Answer::json(200, &page_of(&kept)),
@@ -100,8 +109,9 @@ pub(super) fn list(env: &impl Fn(&str) -> Option<String>, tenant: &str, body: &[
     }
 }
 
-/// The answer to `tenant`'s read of `body`, over the store `env` names.
-pub(super) fn read(env: &impl Fn(&str) -> Option<String>, tenant: &str, body: &[u8]) -> Answer {
+/// The answer to `tenant`'s read of `body`, over the store `env` names, leased from
+/// `shelves`.
+pub(super) fn read(env: Env<'_>, shelves: &Shelves, tenant: &str, body: &[u8]) -> Answer {
     let asked = match document(body) {
         Ok(asked) => asked,
         Err(refused) => return refused,
@@ -109,7 +119,7 @@ pub(super) fn read(env: &impl Fn(&str) -> Option<String>, tenant: &str, body: &[
     let Some(task_id) = asked.get("task_id").and_then(Value::as_str) else {
         return Answer::refused(400, "bad_request", "task_id is missing or not text");
     };
-    let kept = tenant_store(env).and_then(|(ledger, owner)| ledger.kept_report(&owner, task_id));
+    let kept = store(env, shelves).and_then(|(ledger, owner)| ledger.kept_report(&owner, task_id));
     match kept {
         Ok(Some((task_digest, bytes))) => reported(&bytes, Some(task_id), Some(&task_digest)),
         Ok(None) => Answer::refused(404, "no_receipt", "no receipt of that task_id is kept"),
