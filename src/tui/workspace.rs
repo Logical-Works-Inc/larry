@@ -4,8 +4,8 @@
 //! The driver reads the tenant's live task rows (the one I/O here) and hands them to
 //! [`Front`], which projects the same view generation the serve host projects and holds
 //! the same [`ContinueCoordinator`]. `/work continue <n>` issues the Continue through
-//! the coordinator; the shipped owner boundary is [`MissingMooAdapter`], so the honest
-//! answers are `awaiting_dependency` or a typed refusal — never a fabricated queue.
+//! the coordinator; the shipped owner boundary is [`MissingMooAdapter`], so every
+//! answer is `awaiting_dependency` or a typed refusal, never a fabricated queue.
 
 use crate::contracts::ids::TenantId;
 use crate::contracts::workspace::{
