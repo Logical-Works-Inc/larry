@@ -8,15 +8,15 @@ mod seed;
 mod sim_kit;
 mod support;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::command::CommandAcceptance;
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::command::CommandAcceptance;
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
 
-use larry_demo::runtime::{TickItem, TickReport};
+use lgwks_larry::runtime::{TickItem, TickReport};
 
 use seed::step;
 use sim_kit::{Offer, Sim, dispatch, read_work, reader, reopen, replay};
@@ -168,7 +168,7 @@ fn sim_cancel_work_after_untracked_cancel_refused() -> Outcome {
 /// E63: a foreign cancel of an open run is refused and the run stays open.
 #[test]
 fn sim_cancel_foreign_cancel_of_open_run_refused() -> Outcome {
-    use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
+    use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
     replay(32_u64..40, |_| -> Sim<(usize, usize)> {
         let mut runtime: TestRuntime =
             reader(ScriptedOwner::scripted([unknown(operation(8))]), 100)?;
@@ -616,7 +616,7 @@ fn sim_cancel_seeded_delays_hold_unresolved_open() -> Outcome {
             runtime.tick()?;
         }
         nix(&mut runtime, 27, 26)?;
-        for _ in 0..=larry_demo::contracts::effect::MAX_EFFECT_ATTEMPTS {
+        for _ in 0..=lgwks_larry::contracts::effect::MAX_EFFECT_ATTEMPTS {
             runtime.tick()?;
         }
         assert_state(runtime.projection(), run(26), RunState::Cancelling)?;

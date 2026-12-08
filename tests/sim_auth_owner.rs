@@ -12,17 +12,17 @@ mod support;
 
 use std::time::{Duration, SystemTime};
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::binding::{BindingError, ResolvedEffect};
-use larry_demo::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
-use larry_demo::contracts::ids::{OperationId, TenantId};
-use larry_demo::contracts::replay::DenialReason;
-use larry_demo::runtime::Runtime;
-use larry_demo::runtime::owner::EffectOwner;
-use larry_demo::runtime::{error::RuntimeError, projection::FoldProjection};
 use lgwks_bot::kernel::cap::Auth;
 use lgwks_bot::kernel::cap::Cap;
 use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::binding::{BindingError, ResolvedEffect};
+use lgwks_larry::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
+use lgwks_larry::contracts::ids::{OperationId, TenantId};
+use lgwks_larry::contracts::replay::DenialReason;
+use lgwks_larry::runtime::Runtime;
+use lgwks_larry::runtime::owner::EffectOwner;
+use lgwks_larry::runtime::{error::RuntimeError, projection::FoldProjection};
 
 use seed::step;
 use sim_kit::read_work;
@@ -64,7 +64,7 @@ impl Laps {
         if self.clock.advance(self.before_read).is_err() {
             return Err(BindingError::Expired);
         }
-        larry_demo::runtime::owner::validate_proof(proof, required)?;
+        lgwks_larry::runtime::owner::validate_proof(proof, required)?;
         self.sent.push((request.tenant(), request.operation()));
         Ok(EffectOutcome::Unknown {
             operation: request.operation(),

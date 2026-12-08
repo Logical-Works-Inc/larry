@@ -7,12 +7,12 @@
 //! conditions in `LICENSE`; not an open source license.
 //!
 //! [`embed::run`] runs one session in-process with your [`embed::Host`] answering each step and
-//! the final change; the [`embed`] module has a whole example. The package is `lgwks_larry` and
-//! its library is `larry_demo`, so name the dependency `larry`:
+//! the final change; the [`embed`] module has a whole example. The package and its library are
+//! both `lgwks_larry`, so no rename is needed:
 //!
 //! ```toml
 //! [dependencies]
-//! larry = { package = "lgwks_larry", version = "0.0.5" }
+//! lgwks_larry = { version = "0.0.5" }
 //! ```
 //!
 //! From another language, `larry run <instruction>` is the same session over JSON lines.

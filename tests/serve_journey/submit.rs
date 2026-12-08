@@ -59,7 +59,7 @@ impl World {
         let dir = state.display().to_string();
         let mut keys = Vec::with_capacity(tenants.len());
         for &tenant in tenants {
-            larry_demo::executor::provision_tenant(
+            lgwks_larry::executor::provision_tenant(
                 |name| match name {
                     "LARRY_STATE_DIR" => Some(dir.clone()),
                     "LARRY_TENANT" => Some(String::from(tenant)),

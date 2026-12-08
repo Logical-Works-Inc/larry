@@ -553,10 +553,10 @@ fn sim_a_pass_implies_a_viable_mutant_caught_at_the_floor() -> Check {
             dir.join("jobs.json").into_os_string(),
         ];
         let mut report = Vec::new();
-        let passed = larry_demo::mutants::run(&command, &mut report)?;
+        let passed = lgwks_larry::mutants::run(&command, &mut report)?;
         let report = String::from_utf8(report)?;
         let mut again = Vec::new();
-        larry_demo::mutants::run(&command, &mut again)?;
+        lgwks_larry::mutants::run(&command, &mut again)?;
         assert!(
             report.as_bytes() == again,
             "seed {seed}: one run, one report"

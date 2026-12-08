@@ -12,7 +12,7 @@
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 
-use larry_demo::rerank::{self, Request, RerankError};
+use lgwks_larry::rerank::{self, Request, RerankError};
 
 /// Parses the command line, runs the request from the working directory and prints the receipt.
 fn rerank_once() -> Result<(), RerankError> {
@@ -34,8 +34,9 @@ fn main() -> ExitCode {
         RerankError::Usage(_) | RerankError::Argument(_) | RerankError::Number { .. } => 2,
         _ => 1,
     };
-    if larry_demo::diagnose("larry-rerank", &error.to_string()).is_err() {
-        return ExitCode::FAILURE;
+    // The line is best effort; a stderr that refused it still ends FAILURE, as it did before.
+    match lgwks_larry::diagnose("larry-rerank", &error.to_string()) {
+        Ok(()) => ExitCode::from(code),
+        Err(_) => ExitCode::FAILURE,
     }
-    ExitCode::from(code)
 }

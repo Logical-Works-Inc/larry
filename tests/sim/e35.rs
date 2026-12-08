@@ -1,9 +1,9 @@
 //! Deterministic E35 fault schedules over the public runtime API.
 
 use super::{Client, TestResult, command, drain, expected, publish, read, subject, tenant};
-use larry_demo::contracts::command::CommandAcceptance;
-use larry_demo::contracts::ids::ContentDigest;
-use larry_demo::runtime::consumer::{ConsumerLimits, CursorError, MAX_PAGE_BYTES};
+use lgwks_larry::contracts::command::CommandAcceptance;
+use lgwks_larry::contracts::ids::ContentDigest;
+use lgwks_larry::runtime::consumer::{ConsumerLimits, CursorError, MAX_PAGE_BYTES};
 use std::collections::BTreeMap;
 
 /// Seed evolution uses explicit wrapping, independent of wall-clock scheduling.

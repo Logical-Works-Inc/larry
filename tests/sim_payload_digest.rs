@@ -7,10 +7,10 @@
 //! the payload bound admits its own size and refuses one byte past it. One seed
 //! draws each length and each cut.
 
-use larry_demo::contracts::binding::{
+use lgwks_larry::contracts::binding::{
     BindingError, EffectTarget, MAX_BOUND_PAYLOAD_BYTES, PayloadDigest, PayloadHasher,
 };
-use larry_demo::contracts::ids::ContentDigest;
+use lgwks_larry::contracts::ids::ContentDigest;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

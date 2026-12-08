@@ -11,7 +11,7 @@ mod temp_dir;
 use std::error::Error as _;
 use std::ffi::OsString;
 
-use larry_demo::rerank::RerankError;
+use lgwks_larry::rerank::RerankError;
 use lgwks_std::json::{self, Value};
 
 /// Failures propagate instead of panicking.
@@ -143,7 +143,7 @@ mod unbuilt {
     use std::io::{self, Read};
     use std::path::Path;
 
-    use larry_demo::rerank::{Request, RerankError, rank};
+    use lgwks_larry::rerank::{Request, RerankError, rank};
     use lgwks_std::seeded::Seeded;
 
     use super::{Check, temp_dir::TempDir};

@@ -130,9 +130,9 @@ struct EffectIntentFields {
 /// or authority generation after it is built (CWE-471, larry#483).
 ///
 /// ```
-/// # use larry_demo::contracts::authority::SecurityEpoch;
-/// # use larry_demo::contracts::effect::{EffectIntent, ReconciliationStrategy};
-/// # use larry_demo::contracts::ids::{EffectId, OperationId, RunId, TenantId};
+/// # use lgwks_larry::contracts::authority::SecurityEpoch;
+/// # use lgwks_larry::contracts::effect::{EffectIntent, ReconciliationStrategy};
+/// # use lgwks_larry::contracts::ids::{EffectId, OperationId, RunId, TenantId};
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// # let intent = EffectIntent::new(
 /// #     EffectId::from_bytes([1; 16])?,
@@ -149,9 +149,9 @@ struct EffectIntentFields {
 /// ```
 ///
 /// ```compile_fail
-/// # use larry_demo::contracts::authority::SecurityEpoch;
-/// # use larry_demo::contracts::effect::{EffectIntent, ReconciliationStrategy};
-/// # use larry_demo::contracts::ids::{EffectId, OperationId, RunId, TenantId};
+/// # use lgwks_larry::contracts::authority::SecurityEpoch;
+/// # use lgwks_larry::contracts::effect::{EffectIntent, ReconciliationStrategy};
+/// # use lgwks_larry::contracts::ids::{EffectId, OperationId, RunId, TenantId};
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// # let intent = EffectIntent::new(
 /// #     EffectId::from_bytes([1; 16])?,

@@ -11,25 +11,25 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use larry_demo::contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
-use larry_demo::contracts::binding::PayloadHasher;
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
+use lgwks_larry::contracts::binding::PayloadHasher;
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{
     EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
 };
-use larry_demo::contracts::event::{Event, EventKind, EventSequence};
-use larry_demo::contracts::ids::{
+use lgwks_larry::contracts::event::{Event, EventKind, EventSequence};
+use lgwks_larry::contracts::ids::{
     CommandId, ContentDigest, EffectId, OperationId, RunId, TenantId, WorkerId,
 };
-use larry_demo::contracts::replay::{
+use lgwks_larry::contracts::replay::{
     self, BudgetSnapshot, CapabilitySnapshot, EffectRequest, PinnedInputs, PolicySnapshot,
     ReplayRecord, ValiditySnapshot,
 };
-use larry_demo::runtime::journal::Journal;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::{IntentPayload, OutcomePayload, ReceiptPayload};
-use larry_demo::runtime::projection::ProjectionBackend;
-use larry_demo::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
+use lgwks_larry::runtime::journal::Journal;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::{IntentPayload, OutcomePayload, ReceiptPayload};
+use lgwks_larry::runtime::projection::ProjectionBackend;
+use lgwks_larry::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
 
 #[path = "support/rss.rs"]
 mod rss;
@@ -115,7 +115,7 @@ fn recorded_runs(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error>>
     let configured = bench_settings()?;
     let tenant_id = tenant(1);
     let mut runtime =
-        larry_demo::runtime::Runtime::new(configured, ScriptedOwner::new(), clock()?)?;
+        lgwks_larry::runtime::Runtime::new(configured, ScriptedOwner::new(), clock()?)?;
     for index in 0..size {
         runtime.submit(idle_command(index, tenant_id)?)?;
         if index.saturating_add(1).is_multiple_of(BATCH) {
@@ -159,9 +159,9 @@ fn question_command(
 }
 
 fn human(
-    issuer: &larry_demo::runtime::protocol::PrincipalIssuer,
+    issuer: &lgwks_larry::runtime::protocol::PrincipalIssuer,
     tenant_id: TenantId,
-) -> larry_demo::runtime::protocol::ProtocolOffer {
+) -> lgwks_larry::runtime::protocol::ProtocolOffer {
     support::human_as(issuer, tenant_id, worker(1))
 }
 
@@ -171,7 +171,7 @@ fn settled_questions(size: usize) -> Result<TestRuntime, Box<dyn std::error::Err
     let mut configured = bench_settings()?;
     configured.max_tenants = 1;
     let mut asking: TestRuntime =
-        larry_demo::runtime::Runtime::new(configured, ScriptedOwner::new(), clock()?)?;
+        lgwks_larry::runtime::Runtime::new(configured, ScriptedOwner::new(), clock()?)?;
     let tenant_id = tenant(1);
     let offer = human(&asking.principal_issuer()?, tenant_id);
     for index in 0..size {
@@ -348,7 +348,7 @@ fn cancelling_runs(size: usize) -> Result<TestRuntime, Box<dyn std::error::Error
     configured.max_tenants = 1;
     let tenant_id = tenant(1);
     let mut runtime: TestRuntime =
-        larry_demo::runtime::Runtime::new(configured, ScriptedOwner::new(), clock()?)?;
+        lgwks_larry::runtime::Runtime::new(configured, ScriptedOwner::new(), clock()?)?;
     let body = |index: usize| {
         proposal(
             admitted(RunId::from_bytes, wide(index, 51)),
@@ -393,7 +393,7 @@ fn a_tick_with_cancelling_runs_prints_its_cost() -> Result<(), Box<dyn std::erro
         let first = admitted(RunId::from_bytes, wide(0, 51));
         assert_eq!(
             runtime.projection().run_state(first),
-            Some(larry_demo::contracts::state::RunState::Cancelling),
+            Some(lgwks_larry::contracts::state::RunState::Cancelling),
             "the drive holds its cancelled runs"
         );
         measure(size, "tick-cancelling", |_| {

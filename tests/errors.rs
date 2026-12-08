@@ -10,12 +10,14 @@
 use std::error::Error;
 use std::str::FromStr;
 
-use larry_demo::contracts::authority::Scope;
-use larry_demo::contracts::binding::BindingError;
-use larry_demo::contracts::error::{AuthorityError, OrderingError, SequenceError, TransitionError};
-use larry_demo::contracts::ids::TenantId;
-use larry_demo::contracts::state::RunState;
-use larry_demo::contracts::workspace::WorkspaceError;
+use lgwks_larry::contracts::authority::Scope;
+use lgwks_larry::contracts::binding::BindingError;
+use lgwks_larry::contracts::error::{
+    AuthorityError, OrderingError, SequenceError, TransitionError,
+};
+use lgwks_larry::contracts::ids::TenantId;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::contracts::workspace::WorkspaceError;
 
 /// Failures propagate instead of panicking.
 type Check = Result<(), Box<dyn std::error::Error>>;

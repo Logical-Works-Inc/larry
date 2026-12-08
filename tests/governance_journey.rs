@@ -483,7 +483,7 @@ fn sample_until_exit<E>(
 /// `None` when the check was too short to catch a sample. A check that outlasts
 /// [`deadline::PATIENCE`] is a runaway named with that bound, not a probe count (larry#294).
 fn peak_rss_kib(root: &Path) -> Result<Option<u64>, Box<dyn Error>> {
-    let clock = larry_demo::runtime::live_clock()?;
+    let clock = lgwks_larry::runtime::live_clock()?;
     let mut check = Command::new(LARRY);
     check
         .args(["governance", "--root"])

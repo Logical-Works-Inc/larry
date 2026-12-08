@@ -53,12 +53,12 @@ mod decoded {
     use std::time::SystemTime;
 
     use super::admitted::admitted;
-    use larry_demo::contracts::authority::SecurityEpoch;
-    use larry_demo::contracts::binding::{
+    use lgwks_larry::contracts::authority::SecurityEpoch;
+    use lgwks_larry::contracts::binding::{
         EffectBinding, EffectTarget, PayloadHasher, ResolvedEffect,
     };
-    use larry_demo::contracts::effect::{EffectIntent, ReconciliationStrategy};
-    use larry_demo::contracts::ids::{ContentDigest, EffectId, OperationId, RunId, TenantId};
+    use lgwks_larry::contracts::effect::{EffectIntent, ReconciliationStrategy};
+    use lgwks_larry::contracts::ids::{ContentDigest, EffectId, OperationId, RunId, TenantId};
     use lgwks_std::json::{self, Value};
     use lgwks_std::seeded::Seeded;
 

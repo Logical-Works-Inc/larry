@@ -7,7 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::ExitCode;
 
-use larry_demo::executor::{ExecError, Floor, FloorError, floor_of, process_env, set_floor};
+use lgwks_larry::executor::{ExecError, Floor, FloorError, floor_of, process_env, set_floor};
 use lgwks_macros::Error;
 use lgwks_std::json::{Value, json};
 

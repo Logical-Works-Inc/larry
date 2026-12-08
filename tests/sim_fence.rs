@@ -7,13 +7,13 @@ mod seed;
 mod sim_kit;
 mod support;
 
-use larry_demo::contracts::authority::{Scope, SecurityEpoch};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::ids::ContentDigest;
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::FenceError;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::ProjectionBackend;
+use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::ContentDigest;
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::FenceError;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::ProjectionBackend;
 
 use seed::step;
 use sim_kit::{Offer, Sim, offer_runs, read_work, reader, replay, trace};
@@ -111,7 +111,7 @@ fn sim_fence_advanced_epoch_strands_prior_admission() -> Outcome {
     replay(24_u64..32, |_| -> Sim<FencedTrace> {
         let mut bounded = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
         bounded.offline_dispatch_bound = 1;
-        let mut runtime: TestRuntime = larry_demo::runtime::Runtime::new(
+        let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
             bounded,
             ScriptedOwner::scripted([succeeded(operation(4))]),
             support::clock()?,
@@ -161,7 +161,7 @@ fn sim_fence_stale_refusal_reports_current_generation() -> Outcome {
         bounded.offline_dispatch_bound = 1;
         let owner = ScriptedOwner::scripted([succeeded(operation(6)), succeeded(operation(7))]);
         let mut runtime: TestRuntime =
-            larry_demo::runtime::Runtime::new(bounded, owner, support::clock()?)?;
+            lgwks_larry::runtime::Runtime::new(bounded, owner, support::clock()?)?;
         offer_runs(
             &mut runtime,
             &[(6_u8, 6_u8), (7, 7)],
@@ -256,7 +256,7 @@ fn sim_fence_tight_bound_refuses_by_name() -> Outcome {
         bounded.offline_dispatch_bound = 1;
         let owner = ScriptedOwner::scripted([succeeded(operation(9)), succeeded(operation(10))]);
         let mut runtime: TestRuntime =
-            larry_demo::runtime::Runtime::new(bounded, owner, support::clock()?)?;
+            lgwks_larry::runtime::Runtime::new(bounded, owner, support::clock()?)?;
         offer_runs(
             &mut runtime,
             &[(9_u8, 9_u8), (10, 10)],
@@ -296,7 +296,7 @@ fn sim_fence_reauthentication_recharges_spent() -> Outcome {
         bounded.offline_dispatch_bound = 1;
         let owner = ScriptedOwner::scripted([succeeded(operation(11)), succeeded(operation(12))]);
         let mut runtime: TestRuntime =
-            larry_demo::runtime::Runtime::new(bounded, owner, support::clock()?)?;
+            lgwks_larry::runtime::Runtime::new(bounded, owner, support::clock()?)?;
         let first = read_work(11, 1, ReconciliationStrategy::IdempotentRetrySafe);
         runtime.offer(11, &first)?;
         runtime.tick()?;
@@ -448,7 +448,7 @@ fn sim_fence_epoch_exhaustion_refused() -> Outcome {
             topped.security_epoch = last
                 .successor()
                 .ok_or("the last holdable epoch has a successor")?;
-            let refused: Result<TestRuntime, _> = larry_demo::runtime::Runtime::new(
+            let refused: Result<TestRuntime, _> = lgwks_larry::runtime::Runtime::new(
                 topped.clone(),
                 ScriptedOwner::new(),
                 support::clock()?,
@@ -456,15 +456,18 @@ fn sim_fence_epoch_exhaustion_refused() -> Outcome {
             assert!(
                 matches!(
                     refused,
-                    Err(larry_demo::runtime::error::RuntimeError::Fence(
-                        larry_demo::runtime::FenceError::EpochExhausted
+                    Err(lgwks_larry::runtime::error::RuntimeError::Fence(
+                        lgwks_larry::runtime::FenceError::EpochExhausted
                     ))
                 ),
                 "u64::MAX has no generation, so no runtime starts there"
             );
             topped.security_epoch = last;
-            let mut runtime: TestRuntime =
-                larry_demo::runtime::Runtime::new(topped, ScriptedOwner::new(), support::clock()?)?;
+            let mut runtime: TestRuntime = lgwks_larry::runtime::Runtime::new(
+                topped,
+                ScriptedOwner::new(),
+                support::clock()?,
+            )?;
             let result = runtime.fence_mut().advance_epoch();
             assert!(result.is_err(), "topped epoch refuses to advance");
             if let Err(error) = result {

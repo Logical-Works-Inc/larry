@@ -5,14 +5,14 @@
 
 use std::time::Duration;
 
-use larry_demo::contracts::authority::{Scope, SecurityEpoch};
-use larry_demo::contracts::command::Command;
-use larry_demo::contracts::effect::{EffectOutcome, ReconciliationStrategy};
-use larry_demo::contracts::ids::OperationId;
-use larry_demo::contracts::replay::ValiditySnapshot;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::{EffectPhase, ProjectionBackend};
-use larry_demo::runtime::{Runtime, RuntimeSettings};
+use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
+use lgwks_larry::contracts::command::Command;
+use lgwks_larry::contracts::effect::{EffectOutcome, ReconciliationStrategy};
+use lgwks_larry::contracts::ids::OperationId;
+use lgwks_larry::contracts::replay::ValiditySnapshot;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::{EffectPhase, ProjectionBackend};
+use lgwks_larry::runtime::{Runtime, RuntimeSettings};
 
 use crate::support::{
     Client, TestRuntime, clock, command_id, epoch, operation, proposal, run, settings, submit,

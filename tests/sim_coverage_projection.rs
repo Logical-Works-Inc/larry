@@ -12,28 +12,28 @@ mod support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use larry_demo::contracts::authority::BudgetUnit;
-use larry_demo::contracts::command::CommandKind;
-use larry_demo::contracts::effect::{
+use lgwks_larry::contracts::authority::BudgetUnit;
+use lgwks_larry::contracts::command::CommandKind;
+use lgwks_larry::contracts::effect::{
     EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalDisposition,
 };
-use larry_demo::contracts::event::{Event, EventKind, EventSequence};
-use larry_demo::contracts::ids::{CommandId, EffectId, OperationId, RunId, TenantId};
-use larry_demo::contracts::replay::{
+use lgwks_larry::contracts::event::{Event, EventKind, EventSequence};
+use lgwks_larry::contracts::ids::{CommandId, EffectId, OperationId, RunId, TenantId};
+use lgwks_larry::contracts::replay::{
     BudgetSnapshot, CapabilitySnapshot, Decision, EffectRequest, PinnedInputs, PolicySnapshot,
     ValiditySnapshot,
 };
-use larry_demo::contracts::state::{RunState, TransitionEvent};
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::Journal;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::payload::{
+use lgwks_larry::contracts::state::{RunState, TransitionEvent};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::Journal;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::payload::{
     CommandAcceptedPayload, IntentPayload, OutcomePayload, ReceiptPayload, TransitionPayload,
 };
-use larry_demo::runtime::projection::{
+use lgwks_larry::runtime::projection::{
     EffectPhase, FoldProjection, ProjectionBackend, RunView, replay_authorizations,
 };
-use larry_demo::runtime::{Runtime, restore};
+use lgwks_larry::runtime::{Runtime, restore};
 use support::admitted::admitted;
 use support::{clock, command_id, epoch, operation, run, settings, submit, tenant};
 
@@ -47,8 +47,8 @@ fn outlined<F>(func: F) -> F {
 }
 
 /// A scope set with one scope.
-fn one_scope() -> BTreeSet<larry_demo::contracts::authority::Scope> {
-    [larry_demo::contracts::authority::Scope::FileRead]
+fn one_scope() -> BTreeSet<lgwks_larry::contracts::authority::Scope> {
+    [lgwks_larry::contracts::authority::Scope::FileRead]
         .into_iter()
         .collect()
 }
@@ -86,7 +86,7 @@ fn intent(
         run,
         tenant,
         strategy,
-        larry_demo::contracts::authority::SecurityEpoch::INITIAL,
+        lgwks_larry::contracts::authority::SecurityEpoch::INITIAL,
     )
 }
 
@@ -140,7 +140,7 @@ fn sim_zero_identity_intent_is_refused_typed() -> Outcome {
             tenant,
             ReconciliationStrategy::IdempotentRetrySafe,
         );
-        let authorization = larry_demo::contracts::replay::ReplayRecord::new(
+        let authorization = lgwks_larry::contracts::replay::ReplayRecord::new(
             pinned(operation)?,
             Decision::Authorized,
         );
@@ -172,8 +172,8 @@ fn sim_zero_identity_intent_is_refused_typed() -> Outcome {
         )?;
         let restored: Result<Runtime<FoldProjection, ScriptedOwner>, RuntimeError> = restore(
             settings(
-                &[larry_demo::contracts::authority::Scope::FileRead],
-                &[larry_demo::contracts::authority::Scope::FileRead],
+                &[lgwks_larry::contracts::authority::Scope::FileRead],
+                &[lgwks_larry::contracts::authority::Scope::FileRead],
                 100,
             )?,
             ScriptedOwner::new(),
@@ -214,7 +214,7 @@ fn sim_projection_fold_names_every_corrupt_record() -> Outcome {
     let mut folded = FoldProjection::new(64);
     assert!(
         matches!(
-            larry_demo::runtime::replay(&mut folded, &journal),
+            lgwks_larry::runtime::replay(&mut folded, &journal),
             Err(RuntimeError::FoldDivergence {
                 recorded: RunState::Failed,
                 rederived: RunState::Running,
@@ -237,7 +237,7 @@ fn sim_projection_fold_names_every_corrupt_record() -> Outcome {
     let mut folded = FoldProjection::new(64);
     assert!(
         matches!(
-            larry_demo::runtime::replay(&mut folded, &journal),
+            lgwks_larry::runtime::replay(&mut folded, &journal),
             Err(RuntimeError::Codec(_))
         ),
         "a garbage transition payload is a codec refusal"
@@ -256,7 +256,7 @@ fn sim_projection_fold_names_every_corrupt_record() -> Outcome {
     let mut folded = FoldProjection::new(64);
     assert!(
         matches!(
-            larry_demo::runtime::replay(&mut folded, &journal),
+            lgwks_larry::runtime::replay(&mut folded, &journal),
             Err(RuntimeError::Codec(_))
         ),
         "a garbage acceptance payload is a codec refusal"
@@ -266,7 +266,7 @@ fn sim_projection_fold_names_every_corrupt_record() -> Outcome {
     // effect; the first intent's cost is charged once to its event's tenant.
     let mut journal = Journal::new(64)?;
     let effect = intent(operation(1), run, tenant, ReconciliationStrategy::Queryable);
-    let authorization = larry_demo::contracts::replay::ReplayRecord::new(
+    let authorization = lgwks_larry::contracts::replay::ReplayRecord::new(
         pinned(operation(1))?,
         Decision::Authorized,
     );
@@ -291,7 +291,7 @@ fn sim_projection_fold_names_every_corrupt_record() -> Outcome {
     let mut folded = FoldProjection::new(64);
     assert!(
         matches!(
-            larry_demo::runtime::replay(&mut folded, &journal),
+            lgwks_larry::runtime::replay(&mut folded, &journal),
             Err(RuntimeError::DuplicateOperation { operation: op })
             if op == operation(1)
         ),
@@ -317,14 +317,14 @@ fn sim_projection_accessors_read_back_the_fold() -> Outcome {
         EventKind::EffectIntentRecorded,
         lgwks_std::json::to_vec(&IntentPayload::new(
             effect,
-            larry_demo::contracts::replay::ReplayRecord::new(
+            lgwks_larry::contracts::replay::ReplayRecord::new(
                 pinned(operation(1))?,
                 Decision::Authorized,
             ),
         ))?,
     )?;
     let mut folded = FoldProjection::new(64);
-    larry_demo::runtime::replay(&mut folded, &journal)?;
+    lgwks_larry::runtime::replay(&mut folded, &journal)?;
     assert_eq!(folded.run_state(run), Some(RunState::Draft));
     assert_eq!(folded.run_tenant(run), Some(tenant));
     assert_eq!(folded.run_count(), 1);
@@ -348,7 +348,7 @@ fn sim_projection_accessors_read_back_the_fold() -> Outcome {
     let effects_of: fn(&RunView) -> &BTreeMap<OperationId, EffectPhase> =
         outlined(RunView::effects);
     assert_eq!(effects_of(view).len(), 1);
-    let sequence_of: fn(&RunView) -> Option<larry_demo::contracts::event::EventSequence> =
+    let sequence_of: fn(&RunView) -> Option<lgwks_larry::contracts::event::EventSequence> =
         outlined(RunView::last_sequence);
     assert_eq!(sequence_of(view), Some(EventSequence::new(0)));
     assert!(folded.run_ids().contains(&run));
@@ -370,7 +370,7 @@ fn sim_projection_accessors_read_back_the_fold() -> Outcome {
         outlined(FoldProjection::dispatches);
     assert_eq!(
         dispatches_of(&folded, operation(2)),
-        larry_demo::contracts::effect::MAX_EFFECT_ATTEMPTS,
+        lgwks_larry::contracts::effect::MAX_EFFECT_ATTEMPTS,
         "an unproven operation restores with the whole budget spent"
     );
     Ok(())
@@ -407,9 +407,11 @@ fn sim_payload_constructors_and_old_records() -> Outcome {
         tenant(1),
         ReconciliationStrategy::RequiresHuman,
     );
-    let new_intent: fn(EffectIntent, larry_demo::contracts::replay::ReplayRecord) -> IntentPayload =
-        outlined(IntentPayload::new);
-    let authorization = larry_demo::contracts::replay::ReplayRecord::new(
+    let new_intent: fn(
+        EffectIntent,
+        lgwks_larry::contracts::replay::ReplayRecord,
+    ) -> IntentPayload = outlined(IntentPayload::new);
+    let authorization = lgwks_larry::contracts::replay::ReplayRecord::new(
         pinned(operation(1))?,
         Decision::Authorized,
     );
@@ -427,9 +429,9 @@ fn sim_payload_constructors_and_old_records() -> Outcome {
     );
     assert_eq!(observed.dispatches, 2);
 
-    let new_receipt: fn(larry_demo::contracts::effect::TerminalReceipt) -> ReceiptPayload =
+    let new_receipt: fn(lgwks_larry::contracts::effect::TerminalReceipt) -> ReceiptPayload =
         outlined(ReceiptPayload::new);
-    let receipt = larry_demo::contracts::effect::TerminalReceipt::publish(
+    let receipt = lgwks_larry::contracts::effect::TerminalReceipt::publish(
         operation(1),
         run(1),
         tenant(1),
@@ -443,13 +445,13 @@ fn sim_payload_constructors_and_old_records() -> Outcome {
         run(1),
         tenant(1),
         operation(1),
-        &[larry_demo::contracts::authority::Scope::FileRead],
+        &[lgwks_larry::contracts::authority::Scope::FileRead],
         1,
         ReconciliationStrategy::AlwaysCompensate,
     );
     let reserved = body.intent(
         tenant(1),
-        larry_demo::contracts::authority::SecurityEpoch::INITIAL,
+        lgwks_larry::contracts::authority::SecurityEpoch::INITIAL,
     );
     assert_eq!(
         reserved.strategy(),
@@ -467,7 +469,7 @@ fn sim_payload_constructors_and_old_records() -> Outcome {
     let old: OutcomePayload = lgwks_std::json::from_str(&trimmed)?;
     assert_eq!(
         old.dispatches,
-        larry_demo::contracts::effect::MAX_EFFECT_ATTEMPTS,
+        lgwks_larry::contracts::effect::MAX_EFFECT_ATTEMPTS,
         "an old record restores with the whole budget spent"
     );
     Ok(())
@@ -494,7 +496,7 @@ fn sim_journal_bounds_and_inspection() -> Outcome {
             Journal::open(
                 &path,
                 0,
-                &larry_demo::runtime::journal::JournalKey::new([1; 32])
+                &lgwks_larry::runtime::journal::JournalKey::new([1; 32])
             ),
             Err(RuntimeError::JournalFull { capacity: 0 })
         ),
@@ -510,7 +512,7 @@ fn sim_journal_bounds_and_inspection() -> Outcome {
         run,
         tenant,
         operation(1),
-        &[larry_demo::contracts::authority::Scope::FileRead],
+        &[lgwks_larry::contracts::authority::Scope::FileRead],
         1,
         ReconciliationStrategy::Queryable,
     );

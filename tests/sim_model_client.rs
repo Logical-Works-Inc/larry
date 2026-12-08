@@ -30,8 +30,8 @@ use std::net::TcpListener;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use larry_demo::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
 use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::model::{Completion, Message, ModelClient, ModelConfig, ModelError, Role};
 use lgwks_std::json::{self, Value};
 use mock_model::{Config, Fault};
 

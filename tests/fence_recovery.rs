@@ -6,15 +6,15 @@
 mod fence_kit;
 mod support;
 
-use larry_demo::contracts::authority::{Scope, SecurityEpoch};
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{EffectOutcome, MAX_EFFECT_ATTEMPTS, ReconciliationStrategy};
-use larry_demo::contracts::ids::{RunId, TenantId};
-use larry_demo::contracts::state::RunState;
-use larry_demo::runtime::owner::fixture::ScriptedOwner;
-use larry_demo::runtime::projection::{EffectPhase, ProjectionBackend};
-use larry_demo::runtime::restore;
-use larry_demo::runtime::{FenceError, FenceRefusal, RevocationFence};
+use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{EffectOutcome, MAX_EFFECT_ATTEMPTS, ReconciliationStrategy};
+use lgwks_larry::contracts::ids::{RunId, TenantId};
+use lgwks_larry::contracts::state::RunState;
+use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_larry::runtime::projection::{EffectPhase, ProjectionBackend};
+use lgwks_larry::runtime::restore;
+use lgwks_larry::runtime::{FenceError, FenceRefusal, RevocationFence};
 
 use fence_kit::{open_retry_safe_effect, runtime_at, settings_at, work, work_in};
 use support::admitted::admitted;
@@ -74,7 +74,7 @@ fn e63_a_proposal_cannot_declare_its_own_tenant() -> Result<(), Box<dyn std::err
     assert_eq!(
         receipts
             .first()
-            .map(larry_demo::contracts::effect::TerminalReceipt::tenant),
+            .map(lgwks_larry::contracts::effect::TerminalReceipt::tenant),
         Some(tenant(1))
     );
 
@@ -87,14 +87,14 @@ fn e63_a_proposal_cannot_declare_its_own_tenant() -> Result<(), Box<dyn std::err
         crate::support::clock()?,
         journal,
     )?;
-    let receipt = larry_demo::contracts::effect::TerminalReceipt::publish(
+    let receipt = lgwks_larry::contracts::effect::TerminalReceipt::publish(
         operation(3),
         run(1),
         restored
             .projection()
             .run_tenant(run(1))
             .ok_or("the restored run must carry a tenant")?,
-        larry_demo::contracts::effect::TerminalDisposition::Succeeded,
+        lgwks_larry::contracts::effect::TerminalDisposition::Succeeded,
     );
     assert_eq!(
         receipt.tenant(),
@@ -518,7 +518,7 @@ fn the_host_control_surface_is_withdrawal_refresh_and_reading()
     assert!(fence.is_revoked(operation(9)));
     assert_eq!(
         fence.offline_bound()?,
-        larry_demo::runtime::MAX_OFFLINE_DISPATCHES
+        lgwks_larry::runtime::MAX_OFFLINE_DISPATCHES
     );
     assert_eq!(fence.offline_spent()?, 0);
     assert_eq!(fence.epoch()?, SecurityEpoch::INITIAL);

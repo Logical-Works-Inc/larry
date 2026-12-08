@@ -17,13 +17,13 @@ mod atomic;
 use std::time::Duration;
 
 use atomic::{AtomicOwner, LargePayload, holder};
-use larry_demo::contracts::authority::{Budget, BudgetUnit, Grant, Scope};
-use larry_demo::contracts::binding::{BindingError, BindingField};
-use larry_demo::contracts::command::Command;
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::runtime::Runtime;
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::projection::{FoldProjection, ProjectionBackend};
+use lgwks_larry::contracts::authority::{Budget, BudgetUnit, Grant, Scope};
+use lgwks_larry::contracts::binding::{BindingError, BindingField};
+use lgwks_larry::contracts::command::Command;
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::runtime::Runtime;
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
 use support::{Client, admitted};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

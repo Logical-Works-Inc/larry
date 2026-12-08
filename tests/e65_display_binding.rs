@@ -16,25 +16,25 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use atomic::{AtomicOwner, holder, resolved, swapped_field};
-use larry_demo::contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
-use larry_demo::contracts::binding::{
-    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, PayloadHasher, ResolvedEffect,
-};
-use larry_demo::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
-use larry_demo::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
-use larry_demo::contracts::ids::{
-    CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId,
-};
-use larry_demo::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::owner::{EffectOwner, validate_proof};
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::projection::{FoldProjection, ProjectionBackend, replay_authorizations};
-use larry_demo::runtime::protocol::ProtocolError;
-use larry_demo::runtime::{Runtime, RuntimeSettings, restore};
 use lgwks_bot::kernel::cap::{Auth, Cap};
 use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
+use lgwks_larry::contracts::binding::{
+    BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, PayloadHasher, ResolvedEffect,
+};
+use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
+use lgwks_larry::contracts::ids::{
+    CommandId, ContentDigest, OperationId, RunId, TenantId, WorkerId,
+};
+use lgwks_larry::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::owner::{EffectOwner, validate_proof};
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend, replay_authorizations};
+use lgwks_larry::runtime::protocol::ProtocolError;
+use lgwks_larry::runtime::{Runtime, RuntimeSettings, restore};
 use support::Client;
 use support::admitted::{self, admitted};
 
@@ -207,7 +207,7 @@ fn e65_a_held_submit_refuses_a_revocation_since_its_display() -> Result {
     let report = runtime.tick()?;
     assert!(
         report.refused().iter().any(|entry| {
-            entry.0 == larry_demo::runtime::TickItem::Command(second_id)
+            entry.0 == lgwks_larry::runtime::TickItem::Command(second_id)
                 && matches!(
                     &entry.1,
                     RuntimeError::Binding(BindingError::Changed {
@@ -254,7 +254,7 @@ fn runtime(seed: u64, change_on: u64) -> Result<TestRuntime> {
 /// Names the exact field and verifies the denial is a typed tick entry rather
 /// than an error that ends the tick for every tenant (larry#329).
 fn assert_refused(
-    result: &std::result::Result<larry_demo::runtime::TickReport, RuntimeError>,
+    result: &std::result::Result<lgwks_larry::runtime::TickReport, RuntimeError>,
     field: BindingField,
 ) {
     assert!(
@@ -587,7 +587,7 @@ fn e65_bounds_epochs_and_integrity() -> Result {
     );
     // The forged record never becomes a binding to verify (larry#478).
     let corrupt =
-        lgwks_std::json::from_value::<larry_demo::contracts::binding::EffectBinding>(wire)
+        lgwks_std::json::from_value::<lgwks_larry::contracts::binding::EffectBinding>(wire)
             .err()
             .map(|error| error.to_string());
     assert!(
@@ -729,7 +729,7 @@ fn e65_unsupported_owner_and_malformed_display_refuse() -> Result {
     let refused = runtime.tick()?;
     assert!(
         refused.refused().iter().any(|entry| {
-            entry.0 == larry_demo::runtime::TickItem::Command(command_id)
+            entry.0 == lgwks_larry::runtime::TickItem::Command(command_id)
                 && matches!(
                     &entry.1,
                     RuntimeError::Binding(BindingError::UnsupportedOwner)

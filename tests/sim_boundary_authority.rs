@@ -20,20 +20,20 @@ use std::time::{Duration, SystemTime};
 
 use admitted::admitted;
 use atomic::AtomicOwner;
-use larry_demo::contracts::authority::{Budget, BudgetUnit, Grant, Scope};
-use larry_demo::contracts::command::{Command, CommandContent, CommandKind};
-use larry_demo::contracts::effect::ReconciliationStrategy;
-use larry_demo::contracts::error::AuthorityError;
-use larry_demo::contracts::event::{Event, EventKind};
-use larry_demo::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
-use larry_demo::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
-use larry_demo::runtime::error::RuntimeError;
-use larry_demo::runtime::journal::{Journal, JournalEntry};
-use larry_demo::runtime::payload::WorkProposal;
-use larry_demo::runtime::projection::FoldProjection;
-use larry_demo::runtime::protocol::{PrincipalIssuer, ProtocolCapability, ProtocolOffer};
-use larry_demo::runtime::{Runtime, RuntimeSettings, TickReport, restore};
 use lgwks_bot::kernel::clock::Clock;
+use lgwks_larry::contracts::authority::{Budget, BudgetUnit, Grant, Scope};
+use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::error::AuthorityError;
+use lgwks_larry::contracts::event::{Event, EventKind};
+use lgwks_larry::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
+use lgwks_larry::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
+use lgwks_larry::runtime::error::RuntimeError;
+use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::payload::WorkProposal;
+use lgwks_larry::runtime::projection::FoldProjection;
+use lgwks_larry::runtime::protocol::{PrincipalIssuer, ProtocolCapability, ProtocolOffer};
+use lgwks_larry::runtime::{Runtime, RuntimeSettings, TickReport, restore};
 use lgwks_std::json::Value;
 
 /// Every journey runs each of these seeds.

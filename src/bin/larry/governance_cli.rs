@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use larry_demo::governance;
+use lgwks_larry::governance;
 use lgwks_macros::Error;
 
 use super::diagnose;
@@ -136,7 +136,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::ExitCode;
 
-    use larry_demo::governance::TrackerError;
+    use lgwks_larry::governance::TrackerError;
 
     use super::temp_dir::TempDir;
     use super::{GovernanceRun, governance_args, governance_once, tracker_once};

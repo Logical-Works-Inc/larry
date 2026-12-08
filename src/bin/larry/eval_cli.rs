@@ -3,8 +3,8 @@
 //! responsibility when a stopped arm's partial card took the path (larry#399); the table row in
 //! that file calls [`eval_once`].
 
-use larry_demo::eval::{EvalError, MAX_SET_BYTES, PriceError, Prices};
-use larry_demo::executor::{ExecError, Settings, process_env};
+use lgwks_larry::eval::{EvalError, MAX_SET_BYTES, PriceError, Prices};
+use lgwks_larry::executor::{ExecError, Settings, process_env};
 use lgwks_macros::Error;
 
 use super::{print_line, read_stdin};
@@ -54,7 +54,7 @@ pub(super) fn eval_once() -> Result<(), EvalRun> {
         Settings::from_env(process_env().map_err(EvalRun::Exec)?).map_err(EvalRun::Exec)?;
     let prices = Prices::from_env(process_env().map_err(EvalRun::Exec)?);
     let bytes = read_stdin(SET_LIMIT).map_err(EvalRun::Exec)?;
-    let stopped = match larry_demo::eval::run(&bytes, &settings, prices) {
+    let stopped = match lgwks_larry::eval::run(&bytes, &settings, prices) {
         Ok(card) => return print_line(card.json()).map_err(EvalRun::Exec),
         Err(EvalError::Price(price)) => return Err(EvalRun::Price(price)),
         Err(stopped) => stopped,
