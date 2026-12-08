@@ -11,7 +11,7 @@ use lgwks_std::sign::PublicKey;
 
 use super::journal_key::HostKey;
 use super::receipt::{Verdict, key_id_of, parse_public_key, verify};
-use super::{ExecError, Ledger, gate, state_dir};
+use super::{ExecError, Ledger, Shelves, gate, state_dir};
 
 /// The state directory's store, opened (and created or migrated) under its lock: the
 /// one home of the receipt key and the tenant key digests (larry#89).
@@ -20,11 +20,14 @@ pub(crate) fn state_ledger(read: &impl Fn(&str) -> Option<String>) -> Result<Led
 }
 
 /// The store already in `read`'s state directory and the row text of the tenant it
-/// selects, for a read that makes nothing (larry#836).
+/// selects, leased from `shelves` so a request reuses the connection an earlier one
+/// opened instead of reopening and re-parsing the schema (larry#910, larry#415). A store
+/// that is not there is refused; the ask makes nothing (larry#836).
 pub(crate) fn tenant_store(
+    shelves: &Shelves,
     read: &impl Fn(&str) -> Option<String>,
 ) -> Result<(Ledger, String), ExecError> {
-    existing_store(&state_dir(read)?, read)
+    existing_store(Some(shelves), &state_dir(read)?, read)
 }
 
 /// The public half of the selected tenant's active receipt key, read-only: a
@@ -33,7 +36,7 @@ pub(crate) fn tenant_store(
 /// creating the store or minting a secret (larry#211).
 pub fn state_public_key(read: impl Fn(&str) -> Option<String>) -> Result<PublicKey, ExecError> {
     let directory = state_dir(&read)?;
-    let (ledger, tenant) = existing_store(&directory, &read)?;
+    let (ledger, tenant) = existing_store(None, &directory, &read)?;
     let host = reading_key(&ledger, &directory, &tenant, &read)?;
     ledger
         .active_receipt_key(&host, &tenant)?
@@ -43,13 +46,14 @@ pub fn state_public_key(read: impl Fn(&str) -> Option<String>) -> Result<PublicK
 
 /// The store already under `directory` and the selected tenant; no store is made.
 fn existing_store(
+    shelves: Option<&Shelves>,
     directory: &Path,
     read: &impl Fn(&str) -> Option<String>,
 ) -> Result<(Ledger, String), ExecError> {
     if !directory.join("executor.db").exists() {
         return Err(ExecError::NoStore);
     }
-    let (ledger, _, tenant) = Ledger::open_selected(directory, read)?;
+    let (ledger, _, tenant) = Ledger::open_selected_on(shelves, directory, read)?;
     Ok((ledger, tenant))
 }
 
@@ -136,7 +140,7 @@ pub fn verify_state_report(
     bytes: &[u8],
 ) -> Result<Verdict, ExecError> {
     let directory = state_dir(&read)?;
-    let (ledger, tenant) = existing_store(&directory, &read)?;
+    let (ledger, tenant) = existing_store(None, &directory, &read)?;
     // A report that names no key id is refused before any key is read.
     named_id(bytes)?;
     let host = reading_key(&ledger, &directory, &tenant, &read)?;
