@@ -46,8 +46,8 @@ made it the exception for no gain a consumer can feel.
   embedding guide and README show `lgwks_larry = { version = "0.0.5" }` with no
   rename.
 - The self dev-dependency that turns the `fixture` feature on for the integration
-  tests keeps one alias, named for what it carries: `larry_fixture = { package =
-  "lgwks_larry", path = ".", features = ["fixture"] }`. It is the one reason a test
+  tests is keyed by the package's own name: `lgwks_larry = { path = ".", features =
+  ["fixture"] }` (a renamed alias panics cargo-deny's krates 0.22). It is the one reason a test
   target compiles the library with `fixture` on, and a path-only self dev-dependency
   is dropped from the published manifest, so a shipped build still carries no owner
   double (larry#68).
@@ -60,8 +60,8 @@ made it the exception for no gain a consumer can feel.
   `lgwks_larry::embed`; no rename.
 - Every in-repo path is renamed; a `larry_demo` string in src, tests, benches,
   README or the embedding guide fails `tests/release_manifest.rs`.
-- The fixture feature is reachable only under `larry_fixture`, and that alias never
-  ships: a path-only self dev-dependency is dropped from the published manifest.
+- The fixture feature reaches test targets only, through the self dev-dependency, and
+  it never ships: a path-only self dev-dependency is dropped from the published manifest.
 - A crate that already renames the package (`larry = { package = "lgwks_larry" }`)
   keeps building, because the package name did not move; the target name did,
   inside 0.0.x.

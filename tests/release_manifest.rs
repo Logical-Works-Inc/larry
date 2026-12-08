@@ -150,3 +150,27 @@ fn the_library_target_is_the_package_name_and_no_source_says_the_old_demo_name()
     assert!(offenders.is_empty(), "{offenders:?} still says {needle:?}");
     Ok(())
 }
+
+/// The self dev-dependency that turns `fixture` on is keyed by the package's own name and
+/// renames nothing: cargo-deny's krates 0.22 panicked on `larry_fixture = { package = ... }`,
+/// so `cargo deny check advisories` failed on PR #936 (larry#872).
+#[test]
+fn the_self_dev_dependency_is_keyed_by_the_package_name_for_cargo_deny() -> ManifestResult {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = fs::read_to_string(root.join("Cargo.toml"))?;
+    let selves: Vec<&str> = manifest
+        .lines()
+        .filter(|line| line.contains("path = \".\""))
+        .collect();
+    assert_eq!(selves.len(), 1, "one self dev-dependency: {selves:?}");
+    for line in selves {
+        let key = line.split('=').next().map(str::trim);
+        assert_eq!(
+            key,
+            Some(env!("CARGO_PKG_NAME")),
+            "keyed by the package: {line}"
+        );
+        assert!(!line.contains("package ="), "no rename: {line}");
+    }
+    Ok(())
+}
