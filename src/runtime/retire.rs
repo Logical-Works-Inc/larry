@@ -15,11 +15,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::contracts::command::CommandKind;
 use crate::contracts::event::EventKind;
-use crate::contracts::ids::RunId;
+use crate::contracts::ids::{RunId, TenantId};
 use crate::contracts::state::RunState;
 
 use super::{Runtime, approval};
 use crate::runtime::error::RuntimeError;
+#[cfg(test)]
+#[path = "sim_budget.rs"]
+mod sim_budget;
 use crate::runtime::journal::JournalEntry;
 use crate::runtime::journal::retired::{Sealed, Tombstone};
 use crate::runtime::owner::EffectOwner;
@@ -56,14 +59,33 @@ where
         self.live
             .retain(|_, live| !gone.contains(&live.intent.run()));
         for run in &gone {
-            if let Some(held) = self.runs.remove(run)
-                && let Some(count) = self.run_counts.get_mut(&held.tenant)
-            {
-                *count = count.saturating_sub(1);
+            if let Some(held) = self.runs.remove(run) {
+                self.release_tracked_run(held.tenant);
             }
         }
         self.questions = approval::Book::rebuild(&self.journal)?;
         Ok(())
+    }
+
+    /// Gives back one tracked-run slot and, when it was the tenant's last, its
+    /// run count and budget counter.
+    ///
+    /// A tenant with no counter reads its remainder from
+    /// [`Runtime::remaining_budget`], which charges what the journal's retired
+    /// store keeps, so dropping the entry bounds the budget map by tenants
+    /// with tracked runs without giving budget back (larry#864, larry#489).
+    fn release_tracked_run(&mut self, tenant: TenantId) {
+        let left = match self.run_counts.get_mut(&tenant) {
+            Some(count) => {
+                *count = count.saturating_sub(1);
+                *count
+            }
+            None => 0,
+        };
+        if left == 0 {
+            self.run_counts.remove(&tenant);
+            self.budgets.remove(&tenant);
+        }
     }
 
     /// The tombstone of every run that can leave.

@@ -44,7 +44,7 @@ sources: [/CODEBOOK.md, larry#763]
 | `runtime::retry` | The retry decision on `lgwks_bot::retry` over `fence::effect_key` (larry#78, ADR 0017) |
 | `runtime::workspace` | The one Continue route every surface shares: the stateful coordinator, its at most 256 retry identities and the slot a Continue the owner certainly did not admit gives up (larry#846, ADR 0233); the pure types stay in `contracts::workspace`, simulated in `runtime::workspace::sim` |
 |  | the TUI front and the serve host hold one coordinator per view generation over `executor::workspace_view`'s projection of the ledger's live rows, and the absent owner admits nothing (larry#484, ADR 0258) |
-| `runtime::writers`, `runtime::retire` | Every journal writer and the run-state `advance`; `retire` picks the sealed runs a full run table, or a journal short of room, lets go (larry#489, larry#764) |
+| `runtime::writers`, `runtime::retire` | Every journal writer and the run-state `advance`; `retire` picks the sealed runs a full run table, or a journal short of room, lets go, and it drops a tenant's run count and budget counter with its last tracked run (larry#489, larry#764, larry#864), simulated in `runtime::retire::sim_budget` |
 
 ## Invariants the module map carries
 
