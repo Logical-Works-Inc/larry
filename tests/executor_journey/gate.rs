@@ -320,13 +320,23 @@ fn a_kill_between_two_model_calls_is_recovered_and_nothing_is_resent() -> TestRe
         child.kill()?;
         child.wait()?;
         mock.release_delayed();
-        assert_eq!(crate::journals(state.path(), "journal")?.len(), 1);
+        let left = crate::journals(state.path(), "journal")?;
+        assert_eq!(left.len(), 1);
+        let task = left
+            .first()
+            .and_then(|path| path.file_stem())
+            .and_then(|stem| stem.to_str())
+            .ok_or("the journal names its task")?
+            .to_owned();
         let next = task_json(origin.path(), "HEAD", r#"[["true"]]"#);
         report_of(&run_exec(state.path(), &next, None)?)?;
         assert_eq!(mock.served(), 2, "recovery sends nothing again");
-        assert_eq!(
-            crate::journals(state.path(), "recovered")?.len(),
-            1,
+        assert!(
+            crate::journals(state.path(), "recovered")?.is_empty(),
+            "the killed run's evidence is the store's row, not a file"
+        );
+        assert!(
+            crate::evidence(state.path(), &task)?.is_some(),
             "the killed run's journal restored"
         );
         Ok(())

@@ -31,9 +31,11 @@ use json_at::At;
 mod acp_agent;
 #[path = "support/acp_session.rs"]
 mod acp_session;
-use acp_session::{SESSION_POLICY, agent, operator, scripted};
+use acp_session::{SESSION_POLICY, agent, scripted};
 #[path = "acp_harbor_journey/approval.rs"]
 mod approval;
+#[path = "acp_harbor_journey/client.rs"]
+mod client;
 #[path = "support/http_wire.rs"]
 mod http_wire;
 #[path = "support/acp_large_prompt.rs"]
@@ -56,7 +58,7 @@ mod tool_calls;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{BufRead, Read, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -68,6 +70,16 @@ use origin::{TempDir, fixture};
 
 /// What every test here returns.
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+/// The recovered run-evidence rows the store under `state` keeps (larry#502, ADR 0257).
+fn recovered_evidence_rows(state: &Path) -> Result<i64, Box<dyn Error>> {
+    let store = lgwks_deps::storefront::rusqlite::Connection::open(state.join("executor.db"))?;
+    Ok(store.query_row(
+        "SELECT COUNT(*) FROM run_evidence WHERE kind = 0",
+        [],
+        |row| row.get(0),
+    )?)
+}
 
 /// Timed runs of the Harbor task.
 const SAMPLES: u64 = 16;
@@ -373,7 +385,7 @@ fn three_refused_replies_in_a_row_end_the_session() -> TestResult {
 /// A command that runs until its process group is killed, in a copy or on the
 /// host. It reads its own output socket, which only `larry` writes to, so a
 /// `larry` killed before it recorded the group still leaves nothing running.
-const WAITS: &str = r#"{"command":"cat <&1"}"#;
+pub(crate) const WAITS: &str = r#"{"command":"cat <&1"}"#;
 
 /// Sends the prompt `wait` and reads the update that says its command is running.
 fn start_waiting(acp: &mut Agent, session: &str) -> TestResult {
@@ -426,12 +438,17 @@ fn a_kill_9_mid_session_leaves_a_journal_the_next_start_recovers() -> TestResult
         let session = next.open(work.path())?;
         let (_, reply) = next.call(&prompt(2, &session, "again"))?;
         assert_eq!(*reply.at("/result/stopReason")?, "end_turn", "{reply}");
-        let recovered = fs::read_dir(state.path().join("journals"))?
+        let files = fs::read_dir(state.path().join("journals"))?
             .collect::<Result<Vec<_>, _>>()?
             .iter()
             .filter(|entry| entry.path().extension() == Some(OsStr::new("recovered")))
             .count();
-        assert_eq!(recovered, 1, "the killed session's journal was recovered");
+        assert_eq!(files, 0, "the evidence is the store's row, not a file");
+        assert_eq!(
+            recovered_evidence_rows(state.path())?,
+            1,
+            "the killed session's journal was recovered into the store"
+        );
         Ok(())
     })
 }
@@ -623,139 +640,6 @@ fn a_request_before_initialize_and_a_relative_cwd_are_refused() -> TestResult {
         assert_eq!(*relative.at("/error/code")?, -32602, "relative cwd");
         assert_eq!(mock.served(), 0, "no model call");
         assert_eq!(acp.finish()?, Some(0), "clean exit");
-        Ok(())
-    })
-}
-
-/// Writes one protocol message as its line and flushes it.
-fn send_line(out: &mut impl Write, message: &Value) -> TestResult {
-    out.write_all(format!("{message}\n").as_bytes())?;
-    Ok(out.flush()?)
-}
-
-/// Reads one protocol message from `input`.
-fn recv_line(input: &mut impl BufRead) -> TestResult<Value> {
-    let mut line = String::new();
-    if input.read_line(&mut line)? == 0 {
-        return Err("larry acp closed its output".into());
-    }
-    Ok(json::from_str(&line)?)
-}
-
-/// A client that dies mid-prompt stops the session (larry#338): closing its output
-/// makes the next reply a write fault, which cancels every live session, so the
-/// running command is killed and no further model call or command runs.
-#[test]
-fn a_client_that_dies_mid_prompt_stops_the_session() -> TestResult {
-    let (state, work) = fixture()?;
-    let replies = [
-        WAITS,
-        r#"{"command":"touch after.txt"}"#,
-        r#"{"done":"finished"}"#,
-    ];
-    mock_model::run(scripted(53, &replies), |mock| -> TestResult {
-        let env = operator(state.path(), mock, Some(SESSION_POLICY));
-        let pairs: Vec<(&str, &OsStr)> = env
-            .iter()
-            .map(|pair| (pair.0, pair.1.as_os_str()))
-            .collect();
-        let (mut child, mut stdin, mut out) = larry_child::start("acp", &pairs, Stdio::null())?;
-        send_line(
-            &mut stdin,
-            &json!({"jsonrpc":"2.0","id":0,"method":"initialize",
-                "params":{"protocolVersion":1}}),
-        )?;
-        assert_eq!(
-            *recv_line(&mut out)?.at("/result/protocolVersion")?,
-            1,
-            "version 1"
-        );
-        send_line(
-            &mut stdin,
-            &json!({"jsonrpc":"2.0","id":1,"method":"session/new",
-                "params":{"cwd":work.path().to_string_lossy(),"mcpServers":[]}}),
-        )?;
-        let opened = recv_line(&mut out)?;
-        let session = opened
-            .member("/result/sessionId")
-            .and_then(Value::as_str)
-            .ok_or("session/new names its session")?
-            .to_owned();
-        send_line(&mut stdin, &prompt(2, &session, "wait"))?;
-        loop {
-            let update = recv_line(&mut out)?;
-            if update.get("method").and_then(Value::as_str) == Some("session/request_permission") {
-                send_line(
-                    &mut stdin,
-                    &json!({"jsonrpc":"2.0","id":update.at("/id")?,
-                    "result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}),
-                )?;
-            }
-            if update
-                .member("/params/update/sessionUpdate")
-                .and_then(Value::as_str)
-                == Some("tool_call")
-            {
-                break;
-            }
-        }
-        // The client dies: its reply stream is closed, so the next update is a write
-        // fault, and its input ends here too.
-        drop(out);
-        drop(stdin);
-        child.wait()?;
-        assert_eq!(mock.served(), 1, "no model call after the client died");
-        assert!(
-            !work.path().join("after.txt").exists(),
-            "no command after the client died"
-        );
-        Ok(())
-    })
-}
-
-/// A queued second prompt never clears the running prompt's cancel (larry#338): a
-/// cancel binds to the prompt it follows, so the running session still stops.
-#[test]
-fn a_queued_prompt_does_not_clear_the_running_prompts_cancel() -> TestResult {
-    let (state, work) = fixture()?;
-    let replies = [
-        WAITS,
-        r#"{"command":"touch after.txt"}"#,
-        r#"{"done":"A done"}"#,
-    ];
-    mock_model::run(scripted(59, &replies), |mock| -> TestResult {
-        let mut console = agent(state.path(), mock, Some(SESSION_POLICY))?;
-        let handle = console.open(work.path())?;
-        console.send(&prompt(2, &handle, "wait"))?;
-        let first = console.recv()?;
-        assert_eq!(
-            *first.at("/params/update/sessionUpdate")?,
-            "tool_call",
-            "running"
-        );
-        // The cancel is meant for the running prompt.
-        console.send(&cancel(&handle))?;
-        // A second prompt for the same session queues behind it. Numbering it must
-        // not clear the running prompt's cancel.
-        console.send(&json!({"jsonrpc":"2.0","id":3,"method":"session/prompt",
-            "params":{"sessionId":handle,"prompt":[]}}))?;
-        // A cancel for a session this process never opened is read after the queued
-        // prompt, so its log line proves the reader has numbered the queued prompt.
-        console.send(&cancel("sentinel"))?;
-        console.logged("session sentinel cancel requested")?;
-        let (seen, reply) = console.until(&json!(2))?;
-        assert_eq!(mock.served(), 1, "the queued prompt made no model call");
-        assert_eq!(*reply.at("/result/stopReason")?, "cancelled", "{reply}");
-        assert_eq!(
-            kinds(&seen),
-            ["tool_call_update"],
-            "the running command ends"
-        );
-        assert!(
-            !work.path().join("after.txt").exists(),
-            "no command after the cancel"
-        );
-        assert_eq!(console.finish()?, Some(0), "end of input is a clean exit");
         Ok(())
     })
 }

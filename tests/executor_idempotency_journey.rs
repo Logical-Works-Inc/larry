@@ -40,7 +40,7 @@ use exec_cli::{
     millis, number_of, percentile, report_of, result_at, run_exec, spawn_exec, spawn_exec_in,
     spawn_larry_args, task_json, text_of,
 };
-use lgwks_deps::storefront::rusqlite::Connection;
+use lgwks_deps::storefront::rusqlite::{Connection, OptionalExtension};
 use lgwks_std::json::{self, Value};
 
 /// Latency samples the keyed journey prints, as the other journeys print theirs.
@@ -494,6 +494,19 @@ fn only_journal(state: &Path) -> Result<std::path::PathBuf, Box<dyn Error>> {
     found.pop().ok_or_else(|| "one journal is left".into())
 }
 
+/// The evidence kind the store keeps of `task_id`, if any: 0 recovered, 1 refused
+/// (ADR 0257).
+fn evidence_kind(state: &Path, task_id: &str) -> Result<Option<i64>, Box<dyn Error>> {
+    let store = Connection::open(state.join("executor.db"))?;
+    Ok(store
+        .query_row(
+            "SELECT kind FROM run_evidence WHERE task_id = ?1",
+            [task_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 #[test]
 fn a_keyed_retry_after_a_recovery_fault_runs_nothing_and_keeps_the_journal() -> TestResult {
     // larry#394. A fault that is not a refusal of the journal's bytes (here the device refuses
@@ -532,9 +545,14 @@ fn a_keyed_retry_after_a_recovery_fault_runs_nothing_and_keeps_the_journal() -> 
     let retry = report_of(&run_counted(state.path(), &document)?)?;
     assert_eq!(fs::read_to_string(&count)?, "ran\n", "nor after it clears");
     assert_eq!(
-        only_journal(state.path())?,
-        journal.with_extension("recovered"),
-        "once the fault clears the journal is recovered"
+        journal_entries(state.path())?,
+        0,
+        "once the fault clears the journal's evidence is the store's row, not a file"
+    );
+    assert_eq!(
+        evidence_kind(state.path(), text_of(&retry, "task_id")?)?,
+        Some(0),
+        "the cleared journal is recovered evidence"
     );
     assert!(
         !flag_of(&retry, "accepted")?,
@@ -566,9 +584,14 @@ fn a_keyed_retry_after_a_recovery_fault_runs_nothing_and_keeps_the_journal() -> 
         "a keyed retry of a run whose journal was refused must not run its command"
     );
     assert_eq!(
-        only_journal(damaged_state.path())?,
-        damaged_journal.with_extension("refused"),
-        "a journal whose bytes are refused is kept as refused"
+        journal_entries(damaged_state.path())?,
+        0,
+        "a journal whose bytes are refused is evidence in the store, not a file"
+    );
+    assert_eq!(
+        evidence_kind(damaged_state.path(), text_of(&answered, "task_id")?)?,
+        Some(1),
+        "the refused journal is refused evidence"
     );
     assert!(
         denial_lines(&answered)?
@@ -662,8 +685,13 @@ fn a_killed_run_with_a_key_answers_from_its_recovered_journal_and_runs_nothing()
     );
     assert_eq!(
         journal_entries(state.path())?,
-        1,
-        "the retry adds no journal of its own: only the recovered one remains"
+        0,
+        "the retry leaves no journal file: the recovered evidence is the store's row"
+    );
+    assert_eq!(
+        evidence_kind(state.path(), text_of(&retry, "task_id")?)?,
+        Some(0),
+        "the dead run's journal is recovered evidence"
     );
     assert!(
         !flag_of(&retry, "accepted")?,

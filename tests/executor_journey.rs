@@ -70,7 +70,7 @@ use exec_cli::{
 };
 use gate::brief_json;
 use held_group::{ledger_rows, spawn_held_command};
-use lgwks_deps::storefront::rusqlite::{Connection, OpenFlags};
+use lgwks_deps::storefront::rusqlite::{Connection, OpenFlags, OptionalExtension};
 use lgwks_std::seeded::Seeded;
 use read_grant::path_with;
 use tree_digest::tree_digest;
@@ -404,6 +404,28 @@ fn journals(state: &Path, ext: &str) -> Result<Vec<std::path::PathBuf>, Box<dyn 
     Ok(found)
 }
 
+/// One run's kept evidence: its kind (0 recovered, 1 refused) and the journal bytes it holds.
+type KeptEvidence = (i64, Vec<u8>);
+
+/// The evidence the store under `state` keeps of `task`, if any (larry#502, ADR 0257).
+pub(crate) fn evidence(state: &Path, task: &str) -> Result<Option<KeptEvidence>, Box<dyn Error>> {
+    let store = Connection::open(state.join("executor.db"))?;
+    Ok(store
+        .query_row(
+            "SELECT kind, journal FROM run_evidence WHERE task_id = ?1",
+            [task],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
+        )
+        .optional()?)
+}
+
+/// Drops the store's evidence of `task`, as an operator clearing a row would (larry#502).
+pub(crate) fn forget_evidence(state: &Path, task: &str) -> Result<(), Box<dyn Error>> {
+    Connection::open(state.join("executor.db"))?
+        .execute("DELETE FROM run_evidence WHERE task_id = ?1", [task])?;
+    Ok(())
+}
+
 #[test]
 fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning() -> TestResult {
     // larry#75: SIGKILL inside the task body, then a torn append on top of the
@@ -446,6 +468,11 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
         return Err(format!("the killed task leaves one journal, found {left:?}").into());
     }
     let journal = left.first().ok_or("one journal")?;
+    let task = journal
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or("the journal names its task")?
+        .to_owned();
     let whole = fs::read(journal)?;
     assert!(!whole.is_empty(), "the killed task's facts are on disk");
     let torn = whole.get(..7).ok_or("the journal holds a frame")?;
@@ -461,20 +488,22 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
         Vec::<std::path::PathBuf>::new(),
         "no journal is left running: the dead one is recovered, the new one removed"
     );
-    let recovered = journal.with_extension("recovered");
-    assert_eq!(
-        journals(state.path(), "recovered")?,
-        vec![recovered.clone()],
-        "the dead task's journal is kept as recovered"
+    assert!(
+        journals(state.path(), "recovered")?.is_empty(),
+        "the dead task's evidence is the store's row, not a file"
     );
+    let (kind, bytes) = evidence(state.path(), &task)?.ok_or("the dead task's evidence is kept")?;
+    assert_eq!(kind, 0, "the dead task's journal is recovered evidence");
     assert_eq!(
         fs::read_to_string(&marker)?,
         "ran\n",
         "the recovered task's body never runs again"
     );
 
-    // Opening it again replays cleanly: the recovery took the torn tail back.
-    let kept = Journal::open(&recovered, 4096, &keyed::journal_key(&recovered)?)?;
+    // The kept bytes replay cleanly: the recovery took the torn tail back.
+    let replay_path = scratch.path().join(format!("{task}.journal"));
+    fs::write(&replay_path, &bytes)?;
+    let kept = Journal::open(&replay_path, 4096, &keyed::journal_key(&replay_path)?)?;
     let mut folded = FoldProjection::default();
     replay(&mut folded, &kept)?;
     // Each effect is its own run (larry#768): the task's own effect completed, and the command
