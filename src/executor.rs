@@ -580,7 +580,8 @@ fn execute_prepared(
     let (ledger, seal) = (&prepared.ledger, prepared.seal());
     let tenant = prepared.tenant_text.as_str();
     let task_id = identity::run_id(task, &prepared.tenant, |former| {
-        Ok(ledger.holds_report(tenant, former)? || recovery::stands(&settings.state_dir, former)?)
+        Ok(ledger.holds_report(tenant, former)?
+            || recovery::stands(ledger, &settings.state_dir, tenant, former)?)
     })?;
     let task_digest = digest_hex(task.bytes());
     // Every clock is made before the claim, so nothing between the claim and its
