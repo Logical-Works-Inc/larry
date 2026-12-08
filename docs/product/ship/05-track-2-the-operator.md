@@ -21,7 +21,7 @@ sources: [/docs/product/SHIP.md, larry#871]
   - a tenant lists and reads its kept sealed reports with `GET /t/{tenant}/receipts` and `POST /t/{tenant}/receipts/read` (ADR 0237): PR #852, the receipt journey failed before, 203 of 203 serve, report, checklist, ADR and help tests pass on oracle with main's answer observer (ADR 0231), 10,000 asks with 0 errors, p50 14.2 ms, p99 46.9 ms,
   - peak RSS 37,856 KiB. #837 (part 3 of #90) a tenant cancels its running task with `POST /t/{tenant}/tasks/cancel` through the one withdraw fence (ADR 0262): PR #940, the cancel journey failed before,
   - 3192 of 3192 tests pass on toronto, 24 cancels p50 0.85 ms, p95 6.07 ms, p99 11.26 ms, serve peak RSS 19,848 KiB.
-- [x] #903 one consumer entry point: the installed package builds only `larry`, its help lists only user commands, the repository gates run as nextest tests, and `larry eval` and its origins leave (ADR 0260): PR #TBD, the installed binary set is only `larry` on lgwks-box, every gate and mutation test passes.
+- [x] #903 one consumer entry point: the installed package builds only `larry`, its help lists only user commands, the repository gates run as nextest tests, and `larry eval` and its origins leave (ADR 0260): PR #941, the installed binary set is only `larry` on lgwks-box, every gate and mutation test passes.
 - [ ] #91 out-of-band approval mail. Proof: an impersonated approval is refused with a typed error.
 - [ ] #115 phone surface over the runtime API (after #90). Proof: a replayed approval is refused.
 - [ ] #92 load test and Copilot Studio journey. Proof: 10,000 req/s on 1 to 2 vCPU with p50/p95/p99, error rate and peak RSS; the approval count a user sees against Copilot Studio.
