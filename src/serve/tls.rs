@@ -1,5 +1,5 @@
 //! The certificate and key `larry serve` ends TLS with (larry#505, ADR 0192), as the estate's
-//! app edge reads them (larry#930, ADR 0259).
+//! app edge reads them (larry#930, ADR 0264).
 //!
 //! Both are read once, at start, from the two paths the settings name. A file must be a regular
 //! file of at most [`MAX_PEM_BYTES`], opened without blocking, so a FIFO or a device named by

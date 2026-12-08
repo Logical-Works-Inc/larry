@@ -17,7 +17,8 @@ sources: [/CODEBOOK.md, larry#763]
 
 | Module | Owns |
 |---|---|
-| `serve`, `serve::error`, `serve::observe`, `serve::tls` | `larry serve`: the address, any one over TLS with a certificate and else loopback only (larry#505, ADR 0192; the estate's `App::serve_tls` since larry#930, ADR 0259; larry#728, ADR 0188), tenant keys, the snapshot a SIGHUP reloads, the routes on `lgwks_bot::app`, the stop signals; its typed refusals (ADR 0021, 0022, 0040); `tls` reads the certificate and key into the estate's `Tls`; |
+| `serve`, `serve::error`, `serve::observe`, `serve::tls` | `larry serve`: the address, any one over TLS with a certificate and else loopback only (larry#505, ADR 0192; the estate's `App::serve_tls` since larry#930, ADR 0264; larry#728, ADR 0188), tenant keys, the snapshot a SIGHUP reloads, |
+|  | the routes on `lgwks_bot::app`, the stop signals; its typed refusals (ADR 0021, 0022, 0040); `tls` reads the certificate and key into the estate's `Tls`; |
 |  | `serve::keys` the tenant-name rule, `serve key` minting and `serve revoke`, the key shown once and stored only as its digest (larry#89, ADR 0022, larry#210, ADR 0040) |
 |  | `observe` the event line and count for each refused bearer, each answer the app edge writes (heard through `App::observe`) and each reload, each tenant's metrics, the host's totals line and the one bounded writer thread (larry#727, larry#504, ADR 0021, 0022, 0040, 0189) |
 | `serve::requests` | the answers counted by route template and status, with the `request_seconds` histogram and the p50, p95 and p99 its buckets give, one for the host and one a tenant (larry#504) |

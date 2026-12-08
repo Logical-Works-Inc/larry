@@ -8,7 +8,7 @@
 //! so the estate's edge owns the framing, the `/t/{tenant}/...` prefix, the body
 //! ceiling, the mailboxes, the TLS session and their refusals; Larry owns the
 //! routes, the keys, the certificate and key files, the address and the stop
-//! (larry#930, ADR 0259). The authenticator does no I/O, so it reads a snapshot
+//! (larry#930, ADR 0264). The authenticator does no I/O, so it reads a snapshot
 //! of the digests; the signal watcher re-reads the store on SIGHUP and swaps it.
 //! Without a certificate a bearer key is only ever served inside this host. What
 //! the host did is said and counted by `observe` (larry#727, ADR 0189), which
@@ -346,7 +346,7 @@ impl Signals {
 /// the key store and prints one reload line, and each refused bearer, answered route and
 /// other answer of the edge, submits and receipt asks among them, prints one event line;
 /// each SIGHUP and the stop print the request totals. With a certificate the origin is
-/// `https`, and the estate's edge ends TLS (larry#930, ADR 0259).
+/// `https`, and the estate's edge ends TLS (larry#930, ADR 0264).
 ///
 /// The signal watcher is a scoped thread the scope joins before this returns. The
 /// line writer is joined too, unless its reader has stopped reading, when the process

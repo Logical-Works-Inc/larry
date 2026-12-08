@@ -1,8 +1,8 @@
 ---
 type: ADR
-title: "ADR 0259: the estate ends larry serve's TLS"
+title: "ADR 0264: the estate ends larry serve's TLS"
 description: Why larry serve's TLS moves from a front and a direct rustls edge onto lgwks_bot 11's App::serve_tls, and the numbers before and after.
-resource: /docs/adr/0259-the-estate-terminates-serve-tls.md
+resource: /docs/adr/0264-the-estate-terminates-serve-tls.md
 tags: [larry, adr, serve, tls, lgwks-bot, dependencies]
 generated: {by: claude-code, at: 2026-12-08}
 verified: {by: claude-code, method: serve_journey tls and non-loopback tests, cargo tree and timed fresh-target builds on Oracle, 2026-12-08}
@@ -11,9 +11,11 @@ stale_after: 2027-03-08
 sources: [larry#930, larry#505, larry#932, logicalworks-crates#1042, logicalworks-crates#1179, docs/adr/0192-serve-terminates-tls-in-process.md]
 ---
 
-# 0259: the estate ends larry serve's TLS
+# 0264: the estate ends larry serve's TLS
 
-Status: accepted, 2026-12-08 (larry#930). Supersedes ADR 0192.
+Status: accepted by the Director, 2026-12-08 (larry#930). Supersedes ADR 0192.
+Approved-By: AskUserQuestion d47124da-eb64-4dab-8432-2ff044a424eb/toolu_01AN2WKqqwnqAMarkXBgLU27
+Director answer: "Accept (Recommended)"
 
 ## Context
 

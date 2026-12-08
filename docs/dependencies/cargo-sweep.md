@@ -35,7 +35,7 @@ owns nothing; any other crate only with a `gap` issue on its manifest line. Labe
 | the tree without the edge measured 230.8 s on 214 crates the same day |  |  |  | p99 356.1 ms per check over the root's `src` and `tests` (ADR 0061) |
 | Larry shipped pins 5.0.0 / 10.0.3 / 6.1.1 / 8.0.0, fresh target on Toronto, 2026-11-26 | 217 | 124.94 s | 666.4 MiB (682,440 KiB) | resolves; `lgwks-box` cache enabled |
 | Larry shipped pins 5.1.0 / 10.0.3 / 6.1.1 / 8.0.0 (larry#510, ADR 0170), fresh target on Toronto, 2026-11-28 | 217 | 515.95 s at load 27 on 8 cores, not comparable with the row above | 1,322 MiB (1,353,936 KiB) | resolves; the lock moves `lgwks_std` and `ureq` (3.5.2) and adds no crate |
-| Larry pins 6.0.0 / 11.0.0 / 6.1.2 / 9.2.0 with TLS on the estate edge (larry#930, ADR 0259), fresh target on Oracle, 2026-12-08 | 185 (224 at 1789fd18, the drop is the third-party ECS) | 46.47 s; 65.08 s with the direct `rustls` edge still there, both at different loads, so the walls do not compare | 1,181,464 KiB | resolves; the direct `rustls` edge added no crate (ureq already pulled it) |
+| Larry pins 6.0.0 / 11.0.0 / 6.1.2 / 9.2.0 with TLS on the estate edge (larry#930, ADR 0264), fresh target on Oracle, 2026-12-08 | 185 (224 at 1789fd18, the drop is the third-party ECS) | 46.47 s; 65.08 s with the direct `rustls` edge still there, both at different loads, so the walls do not compare | 1,181,464 KiB | resolves; the direct `rustls` edge added no crate (ureq already pulled it) |
 
 Method: `lgwks-box cargo tree --workspace --locked -e normal --prefix none | sort -u | wc -l` printed 217.
 `lgwks-box sh -lc 'fresh=$(mktemp -d /tmp/larry-217-after.XXXXXX); /usr/bin/time -f "elapsed_seconds=%e peak_rss_kib=%M" cargo build --bins --locked --target-dir "$fresh"'`
@@ -59,7 +59,7 @@ printed `elapsed_seconds=124.94 peak_rss_kib=682440` on Toronto with the box cac
 | Prompt-injection screen (larry#37) | `lgwks_deps` `llm-guard` | a classifier of our own first |
 | Rerank port (larry#53) | `lgwks_deps` `ml-candle`, `ml-tokenizers` | Python reranker: banned |
 | Terminal UI (larry#239, ADR 0045) | Larry's own cell frame on `crossterm` =0.29.0 and `unicode-width` =0.2.3, gap crates#1067 | AppCUI: bold lost its colour, 82 crates; cursive, iocraft, ratatui: see ADR 0045 |
-| HTTP routes, body, tenant bounds and inbound TLS (larry#88, #505) | `lgwks_bot::app` (axum through `lgwks_deps`), ADR 0021; TLS is the estate's `App::serve_tls` behind `lgwks_bot`'s `tls` feature (crates#1042, ADR 0107), which replaced Larry's own front and its direct `rustls` edge (larry#930, ADR 0259) | Loco: +135 crates with every feature off (1.3.1), a second edge; a TLS reverse proxy: the bearer key leaves Larry in clear |
+| HTTP routes, body, tenant bounds and inbound TLS (larry#88, #505) | `lgwks_bot::app` (axum through `lgwks_deps`), ADR 0021; TLS is `App::serve_tls` (`lgwks_bot` `tls` feature, crates#1042, ADR 0107); it replaced Larry's front and `rustls` edge (larry#930, ADR 0264) | Loco: +135 crates with every feature off (1.3.1), a second edge; a TLS reverse proxy: the bearer key leaves Larry in clear |
 | Human sign-in, password hashing, magic links | **planned (#89)**: Loco `auth` | estate owns none yet |
 | Approval mail, out-of-band checks (larry#41) | **planned (#91)**: Loco mailers (lettre) | estate owns none yet |
 | Side jobs (mail fan-out, digests) | **planned (#91)**: Loco workers | effects: never, they stay on the journal |

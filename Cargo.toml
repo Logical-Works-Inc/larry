@@ -57,7 +57,7 @@ lgwks_std = { version = "=6.0.0", default-features = false }
 # ADR 0021), which pulls `script` and with it the tick, and `signal` for its drain. 11.0.0 is
 # the newest release: its tick owns its state and drops the third-party ECS, and it adds
 # `App::serve_tls`, `Tls::from_pem` and `TlsRefusal` behind `tls` (crates#1042, ADR 0107), which
-# larry#930 serves with (ADR 0259); 10.1.0 added `App::observe` (crates#1177, larry#504), 10.0.2
+# larry#930 serves with (ADR 0264); 10.1.0 added `App::observe` (crates#1177, larry#504), 10.0.2
 # made one Darwin temp scan per machine (crates#1130), 10.0.0 raised the Landlock allowlist to
 # 4,096 rules (crates#1114), and 8.3.0 (larry#187) added `RecordJournal::admits` and
 # `RecordProjection::admit` (crates#898, #905, #906), which larry#90 builds on.
@@ -101,7 +101,7 @@ lgwks_std = { workspace = true, features = ["json", "http", "process", "hash", "
 # the estate lacks are logicalworks-crates#1075.
 # `wire` carries `runtime::journal::RecordJournal`, the journal's file (larry#75, ADR 0023).
 # `tls` makes the app edge end `larry serve`'s TLS through `App::serve_tls` and `Tls::from_pem`
-# (larry#930, ADR 0259), so no direct `rustls` edge is left.
+# (larry#930, ADR 0264), so no direct `rustls` edge is left.
 lgwks_bot = { workspace = true, features = ["edge", "signal", "process", "wire", "tls"] }
 lgwks_deps = { workspace = true, features = ["sqlite"] }
 # The one Rust reader of `larry governance`'s temp-path rule (larry#293, ADR 0061): the crate's
