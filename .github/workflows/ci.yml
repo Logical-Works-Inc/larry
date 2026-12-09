@@ -320,7 +320,7 @@ jobs:
       - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' && steps.nextest.outcome == 'success' }}
         run: cargo nextest run --locked -p lgwks_larry --test it -E 'test(/^e2e_journey::/)'
       - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' && steps.nextest.outcome != 'success' }}
-        run: cargo test --locked -p lgwks_larry --test it -- e2e_journey::
+        run: cargo test --locked -p lgwks_larry --test it -- 'e2e_journey::'
       # The probes print p50/p95/p99 and peak RSS; a passing test's output is
       # captured, so they run again uncaptured for the log (same build).
       - name: Print the journey probes
