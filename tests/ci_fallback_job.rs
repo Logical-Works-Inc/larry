@@ -262,8 +262,8 @@ fn the_mutants_lane_passes_a_diff_with_no_rust_lines() -> Check {
 fn the_mutants_lane_caps_its_shards_and_bounds_each_one() -> Check {
     let text = workflow("mutants.yml")?;
     assert!(
-        text.contains("MUTANTS_MAX_SHARDS: 96") && text.contains("MUTANTS_SHARD_CAPACITY: 3"),
-        "the matrix is capped at 96 shards of at most 3 mutants each"
+        text.contains("MUTANTS_MAX_SHARDS: 30") && text.contains("MUTANTS_SHARD_CAPACITY: 10"),
+        "the matrix is capped at 30 shards of at most 10 mutants each"
     );
     let plan = job(&text, "plan")?;
     assert!(
