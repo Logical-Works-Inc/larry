@@ -19,11 +19,19 @@ test-group = "governance-latency"
 # Source: <https://nexte.st/docs/machine-readable/junit/>.
 [profile.ci]
 fail-fast = false
+default-filter = "not test(cannot_re_tenant_an_intent)"
 
 [profile.ci.junit]
 path = "junit.xml"
 store-success-output = false
 store-failure-output = true
+
+# The compile-fail proof on `EffectIntent` runs cargo's doc tests inside the test: 150 s of the 217 s
+# hosted run beside the whole suite, so CI runs it alone after the suite (larry#945). Local runs keep it
+# in the default profile.
+[profile.ci-doc]
+fail-fast = false
+default-filter = "test(cannot_re_tenant_an_intent)"
 
 # Each test here took 9 s or more under the full suite's load (larry#415), so it starts first and
 # finishes under the short tests; before, the 100,000-run runtime sims started last. Toronto, 8

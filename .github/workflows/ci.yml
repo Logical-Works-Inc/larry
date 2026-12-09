@@ -193,6 +193,11 @@ jobs:
           tool: nextest@0.9.152
       - if: ${{ needs.keys.outputs.test-hit != 'true' && steps.nextest.outcome == 'success' }}
         run: cargo nextest run --workspace --locked --profile ci
+      # The one test that runs cargo's doc tests inside the suite took 150 s of the 217 s run
+      # under the suite's load (run 48235918), so it runs alone after it, in the same target
+      # directory; a red proof ends the job red like any other step.
+      - if: ${{ needs.keys.outputs.test-hit != 'true' && steps.nextest.outcome == 'success' }}
+        run: cargo nextest run --workspace --locked --profile ci-doc
       - if: ${{ needs.keys.outputs.test-hit != 'true' && steps.nextest.outcome != 'success' }}
         run: cargo test --workspace --all-targets --locked
       - if: ${{ always() && needs.keys.outputs.test-hit != 'true' }}

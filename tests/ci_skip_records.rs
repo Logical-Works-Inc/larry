@@ -249,3 +249,29 @@ fn the_report_checks_read_the_one_run_and_fail_closed() -> Check {
     );
     Ok(())
 }
+
+/// Requirement (larry#945, ADR 0265): the one test that runs cargo's doc tests inside the suite
+/// left the `ci` profile's run, where it took 150 s of 217 s (run 48235918), and runs alone after
+/// it in the same job, so the report holds every other test and a red proof ends the job red.
+/// The two profiles' filters name the same test, one excluding it and one selecting it.
+#[test]
+fn the_doc_proof_runs_alone_after_the_suite_in_the_same_job() -> Check {
+    let text = workflow("ci.yml")?;
+    let body = job(&text, "test")?;
+    let suite = "run: cargo nextest run --workspace --locked --profile ci\n";
+    let proof = "run: cargo nextest run --workspace --locked --profile ci-doc\n";
+    let (suite_at, proof_at) = (body.find(suite), body.find(proof));
+    assert!(
+        matches!((suite_at, proof_at), (Some(before), Some(after)) if before < after),
+        "the doc proof runs after the suite, in the test job"
+    );
+    let config = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/nextest.toml"),
+    )?;
+    assert!(
+        config.contains("default-filter = \"not test(cannot_re_tenant_an_intent)\"")
+            && config.contains("default-filter = \"test(cannot_re_tenant_an_intent)\""),
+        "one profile leaves the doc proof out and the other runs only it"
+    );
+    Ok(())
+}
