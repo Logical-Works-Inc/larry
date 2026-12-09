@@ -12,8 +12,7 @@ use std::process::Output;
 use super::brief_json;
 use super::exec_cli::{TestResult, fixture, spawn_larry_args};
 
-#[path = "route_key.rs"]
-mod route_key;
+use crate::route_key;
 
 /// Runs `larry route <args>` on the state directory.
 fn route(state: &Path, args: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {

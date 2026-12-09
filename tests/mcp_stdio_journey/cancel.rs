@@ -7,12 +7,13 @@
 //! connection for its whole run: no ping, no cancel, no second task. Every
 //! case drives the shipped binary against the seeded mock model endpoint.
 
+use super::mcp_task::{briefed, connected, operator, provision};
+use super::{percentile, workspaces};
 use crate::deadline::{PATIENCE, await_group_exit, await_retrying};
 use crate::json_at::At;
 use crate::mcp_support::{Session, TestResult};
-use crate::mcp_task::{briefed, connected, operator, provision};
 use crate::mock_model::{self, Config, Fault, Handle};
-use crate::{origin, percentile, ps, workspaces};
+use crate::{origin, ps};
 use lgwks_deps::storefront::rusqlite::{self, Connection, OpenFlags};
 use lgwks_std::json::{self, Value, json};
 use std::io::Write as _;

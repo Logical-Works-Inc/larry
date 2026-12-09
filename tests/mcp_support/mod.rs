@@ -4,8 +4,7 @@
 //! JSON-RPC message per line on the child's stdin and stdout). Every suite
 //! speaks to the real binary through its public interface and nothing else.
 
-#[path = "../support/larry_child.rs"]
-mod larry_child;
+use crate::larry_child;
 
 use lgwks_std::json::{self, Value};
 use std::ffi::OsStr;
@@ -17,8 +16,7 @@ use crate::larry_guard::Larry;
 /// A fallible test step; failures propagate instead of panicking.
 pub(crate) type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
-#[path = "../support/rng.rs"]
-mod rng;
+use crate::rng;
 pub(crate) use rng::Rng;
 
 /// One running `larry mcp` process and its two pipes.

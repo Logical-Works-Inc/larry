@@ -1,6 +1,6 @@
 //! Seeded E63 proposals try to turn model-authored security claims into authority.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};

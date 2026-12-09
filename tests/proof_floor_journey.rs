@@ -10,18 +10,9 @@
 //! counts, a proof member Larry does not run is refused by name, a run under the floor is
 //! sealed rejected naming it, and a floor binds only its own tenant and repo.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/json_at.rs"]
-mod json_at;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/origin.rs"]
-mod origin;
+use crate::json_at;
+use crate::larry_cli;
+use crate::origin;
 
 use std::error::Error;
 use std::ffi::OsStr;

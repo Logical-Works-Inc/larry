@@ -3,10 +3,9 @@
 //! bound and asserts the same counts plus the caller-visible admission,
 //! backpressure or refusal the bound produces.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use std::collections::BTreeSet;
 

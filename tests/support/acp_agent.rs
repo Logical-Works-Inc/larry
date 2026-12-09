@@ -14,9 +14,9 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 
 use lgwks_std::json::{self, Value, json};
 
+use super::larry_child;
 use crate::journal_key;
 use crate::json_at::At;
-use crate::larry_child;
 use crate::larry_guard::Larry;
 
 use crate::coverage::forward;

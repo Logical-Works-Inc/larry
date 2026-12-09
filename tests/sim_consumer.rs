@@ -2,10 +2,9 @@
 //! Every test drives the real consumer surface twice from one seed and
 //! asserts the same drained counts plus the caller-visible page or refusal.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::command::CommandAcceptance;
 use lgwks_larry::contracts::effect::ReconciliationStrategy;

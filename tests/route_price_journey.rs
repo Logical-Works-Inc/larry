@@ -10,24 +10,15 @@
 //! bumps, and a bad price or an unknown id is a typed refusal that changes
 //! nothing.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
-#[path = "support/journal_key.rs"]
-mod journal_key;
+use crate::route_key;
 
-#[path = "support/route_key.rs"]
-mod route_key;
-
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::temp_dir;
 use temp_dir::TempDir;
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/route_spawn.rs"]
-mod route_spawn;
+use crate::route_spawn;
 use route_spawn::{larry_route, stderr_of};
 
 use lgwks_std::json::{self, Value};

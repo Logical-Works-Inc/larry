@@ -12,18 +12,10 @@
 //! directory (tenant) is untrusted; the key survives a kill -9 of the executor;
 //! and an offline verifier needs only the printed public key.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/exec_cli.rs"]
-mod exec_cli;
+use crate::exec_cli;
 #[path = "receipt_journey/jcs.rs"]
 mod jcs;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/read_grant.rs"]
-mod read_grant;
+use crate::read_grant;
 
 use std::error::Error;
 use std::ffi::OsStr;

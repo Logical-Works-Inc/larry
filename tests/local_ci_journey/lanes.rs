@@ -11,8 +11,8 @@ use std::fs;
 use lgwks_std::json::{self, Value, json};
 use lgwks_std::seeded::Seeded;
 
-use crate::Check;
-use crate::rig::{LANES, Rig, attests, entries, exactly, lane_log, lanes_run, ok_line, whole_run};
+use super::Check;
+use super::rig::{LANES, Rig, attests, entries, exactly, lane_log, lanes_run, ok_line, whole_run};
 
 /// Seeds the red-lane simulation runs.
 const SEEDS: u64 = 48;

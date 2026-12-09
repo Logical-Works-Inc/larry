@@ -2,10 +2,9 @@
 //! Every test drives the real `Runtime` twice from one seed and asserts the
 //! same journal fingerprint plus the caller-visible report values.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::authority::{Grant, Scope};
 use lgwks_larry::contracts::effect::{EffectOutcome, ReconciliationStrategy, TerminalDisposition};

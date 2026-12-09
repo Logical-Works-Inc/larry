@@ -4,10 +4,9 @@
 //! fence's generations and asserts the same fingerprint plus the
 //! caller-visible admission or refusal the generation produces.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
 use lgwks_larry::contracts::effect::ReconciliationStrategy;

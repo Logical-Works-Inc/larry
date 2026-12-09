@@ -10,9 +10,9 @@ use std::path::Path;
 
 use lgwks_larry::executor::routes;
 
+use super::mcp_task::{briefed, submit};
 use crate::json_at::At;
 use crate::mcp_support::{Session, TestResult};
-use crate::mcp_task::{briefed, submit};
 use crate::route_key::key_env;
 
 /// Stores `url` as the default route of `state`'s tenant and names its key variable.

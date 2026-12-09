@@ -10,12 +10,12 @@ use std::fs;
 use std::io::{self, Read};
 use std::process::{Command, Stdio};
 
-use crate::Check;
-use crate::origin::{TempDir, git_command};
-use crate::rig::{
+use super::Check;
+use super::rig::{
     ASK_BRANCH, ASK_HEAD, ASK_ROOT, Held, LANES, RECEIPT, Rig, attests, entries, exactly, lane_log,
     whole_run,
 };
+use crate::origin::{TempDir, git_command};
 
 /// The refusal of a log whose reader is gone.
 const BROKEN_LOG: &str = "local-ci: log unwritable: Broken pipe (os error 32)\n";

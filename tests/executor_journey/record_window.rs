@@ -14,11 +14,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use lgwks_deps::storefront::rusqlite::Connection;
 
+use super::held_group::ledger_rows;
 use crate::exec_cli::deadline::{PATIENCE, await_fifo_writer, await_until};
 use crate::exec_cli::{
     TempDir, TestResult, fixture, make_fifo, report_of, run_exec, spawn_larry_args, task_json,
 };
-use crate::held_group::ledger_rows;
 
 /// Every process whose command line holds `marker`.
 fn marked(marker: &str) -> Result<Vec<String>, Box<dyn Error>> {

@@ -13,17 +13,7 @@
 //! Every run drives the shipped binary with a cleared environment against the
 //! seeded mock endpoint, so no test makes a paid model call.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-
-#[path = "support/route_journey.rs"]
-mod route_journey;
+use crate::route_journey;
 
 use std::error::Error;
 use std::ffi::OsStr;

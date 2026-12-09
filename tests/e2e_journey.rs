@@ -10,44 +10,30 @@
 mod asking;
 #[path = "e2e_journey/confine_default.rs"]
 mod confine_default;
-#[path = "support/coverage.rs"]
-mod coverage;
+use crate::coverage;
 #[path = "e2e_journey/edit.rs"]
 mod edit;
-#[path = "support/http_wire.rs"]
-mod http_wire;
 #[path = "e2e_journey/init.rs"]
 mod init;
 #[path = "e2e_journey/input.rs"]
 mod input;
-#[path = "support/journal_key.rs"]
-mod journal_key;
 #[path = "support/journey.rs"]
 mod journey;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
 #[path = "e2e_journey/mcp.rs"]
 mod mcp;
-#[path = "support/mock_model.rs"]
-mod mock_model;
-#[path = "support/origin.rs"]
-mod origin;
+use crate::mock_model;
+use crate::origin;
 #[path = "e2e_journey/pane.rs"]
 mod pane;
 #[path = "e2e_journey/probes.rs"]
 mod probes;
-#[path = "support/ps.rs"]
-mod ps;
+use crate::ps;
 #[path = "support/pty.rs"]
 mod pty;
 #[path = "e2e_journey/quit.rs"]
 mod quit;
 #[path = "e2e_journey/read.rs"]
 mod read;
-#[path = "support/sealed_report.rs"]
-mod sealed_report;
 #[path = "e2e_journey/sessions.rs"]
 mod sessions;
 #[path = "e2e_journey/skills.rs"]

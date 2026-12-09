@@ -1,0 +1,202 @@
+//! The one integration binary of the package (larry#945, ADR 0265): every `tests/<name>.rs` is
+//! a module of it, so the package links one test binary where it linked one for each file.
+//! A new top-level `tests/*.rs` is declared here; `tests/it_root.rs` refuses an orphan.
+
+#[path = "support/admitted.rs"]
+mod admitted;
+#[path = "support/atomic.rs"]
+mod atomic;
+#[path = "support/coverage.rs"]
+mod coverage;
+#[path = "support/deadline.rs"]
+mod deadline;
+#[path = "mcp_support/eras.rs"]
+mod eras;
+#[path = "support/exec_cli.rs"]
+mod exec_cli;
+mod fence_kit;
+#[path = "support/governed_whole.rs"]
+mod governed_whole;
+#[path = "support/http_wire.rs"]
+mod http_wire;
+#[path = "support/journal_key.rs"]
+mod journal_key;
+#[path = "support/json_at.rs"]
+mod json_at;
+#[path = "support/larry_child.rs"]
+mod larry_child;
+#[path = "support/larry_cli.rs"]
+mod larry_cli;
+#[path = "support/larry_guard.rs"]
+mod larry_guard;
+mod mcp_support;
+#[path = "support/mock_model.rs"]
+mod mock_model;
+#[path = "support/mutants_case.rs"]
+mod mutants_case;
+mod older_record;
+#[path = "support/origin.rs"]
+mod origin;
+#[path = "support/ps.rs"]
+mod ps;
+#[path = "support/read_grant.rs"]
+mod read_grant;
+#[path = "support/rng.rs"]
+mod rng;
+#[path = "support/route_cli.rs"]
+mod route_cli;
+#[path = "support/route_journey.rs"]
+mod route_journey;
+#[path = "support/route_key.rs"]
+mod route_key;
+#[path = "support/route_spawn.rs"]
+mod route_spawn;
+#[path = "support/route_tenant.rs"]
+mod route_tenant;
+#[path = "support/rss.rs"]
+mod rss;
+#[path = "support/rust_files.rs"]
+mod rust_files;
+#[path = "mcp_support/schema.rs"]
+mod schema;
+#[path = "support/sealed_report.rs"]
+mod sealed_report;
+#[path = "sim_kit/seed.rs"]
+mod seed;
+#[path = "support/serve_cli.rs"]
+mod serve_cli;
+mod sim_kit;
+#[path = "../src/sim_lanes.rs"]
+mod sim_lanes;
+mod support;
+#[path = "support/temp_dir.rs"]
+mod temp_dir;
+#[path = "support/tree_digest.rs"]
+mod tree_digest;
+
+mod acp_harbor_journey;
+mod adr_numbers;
+mod adversarial_coverage;
+mod borrowed_decode;
+mod ci_fallback_job;
+mod ci_skip_records;
+mod cli_help_journey;
+mod code_journey;
+mod cold_build_profile;
+mod comment_voice;
+mod construction;
+mod coverage_forward;
+mod decode_constructors;
+mod demo;
+mod demo_journey;
+mod deps_register;
+mod determinism;
+mod e2e_journey;
+mod e30_questions;
+mod e35_consumer;
+mod e47_protocol;
+mod e63_forged_claims;
+mod e65_display_binding;
+mod embed_docs;
+mod errors;
+mod estate_surface;
+mod eval_journey;
+mod executor_fence_journey;
+mod executor_idempotency_journey;
+mod executor_journey;
+mod executor_leftovers_journey;
+mod executor_policy_journey;
+mod executor_withdraw_journey;
+mod fence;
+mod fence_recovery;
+mod governance_journey;
+mod hostile_input;
+mod invariant_cites;
+mod issue_link_job;
+mod it_root;
+mod journal_key_hygiene;
+mod junit_journey;
+mod legacy_route_journey;
+mod lifecycle;
+mod local_ci_journey;
+mod mcp_stdio_journey;
+mod model_cli_journey;
+mod mutants_hostile_journey;
+mod mutants_paged_journey;
+mod mutants_verdict_journey;
+mod nextest_priority;
+mod open_work_cost;
+mod proof_floor_journey;
+mod provider_kinds_journey;
+mod receipt_journey;
+mod receipt_seed_journey;
+mod release_manifest;
+mod replay_expiry;
+mod replay_pinned;
+mod route_cli_journey;
+mod route_kind_journey;
+mod route_price_journey;
+mod route_select_journey;
+mod secondary_fault_journey;
+mod serve_journey;
+mod ship_checklist;
+mod sim_auth_owner;
+mod sim_boundary_authority;
+mod sim_bounds;
+mod sim_budget;
+mod sim_budget_restore;
+mod sim_cancel;
+mod sim_code_sandbox;
+mod sim_consumer;
+mod sim_coverage_admission;
+mod sim_coverage_approval;
+mod sim_coverage_boundary;
+mod sim_coverage_projection;
+mod sim_crash_restore;
+mod sim_denials;
+mod sim_digests;
+mod sim_duplicate_operation;
+mod sim_duplicates;
+mod sim_epochs;
+mod sim_error_derive;
+mod sim_exec_gate;
+mod sim_fence;
+mod sim_fixture;
+mod sim_forged_restore;
+mod sim_ids;
+mod sim_journal_quota;
+mod sim_junit_reports;
+mod sim_keyed_journal;
+mod sim_large_payload;
+mod sim_legacy_digests;
+mod sim_lifecycle;
+mod sim_mcp_compat;
+mod sim_mcp_protocol;
+mod sim_mcp_stateless;
+mod sim_mcp_stdio;
+mod sim_mock_model;
+mod sim_model_budget;
+mod sim_model_client;
+mod sim_multitenant;
+mod sim_no_scope;
+mod sim_one_door;
+mod sim_payload_digest;
+mod sim_principal_proof;
+mod sim_reconcile;
+mod sim_renewed_lease;
+mod sim_replay;
+mod sim_rerank_faults;
+mod sim_retry_window;
+mod sim_route_price;
+mod sim_route_resolve;
+mod sim_route_table;
+mod sim_runtime_lifetime;
+mod sim_runtime_settings;
+mod sim_sealed_intent;
+mod sim_serve;
+mod sim_serve_hostile;
+mod sim_tenant_caps;
+mod sim_tick_work;
+mod tenant_keys_journey;
+mod tick_refusals;
+mod workspace;

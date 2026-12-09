@@ -7,7 +7,7 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::path::Path;
 
-use crate::acp_agent::Agent;
+use super::acp_agent::Agent;
 use crate::mock_model::{Config, Handle};
 
 /// Every scope a session needs, `model.command` among them: what an operator

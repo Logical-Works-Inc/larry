@@ -7,10 +7,9 @@
 //! (bounded catch-up), D21/D43 (the owner boundary), larry#68 (test doubles
 //! never ship) and CWE-20, CWE-639 (forged binding).
 
-mod support;
+use crate::support;
 
-#[path = "support/atomic.rs"]
-mod atomic;
+use crate::atomic;
 
 use std::time::{Duration, SystemTime};
 
@@ -33,7 +32,7 @@ use lgwks_larry::runtime::journal::JournalEntry;
 use lgwks_larry::runtime::owner::EffectOwner;
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::projection::FoldProjection;
-use support::admitted::{self, admitted};
+use support::admitted::admitted;
 use support::{
     Client, clock, command_id, epoch, operation, proposal, run, runtime, settings, submit, tenant,
 };

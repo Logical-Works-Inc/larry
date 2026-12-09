@@ -11,20 +11,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/deadline.rs"]
-mod deadline;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/origin.rs"]
-mod origin;
-#[path = "support/sealed_report.rs"]
-mod sealed_report;
+use crate::deadline;
+use crate::larry_cli;
+use crate::larry_guard;
+use crate::origin;
+use crate::sealed_report;
 
 use deadline::{await_fifo_writer, await_group_exit};
 use larry_cli::{spawn_larry_args, stderr_of};

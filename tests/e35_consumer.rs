@@ -6,7 +6,7 @@
 mod sim_e35;
 
 /// The client of the runtime's one ingress.
-mod support;
+use crate::support;
 
 use std::collections::BTreeMap;
 use std::time::SystemTime;

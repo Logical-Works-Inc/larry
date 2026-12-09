@@ -7,6 +7,7 @@
 //! readers of the governor, a session's file read (`executor::edit`, larry#606) and the read
 //! of a brief's files (`executor::author`, larry#617) call this one, so the rule has one home.
 
+use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Component, Path};
@@ -32,6 +33,19 @@ pub(crate) enum ReadFault {
     },
     /// The operating system refused the metadata call or the read.
     Unreadable(io::Error),
+}
+
+impl fmt::Display for ReadFault {
+    /// The refusal in words, to follow the path it names (`larry junit`, larry#945).
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Missing(ref cause) => write!(out, "is missing: {cause}"),
+            Self::Symlink => out.write_str("is a symbolic link or lies under one"),
+            Self::NotRegular { .. } => out.write_str("is not a regular file"),
+            Self::TooLarge { bytes } => write!(out, "holds {bytes} bytes, past its byte bound"),
+            Self::Unreadable(ref cause) => write!(out, "cannot be read: {cause}"),
+        }
+    }
 }
 
 /// Reads at most `limit` bytes of the regular file at `relative` under `root`.

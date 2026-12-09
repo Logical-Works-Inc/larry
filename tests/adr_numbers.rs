@@ -10,8 +10,7 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[path = "support/governed_whole.rs"]
-mod governed_whole;
+use crate::governed_whole;
 
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -22,8 +21,7 @@ const ADR_DIR: &str = "docs/adr";
 const MAX_ADRS: usize = 10_000;
 /// More bytes than this in one ADR is refused before it is read.
 const MAX_ADR_BYTES: u64 = 2 * 1024 * 1024;
-#[path = "support/rust_files.rs"]
-mod rust_files;
+use crate::rust_files;
 
 /// The four-digit number of an ADR file name `NNNN-slug.md`, or `None` for any other name.
 fn adr_number(file: &str) -> Option<&str> {

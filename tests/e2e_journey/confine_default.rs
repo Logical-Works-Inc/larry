@@ -16,10 +16,10 @@ use std::time::{Duration, Instant};
 
 use lgwks_std::json::{self, Value};
 
+use super::pty::Journey;
 use crate::larry_cli::{spawn_larry_args, stderr_of};
 use crate::larry_guard::Larry;
 use crate::origin::{TempDir, fixture};
-use crate::pty::Journey;
 use crate::sealed_report::{denial_lines, flag_of, report_of};
 
 /// The bytes of the key a command must never read.
