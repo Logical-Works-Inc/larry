@@ -4,7 +4,7 @@
 //! typed at the door and, from a restored pending set, at the reduce; one tenant's refusal
 //! costs another nothing, and a recorded reservation that names no scope does not restore.
 
-mod support;
+use crate::support;
 
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::Command;

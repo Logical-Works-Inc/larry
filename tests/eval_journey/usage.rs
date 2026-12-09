@@ -4,7 +4,7 @@
 //! tokens the gateway reported, and a session whose model call is refused is scored as
 //! the arm's refusal with a clean reason, never as a rejection or a stopped arm.
 
-use crate::eval_arm::{FLASH, TestResult, number, operator, origins_left, score_arm, task};
+use super::eval_arm::{FLASH, TestResult, number, operator, origins_left, score_arm, task};
 use crate::json_at::At;
 use crate::mock_model::{Config, Fault, Handle, hostile_message};
 use crate::temp_dir::TempDir;

@@ -17,11 +17,9 @@ mod lanes;
 #[path = "local_ci_journey/rig.rs"]
 mod rig;
 
-#[path = "support/origin.rs"]
-mod origin;
+use crate::origin;
 
-#[path = "support/coverage.rs"]
-mod coverage;
+use crate::coverage;
 
 use std::ffi::OsStr;
 use std::fs;

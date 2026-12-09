@@ -13,14 +13,7 @@
 //! trace hash; and many keyed tenants at once, two of them on one path, are each
 //! answered as themselves with no cross-talk.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/serve_cli.rs"]
-mod serve_cli;
+use crate::serve_cli;
 
 use std::error::Error;
 use std::path::Path;
@@ -33,8 +26,6 @@ use serve_cli::{
 };
 
 // The temp guard `serve_cli` hands out; a binary declares it once, at its root.
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;

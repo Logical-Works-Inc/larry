@@ -2,8 +2,7 @@
 //! CWE-502 (deserialization of untrusted data) and CWE-345 (insufficient verification of
 //! data authenticity): a stored digest is a claim, so every decode derives it again.
 
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};

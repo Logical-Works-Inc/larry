@@ -18,8 +18,7 @@ use std::time::{Duration, Instant};
 /// Failures propagate instead of panicking.
 pub(crate) type Journey<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-#[path = "deadline.rs"]
-pub(crate) mod deadline;
+pub(crate) use crate::deadline;
 
 use crate::coverage::forward as forward_profile;
 use crate::journal_key;

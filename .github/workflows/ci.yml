@@ -14,137 +14,327 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Builds once, runs once, skips what already passed (larry#945, ADR 0265). `test` builds the
+# suite and runs every test of it under nextest's `ci` profile, which writes one JUnit report.
+# `simulation` and `e2e/journey` keep their check names and read that report (`larry junit
+# check`) instead of building and running their tests again. A row whose inputs already passed
+# on main does not run: `keys` hashes each class's inputs and looks the record up, and only a
+# passing row on a push to main writes one. Each skipped job still ends success under its own
+# name, and a missing record, a failed lookup or an empty key runs the row. Every job runs on a
+# GitHub-hosted image: this repository is public, so no job names the self-hosted Mac (larry#116).
+
 jobs:
+  # One key per class of job, from the tracked files each class is built from. A path no class
+  # lists as irrelevant is an input to every class, and this file is an input to all of them.
+  keys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.keys.outputs.build }}
+      suite: ${{ steps.keys.outputs.suite }}
+      lock: ${{ steps.keys.outputs.lock }}
+      lint-hit: ${{ steps.lint.outputs.cache-hit }}
+      rerank-hit: ${{ steps.rerank.outputs.cache-hit }}
+      test-hit: ${{ steps.test.outputs.cache-hit }}
+      seatbelt-hit: ${{ steps.seatbelt.outputs.cache-hit }}
+      advisories-hit: ${{ steps.advisories.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      # `build`: what the compiler reads, so a change to the docs, the other workflows or the
+      # tools leaves it unchanged. `suite`: the whole tree, because the suite reads docs,
+      # workflows and contract data. `lock`: the lockfile, the policy and the day, since the
+      # advisory database moves daily. A key that comes out empty never matches a record.
+      - id: keys
+        run: |
+          set -eu
+          stage="$(git ls-files --stage)"
+          key() { h="$(sha256sum | cut -c1-32)"; echo "${h:-none-$GITHUB_RUN_ID}"; }
+          echo "suite=$(printf '%s\n' "$stage" | key)" >> "$GITHUB_OUTPUT"
+          echo "build=$({ printf '%s\n' "$stage" | grep -v -E $'\t(docs/|tools/|\\.wwfd/|\\.keel/|\\.github/(CODEOWNERS|workflows/(governance|mutants|mutants-verdict)\\.yml)|.*\\.md$)'; printf '%s\n' "$stage" | grep -F $'\tdocs/adr/0158-a-retry-is-spread-and-a-dated-hint-is-kept.md'; } | key)" >> "$GITHUB_OUTPUT"
+          echo "lock=$(printf '%s\n%s\n' "$(git ls-files --stage Cargo.lock Cargo.toml deny.toml rust-toolchain.toml .github/workflows/ci.yml)" "$(date -u +%F)" | key)" >> "$GITHUB_OUTPUT"
+      - id: lint
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-lint-${{ steps.keys.outputs.build }}
+          lookup-only: true
+      - id: rerank
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-rerank-lint-${{ steps.keys.outputs.build }}
+          lookup-only: true
+      - id: test
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-test-${{ steps.keys.outputs.suite }}
+          lookup-only: true
+      - id: seatbelt
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-seatbelt-${{ steps.keys.outputs.build }}
+          lookup-only: true
+      - id: advisories
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-advisories-${{ steps.keys.outputs.lock }}
+          lookup-only: true
+
   # The lint half of the old `rust` lane, split out so rustfmt and the
   # workspace clippy report in parallel with the tests instead of after them
   # (larry#307).
   lint:
-    # Runner by visibility (larry#116, see sim.yml): the self-hosted Mac while
-    # private, GitHub-hosted ubuntu-latest once public; never self-hosted on a
-    # public repository.
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","macOS","ARM64"]') || 'ubuntu-latest' }}
+    needs: keys
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - if: ${{ needs.keys.outputs.lint-hit != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - if: ${{ needs.keys.outputs.lint-hit != 'true' }}
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.100.0
           components: rustfmt, clippy
       # Its own key, saved only from main (larry#307): a pull request restores
       # this job's warm cache and never writes what main restores.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - if: ${{ needs.keys.outputs.lint-hit != 'true' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          shared-key: lint-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
+          shared-key: lint-hosted
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --all -- --check
+      - if: ${{ needs.keys.outputs.lint-hit != 'true' }}
+        run: cargo fmt --all -- --check
       # `--locked --all-targets` match the lane set AGENTS.md declares and
-      # `.wwfd/local-ci.sh` mirrors. They were missing here, which mattered
-      # only once this job could actually run: without them the job checks a
-      # different thing from the standard it appears to enforce, and a green
-      # check would mean less than a reader would take it to mean.
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # `.wwfd/local-ci.sh` mirrors.
+      - if: ${{ needs.keys.outputs.lint-hit != 'true' }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - if: ${{ needs.keys.outputs.lint-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: mkdir -p .green && echo "${{ needs.keys.outputs.build }}" > .green/lint
+      - if: ${{ needs.keys.outputs.lint-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-lint-${{ needs.keys.outputs.build }}
 
   # The reranker engine is feature-gated (larry#150, ADR 0013). Its cold build
   # was 132 s of the old lint job's 317 s, so it lints in parallel with its own
   # cache key and the lint job stays inside the 5-minute budget (larry#307).
   rerank-lint:
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","macOS","ARM64"]') || 'ubuntu-latest' }}
+    needs: keys
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - if: ${{ needs.keys.outputs.rerank-hit != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - if: ${{ needs.keys.outputs.rerank-hit != 'true' }}
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.100.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - if: ${{ needs.keys.outputs.rerank-hit != 'true' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          shared-key: rerank-lint-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
+          shared-key: rerank-lint-hosted
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Lint the binary with the feature on, so the gated path never rots unbuilt.
-      - run: cargo clippy --locked --features rerank --bin larry-rerank -- -D warnings
+      - if: ${{ needs.keys.outputs.rerank-hit != 'true' }}
+        run: cargo clippy --locked --features rerank --bin larry-rerank -- -D warnings
+      - if: ${{ needs.keys.outputs.rerank-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: mkdir -p .green && echo "${{ needs.keys.outputs.build }}" > .green/rerank-lint
+      - if: ${{ needs.keys.outputs.rerank-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-rerank-lint-${{ needs.keys.outputs.build }}
 
-  # The test half of the old `rust` lane: the workspace suite AGENTS.md
-  # declares and `cargo local-ci` runs (larry#154).
+  # The suite, built once and run once: every test of the package is one binary (ADR 0265), run
+  # under nextest's `ci` profile, which writes the JUnit report `simulation` and `e2e/journey`
+  # read. The job uploads the report and the `larry` binary that reads it.
   test:
-    runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","macOS","ARM64"]') || 'ubuntu-latest' }}
+    needs: keys
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - if: ${{ needs.keys.outputs.test-hit != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - if: ${{ needs.keys.outputs.test-hit != 'true' }}
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.100.0
       # Its own key, saved only from main (larry#307), so a cold clippy build in
-      # the lint job never evicts the compiled test lane.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      # the lint job never evicts the compiled test lane. The mutants lane's x86_64
+      # shards restore this key too (ADR 0095).
+      - if: ${{ needs.keys.outputs.test-hit != 'true' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          shared-key: test-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
+          shared-key: test-hosted
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Hosted legs install nextest; the self-hosted leg keeps `cargo test` so
-      # a job never installs tools into the shared machine (see sim.yml).
-      # The install is bounded and may fail; without nextest the same lane runs
-      # under cargo test (PR #165: a hung download ate a whole job).
-      - if: ${{ !github.event.repository.private }}
+      # The install is bounded and may fail; without nextest the same lane runs under
+      # cargo test (PR #165: a hung download ate a whole job), and the two report checks
+      # then fail closed for want of a report.
+      - if: ${{ needs.keys.outputs.test-hit != 'true' }}
         id: nextest
         continue-on-error: true
         timeout-minutes: 3
         uses: taiki-e/install-action@379230e3202a8992f107d2a2dca15562c37d67bf
         with:
           tool: nextest@0.9.152
-      - if: ${{ !github.event.repository.private && steps.nextest.outcome == 'success' }}
-        run: cargo nextest run --workspace --locked
-      - if: ${{ github.event.repository.private || steps.nextest.outcome != 'success' }}
+      - if: ${{ needs.keys.outputs.test-hit != 'true' && steps.nextest.outcome == 'success' }}
+        run: cargo nextest run --workspace --locked --profile ci
+      # The one test that runs cargo's doc tests inside the suite took 150 s of the 217 s run
+      # under the suite's load (run 48235918), so it runs alone after it, in the same target
+      # directory; a red proof ends the job red like any other step.
+      - if: ${{ needs.keys.outputs.test-hit != 'true' && steps.nextest.outcome == 'success' }}
+        run: cargo nextest run --workspace --locked --profile ci-doc
+      - if: ${{ needs.keys.outputs.test-hit != 'true' && steps.nextest.outcome != 'success' }}
         run: cargo test --workspace --all-targets --locked
+      - if: ${{ always() && needs.keys.outputs.test-hit != 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: suite
+          path: |
+            target/nextest/ci/junit.xml
+            target/debug/larry
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 7
+      - if: ${{ needs.keys.outputs.test-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: mkdir -p .green && echo "${{ needs.keys.outputs.suite }}" > .green/test
+      - if: ${{ needs.keys.outputs.test-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-test-${{ needs.keys.outputs.suite }}
+
+  # The seeded simulation suites (`tests/sim_*.rs`, modules of the one binary since ADR 0265) as
+  # a check of their own, so a PR shows its deterministic-simulation verdict by name. It runs no
+  # test: it passes when `test` passed and the report holds every `sim_` test passing.
+  simulation:
+    name: simulation (ubuntu-latest)
+    needs: [keys, test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # A skipped or failed `test` is not a pass: the check ends red with the reason.
+      - if: ${{ needs.test.result != 'success' }}
+        run: |
+          echo "::error::the test job ended ${{ needs.test.result }}, so there is no report to read"
+          exit 1
+      - if: ${{ needs.test.result == 'success' && needs.keys.outputs.test-hit != 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: suite
+          path: suite
+      - if: ${{ needs.test.result == 'success' && needs.keys.outputs.test-hit != 'true' }}
+        run: |
+          chmod +x suite/debug/larry
+          suite/debug/larry junit check suite/nextest/ci/junit.xml simulation lgwks_larry::it sim_
+
+  # The shipped `larry` binary driven through a real terminal by
+  # `tests/e2e_journey.rs`: every slash command a user types, exit 0 asserted. Read from the
+  # same report as `simulation`.
+  e2e-journey:
+    name: e2e/journey (ubuntu-latest)
+    needs: [keys, test]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - if: ${{ needs.test.result != 'success' }}
+        run: |
+          echo "::error::the test job ended ${{ needs.test.result }}, so there is no report to read"
+          exit 1
+      - if: ${{ needs.test.result == 'success' && needs.keys.outputs.test-hit != 'true' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: suite
+          path: suite
+      - if: ${{ needs.test.result == 'success' && needs.keys.outputs.test-hit != 'true' }}
+        run: |
+          chmod +x suite/debug/larry
+          suite/debug/larry junit check suite/nextest/ci/junit.xml e2e/journey lgwks_larry::it e2e_journey::
 
   # The whole lockfile is scanned on every pull request (larry#339): an
   # advisory in a crate only the lock carries (`heapless` through the estate's
   # ECS, `paste` under the rerank feature) is still a crate this tree ships.
-  # Hosted only, like the mutants lane: it installs a tool, and a job never
-  # installs into the shared Mac (larry#116).
   advisories:
-    if: ${{ !github.event.repository.private }}
+    needs: keys
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - if: ${{ needs.keys.outputs.advisories-hit != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      # Pinned: the checker decides the verdict, so its version is part of the gate
+      # (`deny.toml` holds the policy). The prebuilt release replaces a source build
+      # that compiled the checker on every run.
+      - if: ${{ needs.keys.outputs.advisories-hit != 'true' }}
+        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
         with:
-          toolchain: 1.100.0
-      # Pinned and from the lock: the checker decides the verdict, so its
-      # version is part of the gate (`deny.toml` holds the policy).
-      - name: Install cargo-deny
-        run: cargo install cargo-deny --locked --version 0.22.0
-      - run: cargo deny check advisories
+          tool: cargo-deny@0.22.0
+      - if: ${{ needs.keys.outputs.advisories-hit != 'true' }}
+        run: cargo deny check advisories
+      - if: ${{ needs.keys.outputs.advisories-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: mkdir -p .green && echo "${{ needs.keys.outputs.lock }}" > .green/advisories
+      - if: ${{ needs.keys.outputs.advisories-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-advisories-${{ needs.keys.outputs.lock }}
 
-  # The PTY journeys on macOS (larry#245, ADR 0048). sim.yml's e2e-journey runs
-  # them on Linux, where commands are confined by Landlock; this leg runs the
-  # Seatbelt path a Mac user lives. Hosted only: a public repository never runs
-  # on the self-hosted Mac (larry#116), and while private sim.yml's self-hosted
-  # leg is already a Mac.
+  # The PTY journeys on macOS (larry#245, ADR 0048). `e2e-journey` above reads the Linux run,
+  # where commands are confined by Landlock; this leg runs the Seatbelt path a Mac user lives,
+  # a real run on a hosted Mac.
   e2e-journey-macos:
     # mac-specific: proves the macOS confinement path, sandbox-exec (Seatbelt, ADR 0046), and the BSD `script` PTY branch of tests/support/pty.rs; neither exists on Linux, which runs Landlock instead.
     name: e2e/journey (macos-latest)
-    if: ${{ !github.event.repository.private }}
+    needs: keys
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' }}
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' }}
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.100.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: journey-macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - id: nextest
+      - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' }}
+        id: nextest
         continue-on-error: true
         timeout-minutes: 3
         uses: taiki-e/install-action@379230e3202a8992f107d2a2dca15562c37d67bf
         with:
           tool: nextest@0.9.152
-      - if: ${{ steps.nextest.outcome == 'success' }}
-        run: cargo nextest run --locked -p lgwks_larry --test e2e_journey
-      - if: ${{ steps.nextest.outcome != 'success' }}
-        run: cargo test --locked -p lgwks_larry --test e2e_journey
+      - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' && steps.nextest.outcome == 'success' }}
+        run: cargo nextest run --locked -p lgwks_larry --test it -E 'test(/^e2e_journey::/)'
+      - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' && steps.nextest.outcome != 'success' }}
+        run: cargo test --locked -p lgwks_larry --test it -- 'e2e_journey::'
       # The probes print p50/p95/p99 and peak RSS; a passing test's output is
       # captured, so they run again uncaptured for the log (same build).
       - name: Print the journey probes
-        run: cargo test --locked -p lgwks_larry --test e2e_journey -- --nocapture --test-threads 1 probe
+        if: ${{ needs.keys.outputs.seatbelt-hit != 'true' }}
+        run: cargo test --locked -p lgwks_larry --test it -- --nocapture --test-threads 1 e2e_journey::probes
+      - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: mkdir -p .green && echo "${{ needs.keys.outputs.build }}" > .green/seatbelt
+      - if: ${{ needs.keys.outputs.seatbelt-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: .green
+          key: green-seatbelt-${{ needs.keys.outputs.build }}

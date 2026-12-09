@@ -8,18 +8,9 @@
 //! naming the kind. Every run drives the shipped binary with a cleared
 //! environment.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/route_key.rs"]
-mod route_key;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::larry_cli;
+use crate::route_key;
+use crate::temp_dir;
 
 use std::error::Error;
 use std::path::Path;

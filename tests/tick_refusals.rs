@@ -2,12 +2,11 @@
 //! tick report, and the tick still reconciles and cancels for every tenant.
 //! Only journal and clock refusals end a tick.
 
-mod sim_kit;
-mod support;
+use crate::sim_kit;
+use crate::support;
 
 /// The atomic-compare-and-dispatch owner double the display refinement needs.
-#[path = "support/atomic.rs"]
-mod atomic;
+use crate::atomic;
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -28,8 +27,6 @@ use lgwks_larry::runtime::payload::CommandRefusal;
 use lgwks_larry::runtime::projection::{EffectPhase, FoldProjection, ProjectionBackend};
 use lgwks_larry::runtime::{Runtime, TickItem, restore};
 use lgwks_std::json::serde::Deserialize;
-use support::admitted;
-
 use sim_kit::Sim;
 use support::{
     Client, TestRuntime, assert_state, cancel, clock, command_id, epoch, operation, proposal, run,

@@ -19,20 +19,11 @@ use std::path::Path;
 use std::process::{Command, Output};
 use std::time::Duration;
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/deadline.rs"]
-mod deadline;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/origin.rs"]
-mod origin;
-#[path = "support/read_grant.rs"]
-mod read_grant;
+use crate::deadline;
+use crate::larry_cli;
+use crate::larry_guard;
+use crate::origin;
+use crate::read_grant;
 
 use deadline::{await_fifo_writer, await_until};
 use larry_cli::{spawn_larry_args, stderr_of};

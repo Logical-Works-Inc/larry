@@ -1,10 +1,9 @@
 //! E47 public runtime protocol-boundary falsifiers.
 
-mod support;
+use crate::support;
 
 /// The atomic-compare-and-dispatch owner double and its helpers.
-#[path = "support/atomic.rs"]
-mod atomic;
+use crate::atomic;
 
 use std::time::Duration;
 
@@ -24,7 +23,7 @@ use lgwks_larry::runtime::protocol::{
 };
 
 use atomic::{AtomicOwner, holder};
-use support::admitted::{self, admitted};
+use support::admitted::admitted;
 use support::{
     TestRuntime, assert_state, clock, command_id, epoch, operation, proposal, run, runtime,
     runtime_with, settings, submit, succeeded, tenant,

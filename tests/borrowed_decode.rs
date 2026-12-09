@@ -2,8 +2,7 @@
 //! decodes from text the format lends, and `decide` gives one answer per pair of scope sets
 //! from grant sets built once. The percentiles are printed, never asserted.
 
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 
 use std::collections::BTreeSet;
 use std::io::Write;

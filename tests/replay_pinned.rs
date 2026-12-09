@@ -3,8 +3,7 @@
 //! (incorrect authorization). Requirement: a changed input is an explicit divergence naming
 //! its exact reason, never a silent pass.
 
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};

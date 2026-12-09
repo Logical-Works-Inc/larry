@@ -139,7 +139,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 20] = [
+static COMMANDS: [Subcommand; 21] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -238,6 +238,16 @@ static COMMANDS: [Subcommand; 20] = [
         env: NO_ENV,
         run: |rest| {
             lgwks_larry::mutants::run(rest, &mut io::stdout().lock())
+                .map(verdict_status)
+                .map_err(failed(""))
+        },
+    },
+    Subcommand {
+        name: "junit",
+        summary: "`junit check <report.xml> <label> <binary id> <name prefix>` judges one test set of a nextest report",
+        env: NO_ENV,
+        run: |rest| {
+            lgwks_larry::junit::run(rest, &mut io::stdout().lock())
                 .map(verdict_status)
                 .map_err(failed(""))
         },

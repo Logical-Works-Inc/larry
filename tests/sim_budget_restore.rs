@@ -13,8 +13,8 @@
 //! `MAX_EFFECT_ATTEMPTS` owner dispatches in total, and no attempt number is
 //! dispatched twice.
 
-mod sim_kit;
-mod support;
+use crate::sim_kit;
+use crate::support;
 
 use std::path::Path;
 

@@ -5,12 +5,9 @@
 //! `gh run download`, whose list is paged, and judges the whole run; whatever it cannot fetch
 //! still fails closed. The `gh` here is a stand-in that copies from a directory.
 
-#[path = "support/mutants_case.rs"]
-mod mutants_case;
-#[path = "support/rng.rs"]
-mod rng;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::mutants_case;
+use crate::rng;
+use crate::temp_dir;
 
 use std::collections::BTreeSet;
 use std::fs;

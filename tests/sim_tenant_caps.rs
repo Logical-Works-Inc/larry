@@ -8,8 +8,8 @@
 //! drive is a seeded simulation run twice per seed, so a divergence surfaces as
 //! a failing seed rather than a silent pass.
 
-mod sim_kit;
-mod support;
+use crate::sim_kit;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::time::Duration;

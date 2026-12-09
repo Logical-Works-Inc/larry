@@ -5,12 +5,10 @@
 //! variant and stores nothing, the cap holds under concurrent adds, a replayed
 //! add is one row, and one seed gives one trace hash.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
-#[path = "support/route_cli.rs"]
-mod route_cli;
+use crate::route_cli;
 
 use route_cli::route_key::key_env;
 

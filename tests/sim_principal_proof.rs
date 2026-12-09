@@ -5,7 +5,7 @@
 //! Every case drives the shipped `Runtime` through `principal_issuer` and
 //! `submit_protocol`; the owner is the scripted fixture double.
 
-mod support;
+use crate::support;
 
 use std::time::Duration;
 

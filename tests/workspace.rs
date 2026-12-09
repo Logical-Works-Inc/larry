@@ -4,8 +4,7 @@
 //! from (larry#484, ADR 0258). Test owners exercise the constructor bounds; they are
 //! not live Moo evidence.
 
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 
 use admitted::admitted;
 use lgwks_larry::contracts::ids::{ContentDigest, RunId, TenantId, WorkspaceId};
