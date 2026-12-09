@@ -2,10 +2,9 @@
 //! Every test drives the real `Runtime` twice from one seed with two or more
 //! tenants and asserts the same counts plus the caller-visible isolation.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::CommandAcceptance;

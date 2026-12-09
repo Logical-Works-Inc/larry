@@ -8,11 +8,9 @@
 //! access, again at use), RFC 9562 sections 5.9 and 5.10 (reserved UUIDs).
 
 /// Fixture identifiers (larry#480).
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 /// The atomic-compare-and-dispatch owner double and its helpers.
-#[path = "support/atomic.rs"]
-mod atomic;
+use crate::atomic;
 
 use std::collections::BTreeSet;
 use std::io::Write;

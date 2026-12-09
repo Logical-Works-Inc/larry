@@ -17,12 +17,12 @@ use std::process::{Command, Output, Stdio};
 use lgwks_bot::kernel::journal::RecordJournal;
 use lgwks_larry::runtime::journal::{Journal, JournalKey};
 
+use super::journals;
 use crate::exec_cli::deadline::await_fifo_writer;
 use crate::exec_cli::{
     TempDir, TestResult, assert_refused, fixture, make_fifo, report_of, result_at,
     spawn_larry_args, task_json, text_of,
 };
-use crate::journals;
 
 /// The state directory, the host key file and the operator's opt-out (larry#498): a journey
 /// whose command writes outside its workspace runs under all three.
@@ -129,7 +129,7 @@ fn a_journal_rewritten_in_the_state_directory_is_set_aside_and_never_replayed() 
         .and_then(|stem| stem.to_str())
         .ok_or("the journal names its task")?;
     let (kind, _bytes) =
-        crate::evidence(state.path(), task)?.ok_or("the rewritten journal is kept")?;
+        super::evidence(state.path(), task)?.ok_or("the rewritten journal is kept")?;
     assert_eq!(
         kind, 1,
         "the rewritten journal is set aside as refused evidence"
@@ -217,7 +217,7 @@ fn a_journal_from_before_the_key_is_recovered_once_and_refused_after() -> TestRe
         journals(state.path(), "recovered")?.is_empty(),
         "the old journal's evidence is the store's row, not a file"
     );
-    let (kind, _bytes) = crate::evidence(state.path(), task)?.ok_or("the old journal restores")?;
+    let (kind, _bytes) = super::evidence(state.path(), task)?.ok_or("the old journal restores")?;
     assert_eq!(kind, 0, "the old journal restores on the first run");
     assert!(journals(state.path(), "refused")?.is_empty());
     assert_eq!(
@@ -227,7 +227,7 @@ fn a_journal_from_before_the_key_is_recovered_once_and_refused_after() -> TestRe
     );
 
     // The same unkeyed bytes, put back by a writer of the state directory.
-    crate::forget_evidence(state.path(), task)?;
+    super::forget_evidence(state.path(), task)?;
     chained(&journal, &old)?;
     report_of(&spawn_larry_args(&["exec"], &env, next.as_bytes())?.wait_with_output()?)?;
     assert!(
@@ -235,7 +235,7 @@ fn a_journal_from_before_the_key_is_recovered_once_and_refused_after() -> TestRe
         "the unkeyed journal's evidence is the store's row, not a file"
     );
     let (kind, _bytes) =
-        crate::evidence(state.path(), task)?.ok_or("the unkeyed journal is kept")?;
+        super::evidence(state.path(), task)?.ok_or("the unkeyed journal is kept")?;
     assert_eq!(kind, 1, "an unkeyed journal is no longer an old one");
     assert!(journals(state.path(), "recovered")?.is_empty());
     Ok(())

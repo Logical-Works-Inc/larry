@@ -6,8 +6,7 @@
 //! the public `EffectOwner` trait twice and refuses any divergence, so a seed
 //! that fails replays exactly.
 
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 
 use std::collections::BTreeSet;
 use std::error::Error;

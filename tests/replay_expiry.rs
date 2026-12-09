@@ -3,8 +3,7 @@
 //! `lgwks_bot::kernel::skew::lease_holds`, which refuses once the observer's reading reaches
 //! the expiry plus the bound.
 
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};

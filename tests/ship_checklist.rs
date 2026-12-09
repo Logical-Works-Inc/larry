@@ -14,8 +14,7 @@ use std::path::Path;
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
 
-#[path = "support/governed_whole.rs"]
-mod governed_whole;
+use crate::governed_whole;
 
 /// The checklist's index, relative to the repository root.
 const SHIP: &str = "docs/product/SHIP.md";

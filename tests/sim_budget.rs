@@ -4,10 +4,9 @@
 //! same fingerprint plus the exact remaining budget the reservations leave.
 //! Budget is never created or destroyed except by a recorded reservation.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::{CommandAcceptance, CommandKind};

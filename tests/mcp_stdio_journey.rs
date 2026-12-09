@@ -9,10 +9,7 @@
 //! case drives the real process through its public interface, against the
 //! seeded mock model endpoint, so no test makes a paid model call.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
 #[path = "mcp_stdio_journey/accepted.rs"]
@@ -21,29 +18,13 @@ mod accepted;
 mod cancel;
 #[path = "mcp_stdio_journey/confine.rs"]
 mod confine;
-#[path = "support/deadline.rs"]
-mod deadline;
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-mod mcp_support;
+use crate::mcp_support;
 #[path = "support/mcp_task.rs"]
 mod mcp_task;
-#[path = "support/mock_model.rs"]
-mod mock_model;
-#[path = "support/origin.rs"]
-mod origin;
+use crate::mock_model;
+use crate::origin;
 #[path = "mcp_stdio_journey/private_route.rs"]
 mod private_route;
-#[path = "support/ps.rs"]
-mod ps;
-#[path = "support/route_key.rs"]
-mod route_key;
-#[path = "support/tree_digest.rs"]
-mod tree_digest;
 
 use accepted::{check_accepted, check_model_side};
 use lgwks_std::json::{Value, json};

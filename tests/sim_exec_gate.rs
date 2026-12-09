@@ -10,24 +10,11 @@
 //! `Scope` order, an admitted task is accepted, and the same seed replays the
 //! same verdict sequence with byte-identical model requests.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/mock_model.rs"]
-mod mock_model;
-#[path = "support/origin.rs"]
-mod origin;
-#[path = "support/sealed_report.rs"]
-mod sealed_report;
-#[path = "../src/sim_lanes.rs"]
-mod sim_lanes;
+use crate::larry_cli;
+use crate::mock_model;
+use crate::origin;
+use crate::sealed_report;
+use crate::sim_lanes;
 
 use std::error::Error;
 use std::ffi::OsStr;

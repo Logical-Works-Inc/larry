@@ -6,16 +6,8 @@
 //! 4.0.3 section 7.4 (error handling), which asks that a failure is handled and logged rather
 //! than lost; POSIX `unlink(2)`, which refuses a directory, is the injected fault.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/origin.rs"]
-mod origin;
+use crate::larry_cli;
+use crate::origin;
 
 use std::collections::BTreeSet;
 use std::error::Error;

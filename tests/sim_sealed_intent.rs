@@ -45,8 +45,7 @@ fn a_holder_cannot_re_tenant_an_intent() -> Outcome {
     Ok(())
 }
 
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 
 mod decoded {
     use std::collections::BTreeSet;

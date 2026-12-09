@@ -2,10 +2,9 @@
 //! Every test mutates the live fence the way the authority layer owns it,
 //! then asserts the same counts plus the caller-visible refusal or admission.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
 use lgwks_larry::contracts::effect::ReconciliationStrategy;

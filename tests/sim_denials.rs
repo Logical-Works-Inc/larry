@@ -4,10 +4,9 @@
 //! gate and asserts the same fingerprint plus the deterministic first-failing
 //! reason. Check order is fixed: policy, then capability, then budget.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use std::time::{Duration, SystemTime};
 

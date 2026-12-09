@@ -4,10 +4,9 @@
 //! projection from the recorded journal, and asserts the rebuilt view matches
 //! the live one plus the same fingerprint on both runs.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
 use lgwks_larry::contracts::ids::ContentDigest;

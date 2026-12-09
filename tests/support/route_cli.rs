@@ -11,11 +11,9 @@ use std::thread::ScopedJoinHandle;
 use lgwks_larry::executor::routes::{self, RouteCliError};
 use lgwks_std::json::{self, Value};
 
-#[path = "route_key.rs"]
-pub(crate) mod route_key;
+pub(crate) use crate::route_key;
 
-#[path = "temp_dir.rs"]
-mod temp_dir;
+use crate::temp_dir;
 pub(crate) use temp_dir::TempDir;
 
 /// What every simulation returns.

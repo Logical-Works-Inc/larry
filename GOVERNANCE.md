@@ -80,18 +80,18 @@ evidence. No background policy writer, model-backed hook or daemon exists or is 
   the 120-line law on every governed document; a split document is read as its index and parts (ADR 0015).
   Its negative controls run in the workspace tests. It checks structure, never runtime behaviour, Mermaid
   rendering or prose truth.
-- Cargo lanes in CI: fmt, clippy with every lint at `forbid`, and the workspace tests on
-  `cargo nextest run --workspace --locked`, the `cargo local-ci` tests lane (larry#154).
+- Cargo lanes in CI: fmt, clippy with every lint at `forbid`, and one `test` run, `cargo nextest run --workspace --locked
+  --profile ci`, whose JUnit report `simulation` and `e2e/journey` read; a row whose inputs passed on main skips (ADR 0265).
 - `issue-link` in CI: a PR whose `closingIssuesReferences` is empty fails (larry#103, ADR 0012).
 - `mutants` in CI (larry#310, ADR 0064, ADR 0066): on a PR only, hosted only, a plan over a rename-aware diff, up
-  to 96 shards of 3 on the changed lines (a plan past 288 fails by name), and one `verdict` that fails under 60% of
-  viable mutants caught, or when any shard did not run.
+  to 30 shards of 10 on the changed lines, built incrementally so a mutant rebuilds what it touches (ADR 0266; a plan
+  past 300 fails by name), and one `verdict` that fails under 60% of viable mutants caught, or when any shard did not run.
 - `larry mascot --check` in CI and locally: `docs/larry-mascot.svg` equals the render of the one grid (ADR 0014).
 
 ## CI and platform enforcement
 
-The three workflows (`ci`, `governance`, `sim`) pick their runner from the repository's visibility
-(larry#116): `ubuntu-latest` now that it is public, never self-hosted on a public repository; read-only
+The workflows (`ci`, `governance`, `mutants`) run on GitHub-hosted images (larry#116, larry#945): the repository
+is public, so none is self-hosted and `macos-latest` serves the Seatbelt journeys alone; read-only
 permissions and finite timeouts. `main` has no branch protection; the organization ruleset
 `protect-default-branch` (active, no bypass) refuses only a force push and a deletion of it (read
 2026-11-09). It requires no check or review, and CODEOWNERS routes review but enforces nothing, so the

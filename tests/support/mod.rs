@@ -27,11 +27,8 @@ use lgwks_larry::runtime::protocol::{
 };
 use lgwks_larry::runtime::{DisplayedEffect, Runtime, RuntimeSettings};
 
-#[path = "temp_dir.rs"]
-pub(crate) mod temp_dir;
-
-#[path = "admitted.rs"]
-pub(crate) mod admitted;
+pub(crate) use crate::admitted;
+pub(crate) use crate::temp_dir;
 use admitted::admitted;
 
 /// The alias the tests use for the concrete runtime under test.
