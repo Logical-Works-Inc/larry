@@ -297,8 +297,18 @@ fn the_mutants_lane_caps_its_shards_and_bounds_each_one() -> Check {
         "a shard treats exit 0, 2 and 3 as outcomes and every other code as a shard that did not run"
     );
     assert!(
-        plan.contains("MUTANTS_FLOOR: 60") && plan.contains("MUTANTS_PER_SHARD: 2"),
+        plan.contains("MUTANTS_FLOOR: 60")
+            && plan.contains("MUTANTS_PER_SHARD: 10\n      MUTANTS_MAX_SHARDS: 30\n      MUTANTS_SHARD_CAPACITY: 10"),
         "the lane publishes the floor and the shard size the verdict reads from main"
+    );
+    // larry#944, run 48110554624: 202 s of build for each mutant with incremental off, 443 s of
+    // tests in all. The shard step alone turns it on, so a mutant rebuilds what it touches and the
+    // shards hold ten of them.
+    assert!(
+        shard
+            .contains("- name: Run this shard\n        env:\n          CARGO_INCREMENTAL: \"1\"\n")
+            && text.matches("CARGO_INCREMENTAL").count() == 1,
+        "only the shard step compiles incrementally: one mutant's build serves the next"
     );
     Ok(())
 }

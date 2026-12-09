@@ -23,3 +23,5 @@ sources: [/INVARIANTS.md, larry#871]
   - `test` run's JUnit report with `larry junit check`, ending red when it is missing, cut or not green. A row skips only on a lookup-only record of its own
   - inputs that a passing push to main saved (ADR 0265, larry#945). Test: `tests/it_root.rs`, `tests/junit_journey.rs`, `tests/ci_fallback_job.rs`
   - (`a_job_skips_only_on_a_record_of_its_own_inputs`, `only_a_passing_push_to_main_writes_a_record`, `the_report_checks_read_the_one_run_and_fail_closed`).
+- The mutation lane builds a shard once: only the `Run this shard` step compiles incrementally, so a mutant rebuilds what it touches, and a shard holds ten mutants (ADR 0266, larry#944).
+  - Why: with incremental off, every pair of mutants paid a full package build, 202 s each against 443 s of tests in all. Test: `tests/ci_fallback_job.rs` (`the_mutants_lane_caps_its_shards_and_bounds_each_one`).

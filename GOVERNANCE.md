@@ -84,8 +84,8 @@ evidence. No background policy writer, model-backed hook or daemon exists or is 
   --profile ci`, whose JUnit report `simulation` and `e2e/journey` read; a row whose inputs passed on main skips (ADR 0265).
 - `issue-link` in CI: a PR whose `closingIssuesReferences` is empty fails (larry#103, ADR 0012).
 - `mutants` in CI (larry#310, ADR 0064, ADR 0066): on a PR only, hosted only, a plan over a rename-aware diff, up
-  to 96 shards of 3 on the changed lines (a plan past 288 fails by name), and one `verdict` that fails under 60% of
-  viable mutants caught, or when any shard did not run.
+  to 30 shards of 10 on the changed lines, built incrementally so a mutant rebuilds what it touches (ADR 0266; a plan
+  past 300 fails by name), and one `verdict` that fails under 60% of viable mutants caught, or when any shard did not run.
 - `larry mascot --check` in CI and locally: `docs/larry-mascot.svg` equals the render of the one grid (ADR 0014).
 
 ## CI and platform enforcement
