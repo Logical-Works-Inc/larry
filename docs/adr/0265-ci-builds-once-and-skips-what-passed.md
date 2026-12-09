@@ -14,8 +14,7 @@ sources: [larry#945, larry#307, larry#339, larry#245, docs/adr/0048-macos-journe
 # 0265: CI builds the suite once, runs it once and skips rows whose inputs passed
 
 Status: proposed, 2026-12-08 (larry#945). Accepted when the receipt below is filled in.
-Approved-By: AskUserQuestion PENDING (the lead holds the id)
-Director answer: "Skip rows whose inputs passed (Recommended)"
+Approved-By: AskUserQuestion PENDING (the lead records the receipt on the pull request)
 
 ## Context
 
