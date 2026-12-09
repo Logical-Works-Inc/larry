@@ -14,8 +14,7 @@ sources: [larry#944, larry#310, larry#945, docs/adr/0064-ci-mutants-lane.md, doc
 # 0266: the mutation lane builds each shard once and rebuilds only what a mutant touches
 
 Status: proposed, 2026-12-09 (larry#944). Accepted when the receipt below is filled in.
-Approved-By: AskUserQuestion PENDING (the lead holds the id)
-Director answer: "MUTATION TEST SHOULD NOT TAKE THIS LONG. GOOGLE DOES THEIR ENTIRES WITHIN 15 MINUTES ON A SIGNIFICANTLY LARGER REPO."
+Approved-By: AskUserQuestion PENDING (the lead records the receipt on the pull request)
 
 ## Context
 
