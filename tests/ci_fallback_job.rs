@@ -120,7 +120,7 @@ fn every_hosted_lane_runs_its_tests_even_when_the_nextest_install_hangs() -> Che
         "e2e-journey-macos",
         "seatbelt-hit",
         "cargo nextest run --locked -p lgwks_larry --test it -E 'test(/^e2e_journey::/)'",
-        "cargo test --locked -p lgwks_larry --test it -- e2e_journey::",
+        "cargo test --locked -p lgwks_larry --test it -- 'e2e_journey::'",
     )?;
     Ok(())
 }
