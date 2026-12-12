@@ -5,7 +5,8 @@ description: The Workspace and dependencies rules of INVARIANTS.md, part 1 of 3,
 resource: /docs/invariants/05-workspace-1.md
 tags: [larry, invariants]
 generated: {by: claude-code, at: 2026-12-02}
-verified: {by: claude-code, method: rules moved from INVARIANTS.md word for word, larry#871}
+verified: none
+reviewed: {by: opencode, method: removed the blank line git diff --check refused}
 status: public-alpha
 stale_after: 2026-12-16
 sources: [/INVARIANTS.md, larry#871]
@@ -105,4 +106,3 @@ sources: [/INVARIANTS.md, larry#871]
   - a relative path with a slash inside a confined tree names a file the model writes and stays the wrapper's judgement, and a verifier that ran and failed, exit 126 and 127 included, is still a rejection.
   - Why: `setsid` and the confinement wrappers answered an exec failure with an exit code of their own, which a session read as the verifier's judgement (larry#598, ADR 0145; larry#631, ADR 0154). Test: `executor::confine::sim::session` (`sim_the_lookup_answers_as_the_kernel_does`, `sim_a_program_missing_from_path_is_refused_typed`,
   - `sim_a_confined_program_the_host_lacks_is_refused_typed`), `executor::run::program::tests` (`sim_the_interpreter_line_is_cut_as_the_kernel_cuts_it`, `sim_an_elf_image_is_judged_by_its_headers`, `sim_a_binfmt_misc_registration_takes_only_its_own_files`, `sim_a_mach_head_runs_only_for_a_cpu_of_this_host`).
-
