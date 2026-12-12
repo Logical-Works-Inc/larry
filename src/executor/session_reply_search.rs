@@ -1,9 +1,12 @@
-//! The `read`, `grep` and `glob` members of a session reply (larry#948, ADR 0267): a
+//! The `read`, `grep`, `glob` and `finish` members of a session reply (larry#948, ADR 0267,
+//! larry#559, ADR 0268): a
 //! bare string is the first member, an object holds only the members its tool takes,
 //! and each is refused with the shape it takes, which the model retries from.
 
 use lgwks_std::json::{Map, Value};
 
+use super::super::super::author::MAX_PATH_BYTES;
+use super::super::super::finish::{Finish, MAX_ARTIFACTS};
 use super::super::super::search::{Glob, Grep, READ_LINES, Span};
 use super::{Reply, ReplyFault, bounded};
 
@@ -112,11 +115,86 @@ pub(super) fn parse_glob(field: &Value) -> Result<Reply, ReplyFault> {
     }))
 }
 
+/// The shape a `finish` object takes.
+pub(super) const FINISH_SHAPE: &str =
+    "finish must be an object of summary, check and optional artifacts, a list of at most 32 paths";
+
+/// Parses a `finish` value: `summary`, the non-empty `check` command and optional
+/// `artifacts`, each a bounded, NUL-free path (larry#559).
+pub(super) fn parse_finish(field: &Value) -> Result<Reply, ReplyFault> {
+    let object = members(field, &["summary", "check", "artifacts"], FINISH_SHAPE)?;
+    let summary =
+        text_member(&object, "summary", FINISH_SHAPE)?.ok_or(ReplyFault::Shape(FINISH_SHAPE))?;
+    let check = text_member(&object, "check", FINISH_SHAPE)?
+        .filter(|check| !check.trim().is_empty())
+        .ok_or(ReplyFault::Shape(FINISH_SHAPE))?;
+    let artifacts = match object.get("artifacts") {
+        None | Some(&Value::Null) => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .filter(|paths| paths.len() <= MAX_ARTIFACTS)
+            .ok_or(ReplyFault::Shape(FINISH_SHAPE))?
+            .iter()
+            .map(|path| match *path {
+                Value::String(_) => {
+                    let text = bounded(path)?;
+                    if text.contains('\0') {
+                        return Err(ReplyFault::Nul);
+                    }
+                    if text.len() > MAX_PATH_BYTES {
+                        return Err(ReplyFault::Shape(FINISH_SHAPE));
+                    }
+                    Ok(text.to_owned())
+                }
+                _ => Err(ReplyFault::Shape(FINISH_SHAPE)),
+            })
+            .collect::<Result<_, _>>()?,
+    };
+    Ok(Reply::Finish(Finish {
+        summary,
+        check,
+        artifacts,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::super::super::finish::Finish;
     use super::super::super::super::search::{Glob, Grep};
     use super::super::{Reply, ReplyFault, parse_reply};
-    use super::{GLOB_SHAPE, GREP_SHAPE};
+    use super::{FINISH_SHAPE, GLOB_SHAPE, GREP_SHAPE};
+
+    /// A `finish` reply carries its summary, check and artifacts; a blank check, a
+    /// bare string, a mistyped artifact or one list too long is refused by its shape.
+    #[test]
+    fn a_finish_reply_parses_and_a_malformed_one_is_refused() {
+        assert_eq!(
+            parse_reply(
+                r#"{"finish":{"summary":"s","check":"cargo test","artifacts":["out.txt"]}}"#
+            ),
+            Ok(Reply::Finish(Finish {
+                summary: String::from("s"),
+                check: String::from("cargo test"),
+                artifacts: vec![String::from("out.txt")],
+            })),
+        );
+        let many = vec!["a"; 33];
+        let long =
+            lgwks_std::json::json!({"finish": {"summary": "s", "check": "c", "artifacts": many}});
+        for wrong in [
+            String::from(r#"{"finish":"done"}"#),
+            String::from(r#"{"finish":{"summary":"s","check":"  "}}"#),
+            String::from(r#"{"finish":{"summary":"s"}}"#),
+            String::from(r#"{"finish":{"summary":"s","check":"c","artifacts":[1]}}"#),
+            long.to_string(),
+        ] {
+            assert_eq!(
+                parse_reply(&wrong),
+                Err(ReplyFault::Shape(FINISH_SHAPE)),
+                "{wrong}"
+            );
+        }
+    }
 
     /// A `grep` and a `glob` reply carry their pattern and optional members; a
     /// missing pattern or an unknown member is refused by its shape (larry#948).

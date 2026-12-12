@@ -185,7 +185,7 @@ impl Hands<'_> {
     }
 
     /// The directory reads and edits happen in: the folder itself, or its confined copy.
-    fn tree(&self) -> &Path {
+    pub(super) fn tree(&self) -> &Path {
         match self.bench.place {
             Place::Open(path) | Place::Server(path) => path,
             Place::Confined(confine) => confine.tree(),
@@ -272,7 +272,7 @@ impl Hands<'_> {
     }
 
     /// The answer a closed step shows the model; the observer hears the step end once.
-    fn answered(
+    pub(super) fn answered(
         &self,
         step: usize,
         command: String,

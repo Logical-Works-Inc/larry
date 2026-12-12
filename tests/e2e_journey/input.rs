@@ -105,10 +105,11 @@ fn peak_kib(pid: &str) -> Journey<u64> {
     }
 }
 
-/// long session (CWE-407, CWE-770, larry#523): twelve pasted tasks of 60 KiB each make a
+/// long session (CWE-407, CWE-770, larry#523): twelve pasted tasks of 57 KB each make a
 /// transcript of thousands of rows. Keys typed over it still reach the screen, their
 /// percentiles and the peak resident size are printed, never judged, and a paste past 64 KiB
-/// says it was cut. Catches a transcript or a paste that wedges the frame.
+/// says it was cut. Each task leaves the system prompt and tool schemas room under the mock's
+/// 64 KiB body (larry#559 added `finish`). Catches a transcript or a paste that wedges the frame.
 #[test]
 fn tui_journey_a_long_transcript_takes_keys_and_cuts_a_long_paste() -> Journey {
     let replies: Vec<String> = (0..TURNS)
@@ -117,7 +118,7 @@ fn tui_journey_a_long_transcript_takes_keys_and_cuts_a_long_paste() -> Journey {
     let replies: Vec<&str> = replies.iter().map(String::as_str).collect();
     let ran = frame(scripted(83, &replies), |pty, mock, _| {
         pty.wait_for(READY)?;
-        let body = "retry boundary ".repeat(4_000);
+        let body = "retry boundary ".repeat(3_800);
         for turn in 0..TURNS {
             pty.send(&format!("\x1b[200~{body}tail-{turn}-9c\x1b[201~"))?;
             pty.wait_for(&format!("tail-{turn}-9c"))?;

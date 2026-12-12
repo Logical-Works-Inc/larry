@@ -40,6 +40,7 @@ use super::Report;
 use super::Settings;
 use super::author::run_client;
 use super::digest_hex;
+use super::finish::Gate;
 use super::gate::{self, Subject};
 use super::identity::fresh_id;
 use super::island::{Island, Isolation};
@@ -354,6 +355,7 @@ fn turn_body(
             "interrupted": done.tally.interrupted,
             "route": route,
             "protocol": done.protocol,
+            "verification": Gate::report(done.tally.verified.as_ref().map(|&(ref check, step)| (check.as_str(), step))),
             "compaction": done.compaction,
             "isolation": match isle {
                 Some(isle) => isle.describe(),

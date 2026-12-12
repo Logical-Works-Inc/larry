@@ -102,7 +102,7 @@ fn tui_journey_approved_read_shows_the_digest() -> Journey {
             .ok_or("the model was not told of the refusal")?;
         assert!(
             String::from_utf8_lossy(fourth).contains(
-                "exactly one key, command, done, read, grep, glob, read_output, edit or patch"
+                "exactly one key, command, done, finish, read, grep, glob, read_output, edit or patch"
             ),
             "a step the session does not offer is refused by name, never asked"
         );

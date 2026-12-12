@@ -40,6 +40,10 @@ mod outputs;
 #[path = "sim_session_search.rs"]
 mod search;
 
+/// The verification gate through a whole session (larry#559).
+#[path = "sim_session_finish.rs"]
+mod finish;
+
 /// One step of a session, as the JSON protocol says it and as a tool call does.
 struct Step {
     /// The JSON protocol's reply.
@@ -266,6 +270,7 @@ fn sim_native_tool_calls_seal_the_same_receipt_as_the_json_path() -> TestResult 
                 "read_output",
                 "edit",
                 "apply_patch",
+                "finish",
                 "done"
             ]
         );
@@ -350,7 +355,7 @@ fn sim_a_malformed_tool_call_is_refused_and_runs_nothing() -> TestResult {
         ),
         (
             completion(&[("rm", String::from("{}"))], "tool_calls"),
-            "the tool is not shell, read, grep, glob, read_output, edit, apply_patch or done",
+            "the tool is not shell, read, grep, glob, read_output, edit, apply_patch, done or finish",
         ),
         (
             completion(

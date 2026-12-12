@@ -141,8 +141,9 @@ const REPLIES: [&str; 3] = [
     "call:done {\"summary\":\"wrote hello.txt\"}",
 ];
 
-/// Every tool a session offers, in order (larry#272 added `read_output`, larry#948 `grep` and `glob`).
-const TOOLS: [&str; 8] = [
+/// Every tool a session offers, in order (larry#272 added `read_output`, larry#948
+/// `grep` and `glob`, larry#559 `finish`).
+const TOOLS: [&str; 9] = [
     "shell",
     "read",
     "grep",
@@ -150,12 +151,13 @@ const TOOLS: [&str; 8] = [
     "read_output",
     "edit",
     "apply_patch",
+    "finish",
     "done",
 ];
 
 /// What the model is told after it calls a tool no session offers.
 const UNKNOWN_TOOL: &str = "Your reply was refused: the tool is not shell, read, grep, glob, \
-                            read_output, edit, apply_patch or done. Call a tool.";
+                            read_output, edit, apply_patch, done or finish. Call a tool.";
 
 /// The same journey on an Anthropic Messages route (larry#713): the tools go
 /// with `input_schema`, a `tool_use` block runs, its `tool_result` answers it by
