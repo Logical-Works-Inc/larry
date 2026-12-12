@@ -29,7 +29,7 @@ const MAX_GOAL_BYTES: usize = 8192;
 /// Most files one brief may name: one completion each.
 const MAX_FILES: usize = 64;
 /// Longest file path, in bytes.
-const MAX_PATH_BYTES: usize = 1024;
+pub(crate) const MAX_PATH_BYTES: usize = 1024;
 /// Largest current content of one file sent to the model, in bytes.
 const MAX_SOURCE_BYTES: u64 = 262_144;
 /// Most bytes of brief context one prompt carries; past it each prompt carries only its own file (larry#230).

@@ -115,6 +115,8 @@ fn sim_finish_verdicts_equal_the_whole_history_rule() -> TestResult {
                     _ => Event::Finish(finish(&mut rng)?),
                 },
             };
+            // Each event is its own model reply here; one reply's batch is tested below.
+            gate.replied();
             history.push(event.clone());
             match event {
                 Event::Command(command, passed) => {
@@ -171,7 +173,10 @@ fn each_refusal_names_its_condition_and_a_change_voids_the_checklist() {
     };
     assert!(said(gate.judge(&asked, &present)).contains("no command has run; run `cargo test`"));
     gate.command(1, "ls", None);
-    assert!(said(gate.judge(&asked, &present)).contains("was `ls`, not the check `cargo test`"));
+    assert!(
+        said(gate.judge(&asked, &present))
+            .contains("was \"ls\", not the check \"cargo test\" byte for byte")
+    );
     gate.command(2, "cargo test", Some(String::from("exited 101")));
     assert!(said(gate.judge(&asked, &present)).contains("at step 2 exited 101; make it pass"));
     gate.command(3, "cargo test", None);
@@ -210,8 +215,66 @@ fn each_refusal_names_its_condition_and_a_change_voids_the_checklist() {
         matches!(gate.judge(&reworded, &present), Verdict::Checklist(_)),
         "a different finish is a first one"
     );
+    gate.replied();
     assert!(matches!(
         gate.judge(&reworded, &present),
         Verdict::Accepted { step: 7, .. }
     ));
+}
+
+/// A finish repeated in the reply that asked for its checklist is a checklist again:
+/// the model must read the checklist and the check's output first. A check that
+/// cannot fail is refused by name, however it passed.
+#[test]
+fn one_reply_cannot_finish_twice_and_a_vacuous_check_is_refused() -> TestResult {
+    let present = |_: &str| true;
+    let asked = |check: &str| Finish {
+        summary: String::from("s"),
+        check: check.to_owned(),
+        artifacts: Vec::new(),
+    };
+    let mut gate = Gate::default();
+    gate.replied();
+    gate.command(0, "cargo test", None);
+    let check = asked("cargo test");
+    assert!(matches!(
+        gate.judge(&check, &present),
+        Verdict::Checklist(_)
+    ));
+    assert!(
+        matches!(gate.judge(&check, &present), Verdict::Checklist(_)),
+        "the same reply"
+    );
+    gate.replied();
+    assert!(matches!(
+        gate.judge(&check, &present),
+        Verdict::Accepted { step: 0, .. }
+    ));
+    for (vacuous, why) in [
+        ("true", "does nothing"),
+        (" exit  0 ", "does nothing"),
+        ("echo tests pass", "only prints"),
+        ("cargo test || true", "ends by passing whatever came before"),
+        ("cargo test;true", "ends by passing whatever came before"),
+        ("cargo test &", "sends its command to the background"),
+    ] {
+        let mut gate = Gate::default();
+        gate.replied();
+        gate.command(0, vacuous, None);
+        match gate.judge(&asked(vacuous), &present) {
+            Verdict::Refused(ref text) => assert!(text.contains(why), "{vacuous}: {text}"),
+            ref other => return Err(format!("{vacuous}: {other:?}").into()),
+        }
+    }
+    let mut gate = Gate::default();
+    gate.replied();
+    gate.command(0, "make check && cargo test", None);
+    assert!(
+        matches!(
+            gate.judge(&asked("make check && cargo test"), &present),
+            Verdict::Checklist(_)
+        ),
+        "an && chain is a real check"
+    );
+    Ok(())
 }

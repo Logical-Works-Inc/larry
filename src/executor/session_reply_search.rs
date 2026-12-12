@@ -5,6 +5,7 @@
 
 use lgwks_std::json::{Map, Value};
 
+use super::super::super::author::MAX_PATH_BYTES;
 use super::super::super::finish::{Finish, MAX_ARTIFACTS};
 use super::super::super::search::{Glob, Grep, READ_LINES, Span};
 use super::{Reply, ReplyFault, bounded};
@@ -139,6 +140,9 @@ pub(super) fn parse_finish(field: &Value) -> Result<Reply, ReplyFault> {
                     let text = bounded(path)?;
                     if text.contains('\0') {
                         return Err(ReplyFault::Nul);
+                    }
+                    if text.len() > MAX_PATH_BYTES {
+                        return Err(ReplyFault::Shape(FINISH_SHAPE));
                     }
                     Ok(text.to_owned())
                 }

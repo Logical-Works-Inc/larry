@@ -15,7 +15,7 @@ use lgwks_std::seeded::Seeded;
 use super::super::super::super::sim_gateway::{Reply, Scripted, TestResult};
 use super::super::super::Approval;
 use super::super::{HOST_POLICY, Ran, member, session_in};
-use super::call;
+use super::{call, completion};
 
 /// One step as both protocols carry it: the native tool and its arguments, and the
 /// JSON reply.
@@ -144,10 +144,10 @@ fn a_failing_check_never_finishes_and_done_is_sealed_unverified() -> TestResult 
         Reply::from(json!({"command": "false"}).to_string()),
         Reply::from(json!({"finish": {"summary": "s", "check": "false"}}).to_string()),
         Reply::from(json!({"finish": {"summary": "s", "check": "false"}}).to_string()),
-        Reply::from(json!({"command": "true"}).to_string()),
-        Reply::from(json!({"finish": {"summary": "s", "check": "true"}}).to_string()),
-        Reply::from(json!({"command": "true"}).to_string()),
-        Reply::from(json!({"finish": {"summary": "s", "check": "true"}}).to_string()),
+        Reply::from(json!({"command": "test -d ."}).to_string()),
+        Reply::from(json!({"finish": {"summary": "s", "check": "test -d ."}}).to_string()),
+        Reply::from(json!({"command": "test -d ."}).to_string()),
+        Reply::from(json!({"finish": {"summary": "s", "check": "test -d ."}}).to_string()),
         Reply::from(json!({"done": "gave up"}).to_string()),
     ];
     let ran = session_in(
@@ -201,5 +201,45 @@ fn sealed(ran: &Ran, seed: u64, check: &str) -> TestResult {
         .collect();
     let want = ["refused", "refused", "refused", "checklist", "finished"].map(Value::from);
     assert_eq!(verdicts, want.iter().collect::<Vec<_>>(), "seed {seed}");
+    Ok(())
+}
+
+/// One reply that runs the check and calls finish twice does not end the session: the
+/// repeat in the same reply is a checklist again, since the model has read neither the
+/// check's output nor the checklist. The next reply's finish ends it verified.
+#[test]
+fn one_reply_that_checks_and_finishes_twice_does_not_end_verified() -> TestResult {
+    let arguments = json!({"summary": "the file is final", "check": "grep -q final out.txt"});
+    let finish = arguments.to_string();
+    let shell = json!({"command": "grep -q final out.txt"}).to_string();
+    let replies = vec![
+        completion(
+            &[
+                ("shell", shell),
+                ("finish", finish.clone()),
+                ("finish", finish),
+            ],
+            "tool_calls",
+        ),
+        call("finish", &arguments),
+    ];
+    let ran = session_in(
+        "sim-finish-batch",
+        replies,
+        Scripted::new(vec![Approval::Run]),
+        HOST_POLICY,
+        |work| Ok(std::fs::write(work.join("out.txt"), "final\n")?),
+    )?;
+    assert_eq!(ran.requests.len(), 2, "the session asked the model again");
+    let shown = &ran.observer.observations;
+    let checklists = shown
+        .iter()
+        .filter(|observed| observed.contains("call finish again"))
+        .count();
+    assert_eq!(checklists, 2, "both finishes of the first reply: {shown:?}");
+    assert_eq!(
+        member(&ran, "/session/verification")?,
+        &json!({"verified": true, "check": "grep -q final out.txt", "step": 0}),
+    );
     Ok(())
 }

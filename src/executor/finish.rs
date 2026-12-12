@@ -78,11 +78,21 @@ pub(crate) struct Gate {
     last_command: Option<Ran>,
     /// The step and first path of the last edit or patch that landed.
     last_change: Option<(usize, String)>,
-    /// The finish whose checklist was shown, while nothing has voided it.
-    pending: Option<Finish>,
+    /// The finish whose checklist was shown, and the model reply that asked it, while
+    /// nothing has voided it.
+    pending: Option<(Finish, usize)>,
+    /// The model replies heard so far.
+    replies: usize,
 }
 
 impl Gate {
+    /// A new model reply was heard. A checklist is confirmed only from a later reply
+    /// than the one that asked it, so the model has read it (and the check's output)
+    /// before the session ends: one reply cannot run the check and finish twice.
+    pub(crate) fn replied(&mut self) {
+        self.replies = self.replies.saturating_add(1);
+    }
+
     /// A command ran as `step`; `failed` names how it ended when it did not exit 0. It
     /// voids a checklist already shown: the check must be the last command.
     pub(crate) fn command(&mut self, step: usize, command: &str, failed: Option<String>) {
@@ -104,7 +114,11 @@ impl Gate {
     /// Judges `finish` as `step`; `present` says whether an artifact path is a regular
     /// file in the tree now.
     pub(crate) fn judge(&mut self, finish: &Finish, present: &dyn Fn(&str) -> bool) -> Verdict {
-        let repeated = self.pending.take().as_ref() == Some(finish);
+        let replies = self.replies;
+        let repeated = self
+            .pending
+            .take()
+            .is_some_and(|(shown, asked)| shown == *finish && asked < replies);
         let verdict = self.checked(finish, present);
         match (verdict, self.last_command.as_ref()) {
             // The checks are judged again on the repeat, so nothing the checklist saw can
@@ -114,7 +128,7 @@ impl Gate {
                 step: ran.step,
             },
             (Verdict::Checklist(text), _) => {
-                self.pending = Some(finish.clone());
+                self.pending = Some((finish.clone(), replies));
                 Verdict::Checklist(text)
             }
             (other, _) => other,
@@ -125,6 +139,12 @@ impl Gate {
     /// else the checklist.
     fn checked(&self, finish: &Finish, present: &dyn Fn(&str) -> bool) -> Verdict {
         let refuse = |why: String| Verdict::Refused(format!("finish refused: {why}"));
+        if let Some(why) = vacuous(&finish.check) {
+            return refuse(format!(
+                "the check {:?} {why}; name the command that proves the work: its tests, its build or the task's own check",
+                finish.check
+            ));
+        }
         let Some(ref ran) = self.last_command else {
             return refuse(format!(
                 "no command has run; run `{}` and call finish again",
@@ -133,7 +153,7 @@ impl Gate {
         };
         if ran.command != finish.check {
             return refuse(format!(
-                "the last command, at step {}, was `{}`, not the check `{}`; run the check last",
+                "the last command, at step {}, was {:?}, not the check {:?} byte for byte; run the check last",
                 ran.step, ran.command, finish.check
             ));
         }
@@ -168,8 +188,13 @@ impl Gate {
         } else {
             format!("; present: {}", finish.artifacts.join(", "))
         };
+        let after = if self.last_change.is_some() {
+            " after your last change"
+        } else {
+            ""
+        };
         Verdict::Checklist(format!(
-            "the check `{}` passed at step {} after your last change{artifacts}. Before the \
+            "the check `{}` passed at step {}{after}{artifacts}. Before the \
              session ends, confirm: every file and output the task asks for is where it asks; \
              no server or process the task needs was stopped; nothing temporary you made is \
              left behind. Confirm with read, grep or glob: any command, edit or patch means \
@@ -186,6 +211,39 @@ impl Gate {
             None => json!({"verified": false}),
         }
     }
+}
+
+/// Why `check` cannot fail whatever the work did, or `None`: a no-op, an `echo`, a
+/// trailing `|| true` or `; true`, an `exit 0`, or a trailing `&` that sends the real
+/// command to the background. A judgement of the text alone: it names the plain ways,
+/// not every way (ADR 0268).
+fn vacuous(check: &str) -> Option<&'static str> {
+    let text = check.trim();
+    let squeezed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if matches!(squeezed.as_str(), "true" | ":" | "exit" | "exit 0") {
+        return Some("does nothing");
+    }
+    if squeezed == "echo" || squeezed.starts_with("echo ") || squeezed.starts_with("printf ") {
+        return Some("only prints");
+    }
+    let tails = [
+        "|| true",
+        "||true",
+        "|| :",
+        "||:",
+        "; true",
+        ";true",
+        "; :",
+        "; exit 0",
+        "|| exit 0",
+    ];
+    if tails.iter().any(|tail| squeezed.ends_with(tail)) {
+        return Some("ends by passing whatever came before");
+    }
+    if text.ends_with('&') && !text.ends_with("&&") {
+        return Some("sends its command to the background");
+    }
+    None
 }
 
 /// Seeded simulations of the gate against an independent rule (larry#559).

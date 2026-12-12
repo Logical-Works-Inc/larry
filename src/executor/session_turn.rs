@@ -223,6 +223,10 @@ struct Loop<'a, 'fence, F> {
 
 /// How a command ended when it did not exit 0, as the gate names it; `None` when it did.
 fn failure(result: &CommandResult) -> Option<String> {
+    let exceeded = result.exceeded();
+    if !result.interrupted() && !result.timed_out() && !exceeded.is_empty() {
+        return Some(format!("passed its {} limit", exceeded.join(" and ")));
+    }
     match (result.timed_out(), result.interrupted(), result.exit_code()) {
         (_, true, _) => Some(String::from("was interrupted")),
         (true, false, _) => Some(String::from("timed out")),
@@ -361,6 +365,7 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
                 Err(stop) => return Ok(stop),
             };
             usage.push(completion.usage());
+            self.tally.gate.replied();
             if self.hands.cancelled() {
                 return Ok(Stop::Cancelled);
             }
@@ -631,20 +636,15 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
         Ok((Some(answer), interrupted.then_some(Stop::Cancelled)))
     }
 
-    /// Tells the gate an edit or patch ran as `step` unless its record, the last kept, is
-    /// that step's refusal, which wrote nothing; `path` names the file, else the patch's
-    /// first file does (larry#559). It fails closed: a record it cannot read counts as a
-    /// change, so the worst case is one more run of the check.
+    /// Tells the gate an edit or patch ran as `step`, whatever its outcome: a refusal can
+    /// still leave a change (a patch whose rollback failed, an edit whose rename landed
+    /// before a sync failed), so every one counts and the worst case is one more run of
+    /// the check (larry#559). `path` names the file, else the patch's first file does.
     fn landed(&mut self, step: usize, path: Option<&str>) {
-        let record = self.tally.changes.last();
-        let refused = record.is_some_and(|kept| {
-            kept.get("step").and_then(Value::as_u64) == u64::try_from(step).ok()
-                && kept.get("refusal").is_some()
-        });
-        if refused {
-            return;
-        }
-        let first = record
+        let first = self
+            .tally
+            .changes
+            .last()
             .and_then(|kept| kept.get("files"))
             .and_then(Value::as_array)
             .and_then(|files| files.first())
