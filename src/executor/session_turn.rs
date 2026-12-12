@@ -25,9 +25,11 @@ use self::hands::{Closed, Hands};
 use super::ExecError;
 use super::Ledger;
 use super::Settings;
+use super::author::is_writable_path;
 use super::compact::{Answer, Conversation};
 use super::digest_hex;
 use super::edit::Edit;
+use super::finish::{Finish, Gate, Verdict};
 use super::gate::steps::{Commands, Reach, Spec};
 use super::island::{Island, Outcome as Offered};
 use super::ledger::checkpoints::{
@@ -37,12 +39,13 @@ use super::outputs::Outputs;
 use super::patch::Patch;
 use super::redact::Redactor;
 use super::rlimit::CommandLimits;
-use super::run::Place;
+use super::run::{CommandResult, Place};
 use super::search::{glob_proposal, grep_proposal, read_proposal};
 use super::session::reply::{Heard, Member, Reply, heard, tools};
 use super::session::{Approval, Observer, Stop};
 use super::workspace::Diff;
 use crate::faults::Fault;
+use crate::governance::read::open_regular;
 use crate::model::{Completion, ModelClient, ModelError, Usage};
 
 /// What each effect of a session does (larry#771).
@@ -59,10 +62,10 @@ const MAX_STEPS: usize = 256;
 const MAX_REFUSED: usize = 3;
 
 /// The standing instruction of every session.
-pub(super) const SYSTEM: &str = "You are Larry, a terminal agent. You work in the directory named below. Reply with exactly one JSON object and nothing else: {\"command\": \"<one shell command>\"} runs it with sh -c in that directory and shows you its exit status and output; {\"read\": \"<repo-relative path>\"} shows you that file's numbered lines and the whole file's digest, and {\"read\": {\"path\": \"<path>\", \"offset\": <first line, negative from the end>, \"limit\": <lines, at most 2000>}} shows a window of it; {\"grep\": {\"pattern\": \"<regex>\", \"path\": \"<optional directory or file>\", \"include\": \"<optional glob>\", \"ignore_case\": <optional true>}} shows the matching lines of the folder's files by path and line; {\"glob\": \"<glob>\"} lists the files it matches; {\"edit\": {\"path\": \"<repo-relative path>\", \"old\": \"<text in the file>\", \"new\": \"<its replacement>\", \"expect_digest\": \"<the digest your last read or edit of the file showed>\"}} replaces the one place old matches, and is refused when the digest is stale or the match is missing or ambiguous; {\"patch\": {\"text\": \"<a patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections>\", \"expect_digests\": {\"<path you update or delete>\": \"<its digest>\"}}} changes up to 16 files, all or none; {\"read_output\": {\"ref\": \"<the ref a cut output's status named>\", \"offset\": <first byte>, \"length\": <bytes, at most 8192>}} shows that range of the whole output without running the command again; {\"done\": \"<one-line summary>\"} ends the task. Read a file before you edit it. Search with grep and glob, not shell. Every command, read, search, edit and patch runs only after the person approves. Send one object per reply.";
+pub(super) const SYSTEM: &str = "You are Larry, a terminal agent. You work in the directory named below. Reply with exactly one JSON object and nothing else: {\"command\": \"<one shell command>\"} runs it with sh -c in that directory and shows you its exit status and output; {\"read\": \"<repo-relative path>\"} shows you that file's numbered lines and the whole file's digest, and {\"read\": {\"path\": \"<path>\", \"offset\": <first line, negative from the end>, \"limit\": <lines, at most 2000>}} shows a window of it; {\"grep\": {\"pattern\": \"<regex>\", \"path\": \"<optional directory or file>\", \"include\": \"<optional glob>\", \"ignore_case\": <optional true>}} shows the matching lines of the folder's files by path and line; {\"glob\": \"<glob>\"} lists the files it matches; {\"edit\": {\"path\": \"<repo-relative path>\", \"old\": \"<text in the file>\", \"new\": \"<its replacement>\", \"expect_digest\": \"<the digest your last read or edit of the file showed>\"}} replaces the one place old matches, and is refused when the digest is stale or the match is missing or ambiguous; {\"patch\": {\"text\": \"<a patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections>\", \"expect_digests\": {\"<path you update or delete>\": \"<its digest>\"}}} changes up to 16 files, all or none; {\"read_output\": {\"ref\": \"<the ref a cut output's status named>\", \"offset\": <first byte>, \"length\": <bytes, at most 8192>}} shows that range of the whole output without running the command again; {\"finish\": {\"summary\": \"<one-line summary>\", \"check\": \"<the exact command you ran last that proves the work>\", \"artifacts\": [\"<optional path the task asks for>\"]}} ends the task once that check passed as your last command after your last change: the first finish shows a checklist and the same finish again ends; {\"done\": \"<one-line summary>\"} ends the task unverified. Read a file before you edit it. Search with grep and glob, not shell. Every command, read, search, edit and patch runs only after the person approves. Send one object per reply.";
 
 /// The standing instruction of a session that offers its steps as tools.
-pub(super) const SYSTEM_TOOLS: &str = "You are Larry, a terminal agent. You work in the directory named below. Call a tool in every reply: shell runs a command, read shows numbered lines of a file and its digest, grep and glob search the folder, read_output shows a range of a cut output by its ref, edit and apply_patch change files, done ends the task. One reply may call up to 16 tools; they run in order. Read a file before you edit it. Search with grep and glob, not shell. Every command, read, search, edit and patch runs only after the person approves.";
+pub(super) const SYSTEM_TOOLS: &str = "You are Larry, a terminal agent. You work in the directory named below. Call a tool in every reply: shell runs a command, read shows numbered lines of a file and its digest, grep and glob search the folder, read_output shows a range of a cut output by its ref, edit and apply_patch change files, finish ends the task on proof: its check must be your last command, pass, and follow your last change; call it once for a checklist and again to end. done ends the task unverified. One reply may call up to 16 tools; they run in order. Read a file before you edit it. Search with grep and glob, not shell. Every command, read, search, edit and patch runs only after the person approves.";
 
 /// What a `done` that follows a declined or refused call of its reply is
 /// answered, so the model reads that result before it ends the task.
@@ -120,6 +123,10 @@ pub(super) struct Tally {
     pub(super) declined: usize,
     /// Commands the person interrupted; each had its process group killed (larry#242).
     pub(super) interrupted: usize,
+    /// What the verification gate has seen (larry#559).
+    pub(super) gate: Gate,
+    /// The check and its step when the session ended by an accepted finish.
+    pub(super) verified: Option<(String, usize)>,
 }
 
 impl Tally {
@@ -212,6 +219,17 @@ struct Loop<'a, 'fence, F> {
     denied: Option<String>,
     /// The copy the session works in, whose base and tree each checkpoint names.
     island: Option<&'a Island>,
+}
+
+/// How a command ended when it did not exit 0, as the gate names it; `None` when it did.
+fn failure(result: &CommandResult) -> Option<String> {
+    match (result.timed_out(), result.interrupted(), result.exit_code()) {
+        (_, true, _) => Some(String::from("was interrupted")),
+        (true, false, _) => Some(String::from("timed out")),
+        (false, false, Some(0)) => None,
+        (false, false, Some(code)) => Some(format!("exited {code}")),
+        (false, false, None) => Some(String::from("ended by a signal")),
+    }
 }
 
 /// What the model is shown for a call of a batch that ran nothing, as step
@@ -355,9 +373,9 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
             let unread = match parsed {
                 Err(ref fault) => Some(fault),
                 Ok(Heard::Batch(ref members))
-                    if members
-                        .iter()
-                        .all(|member| matches!(member.step, Err(_) | Ok(Reply::Done(_)))) =>
+                    if members.iter().all(|member| {
+                        matches!(member.step, Err(_) | Ok(Reply::Done(_) | Reply::Finish(_)))
+                    }) =>
                 {
                     members
                         .first()
@@ -473,7 +491,7 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
                     held = true;
                     unrun(step, &member.call.name, format!("refused: {fault}"))
                 }
-                Ok(Reply::Done(_)) if held => {
+                Ok(Reply::Done(_) | Reply::Finish(_)) if held => {
                     unrun(step, &member.call.name, String::from(HELD_DONE))
                 }
                 Ok(reply) => {
@@ -501,34 +519,8 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
                 self.hands.observer.borrow_mut().message(&summary);
                 Ok((None, Some(Stop::EndTurn)))
             }
-            Reply::Command(command) => {
-                if let Some(withheld) = self.consent(step, &command, DECLINED) {
-                    return Ok(withheld);
-                }
-                // A host command reaches whatever the host does; a confined one only its copy.
-                let scopes = match self.hands.bench.place {
-                    Place::Open(_) | Place::Server(_) => BTreeSet::from([
-                        Scope::ProcessSpawn,
-                        Scope::ModelCommand,
-                        Scope::NetworkEgress,
-                    ]),
-                    Place::Confined(_) => BTreeSet::from([Scope::ProcessSpawn]),
-                };
-                let asked = command.clone();
-                let ran = self.stepped(step, scopes, &command, move |hands| {
-                    hands.run_step(step, asked)
-                })?;
-                let (answer, result) = match ran {
-                    Ok(ran) => ran,
-                    Err(stop) => return Ok((None, Some(stop))),
-                };
-                let interrupted = result.interrupted();
-                self.tally.results.push(result.into_json());
-                if interrupted {
-                    self.tally.interrupted = self.tally.interrupted.saturating_add(1);
-                }
-                Ok((Some(answer), interrupted.then_some(Stop::Cancelled)))
-            }
+            Reply::Finish(finish) => Ok(self.finish(step, &finish)),
+            Reply::Command(command) => self.command(step, &command),
             Reply::Read { path, span } => {
                 let summary = read_proposal(&path, span);
                 if let Some(withheld) = self.consent(step, &summary, DECLINED_READ) {
@@ -583,10 +575,13 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
                     return Ok(withheld);
                 }
                 let scopes = BTreeSet::from([Scope::FileWrite]);
+                let path = edit.path.clone();
                 let ran = self.stepped(step, scopes, &summary, move |hands| {
                     Ok(hands.run_edit(step, &edit))
                 })?;
-                Ok(self.recorded(ran, |tally| &mut tally.edits))
+                let outcome = self.recorded(ran, |tally| &mut tally.edits);
+                self.landed(step, Some(&path));
+                Ok(outcome)
             }
             Reply::Patch(patch) => {
                 let summary = patch_proposal(&patch);
@@ -597,9 +592,96 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
                 let ran = self.stepped(step, scopes, &summary, move |hands| {
                     Ok(hands.run_patch(step, &patch))
                 })?;
-                Ok(self.recorded(ran, |tally| &mut tally.edits))
+                let outcome = self.recorded(ran, |tally| &mut tally.edits);
+                self.landed(step, None);
+                Ok(outcome)
             }
         }
+    }
+
+    /// Puts a command to the person as step `step` and runs it on a yes, as its own effect;
+    /// the gate hears how it ended (larry#559).
+    fn command(&mut self, step: usize, command: &str) -> Result<Outcome, ExecError> {
+        if let Some(withheld) = self.consent(step, command, DECLINED) {
+            return Ok(withheld);
+        }
+        // A host command reaches whatever the host does; a confined one only its copy.
+        let scopes = match self.hands.bench.place {
+            Place::Open(_) | Place::Server(_) => BTreeSet::from([
+                Scope::ProcessSpawn,
+                Scope::ModelCommand,
+                Scope::NetworkEgress,
+            ]),
+            Place::Confined(_) => BTreeSet::from([Scope::ProcessSpawn]),
+        };
+        let asked = command.to_owned();
+        let ran = self.stepped(step, scopes, command, move |hands| {
+            hands.run_step(step, asked)
+        })?;
+        let (answer, result) = match ran {
+            Ok(ran) => ran,
+            Err(stop) => return Ok((None, Some(stop))),
+        };
+        let interrupted = result.interrupted();
+        self.tally.gate.command(step, command, failure(&result));
+        self.tally.results.push(result.into_json());
+        if interrupted {
+            self.tally.interrupted = self.tally.interrupted.saturating_add(1);
+        }
+        Ok((Some(answer), interrupted.then_some(Stop::Cancelled)))
+    }
+
+    /// Tells the gate an edit or patch ran as `step` unless its record, the last kept, is
+    /// that step's refusal, which wrote nothing; `path` names the file, else the patch's
+    /// first file does (larry#559). It fails closed: a record it cannot read counts as a
+    /// change, so the worst case is one more run of the check.
+    fn landed(&mut self, step: usize, path: Option<&str>) {
+        let record = self.tally.changes.last();
+        let refused = record.is_some_and(|kept| {
+            kept.get("step").and_then(Value::as_u64) == u64::try_from(step).ok()
+                && kept.get("refusal").is_some()
+        });
+        if refused {
+            return;
+        }
+        let first = record
+            .and_then(|kept| kept.get("files"))
+            .and_then(Value::as_array)
+            .and_then(|files| files.first())
+            .and_then(|file| file.get("path"))
+            .and_then(Value::as_str)
+            .unwrap_or("a file");
+        let path = path.unwrap_or(first).to_owned();
+        self.tally.gate.changed(step, &path);
+    }
+
+    /// Judges a `finish` as step `step` (larry#559, ADR 0268): it reads the tree to find
+    /// the artifacts and makes no effect, so it asks the person nothing. A refusal or the
+    /// checklist is answered; the accepted repeat ends the session verified.
+    fn finish(&mut self, step: usize, finish: &Finish) -> Outcome {
+        let tree = self.hands.tree();
+        let present = |path: &str| {
+            is_writable_path(path) && open_regular(tree, Path::new(path), |_| Ok(())).is_ok()
+        };
+        let verdict = self.tally.gate.judge(finish, &present);
+        let status = verdict.status();
+        self.tally.changes.push(
+            json!({"step": step, "kind": "finish", "check": finish.check,
+                                       "artifacts": finish.artifacts, "verdict": status}),
+        );
+        let (text, passed) = match verdict {
+            Verdict::Accepted { check, step: at } => {
+                self.tally.verified = Some((check, at));
+                self.hands.observer.borrow_mut().message(&finish.summary);
+                return (None, Some(Stop::EndTurn));
+            }
+            Verdict::Checklist(text) => (text, true),
+            Verdict::Refused(text) => (text, false),
+        };
+        let command = format!("finish {}", finish.check);
+        self.hands.observer.borrow_mut().started(step, &command);
+        let answer = self.hands.answered(step, command, status, text, passed);
+        (Some(answer), None)
     }
 
     /// Keeps a read's, an edit's or a patch's record and counts it on `count`, or ends the

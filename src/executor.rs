@@ -13,6 +13,7 @@ mod container;
 mod edit;
 mod error;
 pub(super) mod fence_control;
+mod finish;
 mod gate;
 mod identity;
 mod init;

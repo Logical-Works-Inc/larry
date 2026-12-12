@@ -12,6 +12,7 @@ use lgwks_std::json::{self, Value, json};
 use super::super::author::unfenced;
 use super::super::compact::Said;
 use super::super::edit::Edit;
+use super::super::finish::Finish;
 use super::super::patch::Patch;
 use super::super::search::{Glob, Grep, Span};
 use crate::model::{Called, Completion, MAX_CALLS, Tool, ToolCall};
@@ -25,7 +26,7 @@ const MAX_TOOL_NAME_BYTES: usize = 64;
 
 /// Each offered tool: its name, the reply key its call says, and the argument
 /// member that holds that key's value, `None` when the arguments are the value.
-const CALLS: [(&str, &str, Option<&str>); 8] = [
+const CALLS: [(&str, &str, Option<&str>); 9] = [
     ("shell", "command", Some("command")),
     ("read", "read", None),
     ("grep", "grep", None),
@@ -34,6 +35,7 @@ const CALLS: [(&str, &str, Option<&str>); 8] = [
     ("edit", "edit", None),
     ("apply_patch", "patch", None),
     ("done", "done", Some("summary")),
+    ("finish", "finish", None),
 ];
 
 /// One reply, parsed.
@@ -43,6 +45,8 @@ pub(crate) enum Reply {
     Command(String),
     /// The task is done; the summary for the person.
     Done(String),
+    /// End the task on proof: a check that passed after the last change (larry#559).
+    Finish(Finish),
     /// Show a numbered window of one file of the working directory with the
     /// whole file's digest (larry#948).
     Read {
@@ -129,7 +133,7 @@ impl fmt::Display for ReplyFault {
             Self::NotJson(ref cause) => write!(out, "the reply is not JSON ({cause})"),
             Self::NotAnObject => out.write_str("the reply is not a JSON object"),
             Self::Keys => out.write_str(
-                "the object must hold exactly one key, command, done, read, grep, glob, read_output, edit or patch",
+                "the object must hold exactly one key, command, done, finish, read, grep, glob, read_output, edit or patch",
             ),
             Self::Shape(shape) => write!(out, "the {shape}"),
             Self::NotAString => out.write_str("the value must be a string"),
@@ -157,7 +161,7 @@ impl fmt::Display for ReplyFault {
             }
             Self::TornCall => out.write_str("the call lacks an id, a name or its arguments text"),
             Self::UnknownTool => out
-                .write_str("the tool is not shell, read, grep, glob, read_output, edit, apply_patch or done"),
+                .write_str("the tool is not shell, read, grep, glob, read_output, edit, apply_patch, done or finish"),
             Self::Arguments => {
                 out.write_str("the arguments must be an object holding exactly the tool's member")
             }
@@ -275,7 +279,7 @@ fn parse_read_output(field: &Value) -> Result<Reply, ReplyFault> {
 /// The `read`, `grep` and `glob` members (larry#948).
 #[path = "session_reply_search.rs"]
 mod search;
-use self::search::{parse_glob, parse_grep, parse_read};
+use self::search::{parse_finish, parse_glob, parse_grep, parse_read};
 
 /// The step a reply's key and value, or a tool call's arguments, say.
 fn step_of(name: &str, field: &Value) -> Result<Reply, ReplyFault> {
@@ -284,6 +288,7 @@ fn step_of(name: &str, field: &Value) -> Result<Reply, ReplyFault> {
         "read" => return parse_read(field),
         "grep" => return parse_grep(field),
         "glob" => return parse_glob(field),
+        "finish" => return parse_finish(field),
         _ => {}
     }
     if name == "read_output" {
@@ -395,50 +400,53 @@ fn parse_call(call: &ToolCall) -> Result<Reply, ReplyFault> {
     step_of(key, field)
 }
 
+/// One function tool over the object `properties`: every member is required but one whose
+/// description starts "Optional".
+fn tool(name: &'static str, description: &'static str, properties: &Value) -> Tool {
+    let required: Vec<Value> = properties
+        .as_object()
+        .into_iter()
+        .flat_map(|members| members.iter())
+        // A member whose description starts "Optional" is left out of `required`.
+        .filter(|&(_, about)| {
+            !about
+                .get("description")
+                .and_then(Value::as_str)
+                .is_some_and(|about| about.starts_with("Optional"))
+        })
+        .map(|(member, _)| {
+            let member: &str = member;
+            json!(member)
+        })
+        .collect();
+    Tool {
+        name,
+        description,
+        parameters: json!({
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false,
+        }),
+    }
+}
+
 /// The function tools a session offers, one for each [`Reply`].
 pub(crate) fn tools() -> Vec<Tool> {
     let text = |about: &str| json!({"type": "string", "description": about});
     let whole = |about: &str| json!({"type": "integer", "minimum": 0, "description": about});
     let signed = |about: &str| json!({"type": "integer", "description": about});
     let flag = |about: &str| json!({"type": "boolean", "description": about});
-    let tool = |name, description, properties: Value| {
-        let required: Vec<Value> = properties
-            .as_object()
-            .into_iter()
-            .flat_map(|members| members.iter())
-            // A member whose description starts "Optional" is left out of `required`.
-            .filter(|&(_, about)| {
-                !about
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .is_some_and(|about| about.starts_with("Optional"))
-            })
-            .map(|(member, _)| {
-                let member: &str = member;
-                json!(member)
-            })
-            .collect();
-        Tool {
-            name,
-            description,
-            parameters: json!({
-                "type": "object",
-                "properties": properties,
-                "required": required,
-                "additionalProperties": false,
-            }),
-        }
-    };
     vec![
         tool(
             "shell",
             "Run one command with sh -c in the working directory and see its exit status and output.",
-            json!({"command": text("The command, at most 4096 bytes.")}),
+            &json!({"command": text("The command, at most 4096 bytes.")}),
         ),
         tool(
             "read",
             "See numbered lines of one file of the working directory and the whole file's digest: up to 2000 lines or 16 KiB a read; the heading names the next offset when there is more.",
-            json!({
+            &json!({
                 "path": text("The repo-relative path."),
                 "offset": signed("Optional: the first line, 1-based; negative counts from the end (-50 is the last 50 lines)."),
                 "limit": json!({"type": "integer", "minimum": 1, "maximum": 2000, "description": "Optional: most lines, 1 to 2000."}),
@@ -447,7 +455,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         tool(
             "grep",
             "Search the lines of the working directory's files with a regex, skipping .git, .gitignore'd files, binaries and symlinks; matches sorted by path and line with exact totals.",
-            json!({
+            &json!({
                 "pattern": text("A regex (Rust syntax), matched against each line."),
                 "path": text("Optional: a directory or file to search, repo-relative; the whole folder when absent."),
                 "include": text("Optional: a glob each searched path must match, read beneath path, such as *.rs or lib/**/*.ts; one without / matches the file name."),
@@ -457,7 +465,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         tool(
             "glob",
             "List the working directory's files a glob matches, skipping .git, .gitignore'd files and symlinks; sorted by path with an exact total.",
-            json!({
+            &json!({
                 "pattern": text("A glob: * and ? stay within a name, ** crosses directories, [a-z] is a class; one without / matches the file name at any depth, one with / is read beneath path."),
                 "path": text("Optional: a directory to search, repo-relative; the whole folder when absent."),
             }),
@@ -465,12 +473,12 @@ pub(crate) fn tools() -> Vec<Tool> {
         tool(
             "read_output",
             "See a byte range of a command output that was cut; its status line names the ref.",
-            json!({"ref": text("The ref."), "offset": whole("The first byte."), "length": whole("Bytes, at most 8192.")}),
+            &json!({"ref": text("The ref."), "offset": whole("The first byte."), "length": whole("Bytes, at most 8192.")}),
         ),
         tool(
             "edit",
             "Replace the one place old matches in a file. Refused when the digest is stale or the match is missing or ambiguous.",
-            json!({
+            &json!({
                 "path": text("The repo-relative path."),
                 "old": text("Text in the file."),
                 "new": text("Its replacement."),
@@ -480,7 +488,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         tool(
             "apply_patch",
             "Change up to 16 files, all or none. The arguments are at most 32768 bytes.",
-            json!({
+            &json!({
                 "text": text("A patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections."),
                 "expect_digests": {
                     "type": "object",
@@ -490,9 +498,22 @@ pub(crate) fn tools() -> Vec<Tool> {
             }),
         ),
         tool(
+            "finish",
+            "End the task on proof. Accepted only when your last command was exactly check, it exited 0, and no edit or patch came after it; the first call shows a checklist, and the same call again ends the task.",
+            &json!({
+                "summary": text("One line for the person."),
+                "check": text("The exact command you ran last that proves the work: the tests, the build or the task's own check."),
+                "artifacts": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional: repo-relative paths the task asks for; each must be a regular file.",
+                },
+            }),
+        ),
+        tool(
             "done",
-            "End the task.",
-            json!({"summary": text("One line for the person.")}),
+            "End the task without proof; the report marks it unverified. Prefer finish.",
+            &json!({"summary": text("One line for the person.")}),
         ),
     ]
 }

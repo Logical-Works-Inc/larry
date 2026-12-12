@@ -1,0 +1,217 @@
+//! Seeded simulations of the verification gate (larry#559, ADR 0268). Each seed drives a
+//! session of commands that pass or fail, edits and finishes, some identical and some
+//! not. Every verdict the gate gives is checked against an independent rule that reads
+//! the whole history at once, rather than the gate's running state. Same seed, same
+//! verdicts.
+//!
+//! Sources: larry#271 (a model that edits after its last check is refused, a model that
+//! never checks cannot finish), CWE-693 (a protection the protected party can lift).
+
+use lgwks_std::seeded::Seeded;
+
+use super::{Finish, Gate, Verdict};
+
+/// What every simulation returns.
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// Seeds the generated simulation runs.
+const SEEDS: u64 = 512;
+
+/// Commands a generated session draws from; the first two are the checks finishes name.
+const COMMANDS: [&str; 4] = ["cargo test", "make check", "ls", "cat out.txt"];
+
+/// Artifact paths a generated finish draws from; `gone.txt` is never present.
+const PATHS: [&str; 3] = ["out.txt", "src/lib.rs", "gone.txt"];
+
+/// One event of a generated session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Event {
+    /// A command ran; whether it passed.
+    Command(&'static str, bool),
+    /// An edit or patch landed.
+    Change,
+    /// The model asked to finish.
+    Finish(Finish),
+}
+
+/// A generated finish.
+fn finish(rng: &mut Seeded) -> Result<Finish, Box<dyn std::error::Error>> {
+    let check = COMMANDS.get(rng.index(2)?).ok_or("check")?;
+    let mut artifacts = Vec::new();
+    for _ in 0..rng.below(3)? {
+        artifacts.push((*PATHS.get(rng.index(PATHS.len())?).ok_or("path")?).to_owned());
+    }
+    Ok(Finish {
+        summary: String::from("done"),
+        check: (*check).to_owned(),
+        artifacts,
+    })
+}
+
+/// The finish at `at` of `history`, if that event is one.
+fn asked_at(history: &[Event], at: usize) -> Option<&Finish> {
+    match *history.get(at)? {
+        Event::Finish(ref asked) => Some(asked),
+        _ => None,
+    }
+}
+
+/// The kind of verdict the reference rule expects for the finish at `at`, read from the
+/// whole history: `refused`, `checklist` or `finished`.
+fn expected(history: &[Event], at: usize) -> &'static str {
+    let Some(asked) = asked_at(history, at) else {
+        return "none";
+    };
+    let before = history.get(..at).unwrap_or_default();
+    let last_command = before
+        .iter()
+        .rposition(|event| matches!(*event, Event::Command(..)));
+    let holds = match last_command.and_then(|index| before.get(index).map(|event| (index, event))) {
+        Some((index, &Event::Command(command, passed))) => {
+            command == asked.check
+                && passed
+                && !before
+                    .iter()
+                    .skip(index)
+                    .any(|event| *event == Event::Change)
+                && asked.artifacts.iter().all(|path| path != "gone.txt")
+        }
+        _ => false,
+    };
+    if !holds {
+        return "refused";
+    }
+    let repeat = at > 0
+        && asked_at(history, at.saturating_sub(1)) == Some(asked)
+        && expected(history, at.saturating_sub(1)) == "checklist";
+    if repeat { "finished" } else { "checklist" }
+}
+
+/// For every seed, each verdict the gate gives equals the reference rule. A session that
+/// changed a file after its last check, or never ran the check, never finishes, and a
+/// finish ends only on its identical repeat.
+#[test]
+fn sim_finish_verdicts_equal_the_whole_history_rule() -> TestResult {
+    let present = |path: &str| path != "gone.txt";
+    let mut finished = 0_u32;
+    let mut refused = 0_u32;
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let mut gate = Gate::default();
+        let mut history = Vec::new();
+        for step in 0..60_usize {
+            let event = match rng.below(10)? {
+                0..=3 => {
+                    let command = *COMMANDS.get(rng.index(COMMANDS.len())?).ok_or("command")?;
+                    Event::Command(command, rng.below(4)? != 0)
+                }
+                4 => Event::Change,
+                // Half of the finishes repeat the last one, so the checklist is answered.
+                _ => match history.iter().rev().find_map(|event| match *event {
+                    Event::Finish(ref last) => Some(last.clone()),
+                    _ => None,
+                }) {
+                    Some(last) if rng.below(2)? == 0 => Event::Finish(last),
+                    _ => Event::Finish(finish(&mut rng)?),
+                },
+            };
+            history.push(event.clone());
+            match event {
+                Event::Command(command, passed) => {
+                    let failed = (!passed).then(|| String::from("exited 1"));
+                    gate.command(step, command, failed);
+                }
+                Event::Change => gate.changed(step, "src/lib.rs"),
+                Event::Finish(ref asked) => {
+                    let verdict = gate.judge(asked, &present);
+                    let at = history.len().saturating_sub(1);
+                    assert_eq!(
+                        verdict.status(),
+                        match expected(&history, at) {
+                            "finished" => "finished",
+                            "checklist" => "checklist",
+                            _ => "refused",
+                        },
+                        "seed {seed} step {step}: {verdict:?} after {history:?}"
+                    );
+                    match verdict {
+                        Verdict::Accepted { ref check, .. } => {
+                            assert_eq!(*check, asked.check, "seed {seed}: the named check");
+                            finished = finished.saturating_add(1);
+                            break;
+                        }
+                        Verdict::Refused(_) => refused = refused.saturating_add(1),
+                        Verdict::Checklist(_) => {}
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        finished > 0 && refused > 0,
+        "both verdicts were reached: {finished} {refused}"
+    );
+    Ok(())
+}
+
+/// Each refusal names the failing condition and the way forward; an edit after the
+/// checklist voids it; the checklist names the check and its step.
+#[test]
+fn each_refusal_names_its_condition_and_a_change_voids_the_checklist() {
+    let present = |path: &str| path != "gone.txt";
+    let asked = Finish {
+        summary: String::from("s"),
+        check: String::from("cargo test"),
+        artifacts: vec![String::from("out.txt")],
+    };
+    let mut gate = Gate::default();
+    let said = |verdict: Verdict| match verdict {
+        Verdict::Refused(text) | Verdict::Checklist(text) => text,
+        Verdict::Accepted { check, step } => format!("accepted {check} {step}"),
+    };
+    assert!(said(gate.judge(&asked, &present)).contains("no command has run; run `cargo test`"));
+    gate.command(1, "ls", None);
+    assert!(said(gate.judge(&asked, &present)).contains("was `ls`, not the check `cargo test`"));
+    gate.command(2, "cargo test", Some(String::from("exited 101")));
+    assert!(said(gate.judge(&asked, &present)).contains("at step 2 exited 101; make it pass"));
+    gate.command(3, "cargo test", None);
+    gate.changed(4, "src/lib.rs");
+    assert!(
+        said(gate.judge(&asked, &present))
+            .contains("src/lib.rs changed at step 4, after the check at step 3")
+    );
+    gate.command(5, "cargo test", None);
+    let missing = Finish {
+        artifacts: vec![String::from("gone.txt")],
+        ..asked.clone()
+    };
+    assert!(
+        said(gate.judge(&missing, &present)).contains("no regular file in the folder at gone.txt")
+    );
+    assert!(
+        said(gate.judge(&asked, &present))
+            .contains("passed at step 5 after your last change; present: out.txt")
+    );
+    gate.changed(6, "out.txt");
+    assert!(
+        matches!(gate.judge(&asked, &present), Verdict::Refused(_)),
+        "the edit voided the checklist and the check"
+    );
+    gate.command(7, "cargo test", None);
+    assert!(matches!(
+        gate.judge(&asked, &present),
+        Verdict::Checklist(_)
+    ));
+    let reworded = Finish {
+        summary: String::from("other"),
+        ..asked.clone()
+    };
+    assert!(
+        matches!(gate.judge(&reworded, &present), Verdict::Checklist(_)),
+        "a different finish is a first one"
+    );
+    assert!(matches!(
+        gate.judge(&reworded, &present),
+        Verdict::Accepted { step: 7, .. }
+    ));
+}
