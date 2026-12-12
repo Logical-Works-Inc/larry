@@ -12,14 +12,15 @@
 //! suffices. The model is told its directory is `.`, and what it observes passes
 //! `super::redact` first (larry#589).
 //!
-//! Each reply is one step: on a route with function tools one call of `shell`, `read`, `edit`,
-//! `apply_patch` or `done` (ADR 0185), otherwise one JSON object: `{"command": "<sh -c text>"}`,
-//! `{"read": "<path>"}`, `{"edit": {"path", "old", "new", "expect_digest"}}`,
+//! Each reply is one step: on a route with function tools one call of `shell`, `read`, `grep`,
+//! `glob`, `edit`, `apply_patch` or `done` (ADR 0185), otherwise one JSON object: `{"command": "<sh -c text>"}`,
+//! `{"read": "<path>"}` or `{"read": {"path", "offset", "limit"}}`, `{"grep": {"pattern", ...}}`, `{"glob": "<glob>"}`, `{"edit": {"path", "old", "new", "expect_digest"}}`,
 //! `{"patch": {"text", "expect_digests"}}` or `{"done": "<summary>"}`; the report's
 //! `session.protocol` names which. Each command runs in its own process group under the
 //! executor's timeout, tracked in the ledger so the next start reaps it after a kill -9; the
 //! model sees the exit status and each stream's first 2 KiB and last 6 KiB (larry#512). A read
-//! shows the file's BLAKE3 digest and first 4 KiB (larry#586); an edit applies only to a file
+//! shows the file's BLAKE3 digest and a numbered window of at most 2,000 lines and 16 KiB, and
+//! `grep` and `glob` search the folder through held descriptors (larry#586, larry#948, ADR 0267); an edit applies only to a file
 //! that still has that digest (larry#606). Auto-compaction (`super::compact`, larry#235) keeps
 //! each request inside the model's window. The loop (`super::session_turn`) stops at `done`, at
 //! 256 steps, at three refused replies in a row, at a model refusal, or at a cancellation
@@ -62,8 +63,6 @@ pub(super) const MAX_REPLY_BYTES: usize = 8192;
 pub(super) const MAX_PATCH_REPLY_BYTES: usize = 32_768;
 /// Largest command or summary one reply may carry, in bytes.
 const MAX_COMMAND_BYTES: usize = 4096;
-/// Bytes of a file the model is shown when it reads one (larry#586).
-pub(crate) const OBSERVED_BYTES: usize = 4096;
 
 /// Why a session was refused before anything ran.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

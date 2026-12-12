@@ -13,6 +13,7 @@ use super::super::author::unfenced;
 use super::super::compact::Said;
 use super::super::edit::Edit;
 use super::super::patch::Patch;
+use super::super::search::{Glob, Grep, Span};
 use crate::model::{Called, Completion, MAX_CALLS, Tool, ToolCall};
 
 /// Longest call id a session echoes back to the gateway, in bytes.
@@ -24,9 +25,11 @@ const MAX_TOOL_NAME_BYTES: usize = 64;
 
 /// Each offered tool: its name, the reply key its call says, and the argument
 /// member that holds that key's value, `None` when the arguments are the value.
-const CALLS: [(&str, &str, Option<&str>); 6] = [
+const CALLS: [(&str, &str, Option<&str>); 8] = [
     ("shell", "command", Some("command")),
-    ("read", "read", Some("path")),
+    ("read", "read", None),
+    ("grep", "grep", None),
+    ("glob", "glob", None),
     ("read_output", "read_output", None),
     ("edit", "edit", None),
     ("apply_patch", "patch", None),
@@ -40,11 +43,18 @@ pub(crate) enum Reply {
     Command(String),
     /// The task is done; the summary for the person.
     Done(String),
-    /// Show one file of the working directory with its digest.
+    /// Show a numbered window of one file of the working directory with the
+    /// whole file's digest (larry#948).
     Read {
         /// The repo-relative path to read.
         path: String,
+        /// Which lines to show.
+        span: Span,
     },
+    /// Search the lines of the working directory's files (larry#948).
+    Grep(Grep),
+    /// List the working directory's files a glob matches (larry#948).
+    Glob(Glob),
     /// Show a range of a command output the session kept whole under its ref (larry#272).
     ReadOutput {
         /// The ref the output's status line named.
@@ -90,6 +100,9 @@ pub(crate) enum ReplyFault {
     PatchShape,
     /// The `read_output` is not exactly a `ref` string and whole `offset` and `length`.
     ReadOutputShape,
+    /// A `read`, `grep` or `glob` object holds a member it does not take, lacks
+    /// one it needs, or holds one of the wrong type; the shape it takes.
+    Shape(&'static str),
     /// The reply made more than [`MAX_CALLS`] calls.
     ManyCalls,
     /// The calls of one reply do not each have an id of their own and a tool
@@ -116,8 +129,9 @@ impl fmt::Display for ReplyFault {
             Self::NotJson(ref cause) => write!(out, "the reply is not JSON ({cause})"),
             Self::NotAnObject => out.write_str("the reply is not a JSON object"),
             Self::Keys => out.write_str(
-                "the object must hold exactly one key, command, done, read, read_output, edit or patch",
+                "the object must hold exactly one key, command, done, read, grep, glob, read_output, edit or patch",
             ),
+            Self::Shape(shape) => write!(out, "the {shape}"),
             Self::NotAString => out.write_str("the value must be a string"),
             Self::EmptyCommand => out.write_str("the command is empty"),
             Self::FieldTooLong => write!(
@@ -143,7 +157,7 @@ impl fmt::Display for ReplyFault {
             }
             Self::TornCall => out.write_str("the call lacks an id, a name or its arguments text"),
             Self::UnknownTool => out
-                .write_str("the tool is not shell, read, read_output, edit, apply_patch or done"),
+                .write_str("the tool is not shell, read, grep, glob, read_output, edit, apply_patch or done"),
             Self::Arguments => {
                 out.write_str("the arguments must be an object holding exactly the tool's member")
             }
@@ -258,10 +272,19 @@ fn parse_read_output(field: &Value) -> Result<Reply, ReplyFault> {
     })
 }
 
+/// The `read`, `grep` and `glob` members (larry#948).
+#[path = "session_reply_search.rs"]
+mod search;
+use self::search::{parse_glob, parse_grep, parse_read};
+
 /// The step a reply's key and value, or a tool call's arguments, say.
 fn step_of(name: &str, field: &Value) -> Result<Reply, ReplyFault> {
-    if name == "edit" {
-        return parse_edit(field);
+    match name {
+        "edit" => return parse_edit(field),
+        "read" => return parse_read(field),
+        "grep" => return parse_grep(field),
+        "glob" => return parse_glob(field),
+        _ => {}
     }
     if name == "read_output" {
         return parse_read_output(field);
@@ -272,12 +295,9 @@ fn step_of(name: &str, field: &Value) -> Result<Reply, ReplyFault> {
     let text = bounded(field)?;
     match name {
         "command" if text.trim().is_empty() => Err(ReplyFault::EmptyCommand),
-        "command" | "read" if text.contains('\0') => Err(ReplyFault::Nul),
+        "command" if text.contains('\0') => Err(ReplyFault::Nul),
         "command" => Ok(Reply::Command(text.to_owned())),
         "done" => Ok(Reply::Done(text.to_owned())),
-        "read" => Ok(Reply::Read {
-            path: text.to_owned(),
-        }),
         _ => Err(ReplyFault::Keys),
     }
 }
@@ -379,11 +399,20 @@ fn parse_call(call: &ToolCall) -> Result<Reply, ReplyFault> {
 pub(crate) fn tools() -> Vec<Tool> {
     let text = |about: &str| json!({"type": "string", "description": about});
     let whole = |about: &str| json!({"type": "integer", "minimum": 0, "description": about});
+    let signed = |about: &str| json!({"type": "integer", "description": about});
+    let flag = |about: &str| json!({"type": "boolean", "description": about});
     let tool = |name, description, properties: Value| {
         let required: Vec<Value> = properties
             .as_object()
             .into_iter()
             .flat_map(|members| members.iter())
+            // A member whose description starts "Optional" is left out of `required`.
+            .filter(|&(_, about)| {
+                !about
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .is_some_and(|about| about.starts_with("Optional"))
+            })
             .map(|(member, _)| {
                 let member: &str = member;
                 json!(member)
@@ -408,8 +437,30 @@ pub(crate) fn tools() -> Vec<Tool> {
         ),
         tool(
             "read",
-            "See one file of the working directory and its digest.",
-            json!({"path": text("The repo-relative path.")}),
+            "See numbered lines of one file of the working directory and the whole file's digest: up to 2000 lines or 16 KiB a read; the heading names the next offset when there is more.",
+            json!({
+                "path": text("The repo-relative path."),
+                "offset": signed("Optional: the first line, 1-based; negative counts from the end (-50 is the last 50 lines)."),
+                "limit": json!({"type": "integer", "minimum": 1, "maximum": 2000, "description": "Optional: most lines, 1 to 2000."}),
+            }),
+        ),
+        tool(
+            "grep",
+            "Search the lines of the working directory's files with a regex, skipping .git, .gitignore'd files, binaries and symlinks; matches sorted by path and line with exact totals.",
+            json!({
+                "pattern": text("A regex (Rust syntax), matched against each line."),
+                "path": text("Optional: a directory or file to search, repo-relative; the whole folder when absent."),
+                "include": text("Optional: a glob each searched path must match, read beneath path, such as *.rs or lib/**/*.ts; one without / matches the file name."),
+                "ignore_case": flag("Optional: match without regard to case."),
+            }),
+        ),
+        tool(
+            "glob",
+            "List the working directory's files a glob matches, skipping .git, .gitignore'd files and symlinks; sorted by path with an exact total.",
+            json!({
+                "pattern": text("A glob: * and ? stay within a name, ** crosses directories, [a-z] is a class; one without / matches the file name at any depth, one with / is read beneath path."),
+                "path": text("Optional: a directory to search, repo-relative; the whole folder when absent."),
+            }),
         ),
         tool(
             "read_output",
@@ -502,7 +553,9 @@ pub(crate) fn heard(completion: &Completion) -> (Said, Result<Heard, ReplyFault>
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::search::Span;
     use super::super::{MAX_COMMAND_BYTES, MAX_PATCH_REPLY_BYTES, MAX_REPLY_BYTES};
+    use super::search::READ_SHAPE;
     use super::{Edit, Heard, Patch, Reply, ReplyFault, kept_reply, parse_heard, parse_reply};
     use crate::model::{Called, ToolCall};
 
@@ -661,21 +714,42 @@ mod tests {
         );
     }
 
-    /// A `read` reply carries its path; a mistyped one or a NUL is refused.
+    /// A `read` reply carries its path, and optionally its window; a mistyped
+    /// one, an unknown member or a NUL is refused (larry#948).
     #[test]
     fn a_read_reply_parses_and_a_mistyped_one_is_refused() {
         assert_eq!(
             parse_reply("{\"read\":\"src/lib.rs\"}"),
             Ok(Reply::Read {
                 path: String::from("src/lib.rs"),
+                span: Span::WHOLE,
             }),
             "a read reply parses"
         );
         assert_eq!(
-            parse_reply("{\"read\":7}"),
-            Err(ReplyFault::NotAString),
-            "a mistyped path is refused"
+            parse_reply(r#"{"read":{"path":"a","offset":-20,"limit":5000}}"#),
+            Ok(Reply::Read {
+                path: String::from("a"),
+                span: Span {
+                    offset: -20,
+                    limit: 2000
+                },
+            }),
+            "a window parses and its limit is held to the bound"
         );
+        for wrong in [
+            r#"{"read":7}"#,
+            r#"{"read":{"path":"a","lines":3}}"#,
+            r#"{"read":{"offset":1}}"#,
+            r#"{"read":{"path":"a","offset":"1"}}"#,
+            r#"{"read":{"path":"a","limit":0}}"#,
+        ] {
+            assert_eq!(
+                parse_reply(wrong),
+                Err(ReplyFault::Shape(READ_SHAPE)),
+                "{wrong}"
+            );
+        }
         assert_eq!(
             parse_reply("{\"read\":\"a\\u0000b\"}"),
             Err(ReplyFault::Nul),

@@ -194,8 +194,10 @@ fn sim_an_approved_read_shows_the_digest() -> TestResult<()> {
     let digest = lgwks_std::hash::blake3(before.as_bytes()).to_hex();
     assert_eq!(
         observer.observations.first(),
-        Some(&format!("read\ndigest {digest} (19 bytes)\n{before}")),
-        "the model is shown the digest, the length and the file"
+        Some(&format!(
+            "read\ndigest {digest} (19 bytes); lines 1-1 of 1\n     1\t{before}"
+        )),
+        "the model is shown the digest, the length and the numbered file"
     );
     assert_eq!(
         steps
@@ -243,11 +245,11 @@ fn sim_a_refused_reply_tells_the_model_its_exact_fault() -> TestResult<()> {
         ("[\"ls\"]", "the reply is not a JSON object"),
         (
             "{\"command\":\"a\",\"done\":\"b\"}",
-            "the object must hold exactly one key, command, done, read, read_output, edit or patch",
+            "the object must hold exactly one key, command, done, read, grep, glob, read_output, edit or patch",
         ),
         (
             "{\"run\":\"ls\"}",
-            "the object must hold exactly one key, command, done, read, read_output, edit or patch",
+            "the object must hold exactly one key, command, done, read, grep, glob, read_output, edit or patch",
         ),
         ("{\"command\":7}", "the value must be a string"),
         ("{\"command\":\"  \"}", "the command is empty"),
@@ -659,9 +661,9 @@ fn sim_a_shell_the_host_lacks_is_a_typed_error() -> TestResult<()> {
     Ok(())
 }
 
-/// A file longer than the observation bound is digested and measured whole and
-/// shown cut at the bound, so an edit's digest still names every byte
-/// (larry#586, CWE-770).
+/// A file whose line is longer than the line bound is digested and measured whole
+/// and its line shown cut at the bound and marked, so an edit's digest still names
+/// every byte (larry#586, larry#948, CWE-770).
 #[test]
 fn sim_a_long_file_is_digested_whole_and_shown_cut() -> TestResult<()> {
     let whole = "z".repeat(5000);
@@ -677,8 +679,8 @@ fn sim_a_long_file_is_digested_whole_and_shown_cut() -> TestResult<()> {
     assert_eq!(
         observer.observations,
         vec![format!(
-            "read\ndigest {digest} (5000 bytes), only the first 4096 bytes shown\n{}",
-            "z".repeat(4096)
+            "read\ndigest {digest} (5000 bytes); lines 1-1 of 1\n     1\t{} [line cut: 5000 bytes]\n",
+            "z".repeat(2000)
         )]
     );
     Ok(())

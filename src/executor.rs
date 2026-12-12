@@ -36,6 +36,8 @@ mod route_select;
 pub mod routes;
 mod run;
 mod seal;
+mod search;
+mod search_walk;
 mod session;
 mod session_turn;
 #[cfg(test)]

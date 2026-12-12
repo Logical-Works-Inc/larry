@@ -25,7 +25,7 @@ use super::super::patch::Patch;
 use super::super::rlimit::CommandLimits;
 use super::super::run::{CommandResult, GROUP_PROBE_DEADLINE, Place, RunHooks, clip, run_command};
 use super::reply::{Reply, ReplyFault, parse_reply};
-use super::{ExecError, Ledger, MAX_INSTRUCTION_BYTES, OBSERVED_BYTES, SessionError, check};
+use super::{ExecError, Ledger, MAX_INSTRUCTION_BYTES, SessionError, check};
 use crate::json_at::At;
 use crate::sim_error::SimError;
 use crate::sim_lanes::{self, LaneError};
@@ -107,7 +107,10 @@ fn case(seed: u64) -> Result<(String, Result<Reply, ReplyFault>), SimError> {
         ),
         10 => (
             format!("{{\"read\":{}}}", quoted(&body)?),
-            Ok(Reply::Read { path: body }),
+            Ok(Reply::Read {
+                path: body,
+                span: super::super::search::Span::WHOLE,
+            }),
         ),
         11 => (
             format!(
@@ -245,6 +248,8 @@ fn sim_session_fat_finger_instruction_and_directory_get_the_rule_refusal() -> Te
 /// the bound and marked cut; a stream at the bound is kept whole.
 #[test]
 fn sim_observations_keep_their_bound_on_char_boundaries_for_every_seed() -> TestResult {
+    // A bound of the size a read once cut a file to (larry#586).
+    const OBSERVED_BYTES: usize = 4096;
     for seed in 0..SEEDS {
         let mut rng = Seeded::from_seed(seed.wrapping_add(1 << 32));
         let target = OBSERVED_BYTES
