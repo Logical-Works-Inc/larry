@@ -257,6 +257,17 @@ fn one_reply_cannot_finish_twice_and_a_vacuous_check_is_refused() -> TestResult 
         ("cargo test || true", "ends by passing whatever came before"),
         ("cargo test;true", "ends by passing whatever came before"),
         ("cargo test &", "sends its command to the background"),
+        (
+            "cargo test 2>&1 | tail -n 30",
+            "exits as its last filter does",
+        ),
+        ("cargo test | tee test.log", "exits as its last filter does"),
+        (
+            "cargo test || echo failed",
+            "ends by passing whatever came before",
+        ),
+        ("false;exit 0", "ends by passing whatever came before"),
+        ("/bin/true", "does nothing"),
     ] {
         let mut gate = Gate::default();
         gate.replied();
@@ -266,15 +277,22 @@ fn one_reply_cannot_finish_twice_and_a_vacuous_check_is_refused() -> TestResult 
             ref other => return Err(format!("{vacuous}: {other:?}").into()),
         }
     }
-    let mut gate = Gate::default();
-    gate.replied();
-    gate.command(0, "make check && cargo test", None);
-    assert!(
-        matches!(
-            gate.judge(&asked("make check && cargo test"), &present),
-            Verdict::Checklist(_)
-        ),
-        "an && chain is a real check"
-    );
+    for real in [
+        "make check && cargo test",
+        "echo 3 | ./solve | grep -qx 9",
+        "printf 'a\nb\n' | ./wc_lines | grep -qx 2",
+        "echo ok > /dev/null && cargo test",
+        "cargo test # || true",
+        "set -o pipefail; cargo test 2>&1 | tail -n 5",
+        "cargo build && cargo test -- --nocapture",
+    ] {
+        let mut gate = Gate::default();
+        gate.replied();
+        gate.command(0, real, None);
+        assert!(
+            matches!(gate.judge(&asked(real), &present), Verdict::Checklist(_)),
+            "{real} is a real check"
+        );
+    }
     Ok(())
 }

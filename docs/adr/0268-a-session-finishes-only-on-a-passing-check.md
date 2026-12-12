@@ -29,8 +29,9 @@ was verified.
 - A typed `finish {summary, check, artifacts?}` step, offered on every protocol beside `done`.
   `check` is the exact command whose passing run proves the work; `artifacts` are at most 32
   repo-relative paths the task asks for.
-- It is judged in code, never in the prompt, and in this order: the check can fail (a no-op, an
-  `echo`, a trailing `|| true` or `; true`, or a trailing `&` is refused); a command has run; the
+- It is judged in code, never in the prompt, and in this order: the check can fail (a no-op, a bare
+  `echo`, a last `|| true` or `; echo`, a last `| tail` or `| tee` without `pipefail`, or a trailing
+  `&` is refused); a command has run; the
   last command is exactly `check`, byte for byte; it exited 0 (not timed out, not interrupted, not
   a signal, past no limit); no edit or patch ran after it; every artifact is a regular file in the folder, opened without following
   a link. A refusal names the first condition that failed and what to do.

@@ -213,35 +213,100 @@ impl Gate {
     }
 }
 
-/// Why `check` cannot fail whatever the work did, or `None`: a no-op, an `echo`, a
-/// trailing `|| true` or `; true`, an `exit 0`, or a trailing `&` that sends the real
-/// command to the background. A judgement of the text alone: it names the plain ways,
-/// not every way (ADR 0268).
+/// Filters whose exit is their own, not the command's they read: a check that ends in
+/// one passes whatever the command before it did.
+const PASS_THROUGH: [&str; 9] = [
+    "tail", "head", "tee", "cat", "less", "more", "sort", "uniq", "wc",
+];
+
+/// The program a simple command runs: its first word, without a directory.
+fn program(command: &str) -> &str {
+    let word = command.split_whitespace().next().unwrap_or_default();
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+/// Whether the simple command `command` passes whatever came before it.
+fn passes_anyway(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    match *words.as_slice() {
+        [] => false,
+        ["exit"] | ["exit", "0"] => true,
+        _ => matches!(program(command), "true" | ":" | "echo" | "printf"),
+    }
+}
+
+/// The last list element of `text` and the operator before it (`;`, `&&` or `||`),
+/// read without regard to quoting.
+fn last_element(text: &str) -> (Option<&'static str>, &str) {
+    let bytes = text.as_bytes();
+    let mut at = bytes.len();
+    while at > 0 {
+        at = at.saturating_sub(1);
+        let before = at
+            .checked_sub(1)
+            .and_then(|index| bytes.get(index))
+            .copied();
+        let operator = match (bytes.get(at).copied(), before) {
+            (Some(b';'), _) => Some(";"),
+            (Some(b'&'), Some(b'&')) => Some("&&"),
+            (Some(b'|'), Some(b'|')) => Some("||"),
+            _ => None,
+        };
+        if let Some(operator) = operator {
+            // `at` is the operator's last byte: the element starts after it.
+            return (
+                Some(operator),
+                text.get(at.saturating_add(1)..).unwrap_or_default(),
+            );
+        }
+    }
+    (None, text)
+}
+
+/// The last stage of the pipeline `element`, split at each single `|`.
+fn last_stage(element: &str) -> Option<&str> {
+    let bytes = element.as_bytes();
+    let pipe = (0..bytes.len()).rev().find(|&at| {
+        bytes.get(at) == Some(&b'|')
+            && at.checked_sub(1).and_then(|index| bytes.get(index)) != Some(&b'|')
+            && bytes.get(at.saturating_add(1)) != Some(&b'|')
+    })?;
+    element.get(pipe.saturating_add(1)..)
+}
+
+/// Why `check` cannot fail whatever the work did, or `None`. Read from the text alone,
+/// as `sh -c` would run it: a no-op or a bare `echo`; a last list element after `||` or
+/// `;` that passes anyway (`|| true`, `; echo done`); a pipeline whose last stage is a
+/// pass-through filter (`| tail`), unless `pipefail` is set; or a trailing `&` that
+/// sends the command to the background. It names the plain ways, not every way (ADR 0268).
 fn vacuous(check: &str) -> Option<&'static str> {
     let text = check.trim();
-    let squeezed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if matches!(squeezed.as_str(), "true" | ":" | "exit" | "exit 0") {
-        return Some("does nothing");
-    }
-    if squeezed == "echo" || squeezed.starts_with("echo ") || squeezed.starts_with("printf ") {
-        return Some("only prints");
-    }
-    let tails = [
-        "|| true",
-        "||true",
-        "|| :",
-        "||:",
-        "; true",
-        ";true",
-        "; :",
-        "; exit 0",
-        "|| exit 0",
-    ];
-    if tails.iter().any(|tail| squeezed.ends_with(tail)) {
-        return Some("ends by passing whatever came before");
-    }
+    let text = text
+        .find(" #")
+        .map_or(text, |at| text.get(..at).unwrap_or(text))
+        .trim();
     if text.ends_with('&') && !text.ends_with("&&") {
         return Some("sends its command to the background");
+    }
+    let (operator, element) = last_element(text);
+    match operator {
+        Some(";" | "||") if passes_anyway(element) => {
+            return Some("ends by passing whatever came before");
+        }
+        None if passes_anyway(element) && !element.contains(['|', '>', '<']) => {
+            return Some(if matches!(program(element), "echo" | "printf") {
+                "only prints"
+            } else {
+                "does nothing"
+            });
+        }
+        _ => {}
+    }
+    let filtered = last_stage(element).is_some_and(|stage| PASS_THROUGH.contains(&program(stage)));
+    if filtered && !text.contains("pipefail") {
+        return Some(
+            "exits as its last filter does, not as the command it reads; drop the filter or set -o pipefail",
+        );
     }
     None
 }
