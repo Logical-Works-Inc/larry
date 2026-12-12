@@ -235,38 +235,54 @@ fn passes_anyway(command: &str) -> bool {
     }
 }
 
-/// The last list element of `text` and the operator before it (`;`, `&&` or `||`),
-/// read without regard to quoting.
+/// The byte offsets of `text` that sit at the top level of `sh -c`: outside quotes,
+/// backticks and parentheses, so an operator inside `$( … )` or `'a|b'` is not one.
+fn top_level(text: &str) -> Vec<usize> {
+    let mut depth: usize = 0;
+    let mut quote: Option<u8> = None;
+    let mut top = Vec::new();
+    for (at, &byte) in text.as_bytes().iter().enumerate() {
+        match (quote, byte) {
+            (Some(open), _) if byte == open => quote = None,
+            (Some(_), _) => {}
+            (None, b'\'' | b'"' | b'`') => quote = Some(byte),
+            (None, b'(') => depth = depth.saturating_add(1),
+            (None, b')') => depth = depth.saturating_sub(1),
+            (None, _) if depth == 0 => top.push(at),
+            (None, _) => {}
+        }
+    }
+    top
+}
+
+/// The last list element of `text` and the operator before it (`;`, `&&` or `||`), at
+/// the top level.
 fn last_element(text: &str) -> (Option<&'static str>, &str) {
     let bytes = text.as_bytes();
-    let mut at = bytes.len();
-    while at > 0 {
-        at = at.saturating_sub(1);
+    for at in top_level(text).into_iter().rev() {
         let before = at
             .checked_sub(1)
             .and_then(|index| bytes.get(index))
             .copied();
         let operator = match (bytes.get(at).copied(), before) {
-            (Some(b';'), _) => Some(";"),
-            (Some(b'&'), Some(b'&')) => Some("&&"),
-            (Some(b'|'), Some(b'|')) => Some("||"),
-            _ => None,
+            (Some(b';'), _) => ";",
+            (Some(b'&'), Some(b'&')) => "&&",
+            (Some(b'|'), Some(b'|')) => "||",
+            _ => continue,
         };
-        if let Some(operator) = operator {
-            // `at` is the operator's last byte: the element starts after it.
-            return (
-                Some(operator),
-                text.get(at.saturating_add(1)..).unwrap_or_default(),
-            );
-        }
+        // `at` is the operator's last byte: the element starts after it.
+        return (
+            Some(operator),
+            text.get(at.saturating_add(1)..).unwrap_or_default(),
+        );
     }
     (None, text)
 }
 
-/// The last stage of the pipeline `element`, split at each single `|`.
+/// The last stage of the pipeline `element`, split at each single top-level `|`.
 fn last_stage(element: &str) -> Option<&str> {
     let bytes = element.as_bytes();
-    let pipe = (0..bytes.len()).rev().find(|&at| {
+    let pipe = top_level(element).into_iter().rev().find(|&at| {
         bytes.get(at) == Some(&b'|')
             && at.checked_sub(1).and_then(|index| bytes.get(index)) != Some(&b'|')
             && bytes.get(at.saturating_add(1)) != Some(&b'|')

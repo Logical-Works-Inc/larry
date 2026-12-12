@@ -285,6 +285,11 @@ fn one_reply_cannot_finish_twice_and_a_vacuous_check_is_refused() -> TestResult 
         "cargo test # || true",
         "set -o pipefail; cargo test 2>&1 | tail -n 5",
         "cargo build && cargo test -- --nocapture",
+        "[ \"$(./prog < in.txt | wc -l)\" -eq 3 ]",
+        "test $(ls out | wc -l) -eq 3",
+        "[ \"$(cd out; echo 1)\" = 1 ]",
+        "cargo test | grep -q 'ok|passed'",
+        "./check 'x | tail'",
     ] {
         let mut gate = Gate::default();
         gate.replied();
