@@ -66,6 +66,8 @@ pattern can hang; Codex has neither tool and shells out.
 - Ripgrep as a child process: a binary the host may lack, a second walker with its own link and
   ignore rules, and results in thread order.
 - Sorting by modification time: a clock reading in the answer, so the same tree answers differently.
+- A loop that steps to a character boundary or pops rules one at a time: a mutant of its test spins
+  forever, so the code uses `floor_char_boundary`, `split_off` and table lookups (183 mutants, none hang).
 - Matching the raw file and masking the shown line: the match itself tells the model a secret's
   characters one pattern at a time.
 

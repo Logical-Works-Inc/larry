@@ -68,7 +68,7 @@ pub(super) fn parse_read(field: &Value) -> Result<Reply, ReplyFault> {
         None | Some(&Value::Null) => READ_LINES,
         Some(value) => value
             .as_u64()
-            .filter(|&limit| limit > 0)
+            .filter(|&limit| limit != 0)
             .and_then(|limit| usize::try_from(limit).ok())
             .ok_or(ReplyFault::Shape(READ_SHAPE))?
             .min(READ_LINES),

@@ -35,7 +35,7 @@ pub(crate) const LINE_BYTES: usize = 2000;
 /// read's own bound, so every file a grep shows a line of can be read.
 pub(crate) const SEARCH_FILE_BYTES: u64 = MAX_FILE_BYTES;
 /// Most bytes one search reads across every file.
-pub(crate) const SEARCH_BYTES: u64 = 64 << 20;
+pub(crate) const SEARCH_BYTES: u64 = 67_108_864;
 /// Most matching lines one grep shows.
 pub(crate) const MAX_SHOWN_MATCHES: usize = 100;
 /// Most paths one glob shows.
@@ -56,7 +56,7 @@ const SNIFF_BYTES: usize = 8192;
 /// Longest pattern a grep or glob takes, in bytes.
 pub(crate) const MAX_PATTERN_BYTES: usize = 1024;
 /// Largest compiled regex a grep builds, in bytes.
-const COMPILED_BYTES: usize = 1 << 20;
+const COMPILED_BYTES: usize = 1_048_576;
 /// Deepest nesting a grep pattern may hold.
 const NESTING: u32 = 64;
 
@@ -104,7 +104,7 @@ impl Window {
         if self.crlf {
             shown.push_str("; CRLF line ends");
         }
-        if self.last < self.total {
+        if self.last != self.total {
             let next = self.last.saturating_add(1);
             format!("{shown}; more: read with offset {next}")
         } else {
@@ -115,11 +115,8 @@ impl Window {
 
 /// `line` cut to at most `bound` bytes at a character boundary.
 fn cut_at(line: &str, bound: usize) -> &str {
-    let mut end = bound.min(line.len());
-    while !line.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    line.get(..end).unwrap_or_default()
+    line.get(..line.floor_char_boundary(bound))
+        .unwrap_or_default()
 }
 
 /// The numbered window of `text` that `span` names, or the line count when the
@@ -128,13 +125,12 @@ pub(crate) fn window(text: &str, span: Span) -> Result<Window, usize> {
     let lines: Vec<&str> = text.lines().collect();
     let total = lines.len();
     let crlf = text.contains("\r\n");
-    let start = match span.offset {
-        0 => 0,
-        positive if positive > 0 => {
-            usize::try_from(positive.saturating_sub(1)).unwrap_or(usize::MAX)
-        }
-        negative => {
-            total.saturating_sub(usize::try_from(negative.unsigned_abs()).unwrap_or(usize::MAX))
+    // A non-negative offset counts from line 1 (0 and 1 both name it); a negative
+    // one counts back from the end.
+    let start = match usize::try_from(span.offset) {
+        Ok(line) => line.saturating_sub(1),
+        Err(_negative) => {
+            total.saturating_sub(usize::try_from(span.offset.unsigned_abs()).unwrap_or(usize::MAX))
         }
     };
     if total == 0 {
@@ -160,7 +156,7 @@ pub(crate) fn window(text: &str, span: Span) -> Result<Window, usize> {
         let number = index.saturating_add(1);
         let kept = cut_at(line, LINE_BYTES);
         let mut row = format!("{number:>6}\t{kept}");
-        if kept.len() < line.len() {
+        if kept.len() != line.len() {
             let part = format!(" [line cut: {} bytes]", line.len());
             row.push_str(&part);
         }
@@ -286,26 +282,21 @@ impl PathGlob {
 
 /// The note naming what a walk passed over and what stopped it; empty when nothing.
 fn walk_note(walked: &Walked, extra: &[(usize, &str)]) -> String {
-    let mut passed: Vec<String> = extra
+    let walk_counts = [
+        (walked.links, "symlinks not followed"),
+        (walked.unaddressable, "entries unreadable or not UTF-8"),
+        (
+            walked.unheeded,
+            "ignore rules not honoured (malformed, too long or past a bound)",
+        ),
+    ];
+    let passed: Vec<String> = extra
         .iter()
-        .filter(|&&(count, _)| count > 0)
-        .map(|&(count, what)| format!("{count} {what}"))
+        .copied()
+        .chain(walk_counts)
+        .filter(|&(count, _)| count != 0)
+        .map(|(count, what)| format!("{count} {what}"))
         .collect();
-    if walked.links > 0 {
-        passed.push(format!("{} symlinks not followed", walked.links));
-    }
-    if walked.unaddressable > 0 {
-        passed.push(format!(
-            "{} entries unreadable or not UTF-8",
-            walked.unaddressable
-        ));
-    }
-    if walked.unheeded > 0 {
-        passed.push(format!(
-            "{} ignore rules not honoured (malformed, too long or past a bound)",
-            walked.unheeded
-        ));
-    }
     let mut note = String::new();
     if !passed.is_empty() {
         let part = format!("\nskipped: {}", passed.join(", "));
@@ -373,7 +364,7 @@ pub(crate) fn glob(
         body.push_str(path);
         shown = shown.saturating_add(1);
     }
-    if shown < matched.len() {
+    if shown != matched.len() {
         let part = format!("; the first {shown} are shown, sorted by path");
         text.push_str(&part);
     }
@@ -421,14 +412,11 @@ fn shown_line(line: &str, at: usize) -> String {
     if line.len() <= MATCH_LINE_BYTES {
         return line.to_owned();
     }
-    let mut start = at.saturating_sub(MATCH_LEAD_BYTES);
-    while !line.is_char_boundary(start) {
-        start = start.saturating_sub(1);
-    }
+    let start = line.floor_char_boundary(at.saturating_sub(MATCH_LEAD_BYTES));
     let rest = line.get(start..).unwrap_or_default();
     let kept = cut_at(rest, MATCH_LINE_BYTES);
-    let head = if start > 0 { "…" } else { "" };
-    let tail = if start.saturating_add(kept.len()) < line.len() {
+    let head = if start != 0 { "…" } else { "" };
+    let tail = if start.saturating_add(kept.len()) != line.len() {
         "…"
     } else {
         ""
@@ -490,10 +478,10 @@ impl Hits {
             self.shown = self.shown.saturating_add(1);
             shown_here = shown_here.saturating_add(1);
         }
-        if in_file > 0 {
+        if in_file != 0 {
             self.files = self.files.saturating_add(1);
             self.total = self.total.saturating_add(in_file);
-            if shown_here < in_file {
+            if shown_here != in_file {
                 self.more
                     .push((path.to_owned(), in_file.saturating_sub(shown_here)));
             }
@@ -510,7 +498,7 @@ impl Hits {
                 self.files
             ),
         };
-        if self.shown < self.total {
+        if self.shown != self.total {
             let part = format!(
                 "; the first {} are shown, sorted by path and line",
                 self.shown
@@ -531,7 +519,7 @@ impl Hits {
             }
             let part = format!("\nnot shown: {}", named.join(", "));
             text.push_str(&part);
-            if self.more.len() > named.len() {
+            if self.more.len() != named.len() {
                 let rest = self.more.len().saturating_sub(named.len());
                 let part = format!(" and {rest} more files");
                 text.push_str(&part);

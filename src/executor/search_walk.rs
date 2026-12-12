@@ -32,7 +32,7 @@ pub(crate) const MAX_ENTRIES: usize = 50_000;
 pub(crate) const MAX_DEPTH: usize = 64;
 
 /// Most bytes of names one directory listing keeps.
-const LIST_NAME_BYTES: usize = 16 << 20;
+const LIST_NAME_BYTES: usize = 16_777_216;
 
 /// Most bytes of one ignore file the walk reads; the rest is passed over and counted.
 const MAX_IGNORE_BYTES: usize = 65_536;
@@ -50,7 +50,7 @@ pub(crate) const MAX_RULES_BYTES: usize = 16_384;
 /// Most matching work one walk spends on its ignore rules, counted as each full match
 /// costs: pattern bytes times path bytes (about a second on this matcher). Past it the
 /// walk stops and says so, so a repository's own rules cannot stall a session.
-pub(crate) const MAX_MATCH_WORK: u64 = 1 << 31;
+pub(crate) const MAX_MATCH_WORK: u64 = 2_147_483_648;
 
 /// What stopped a walk before it saw the whole tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +136,13 @@ impl Rules {
     /// past a bound in force) is passed over and counted.
     pub(crate) fn add(&mut self, base: &str, text: &str) {
         for line in text.lines() {
-            let Some((pattern, negated, directory, anchored)) = rule_of(line) else {
+            let Some(Parsed {
+                pattern,
+                negated,
+                directory,
+                anchored,
+            }) = rule_of(line)
+            else {
                 continue;
             };
             let room = self.held.len() < MAX_RULES
@@ -169,11 +175,11 @@ impl Rules {
     /// Drops every rule past the first `kept`: the walk left the directories that
     /// held them.
     fn truncate(&mut self, kept: usize) {
-        while self.held.len() > kept {
-            if let Some(rule) = self.held.pop() {
-                self.bytes = self.bytes.saturating_sub(rule.bytes);
-            }
-        }
+        let dropped = self.held.split_off(kept.min(self.held.len()));
+        let freed = dropped
+            .iter()
+            .fold(0_usize, |sum, rule| sum.saturating_add(rule.bytes));
+        self.bytes = self.bytes.saturating_sub(freed);
     }
 
     /// Whether the repo-relative `path`, a directory when `directory`, is ignored:
@@ -198,10 +204,11 @@ impl Rules {
             } else {
                 beneath.rsplit('/').next().unwrap_or(beneath)
             };
-            if !target.starts_with(rule.prefix.as_str())
-                || !target.ends_with(rule.suffix.as_str())
-                || target.len() < rule.prefix.len().saturating_add(rule.suffix.len())
-            {
+            // The suffix is looked for past the prefix, so the two never overlap.
+            let admitted = target
+                .strip_prefix(rule.prefix.as_str())
+                .is_some_and(|rest| rest.ends_with(rule.suffix.as_str()));
+            if !admitted {
                 continue;
             }
             let cost =
@@ -236,10 +243,22 @@ fn literal_ends(glob: &str) -> (String, String) {
     )
 }
 
-/// One ignore line as a pattern and its flags: negated, directory only and anchored.
-/// `None` for a blank line or a comment. Trailing spaces go unless escaped; every
-/// other escape is left for [`git_glob`].
-fn rule_of(line: &str) -> Option<(&str, bool, bool, bool)> {
+/// One ignore line as git reads it, before its pattern is translated.
+struct Parsed<'line> {
+    /// The pattern, without its `!`, leading `/` or trailing `/`.
+    pattern: &'line str,
+    /// A leading `!`.
+    negated: bool,
+    /// A trailing `/`.
+    directory: bool,
+    /// A `/` anywhere but at the end.
+    anchored: bool,
+}
+
+/// One ignore line as a pattern and its flags. `None` for a blank line or a
+/// comment. Trailing spaces go unless escaped; every other escape is left for
+/// [`git_glob`].
+fn rule_of(line: &str) -> Option<Parsed<'_>> {
     let line = line.strip_suffix('\r').unwrap_or(line);
     if line.is_empty() || line.starts_with('#') {
         return None;
@@ -260,23 +279,33 @@ fn rule_of(line: &str) -> Option<(&str, bool, bool, bool)> {
     };
     let anchored = rest.contains('/');
     let rest = rest.strip_prefix('/').unwrap_or(rest);
-    (!rest.is_empty()).then_some((rest, negated, directory, anchored))
+    (!rest.is_empty()).then_some(Parsed {
+        pattern: rest,
+        negated,
+        directory,
+        anchored,
+    })
 }
+
+/// Each POSIX class name git reads in a bracket expression, and its ranges.
+const POSIX_CLASSES: [(&str, &str); 9] = [
+    ("digit", "0-9"),
+    ("alpha", "a-zA-Z"),
+    ("alnum", "a-zA-Z0-9"),
+    ("upper", "A-Z"),
+    ("lower", "a-z"),
+    ("xdigit", "0-9a-fA-F"),
+    ("space", " \t\n\r\x0b\x0c"),
+    ("blank", " \t"),
+    ("punct", ":-@!-/[-`{-~"),
+];
 
 /// The ranges a POSIX class name stands for inside a bracket expression.
 fn posix_class(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "digit" => "0-9",
-        "alpha" => "a-zA-Z",
-        "alnum" => "a-zA-Z0-9",
-        "upper" => "A-Z",
-        "lower" => "a-z",
-        "xdigit" => "0-9a-fA-F",
-        "space" => " \t\n\r\x0b\x0c",
-        "blank" => " \t",
-        "punct" => ":-@!-/[-`{-~",
-        _ => return None,
-    })
+    POSIX_CLASSES
+        .iter()
+        .find(|&&(class, _)| class == name)
+        .map(|&(_, ranges)| ranges)
 }
 
 /// A gitignore pattern in the walk's glob dialect, or `None` when git's reading of
@@ -307,10 +336,13 @@ fn git_glob(pattern: &str) -> Option<String> {
                     .get(at..)?
                     .iter()
                     .take_while(|&&star| star == '*')
-                    .count();
+                    .count()
+                    .max(1);
                 let after = at.saturating_add(run);
-                let open = at == 0 || chars.get(at.saturating_sub(1)) == Some(&'/');
-                let shut = after == chars.len() || chars.get(after) == Some(&'/');
+                // A run opens at the start or after a `/`, and shuts at the end or before one.
+                let before = at.checked_sub(1).and_then(|back| chars.get(back));
+                let open = matches!(before, None | Some(&'/'));
+                let shut = matches!(chars.get(after), None | Some(&'/'));
                 out.push_str(if run >= 2 && open && shut { "**" } else { "*" });
                 at = after;
             }
@@ -332,7 +364,7 @@ fn git_glob(pattern: &str) -> Option<String> {
 fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
     out.push('[');
     let mut at = open.saturating_add(1);
-    if let Some(&negation) = chars.get(at).filter(|&&first| first == '!' || first == '^') {
+    if let Some(&negation) = chars.get(at).filter(|&&first| matches!(first, '!' | '^')) {
         out.push(negation);
         at = at.saturating_add(1);
     }
@@ -341,7 +373,7 @@ fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
     let mut dash = false;
     loop {
         let current = *chars.get(at)?;
-        if current == ']' && at > first {
+        if current == ']' && at != first {
             if dash {
                 out.push('-');
             }
@@ -368,10 +400,18 @@ fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
     }
 }
 
+/// An ignore file's text, as [`ignore_text`] reads it.
+struct IgnoreText {
+    /// Its first [`MAX_IGNORE_BYTES`], cut at the last line end when it is longer.
+    text: String,
+    /// Whether it was longer.
+    cut: bool,
+}
+
 /// The text of the ignore file `name` in `directory`: its first
 /// [`MAX_IGNORE_BYTES`], cut at the last line end when it is longer, and whether it
 /// was cut. `None` when it has none it can read.
-fn ignore_text(directory: &Dir, name: &str) -> Option<(String, bool)> {
+fn ignore_text(directory: &Dir, name: &str) -> Option<IgnoreText> {
     if !matches!(directory.kind(name), Ok(FileKind::File)) {
         return None;
     }
@@ -379,7 +419,8 @@ fn ignore_text(directory: &Dir, name: &str) -> Option<(String, bool)> {
     let mut bytes = Vec::new();
     let limit = u64::try_from(MAX_IGNORE_BYTES).ok()?.saturating_add(1);
     file.take(limit).read_to_end(&mut bytes).ok()?;
-    let cut = bytes.len() > MAX_IGNORE_BYTES;
+    // A byte past the bound means the file is longer.
+    let cut = bytes.get(MAX_IGNORE_BYTES).is_some();
     if cut {
         let end = bytes
             .get(..MAX_IGNORE_BYTES)?
@@ -388,12 +429,15 @@ fn ignore_text(directory: &Dir, name: &str) -> Option<(String, bool)> {
             .unwrap_or(0);
         bytes.truncate(end);
     }
-    Some((String::from_utf8_lossy(&bytes).into_owned(), cut))
+    Some(IgnoreText {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        cut,
+    })
 }
 
 /// Adds the rules of `directory`'s ignore file `name`, held beneath `base`.
 fn heed(directory: &Dir, name: &str, base: &str, rules: &mut Rules) {
-    if let Some((text, cut)) = ignore_text(directory, name) {
+    if let Some(IgnoreText { text, cut }) = ignore_text(directory, name) {
         rules.add(base, &text);
         if cut {
             rules.unheeded = rules.unheeded.saturating_add(1);
@@ -583,16 +627,21 @@ fn walk_from(
                 continue;
             }
             let path = joined(&next.relative, name);
-            match directory.kind(name) {
-                Ok(FileKind::Directory) if !rules.ignored(&path, true) => {
+            let kind = directory.kind(name);
+            // An ignored entry is passed over whatever it is, as git passes it over.
+            if rules.ignored(&path, matches!(kind, Ok(FileKind::Directory))) {
+                continue;
+            }
+            match kind {
+                Ok(FileKind::Directory) => {
                     if next.depth.saturating_add(1) > MAX_DEPTH {
                         walked.stopped.get_or_insert(Bound::Depth);
                     } else {
                         children.push((name.clone(), path));
                     }
                 }
-                Ok(FileKind::File) if !rules.ignored(&path, false) => walked.files.push(path),
-                Ok(FileKind::Symlink) if !rules.ignored(&path, false) => {
+                Ok(FileKind::File) => walked.files.push(path),
+                Ok(FileKind::Symlink) => {
                     walked.links = walked.links.saturating_add(1);
                 }
                 Ok(_) => {}
