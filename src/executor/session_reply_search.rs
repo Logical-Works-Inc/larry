@@ -9,7 +9,7 @@ use super::{Reply, ReplyFault, bounded};
 
 /// The shape a `read` object takes.
 pub(super) const READ_SHAPE: &str =
-    "read must be a path, or an object of path and optional whole offset and limit";
+    "read must be a path, or an object of path and an optional integer offset and limit";
 /// The shape a `grep` object takes.
 pub(super) const GREP_SHAPE: &str =
     "grep must be an object of pattern and optional path, include and ignore_case";
@@ -68,9 +68,10 @@ pub(super) fn parse_read(field: &Value) -> Result<Reply, ReplyFault> {
         None | Some(&Value::Null) => READ_LINES,
         Some(value) => value
             .as_u64()
+            .filter(|&limit| limit > 0)
             .and_then(|limit| usize::try_from(limit).ok())
             .ok_or(ReplyFault::Shape(READ_SHAPE))?
-            .clamp(1, READ_LINES),
+            .min(READ_LINES),
     };
     Ok(Reply::Read {
         path,

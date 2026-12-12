@@ -441,7 +441,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             json!({
                 "path": text("The repo-relative path."),
                 "offset": signed("Optional: the first line, 1-based; negative counts from the end (-50 is the last 50 lines)."),
-                "limit": whole("Optional: most lines, at most 2000."),
+                "limit": json!({"type": "integer", "minimum": 1, "maximum": 2000, "description": "Optional: most lines, 1 to 2000."}),
             }),
         ),
         tool(
@@ -450,7 +450,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             json!({
                 "pattern": text("A regex (Rust syntax), matched against each line."),
                 "path": text("Optional: a directory or file to search, repo-relative; the whole folder when absent."),
-                "include": text("Optional: a glob each searched path must match, such as *.rs or src/**/*.ts; one without / matches the file name."),
+                "include": text("Optional: a glob each searched path must match, read beneath path, such as *.rs or lib/**/*.ts; one without / matches the file name."),
                 "ignore_case": flag("Optional: match without regard to case."),
             }),
         ),
@@ -458,7 +458,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "glob",
             "List the working directory's files a glob matches, skipping .git, .gitignore'd files and symlinks; sorted by path with an exact total.",
             json!({
-                "pattern": text("A glob: * and ? stay within a name, ** crosses directories, [a-z] is a class; one without / matches the file name at any depth."),
+                "pattern": text("A glob: * and ? stay within a name, ** crosses directories, [a-z] is a class; one without / matches the file name at any depth, one with / is read beneath path."),
                 "path": text("Optional: a directory to search, repo-relative; the whole folder when absent."),
             }),
         ),
@@ -742,6 +742,7 @@ mod tests {
             r#"{"read":{"path":"a","lines":3}}"#,
             r#"{"read":{"offset":1}}"#,
             r#"{"read":{"path":"a","offset":"1"}}"#,
+            r#"{"read":{"path":"a","limit":0}}"#,
         ] {
             assert_eq!(
                 parse_reply(wrong),

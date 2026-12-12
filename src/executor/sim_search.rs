@@ -34,6 +34,11 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// Seeds each generated simulation runs.
 const SEEDS: u64 = 64;
 
+/// A person who never cancels.
+const fn never() -> bool {
+    false
+}
+
 /// The words a generated line is built from; none is a regex metacharacter.
 const WORDS: [&str; 8] = [
     "alpha", "beta", "gamma", "delta", "omega", "sigma", "theta", "kappa",
@@ -43,13 +48,15 @@ const WORDS: [&str; 8] = [
 const DIRS: [&str; 5] = ["src", "build", "docs", "node_modules", "lib"];
 
 /// File names a generated tree draws from.
-const FILES: [&str; 8] = [
-    "a.rs", "b.txt", "c.log", "keep.log", "Main.RS", "notes.md", "x.tmp", "é.txt",
+const FILES: [&str; 11] = [
+    "a.rs", "b.txt", "c.log", "keep.log", "Main.RS", "notes.md", "x.tmp", "é.txt", "v.1",
+    "x[1].txt", "d.pyc",
 ];
 
 /// `.gitignore` lines a generated tree draws from: by name, by extension, a directory
-/// only, anchored, a negation and a double star.
-const RULES: [&str; 8] = [
+/// only, anchored, a negation, a double star, everything beneath a directory with a
+/// file re-included, a `**` inside a name, a POSIX class and escaped brackets.
+const RULES: [&str; 15] = [
     "*.log",
     "!keep.log",
     "build/",
@@ -58,6 +65,13 @@ const RULES: [&str; 8] = [
     "docs/**/c.log",
     "node_modules",
     "# a comment",
+    "lib/**",
+    "!lib/keep.log",
+    "src/**",
+    "!src/a.rs",
+    "**.pyc",
+    "*.[[:digit:]]",
+    "x\\[1\\].txt",
 ];
 
 /// A generated line of one to six words.
@@ -242,6 +256,9 @@ fn tree(root: &Path, rng: &mut Seeded) -> Result<(), Box<dyn std::error::Error>>
         }
         put(root, &format!("{base}.gitignore"), rules.as_bytes())?;
     }
+    if rng.below(2)? == 0 {
+        put(root, ".git/info/exclude", b"notes.md\n")?;
+    }
     put(root, "bin.dat", b"alpha\0binary")?;
     #[cfg(unix)]
     {
@@ -294,7 +311,7 @@ fn sim_the_walk_keeps_what_git_keeps_and_follows_no_link() -> TestResult {
         let mut rng = Seeded::from_seed(seed.wrapping_add(1 << 20));
         let root = scratch("search-walk")?;
         tree(&root, &mut rng)?;
-        let walked = walk(&root, "").map_err(|why| format!("{why:?}"))?;
+        let walked = walk(&root, "", &never).map_err(|why| format!("{why:?}"))?;
         assert_eq!(
             walked.files,
             git_oracle(&root)?,
@@ -336,7 +353,7 @@ fn sim_grep_and_glob_equal_brute_force_and_replay_byte_for_byte() -> TestResult 
             include: None,
             ignore_case: false,
         };
-        let found = grep(&root, &asked, &keep).map_err(|why| why.to_string())?;
+        let found = grep(&root, &asked, &keep, &never).map_err(|why| why.to_string())?;
         let mut expected = Vec::new();
         for path in git_oracle(&root)? {
             let Ok(body) = std::fs::read_to_string(root.join(&path)) else {
@@ -392,7 +409,7 @@ fn sim_grep_and_glob_equal_brute_force_and_replay_byte_for_byte() -> TestResult 
             "seed {seed}: the binary is counted"
         );
         assert_eq!(
-            grep(&root, &asked, &keep).map_err(|why| why.to_string())?,
+            grep(&root, &asked, &keep, &never).map_err(|why| why.to_string())?,
             found,
             "seed {seed}: replay"
         );
@@ -402,6 +419,7 @@ fn sim_grep_and_glob_equal_brute_force_and_replay_byte_for_byte() -> TestResult 
                 pattern: String::from("*.txt"),
                 path: String::new(),
             },
+            &never,
         )
         .map_err(|why| why.to_string())?;
         let txt: Vec<String> = git_oracle(&root)?
@@ -429,23 +447,25 @@ fn a_search_start_outside_through_a_link_or_into_git_is_refused() -> TestResult 
     #[cfg(unix)]
     std::os::unix::fs::symlink("src", root.join("link"))?;
     for start in ["../", "/etc", ".git", "src/../..", "link", "link/a.rs"] {
-        match walk(&root, start) {
+        match walk(&root, start, &never) {
             Err(Unwalkable::Outside(_)) => {}
             other => return Err(format!("{start}: {other:?}").into()),
         }
     }
     assert!(matches!(
-        walk(&root, "nothing"),
+        walk(&root, "nothing", &never),
         Err(Unwalkable::Missing(_))
     ));
     assert_eq!(
-        walk(&root, "src/a.rs")
+        walk(&root, "src/a.rs", &never)
             .map_err(|why| format!("{why:?}"))?
             .files,
         vec![String::from("src/a.rs")]
     );
     assert_eq!(
-        walk(&root, "./").map_err(|why| format!("{why:?}"))?.files,
+        walk(&root, "./", &never)
+            .map_err(|why| format!("{why:?}"))?
+            .files,
         vec![String::from("src/a.rs")]
     );
     Ok(())
@@ -468,18 +488,18 @@ fn a_hostile_pattern_returns_or_is_refused_by_type() -> TestResult {
         include: None,
         ignore_case,
     };
-    let found = grep(&root, &ask("(a*)*b", false), &keep).map_err(|why| why.to_string())?;
+    let found = grep(&root, &ask("(a*)*b", false), &keep, &never).map_err(|why| why.to_string())?;
     assert!(
         found.text.starts_with("no match in 1 files searched"),
         "{}",
         found.text
     );
     assert!(matches!(
-        grep(&root, &ask(&"a".repeat(2000), false), &keep),
+        grep(&root, &ask(&"a".repeat(2000), false), &keep, &never),
         Err(Unsearched::Regex(_))
     ));
     assert!(matches!(
-        grep(&root, &ask("(", false), &keep),
+        grep(&root, &ask("(", false), &keep, &never),
         Err(Unsearched::Regex(_))
     ));
     assert!(matches!(
@@ -488,13 +508,15 @@ fn a_hostile_pattern_returns_or_is_refused_by_type() -> TestResult {
             &Glob {
                 pattern: String::from("[a"),
                 path: String::new()
-            }
+            },
+            &never,
         ),
         Err(Unsearched::Glob(_))
     ));
-    let folded = grep(&root, &ask("^alpha$", true), &keep).map_err(|why| why.to_string())?;
+    let folded =
+        grep(&root, &ask("^alpha$", true), &keep, &never).map_err(|why| why.to_string())?;
     assert!(folded.text.contains("a.txt:2: Alpha"), "{}", folded.text);
-    let long = grep(&root, &ask("!", false), &keep).map_err(|why| why.to_string())?;
+    let long = grep(&root, &ask("!", false), &keep, &never).map_err(|why| why.to_string())?;
     assert!(
         long.text.contains("[line of 200001 bytes]"),
         "a long line is cut around its match"
@@ -508,6 +530,11 @@ fn a_hostile_pattern_returns_or_is_refused_by_type() -> TestResult {
 fn a_known_secret_is_masked_in_a_grep_and_cannot_be_probed() -> TestResult {
     let root = scratch("search-secret")?;
     put(&root, ".env", b"TOKEN=hunter2-sekrit-value\n")?;
+    put(
+        &root,
+        "hunter2-sekrit-value.txt",
+        b"TOKEN in a named file\n",
+    )?;
     let redactor = Redactor::new([String::from("hunter2-sekrit-value")]);
     let observe = |text: &str| redactor.observed(text);
     let ask = |pattern: &str| Grep {
@@ -516,13 +543,18 @@ fn a_known_secret_is_masked_in_a_grep_and_cannot_be_probed() -> TestResult {
         include: None,
         ignore_case: false,
     };
-    let shown = grep(&root, &ask("TOKEN"), &observe).map_err(|why| why.to_string())?;
+    let shown = grep(&root, &ask("TOKEN"), &observe, &never).map_err(|why| why.to_string())?;
     assert!(
         shown.text.contains(".env:1: TOKEN=*") && !shown.text.contains("hunter2"),
         "{}",
         shown.text
     );
-    let probed = grep(&root, &ask("hunter2"), &observe).map_err(|why| why.to_string())?;
+    assert!(
+        shown.text.contains("*.txt:1: TOKEN in a named file"),
+        "a path is masked too: {}",
+        shown.text
+    );
+    let probed = grep(&root, &ask("hunter2"), &observe, &never).map_err(|why| why.to_string())?;
     assert!(probed.text.starts_with("no match"), "{}", probed.text);
     Ok(())
 }

@@ -21,7 +21,8 @@ use lgwks_std::glob::GlobPattern;
 use lgwks_std::json::{Value, json};
 use lgwks_std::pattern::{BoundedRegex, PatternConfig, Regex};
 
-use super::search_walk::{Bound, MAX_DEPTH, MAX_ENTRIES, Unwalkable, Walked, walk};
+use super::edit::MAX_FILE_BYTES;
+use super::search_walk::{Bound, MAX_DEPTH, MAX_ENTRIES, Unwalkable, Walked, normalized, walk};
 use crate::governance::read::{ReadFault, open_regular, read_open};
 
 /// Most lines one read shows.
@@ -30,8 +31,9 @@ pub(crate) const READ_LINES: usize = 2000;
 pub(crate) const READ_WINDOW_BYTES: usize = 16_384;
 /// Longest line a read shows whole, in bytes; a longer one is cut and marked.
 pub(crate) const LINE_BYTES: usize = 2000;
-/// Longest file a search reads; a longer one is passed over and counted.
-pub(crate) const SEARCH_FILE_BYTES: u64 = 1 << 20;
+/// Longest file a search reads; a longer one is passed over and counted. It is the
+/// read's own bound, so every file a grep shows a line of can be read.
+pub(crate) const SEARCH_FILE_BYTES: u64 = MAX_FILE_BYTES;
 /// Most bytes one search reads across every file.
 pub(crate) const SEARCH_BYTES: u64 = 64 << 20;
 /// Most matching lines one grep shows.
@@ -47,6 +49,8 @@ const MATCH_LINE_BYTES: usize = 300;
 const MATCH_LEAD_BYTES: usize = 80;
 /// Most further files a grep names, with their counts, past its shown matches.
 const MAX_MORE_FILES: usize = 50;
+/// Most bytes of the further files a grep names.
+const MORE_FILES_BYTES: usize = 4096;
 /// Bytes at a file's start in which a NUL marks it binary.
 const SNIFF_BYTES: usize = 8192;
 /// Longest pattern a grep or glob takes, in bytes.
@@ -85,6 +89,8 @@ pub(crate) struct Window {
     pub(crate) last: usize,
     /// Every line of the file.
     pub(crate) total: usize,
+    /// Whether its lines end in CR LF, which the numbered lines do not show.
+    pub(crate) crlf: bool,
 }
 
 impl Window {
@@ -94,7 +100,10 @@ impl Window {
         if self.total == 0 {
             return String::from("the file is empty");
         }
-        let shown = format!("lines {}-{} of {}", self.first, self.last, self.total);
+        let mut shown = format!("lines {}-{} of {}", self.first, self.last, self.total);
+        if self.crlf {
+            shown.push_str("; CRLF line ends");
+        }
         if self.last < self.total {
             let next = self.last.saturating_add(1);
             format!("{shown}; more: read with offset {next}")
@@ -118,6 +127,7 @@ fn cut_at(line: &str, bound: usize) -> &str {
 pub(crate) fn window(text: &str, span: Span) -> Result<Window, usize> {
     let lines: Vec<&str> = text.lines().collect();
     let total = lines.len();
+    let crlf = text.contains("\r\n");
     let start = match span.offset {
         0 => 0,
         positive if positive > 0 => {
@@ -134,6 +144,7 @@ pub(crate) fn window(text: &str, span: Span) -> Result<Window, usize> {
                 first: 0,
                 last: 0,
                 total,
+                crlf,
             })
         } else {
             Err(total)
@@ -165,6 +176,7 @@ pub(crate) fn window(text: &str, span: Span) -> Result<Window, usize> {
         first: start.saturating_add(1),
         last,
         total,
+        crlf,
     })
 }
 
@@ -228,8 +240,8 @@ pub(crate) struct Found {
     pub(crate) record: Value,
 }
 
-/// A glob compiled to match repo-relative paths: a pattern without `/` matches a
-/// path's last component.
+/// A glob compiled to match paths relative to the search's start: a pattern without
+/// `/` matches a path's last component.
 struct PathGlob {
     /// The compiled pattern.
     glob: GlobPattern,
@@ -254,12 +266,19 @@ impl PathGlob {
         })
     }
 
-    /// Whether `path` matches.
-    fn matches(&self, path: &str) -> bool {
-        let target = if self.by_name {
-            path.rsplit('/').next().unwrap_or(path)
-        } else {
+    /// Whether the repo-relative `path` matches, read beneath the start `base`.
+    fn matches(&self, path: &str, base: &str) -> bool {
+        let beneath = if base.is_empty() {
             path
+        } else {
+            path.strip_prefix(base)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .unwrap_or(path)
+        };
+        let target = if self.by_name {
+            beneath.rsplit('/').next().unwrap_or(beneath)
+        } else {
+            beneath
         };
         self.glob.is_match(target)
     }
@@ -281,6 +300,12 @@ fn walk_note(walked: &Walked, extra: &[(usize, &str)]) -> String {
             walked.unaddressable
         ));
     }
+    if walked.unheeded > 0 {
+        passed.push(format!(
+            "{} ignore rules not honoured (malformed, too long or past a bound)",
+            walked.unheeded
+        ));
+    }
     let mut note = String::new();
     if !passed.is_empty() {
         let part = format!("\nskipped: {}", passed.join(", "));
@@ -297,6 +322,7 @@ fn walk_note(walked: &Walked, extra: &[(usize, &str)]) -> String {
                 format!("\nstopped: directories deeper than {MAX_DEPTH} levels were not entered");
             note.push_str(&part);
         }
+        Some(Bound::Cancelled) => note.push_str("\nstopped: the person cancelled"),
         None => {}
     }
     note
@@ -308,18 +334,26 @@ fn stop_name(walked: &Walked, bytes_spent: bool) -> Value {
         (_, true) => json!("bytes"),
         (Some(Bound::Entries), false) => json!("entries"),
         (Some(Bound::Depth), false) => json!("depth"),
+        (Some(Bound::Cancelled), false) => json!("cancelled"),
         (None, false) => Value::Null,
     }
 }
 
-/// The files beneath `root` that `glob` matches, sorted, with an exact total.
-pub(crate) fn glob(root: &Path, glob: &Glob) -> Result<Found, Unsearched> {
+/// The files beneath `root` that `glob` matches, sorted, with an exact total; the
+/// walk stops once `cancelled` says so.
+pub(crate) fn glob(
+    root: &Path,
+    glob: &Glob,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Found, Unsearched> {
     let matcher = PathGlob::new(&glob.pattern)?;
-    let walked = walk(root, &glob.path).map_err(Unsearched::Start)?;
-    let matched: Vec<&String> = walked
+    let walked = walk(root, &glob.path, cancelled).map_err(Unsearched::Start)?;
+    let base = normalized(&glob.path);
+    let matched: Vec<String> = walked
         .files
         .iter()
-        .filter(|path| matcher.matches(path))
+        .filter(|path| matcher.matches(path, base))
+        .map(|path| printable(path))
         .collect();
     let mut text = match matched.len() {
         0 => format!("no file matches among {} files", walked.files.len()),
@@ -481,16 +515,20 @@ impl Hits {
         }
         text.push_str(&self.body);
         if !self.more.is_empty() {
-            let named: Vec<String> = self
-                .more
-                .iter()
-                .take(MAX_MORE_FILES)
-                .map(|&(ref path, count)| format!("{path} ({count})"))
-                .collect();
+            let mut named: Vec<String> = Vec::new();
+            let mut bytes: usize = 0;
+            for &(ref path, count) in self.more.iter().take(MAX_MORE_FILES) {
+                let entry = format!("{path} ({count})");
+                bytes = bytes.saturating_add(entry.len()).saturating_add(2);
+                if bytes > MORE_FILES_BYTES {
+                    break;
+                }
+                named.push(entry);
+            }
             let part = format!("\nnot shown: {}", named.join(", "));
             text.push_str(&part);
-            if self.more.len() > MAX_MORE_FILES {
-                let rest = self.more.len().saturating_sub(MAX_MORE_FILES);
+            if self.more.len() > named.len() {
+                let rest = self.more.len().saturating_sub(named.len());
                 let part = format!(" and {rest} more files");
                 text.push_str(&part);
             }
@@ -529,15 +567,19 @@ fn searchable(root: &Path, path: &str, passed: &mut Passed, spent: &mut u64) -> 
 }
 
 /// Every line beneath `root` that `grep` matches, each file redacted by `observe`
-/// before it is matched; sorted by path then line, with exact totals.
+/// before it is matched and the answer again after; sorted by path then line, with
+/// exact totals. It stops once `cancelled` says so.
 pub(crate) fn grep(
     root: &Path,
     grep: &Grep,
     observe: &dyn Fn(&str) -> String,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Found, Unsearched> {
     let regex = regex_of(grep)?;
     let include = grep.include.as_deref().map(PathGlob::new).transpose()?;
-    let walked = walk(root, &grep.path).map_err(Unsearched::Start)?;
+    let walked = walk(root, &grep.path, cancelled).map_err(Unsearched::Start)?;
+    let base = normalized(&grep.path);
+    let mut stopped = false;
     let mut passed = Passed::default();
     let mut hits = Hits::default();
     let mut spent: u64 = 0;
@@ -546,9 +588,13 @@ pub(crate) fn grep(
     for path in &walked.files {
         if include
             .as_ref()
-            .is_some_and(|include| !include.matches(path))
+            .is_some_and(|include| !include.matches(path, base))
         {
             continue;
+        }
+        if cancelled() {
+            stopped = true;
+            break;
         }
         if spent >= SEARCH_BYTES {
             bytes_spent = true;
@@ -556,7 +602,7 @@ pub(crate) fn grep(
         }
         if let Some(text) = searchable(root, path, &mut passed, &mut spent) {
             searched = searched.saturating_add(1);
-            hits.take(&regex, path, &observe(&text));
+            hits.take(&regex, &printable(path), &observe(&text));
         }
     }
     let mut text = hits.answer(searched);
@@ -564,7 +610,7 @@ pub(crate) fn grep(
         &walked,
         &[
             (passed.binary, "binary files"),
-            (passed.large, "files over 1 MiB"),
+            (passed.large, "files over 256 KiB"),
             (passed.unreadable, "files unreadable"),
         ],
     ));
@@ -575,6 +621,11 @@ pub(crate) fn grep(
         );
         text.push_str(&part);
     }
+    if stopped && walked.stopped.is_none() {
+        text.push_str("\nstopped: the person cancelled");
+    }
+    // A path is the tree's, not the model's: it is masked like any line it shows.
+    let text = observe(&text);
     let record = json!({
         "kind": "grep",
         "pattern": grep.pattern.as_str(),
@@ -585,9 +636,27 @@ pub(crate) fn grep(
         "files_matched": hits.files,
         "matches": hits.total,
         "shown": hits.shown,
-        "stopped": stop_name(&walked, bytes_spent),
+        "stopped": if stopped { json!("cancelled") } else { stop_name(&walked, bytes_spent) },
     });
     Ok(Found { text, record })
+}
+
+/// `path` as a search shows it: each control character escaped, so a name with a
+/// line end cannot pass for a row of the answer.
+fn printable(path: &str) -> String {
+    if path.chars().any(char::is_control) {
+        path.chars()
+            .map(|scalar| {
+                if scalar.is_control() {
+                    scalar.escape_default().to_string()
+                } else {
+                    scalar.to_string()
+                }
+            })
+            .collect()
+    } else {
+        path.to_owned()
+    }
 }
 
 /// `path` as a proposal names it: `.` for the root.

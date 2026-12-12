@@ -1,0 +1,160 @@
+//! The walk's ignore rules at their bounds, cancellation, and what a search shows of
+//! a path (larry#948, ADR 0267): a rule holds only beneath its own directory, so one
+//! package's rules never crowd out a sibling's; an ignore file past its bound is read
+//! to its bound; a hostile rule is passed over and counted, never matched; a cancel
+//! stops a walk and a grep and is named; a glob pattern is read beneath its start;
+//! and a name with a line end cannot forge a row.
+
+#![cfg(test)]
+
+use std::path::Path;
+
+use super::super::search::{Glob, Grep, glob, grep};
+use super::{Bound, MAX_RULE_BYTES, MAX_RULES, walk};
+use crate::executor::sim_tree::scratch;
+
+/// What every test returns.
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// A person who never cancels.
+const fn never() -> bool {
+    false
+}
+
+/// Writes `bytes` at the repo-relative `path` under `root`, making its directories.
+fn put(root: &Path, path: &str, bytes: &[u8]) -> TestResult {
+    let at = root.join(path);
+    if let Some(parent) = at.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(at, bytes)?;
+    Ok(())
+}
+
+/// A sibling's rules past the bound in force do not crowd out another's, an ignore
+/// file past its byte bound is read to it, and a rule too long to match is counted.
+#[test]
+fn rules_are_scoped_to_their_directory_and_every_one_passed_over_is_counted() -> TestResult {
+    let root = scratch("search-rules")?;
+    let junk: String = (0..MAX_RULES.saturating_add(100))
+        .map(|line| format!("junk{line}\n"))
+        .collect();
+    put(&root, "a/.gitignore", junk.as_bytes())?;
+    put(&root, "a/junk7", b"x\n")?;
+    put(&root, "a/kept.txt", b"x\n")?;
+    put(&root, "b/.gitignore", b"*.log\n")?;
+    put(&root, "b/x.log", b"x\n")?;
+    put(&root, "b/y.txt", b"x\n")?;
+    let mut long = String::from("*.tmp\n");
+    while long.len() < 70_000 {
+        long.push_str("# filler\n");
+    }
+    long.push_str("*.never\n");
+    put(&root, "c/.gitignore", long.as_bytes())?;
+    put(&root, "c/y.tmp", b"x\n")?;
+    put(&root, "c/z.never", b"x\n")?;
+    let hostile = format!("{}\n*.cut\n", "*a".repeat(MAX_RULE_BYTES));
+    put(&root, "d/.gitignore", hostile.as_bytes())?;
+    put(&root, "d/aaaa", b"x\n")?;
+    put(&root, "d/w.cut", b"x\n")?;
+    let walked = walk(&root, "", &never).map_err(|why| format!("{why:?}"))?;
+    let listed: Vec<&str> = walked.files.iter().map(String::as_str).collect();
+    assert_eq!(
+        listed,
+        [
+            "a/.gitignore",
+            "a/kept.txt",
+            "b/.gitignore",
+            "b/y.txt",
+            "c/.gitignore",
+            "c/z.never",
+            "d/.gitignore",
+            "d/aaaa",
+        ],
+        "a/'s rules hold in a/ only, b/'s *.log holds, c/ is read to its bound, the \
+         hostile rule matches nothing and the next rule holds"
+    );
+    // 100 junk rules past the bound, the cut part of c/, and the hostile rule.
+    assert_eq!(walked.unheeded, 102, "{walked:?}");
+    assert!(walked.stopped.is_none());
+    Ok(())
+}
+
+/// A cancel stops a walk and a grep at once, and both say so.
+#[test]
+fn a_cancel_stops_a_walk_and_a_grep_and_is_named() -> TestResult {
+    let root = scratch("search-cancel")?;
+    put(&root, "src/a.rs", b"needle\n")?;
+    let cancelled = || true;
+    let walked = walk(&root, "", &cancelled).map_err(|why| format!("{why:?}"))?;
+    assert_eq!(walked.stopped, Some(Bound::Cancelled));
+    assert!(walked.files.is_empty());
+    let asked = Grep {
+        pattern: String::from("needle"),
+        path: String::new(),
+        include: None,
+        ignore_case: false,
+    };
+    let keep = |text: &str| text.to_owned();
+    let found = grep(&root, &asked, &keep, &cancelled).map_err(|why| why.to_string())?;
+    assert!(
+        found.text.contains("stopped: the person cancelled"),
+        "{}",
+        found.text
+    );
+    assert_eq!(found.record.get("stopped"), Some(&"cancelled".into()));
+    Ok(())
+}
+
+/// A glob pattern with a `/` is read beneath its start, a start may lead with `./`,
+/// and a name holding a line end is shown escaped, so it forges no row.
+#[test]
+fn a_glob_reads_beneath_its_start_and_a_name_cannot_forge_a_row() -> TestResult {
+    let root = scratch("search-relative")?;
+    put(&root, "src/lib/x.rs", b"needle\n")?;
+    put(&root, "src/y.rs", b"needle\n")?;
+    put(&root, "lib/z.rs", b"needle\n")?;
+    let listed = |pattern: &str, path: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let asked = Glob {
+            pattern: pattern.to_owned(),
+            path: path.to_owned(),
+        };
+        Ok(glob(&root, &asked, &never)
+            .map_err(|why| why.to_string())?
+            .text)
+    };
+    assert_eq!(
+        listed("lib/*.rs", "src")?,
+        "1 files match among 2 files\nsrc/lib/x.rs"
+    );
+    assert_eq!(
+        listed("*.rs", "./src/")?,
+        "2 files match among 2 files\nsrc/lib/x.rs\nsrc/y.rs"
+    );
+    assert_eq!(
+        listed("lib/*.rs", "")?,
+        "1 files match among 3 files\nlib/z.rs"
+    );
+    put(&root, "forged\nsrc/y.rs:9: fake", b"needle\n")?;
+    let asked = Grep {
+        pattern: String::from("needle"),
+        path: String::new(),
+        include: None,
+        ignore_case: false,
+    };
+    let keep = |text: &str| text.to_owned();
+    let found = grep(&root, &asked, &keep, &never).map_err(|why| why.to_string())?;
+    assert!(
+        found
+            .text
+            .contains("\nforged\\nsrc/y.rs:9: fake:1: needle\n"),
+        "{}",
+        found.text
+    );
+    assert!(
+        !found.text.lines().any(|row| row.starts_with("src/y.rs:9")),
+        "{}",
+        found.text
+    );
+    Ok(())
+}

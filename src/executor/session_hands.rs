@@ -251,7 +251,8 @@ impl Hands<'_> {
     pub(super) fn run_grep(&self, step: usize, command: String, grep: &Grep) -> Closed {
         self.observer.borrow_mut().started(step, &command);
         let observe = |text: &str| self.redactor.observed(text);
-        let outcome = search::grep(self.tree(), grep, &observe)
+        let cancelled = || self.observer.borrow().interrupts_call();
+        let outcome = search::grep(self.tree(), grep, &observe, &cancelled)
             .map(|found| (stepped_record(step, found.record), "searched", found.text));
         let refused = json!({"step": step, "kind": "grep", "pattern": grep.pattern.as_str()});
         self.close(step, command, outcome, refused)
@@ -261,7 +262,8 @@ impl Hands<'_> {
     /// matched, or the typed refusal (larry#948).
     pub(super) fn run_glob(&self, step: usize, command: String, glob: &Glob) -> Closed {
         self.observer.borrow_mut().started(step, &command);
-        let outcome = search::glob(self.tree(), glob).map(|found| {
+        let cancelled = || self.observer.borrow().interrupts_call();
+        let outcome = search::glob(self.tree(), glob, &cancelled).map(|found| {
             let text = self.redactor.observed(&found.text);
             (stepped_record(step, found.record), "searched", text)
         });

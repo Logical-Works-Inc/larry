@@ -4,13 +4,18 @@
 //! Every directory is opened through the held descriptor of its parent
 //! (`fs::capability::Dir`, `openat` with `O_NOFOLLOW`), so a symlink is counted and
 //! never followed (CWE-59), and a directory swapped for a link mid-walk is refused
-//! by the kernel rather than entered. `.git` is never entered, in any case. Every
-//! `.gitignore` from the root down to each directory is honoured, last rule winning,
-//! as git reads them. The walk is bounded in entries listed and in depth; a bound
-//! that stops it is named in what it returns, never silent (CWE-770). It reads no
-//! clock and no random source: one tree, one walk.
+//! by the kernel rather than entered. `.git` is never entered, in any case. The
+//! root's `.git/info/exclude` and every `.gitignore` from the root down to each
+//! directory are honoured, last rule winning, as git reads them: escapes, character
+//! classes with their POSIX names, `**` and `X/**`. A rule only holds beneath its
+//! own directory, so a sibling's rules never count against another's. Rules are
+//! bounded in length and in number and bytes in force, so matching stays linear;
+//! a rule passed over is counted, never silent. The walk is bounded in entries
+//! listed and in depth, and it stops when the person cancels; a bound that stops it
+//! is named in what it returns (CWE-770). It reads no clock and no random source:
+//! one tree, one walk.
 
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -18,7 +23,6 @@ use lgwks_std::fs::capability::{Dir, FileKind, ListLimits, OpenFlags};
 use lgwks_std::glob::GlobPattern;
 
 use super::author::is_writable_path;
-use crate::governance::read::read_open;
 
 /// Most directory entries one walk lists, across every directory.
 pub(crate) const MAX_ENTRIES: usize = 50_000;
@@ -29,11 +33,18 @@ pub(crate) const MAX_DEPTH: usize = 64;
 /// Most bytes of names one directory listing keeps.
 const LIST_NAME_BYTES: usize = 16 << 20;
 
-/// Longest `.gitignore` the walk reads; a longer one is read no further.
-const MAX_IGNORE_BYTES: u64 = 65_536;
+/// Most bytes of one ignore file the walk reads; the rest is passed over and counted.
+const MAX_IGNORE_BYTES: usize = 65_536;
 
-/// Most ignore rules one walk holds, so matching stays linear in the tree.
-const MAX_RULES: usize = 1024;
+/// Longest ignore rule the walk compiles, in bytes; a longer one is passed over.
+pub(crate) const MAX_RULE_BYTES: usize = 256;
+
+/// Most ignore rules in force at one directory: its own and its ancestors'.
+pub(crate) const MAX_RULES: usize = 512;
+
+/// Most bytes of ignore rules in force at one directory, so one path is matched
+/// against a bounded pattern length (the matcher is linear in pattern times path).
+pub(crate) const MAX_RULES_BYTES: usize = 16_384;
 
 /// What stopped a walk before it saw the whole tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +53,8 @@ pub(crate) enum Bound {
     Entries,
     /// A directory sat deeper than [`MAX_DEPTH`]; it was not entered.
     Depth,
+    /// The person cancelled the session.
+    Cancelled,
 }
 
 /// Why a walk could not start.
@@ -66,17 +79,22 @@ pub(crate) struct Walked {
     /// Entries whose names are not UTF-8, or that vanished between the listing and
     /// the look at them.
     pub(crate) unaddressable: usize,
+    /// Ignore rules not honoured: malformed, too long, past a bound in force, or in
+    /// the part of an ignore file past [`MAX_IGNORE_BYTES`] (one for each such file).
+    pub(crate) unheeded: usize,
     /// What stopped the walk early, if anything did.
     pub(crate) stopped: Option<Bound>,
 }
 
-/// One rule of a `.gitignore`.
+/// One rule of an ignore file.
 #[derive(Debug)]
 struct Rule {
-    /// The directory holding the `.gitignore`, repo-relative, empty at the root.
+    /// The directory holding the ignore file, repo-relative, empty at the root.
     base: String,
-    /// The pattern, without its `!`, leading `/` or trailing `/`.
+    /// The pattern, without its `!`, leading `/` or trailing `/`, in the walk's dialect.
     glob: GlobPattern,
+    /// Its length in bytes, counted against [`MAX_RULES_BYTES`].
+    bytes: usize,
     /// A `!` rule: it re-includes what an earlier rule ignored.
     negated: bool,
     /// A trailing `/`: the rule matches directories only.
@@ -88,28 +106,52 @@ struct Rule {
 
 /// The ignore rules in force, in the order git reads them: shallower files first.
 #[derive(Debug, Default)]
-pub(crate) struct Rules(Vec<Rule>);
+pub(crate) struct Rules {
+    /// The rules, each beneath the directory of the file that holds it.
+    held: Vec<Rule>,
+    /// Bytes of the rules held.
+    bytes: usize,
+    /// Rules passed over, as [`Walked::unheeded`] counts them.
+    unheeded: usize,
+}
 
 impl Rules {
-    /// Adds the rules of the `.gitignore` text of the directory `base`. A line the
-    /// strict glob dialect cannot compile is passed over, as git passes over a
-    /// pattern it cannot use.
+    /// Adds the rules of the ignore text of the directory `base`. A line git would
+    /// read but this walk cannot honour (malformed, longer than [`MAX_RULE_BYTES`] or
+    /// past a bound in force) is passed over and counted.
     pub(crate) fn add(&mut self, base: &str, text: &str) {
         for line in text.lines() {
-            if self.0.len() >= MAX_RULES {
-                return;
-            }
             let Some((pattern, negated, directory, anchored)) = rule_of(line) else {
                 continue;
             };
-            if let Ok(glob) = GlobPattern::compile(pattern) {
-                self.0.push(Rule {
-                    base: base.to_owned(),
-                    glob,
-                    negated,
-                    directory,
-                    anchored,
-                });
+            let room = self.held.len() < MAX_RULES
+                && self.bytes.saturating_add(pattern.len()) <= MAX_RULES_BYTES;
+            let glob = (room && pattern.len() <= MAX_RULE_BYTES)
+                .then(|| git_glob(pattern))
+                .flatten()
+                .and_then(|translated| GlobPattern::compile(&translated).ok());
+            let Some(glob) = glob else {
+                self.unheeded = self.unheeded.saturating_add(1);
+                continue;
+            };
+            self.bytes = self.bytes.saturating_add(pattern.len());
+            self.held.push(Rule {
+                base: base.to_owned(),
+                glob,
+                bytes: pattern.len(),
+                negated,
+                directory,
+                anchored,
+            });
+        }
+    }
+
+    /// Drops every rule past the first `kept`: the walk left the directories that
+    /// held them.
+    fn truncate(&mut self, kept: usize) {
+        while self.held.len() > kept {
+            if let Some(rule) = self.held.pop() {
+                self.bytes = self.bytes.saturating_sub(rule.bytes);
             }
         }
     }
@@ -118,7 +160,7 @@ impl Rules {
     /// the last rule that matches it decides.
     pub(crate) fn ignored(&self, path: &str, directory: bool) -> bool {
         let mut verdict = false;
-        for rule in &self.0 {
+        for rule in &self.held {
             if rule.directory && !directory {
                 continue;
             }
@@ -144,21 +186,24 @@ impl Rules {
     }
 }
 
-/// One `.gitignore` line as a pattern and its flags: negated, directory only and
-/// anchored. `None` for a blank line or a comment.
+/// One ignore line as a pattern and its flags: negated, directory only and anchored.
+/// `None` for a blank line or a comment. Trailing spaces go unless escaped; every
+/// other escape is left for [`git_glob`].
 fn rule_of(line: &str) -> Option<(&str, bool, bool, bool)> {
     let line = line.strip_suffix('\r').unwrap_or(line);
     if line.is_empty() || line.starts_with('#') {
         return None;
     }
-    let (negated, rest) = match line.strip_prefix('!') {
+    let (negated, mut rest) = match line.strip_prefix('!') {
         Some(rest) => (true, rest),
         None => (false, line),
     };
-    let rest = rest
-        .strip_prefix('\\')
-        .unwrap_or(rest)
-        .trim_end_matches(' ');
+    while let Some(trimmed) = rest.strip_suffix(' ') {
+        if trimmed.ends_with('\\') {
+            break;
+        }
+        rest = trimmed;
+    }
     let (directory, rest) = match rest.strip_suffix('/') {
         Some(rest) => (true, rest),
         None => (false, rest),
@@ -168,17 +213,145 @@ fn rule_of(line: &str) -> Option<(&str, bool, bool, bool)> {
     (!rest.is_empty()).then_some((rest, negated, directory, anchored))
 }
 
-/// The `.gitignore` text of `directory`, or nothing when it has none it can read.
-fn ignore_text(directory: &Dir) -> Option<String> {
-    if !matches!(directory.kind(".gitignore"), Ok(FileKind::File)) {
+/// The ranges a POSIX class name stands for inside a bracket expression.
+fn posix_class(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "digit" => "0-9",
+        "alpha" => "a-zA-Z",
+        "alnum" => "a-zA-Z0-9",
+        "upper" => "A-Z",
+        "lower" => "a-z",
+        "xdigit" => "0-9a-fA-F",
+        "space" => " \t\n\r\x0b\x0c",
+        "blank" => " \t",
+        "punct" => ":-@!-/[-`{-~",
+        _ => return None,
+    })
+}
+
+/// A gitignore pattern in the walk's glob dialect, or `None` when git's reading of
+/// it cannot be kept: an escape makes its character literal (`[*]` for a wildcard),
+/// a POSIX class becomes its ranges, a `**` inside a component is a `*`, as git
+/// reads it, and a trailing `/**` matches only what is beneath, never the directory
+/// itself.
+fn git_glob(pattern: &str) -> Option<String> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut out = String::with_capacity(pattern.len().saturating_add(4));
+    let mut at = 0;
+    while let Some(&current) = chars.get(at) {
+        match current {
+            '\\' => {
+                let escaped = *chars.get(at.saturating_add(1))?;
+                if matches!(escaped, '*' | '?' | '[') {
+                    out.push('[');
+                    out.push(escaped);
+                    out.push(']');
+                } else {
+                    out.push(escaped);
+                }
+                at = at.saturating_add(2);
+            }
+            '[' => at = bracket(&chars, at, &mut out)?,
+            '*' => {
+                let run = chars
+                    .get(at..)?
+                    .iter()
+                    .take_while(|&&star| star == '*')
+                    .count();
+                let after = at.saturating_add(run);
+                let open = at == 0 || chars.get(at.saturating_sub(1)) == Some(&'/');
+                let shut = after == chars.len() || chars.get(after) == Some(&'/');
+                out.push_str(if run >= 2 && open && shut { "**" } else { "*" });
+                at = after;
+            }
+            other => {
+                out.push(other);
+                at = at.saturating_add(1);
+            }
+        }
+    }
+    if out.ends_with("/**") {
+        out.push_str("/*");
+    }
+    Some(out)
+}
+
+/// Copies the bracket expression opening at `open` into `out`, its POSIX classes as
+/// ranges and its escapes as their characters; the index past it, or `None` when it
+/// is not closed.
+fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
+    out.push('[');
+    let mut at = open.saturating_add(1);
+    if let Some(&negation) = chars.get(at).filter(|&&first| first == '!' || first == '^') {
+        out.push(negation);
+        at = at.saturating_add(1);
+    }
+    let first = at;
+    loop {
+        let current = *chars.get(at)?;
+        if current == ']' && at > first {
+            out.push(']');
+            return Some(at.saturating_add(1));
+        }
+        if current == '[' && chars.get(at.saturating_add(1)) == Some(&':') {
+            let rest: String = chars.get(at.saturating_add(2)..)?.iter().collect();
+            let name = rest.split(":]").next().filter(|_| rest.contains(":]"))?;
+            out.push_str(posix_class(name)?);
+            at = at.saturating_add(name.chars().count()).saturating_add(4);
+        } else if current == '\\' {
+            out.push(*chars.get(at.saturating_add(1))?);
+            at = at.saturating_add(2);
+        } else {
+            out.push(current);
+            at = at.saturating_add(1);
+        }
+    }
+}
+
+/// The text of the ignore file `name` in `directory`: its first
+/// [`MAX_IGNORE_BYTES`], cut at the last line end when it is longer, and whether it
+/// was cut. `None` when it has none it can read.
+fn ignore_text(directory: &Dir, name: &str) -> Option<(String, bool)> {
+    if !matches!(directory.kind(name), Ok(FileKind::File)) {
         return None;
     }
-    let file = directory.open_entry(".gitignore", OpenFlags::read()).ok()?;
-    let bytes = match read_open(&file, MAX_IGNORE_BYTES, || Ok(())) {
-        Ok(bytes) => bytes,
-        Err(_) => return None,
+    let file = directory.open_entry(name, OpenFlags::read()).ok()?;
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(MAX_IGNORE_BYTES).ok()?.saturating_add(1);
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    let cut = bytes.len() > MAX_IGNORE_BYTES;
+    if cut {
+        let end = bytes
+            .get(..MAX_IGNORE_BYTES)?
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .unwrap_or(0);
+        bytes.truncate(end);
+    }
+    Some((String::from_utf8_lossy(&bytes).into_owned(), cut))
+}
+
+/// Adds the rules of `directory`'s ignore file `name`, held beneath `base`.
+fn heed(directory: &Dir, name: &str, base: &str, rules: &mut Rules) {
+    if let Some((text, cut)) = ignore_text(directory, name) {
+        rules.add(base, &text);
+        if cut {
+            rules.unheeded = rules.unheeded.saturating_add(1);
+        }
+    }
+}
+
+/// The root's `.git/info/exclude`, which git reads before every `.gitignore`.
+fn heed_exclude(root: &Dir, rules: &mut Rules) {
+    if !matches!(root.kind(".git"), Ok(FileKind::Directory)) {
+        return;
+    }
+    let Ok(git) = root.open_subdir(".git") else {
+        return;
     };
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    if let Ok(info) = git.open_subdir("info") {
+        heed(&info, "exclude", "", rules);
+    }
 }
 
 /// `parent` joined to `name` with a `/`, or `name` at the root.
@@ -190,32 +363,39 @@ fn joined(parent: &str, name: &str) -> String {
     }
 }
 
-/// Whether `start` names the root of the tree: empty or `.`.
-fn is_root(start: &str) -> bool {
-    matches!(start.trim_end_matches('/'), "" | ".")
+/// `start` without a leading `./` or trailing `/`: the repo-relative path it names,
+/// empty for the root.
+pub(crate) fn normalized(start: &str) -> &str {
+    let mut start = start;
+    while let Some(rest) = start.strip_prefix("./") {
+        start = rest;
+    }
+    match start.trim_end_matches('/') {
+        "." => "",
+        trimmed => trimmed,
+    }
 }
 
 /// The directory `start` names beneath `root`, opened component by component
-/// through held descriptors, with the rules of every `.gitignore` above it; or
-/// the file it names, as the one file of the walk.
+/// through held descriptors, with the root's exclude file and the rules of every
+/// `.gitignore` above it; or the file it names, as the one file of the walk.
 fn opened(root: &Path, start: &str, rules: &mut Rules) -> Result<Opened, Unwalkable> {
     let outside = || Unwalkable::Outside(start.to_owned());
     let mut directory =
         Dir::open(root).map_err(|_unopened| Unwalkable::Missing(String::from(".")))?;
-    if is_root(start) {
+    heed_exclude(&directory, rules);
+    let named = normalized(start);
+    if named.is_empty() {
         return Ok(Opened::Directory(directory, String::new()));
     }
-    let start = start.trim_end_matches('/');
-    if !is_writable_path(start) {
+    if !is_writable_path(named) {
         return Err(outside());
     }
     let mut relative = String::new();
-    let parts: Vec<&str> = start.split('/').collect();
+    let parts: Vec<&str> = named.split('/').collect();
     let last = parts.len().saturating_sub(1);
     for (at, name) in parts.iter().copied().enumerate() {
-        if let Some(text) = ignore_text(&directory) {
-            rules.add(&relative, &text);
-        }
+        heed(&directory, ".gitignore", &relative, rules);
         relative = joined(&relative, name);
         match directory.kind(name) {
             Ok(FileKind::Directory) => {
@@ -241,9 +421,14 @@ enum Opened {
     File(String),
 }
 
-/// Every file beneath `start` in the tree `root`, as [`Walked`] describes. A start
-/// that names a regular file walks to that one file, ignored or not: it was named.
-pub(crate) fn walk(root: &Path, start: &str) -> Result<Walked, Unwalkable> {
+/// Every file beneath `start` in the tree `root`, as [`Walked`] describes; it stops
+/// once `cancelled` says so, polled once a directory. A start that names a regular
+/// file walks to that one file, ignored or not: it was named.
+pub(crate) fn walk(
+    root: &Path,
+    start: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Walked, Unwalkable> {
     let mut rules = Rules::default();
     let (top, relative) = match opened(root, start, &mut rules)? {
         Opened::File(path) => {
@@ -255,32 +440,53 @@ pub(crate) fn walk(root: &Path, start: &str) -> Result<Walked, Unwalkable> {
         Opened::Directory(directory, relative) => (directory, relative),
     };
     let mut walked = Walked::default();
-    let mut listed: usize = 0;
-    walk_from(top, relative, &mut rules, &mut walked, &mut listed);
+    walk_from(top, relative, &mut rules, &mut walked, cancelled);
+    walked.unheeded = rules.unheeded;
     walked.files.sort();
     Ok(walked)
 }
 
-/// A directory waiting to be walked: the held parent it is opened through (`None`
-/// for the start, which is already open), its name there, its repo-relative path
-/// and its depth.
-type Pending = (Rc<Dir>, Option<String>, String, usize);
+/// A directory waiting to be walked.
+struct Pending {
+    /// The held parent it is opened through.
+    parent: Rc<Dir>,
+    /// Its name there; `None` for the start, which is the parent itself.
+    name: Option<String>,
+    /// Its repo-relative path.
+    relative: String,
+    /// Its depth beneath the start.
+    depth: usize,
+    /// The rules in force at its parent: those of its ancestors' ignore files.
+    inherited: usize,
+}
 
 /// Walks every directory beneath `top` depth first into `walked`. A child is opened
 /// only when it is walked, through its held parent, so the descriptors open at once
-/// are the directories on the current path, never a whole level.
+/// are the directories on the current path, never a whole level; and the rules in
+/// force are only those of the directories on that path.
 fn walk_from(
     top: Dir,
     relative: String,
     rules: &mut Rules,
     walked: &mut Walked,
-    listed: &mut usize,
+    cancelled: &dyn Fn() -> bool,
 ) {
-    let mut pending: Vec<Pending> = vec![(Rc::new(top), None, relative, 0)];
-    while let Some((parent, name, relative, depth)) = pending.pop() {
-        let directory = match name {
-            None => parent,
-            Some(ref name) => match parent.open_subdir(name) {
+    let mut listed: usize = 0;
+    let mut pending = vec![Pending {
+        parent: Rc::new(top),
+        name: None,
+        relative,
+        depth: 0,
+        inherited: rules.held.len(),
+    }];
+    while let Some(next) = pending.pop() {
+        if cancelled() {
+            walked.stopped = Some(Bound::Cancelled);
+            return;
+        }
+        let directory = match next.name {
+            None => next.parent,
+            Some(ref name) => match next.parent.open_subdir(name) {
                 Ok(child) => Rc::new(child),
                 Err(_) => {
                     walked.unaddressable = walked.unaddressable.saturating_add(1);
@@ -288,10 +494,9 @@ fn walk_from(
                 }
             },
         };
-        if let Some(text) = ignore_text(&directory) {
-            rules.add(&relative, &text);
-        }
-        let room = MAX_ENTRIES.saturating_sub(*listed);
+        rules.truncate(next.inherited);
+        heed(&directory, ".gitignore", &next.relative, rules);
+        let room = MAX_ENTRIES.saturating_sub(listed);
         if room == 0 {
             walked.stopped = Some(Bound::Entries);
             return;
@@ -300,17 +505,19 @@ fn walk_from(
             walked.unaddressable = walked.unaddressable.saturating_add(1);
             continue;
         };
-        *listed = listed.saturating_add(listing.names().len());
+        listed = listed
+            .saturating_add(listing.names().len())
+            .saturating_add(listing.unaddressable());
         walked.unaddressable = walked.unaddressable.saturating_add(listing.unaddressable());
         let mut children = Vec::new();
         for name in listing.names() {
             if name.eq_ignore_ascii_case(".git") {
                 continue;
             }
-            let path = joined(&relative, name);
+            let path = joined(&next.relative, name);
             match directory.kind(name) {
                 Ok(FileKind::Directory) if !rules.ignored(&path, true) => {
-                    if depth.saturating_add(1) > MAX_DEPTH {
+                    if next.depth.saturating_add(1) > MAX_DEPTH {
                         walked.stopped.get_or_insert(Bound::Depth);
                     } else {
                         children.push((name.clone(), path));
@@ -328,15 +535,21 @@ fn walk_from(
             walked.stopped = Some(Bound::Entries);
             return;
         }
+        let inherited = rules.held.len();
         // Pushed in reverse, so the first name is walked first.
         for (name, path) in children.into_iter().rev() {
-            let child = (
-                Rc::clone(&directory),
-                Some(name),
-                path,
-                depth.saturating_add(1),
-            );
-            pending.push(child);
+            pending.push(Pending {
+                parent: Rc::clone(&directory),
+                name: Some(name),
+                relative: path,
+                depth: next.depth.saturating_add(1),
+                inherited,
+            });
         }
     }
 }
+
+/// The walk's rules at their bounds, cancellation and shown paths (larry#948).
+#[cfg(test)]
+#[path = "sim_search_rules.rs"]
+mod sim;

@@ -35,12 +35,20 @@ pattern can hang; Codex has neither tool and shells out.
   masking keeps line ends, so numbers hold.
 - `grep {pattern, path?, include?, ignore_case?}` and `glob {pattern, path?}` walk the tree through
   held directory descriptors (`fs::capability::Dir`, `openat` with `O_NOFOLLOW`): a symlink is
-  counted, never followed, `.git` is never entered and every `.gitignore` from the root down holds,
-  last rule winning. A start that names a file searches it, ignored or not.
+  counted, never followed, `.git` is never entered, and the root's `.git/info/exclude` and every
+  `.gitignore` from the root down hold, last rule winning, as git reads them: escapes, POSIX classes,
+  `**` in a name, and `X/**` matching only what is beneath X. A rule holds only beneath its own
+  directory, so one package's rules never crowd out a sibling's. Rules are bounded (256 bytes each,
+  512 and 16 KiB in force, 64 KiB of a file read) so matching stays linear; each rule passed over is
+  counted in the answer. Nested repositories are walked, as ripgrep does; `core.excludesFile` lives
+  outside the folder and is not read. A start that names a file searches it, ignored or not, and may
+  lead with `./`. A glob pattern, and a grep's `include`, are read beneath the start.
 - The regex is `lgwks_std::pattern` (linear time) with its pattern, compiled size and nesting
   bounded, matched per line. Each file is redacted before it is matched, so a pattern cannot probe
-  for a secret the redactor knows. A file with a NUL in its first 8 KiB, not UTF-8, or past 1 MiB
-  is passed over and counted.
+  for a secret the redactor knows, and the answer is masked again, so a token-shaped file name is
+  too. A file with a NUL in its first 8 KiB, not UTF-8, or past 256 KiB (the read's own bound, so
+  every line shown can be read) is passed over and counted. A path's control characters are
+  escaped, so a name with a line end forges no row. A cancel stops a walk or a grep and is named.
 - Results are sorted by path, then line. Totals are exact: what is shown is the first lines in
   that order, at most 100 lines or 200 paths in 16 KiB, and the files not shown are named with
   their counts. Every bound that stops a walk (50,000 entries, 64 levels, 64 MiB read) is named.
@@ -66,4 +74,6 @@ pattern can hang; Codex has neither tool and shells out.
   `sim_the_walk_keeps_what_git_keeps_and_follows_no_link`, whose oracle is `git ls-files --others
   --exclude-standard`, `sim_grep_and_glob_equal_brute_force_and_replay_byte_for_byte`,
   `a_hostile_pattern_returns_or_is_refused_by_type`, `a_known_secret_is_masked_in_a_grep_and_cannot_be_probed`).
+- `executor::search_walk::sim` (rules scoped and counted at their bounds, a cancel named, a glob
+  read beneath its start, a forged row escaped), after an independent review of the first draft.
 - `executor::session::sim_run::tools::search` (`sim_search_a_grep_a_window_and_an_edit_land_in_one_session`).
