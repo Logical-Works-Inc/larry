@@ -15,6 +15,7 @@
 //! is named in what it returns (CWE-770). It reads no clock and no random source:
 //! one tree, one walk.
 
+use std::cell::Cell;
 use std::io::{self, Read};
 use std::path::Path;
 use std::rc::Rc;
@@ -46,6 +47,11 @@ pub(crate) const MAX_RULES: usize = 512;
 /// against a bounded pattern length (the matcher is linear in pattern times path).
 pub(crate) const MAX_RULES_BYTES: usize = 16_384;
 
+/// Most matching work one walk spends on its ignore rules, counted as each full match
+/// costs: pattern bytes times path bytes (about a second on this matcher). Past it the
+/// walk stops and says so, so a repository's own rules cannot stall a session.
+pub(crate) const MAX_MATCH_WORK: u64 = 1 << 31;
+
 /// What stopped a walk before it saw the whole tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bound {
@@ -55,6 +61,8 @@ pub(crate) enum Bound {
     Depth,
     /// The person cancelled the session.
     Cancelled,
+    /// The ignore rules cost [`MAX_MATCH_WORK`] to match.
+    Work,
 }
 
 /// Why a walk could not start.
@@ -95,6 +103,11 @@ struct Rule {
     glob: GlobPattern,
     /// Its length in bytes, counted against [`MAX_RULES_BYTES`].
     bytes: usize,
+    /// The literal text every match starts with, so most paths are judged without
+    /// a full match.
+    prefix: String,
+    /// The literal text every match ends with.
+    suffix: String,
     /// A `!` rule: it re-includes what an earlier rule ignored.
     negated: bool,
     /// A trailing `/`: the rule matches directories only.
@@ -113,6 +126,8 @@ pub(crate) struct Rules {
     bytes: usize,
     /// Rules passed over, as [`Walked::unheeded`] counts them.
     unheeded: usize,
+    /// Matching work spent so far, as [`MAX_MATCH_WORK`] counts it.
+    work: Cell<u64>,
 }
 
 impl Rules {
@@ -126,11 +141,14 @@ impl Rules {
             };
             let room = self.held.len() < MAX_RULES
                 && self.bytes.saturating_add(pattern.len()) <= MAX_RULES_BYTES;
-            let glob = (room && pattern.len() <= MAX_RULE_BYTES)
+            let compiled = (room && pattern.len() <= MAX_RULE_BYTES)
                 .then(|| git_glob(pattern))
                 .flatten()
-                .and_then(|translated| GlobPattern::compile(&translated).ok());
-            let Some(glob) = glob else {
+                .and_then(|translated| {
+                    let glob = GlobPattern::compile(&translated).ok()?;
+                    Some((glob, literal_ends(&translated)))
+                });
+            let Some((glob, (prefix, suffix))) = compiled else {
                 self.unheeded = self.unheeded.saturating_add(1);
                 continue;
             };
@@ -139,6 +157,8 @@ impl Rules {
                 base: base.to_owned(),
                 glob,
                 bytes: pattern.len(),
+                prefix,
+                suffix,
                 negated,
                 directory,
                 anchored,
@@ -178,12 +198,42 @@ impl Rules {
             } else {
                 beneath.rsplit('/').next().unwrap_or(beneath)
             };
+            if !target.starts_with(rule.prefix.as_str())
+                || !target.ends_with(rule.suffix.as_str())
+                || target.len() < rule.prefix.len().saturating_add(rule.suffix.len())
+            {
+                continue;
+            }
+            let cost =
+                u64::try_from(rule.bytes.saturating_mul(target.len().max(1))).unwrap_or(u64::MAX);
+            self.work.set(self.work.get().saturating_add(cost));
             if rule.glob.is_match(target) {
                 verdict = !rule.negated;
             }
         }
         verdict
     }
+}
+
+/// The literal text before the first and after the last wildcard or class of the
+/// translated pattern `glob`: every path it matches starts and ends with them.
+fn literal_ends(glob: &str) -> (String, String) {
+    let wild = |scalar: char| matches!(scalar, '*' | '?' | '[' | ']');
+    let head = glob.find(wild).unwrap_or(glob.len());
+    if head == glob.len() {
+        return (glob.to_owned(), String::new());
+    }
+    let tail = glob
+        .rfind(wild)
+        .map_or(glob.len(), |at| at.saturating_add(1));
+    // A `/` beside a `**` belongs to it and may match nothing (`**/c.log` matches `c.log`),
+    // so it is no literal end.
+    let prefix = glob.get(..head).unwrap_or_default();
+    let suffix = glob.get(tail..).unwrap_or_default();
+    (
+        prefix.strip_suffix('/').unwrap_or(prefix).to_owned(),
+        suffix.strip_prefix('/').unwrap_or(suffix).to_owned(),
+    )
 }
 
 /// One ignore line as a pattern and its flags: negated, directory only and anchored.
@@ -287,9 +337,14 @@ fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
         at = at.saturating_add(1);
     }
     let first = at;
+    // An escaped `-` is a member, never a range: it goes last, where it is literal.
+    let mut dash = false;
     loop {
         let current = *chars.get(at)?;
         if current == ']' && at > first {
+            if dash {
+                out.push('-');
+            }
             out.push(']');
             return Some(at.saturating_add(1));
         }
@@ -299,7 +354,12 @@ fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
             out.push_str(posix_class(name)?);
             at = at.saturating_add(name.chars().count()).saturating_add(4);
         } else if current == '\\' {
-            out.push(*chars.get(at.saturating_add(1))?);
+            let escaped = *chars.get(at.saturating_add(1))?;
+            if escaped == '-' {
+                dash = true;
+            } else {
+                out.push(escaped);
+            }
             at = at.saturating_add(2);
         } else {
             out.push(current);
@@ -511,6 +571,14 @@ fn walk_from(
         walked.unaddressable = walked.unaddressable.saturating_add(listing.unaddressable());
         let mut children = Vec::new();
         for name in listing.names() {
+            if cancelled() {
+                walked.stopped = Some(Bound::Cancelled);
+                return;
+            }
+            if rules.work.get() > MAX_MATCH_WORK {
+                walked.stopped = Some(Bound::Work);
+                return;
+            }
             if name.eq_ignore_ascii_case(".git") {
                 continue;
             }

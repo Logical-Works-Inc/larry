@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use super::super::search::{Glob, Grep, glob, grep};
-use super::{Bound, MAX_RULE_BYTES, MAX_RULES, walk};
+use super::{Bound, MAX_RULE_BYTES, MAX_RULES, MAX_RULES_BYTES, git_glob, literal_ends, walk};
 use crate::executor::sim_tree::scratch;
 
 /// What every test returns.
@@ -157,4 +157,49 @@ fn a_glob_reads_beneath_its_start_and_a_name_cannot_forge_a_row() -> TestResult 
         found.text
     );
     Ok(())
+}
+
+/// Rules built to cost the most a rule may (each at its byte bound, as many as the
+/// bytes in force allow, over long names that pass their literal ends) stop the walk
+/// at its work bound, named, instead of holding the session for minutes.
+#[test]
+fn hostile_rules_stop_the_walk_at_its_work_bound() -> TestResult {
+    let root = scratch("search-work")?;
+    // 127 pairs make a 254-byte pattern; 64 of them fill the 16 KiB in force.
+    let rule = format!("/{}\n", "*a".repeat(127));
+    let rules: String = std::iter::repeat_n(rule.as_str(), 64).collect();
+    assert!(rule.len() <= MAX_RULE_BYTES.saturating_add(2));
+    assert!(rules.len() <= MAX_RULES_BYTES.saturating_add(128));
+    put(&root, ".gitignore", rules.as_bytes())?;
+    for index in 0..2000 {
+        put(&root, &format!("{index:04}{}", "a".repeat(240)), b"x\n")?;
+    }
+    let walked = walk(&root, "", &never).map_err(|why| format!("{why:?}"))?;
+    assert_eq!(walked.stopped, Some(Bound::Work), "{:?}", walked.unheeded);
+    assert_eq!(walked.unheeded, 0, "every rule was in force");
+    Ok(())
+}
+
+/// An escaped `-` in a class is a member, never a range, as git reads it; a rule's
+/// literal ends never hold the `/` beside a `**`, which may match nothing.
+#[test]
+fn an_escaped_dash_is_a_member_and_literal_ends_are_safe() {
+    assert_eq!(git_glob("[a\\-z]q").as_deref(), Some("[az-]q"));
+    assert_eq!(git_glob("[\\-]").as_deref(), Some("[-]"));
+    assert_eq!(
+        literal_ends("src/**/*.rs"),
+        (String::from("src"), String::from(".rs"))
+    );
+    assert_eq!(
+        literal_ends("**/c.log"),
+        (String::new(), String::from("c.log"))
+    );
+    assert_eq!(
+        literal_ends("docs/**/c.log"),
+        (String::from("docs"), String::from("c.log"))
+    );
+    assert_eq!(
+        literal_ends("Makefile"),
+        (String::from("Makefile"), String::new())
+    );
 }

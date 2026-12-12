@@ -323,6 +323,9 @@ fn walk_note(walked: &Walked, extra: &[(usize, &str)]) -> String {
             note.push_str(&part);
         }
         Some(Bound::Cancelled) => note.push_str("\nstopped: the person cancelled"),
+        Some(Bound::Work) => note.push_str(
+            "\nstopped: the folder's ignore rules cost too much to match; name a narrower path",
+        ),
         None => {}
     }
     note
@@ -335,6 +338,7 @@ fn stop_name(walked: &Walked, bytes_spent: bool) -> Value {
         (Some(Bound::Entries), false) => json!("entries"),
         (Some(Bound::Depth), false) => json!("depth"),
         (Some(Bound::Cancelled), false) => json!("cancelled"),
+        (Some(Bound::Work), false) => json!("work"),
         (None, false) => Value::Null,
     }
 }

@@ -39,8 +39,9 @@ pattern can hang; Codex has neither tool and shells out.
   `.gitignore` from the root down hold, last rule winning, as git reads them: escapes, POSIX classes,
   `**` in a name, and `X/**` matching only what is beneath X. A rule holds only beneath its own
   directory, so one package's rules never crowd out a sibling's. Rules are bounded (256 bytes each,
-  512 and 16 KiB in force, 64 KiB of a file read) so matching stays linear; each rule passed over is
-  counted in the answer. Nested repositories are walked, as ripgrep does; `core.excludesFile` lives
+  512 and 16 KiB in force, 64 KiB of a file read), a rule is tried only on paths that carry its
+  literal ends, and matching work past a bound stops the walk, named; each rule passed over is
+  counted in the answer. A cancel is seen at every entry. Nested repositories are walked, as ripgrep does; `core.excludesFile` lives
   outside the folder and is not read. A start that names a file searches it, ignored or not, and may
   lead with `./`. A glob pattern, and a grep's `include`, are read beneath the start.
 - The regex is `lgwks_std::pattern` (linear time) with its pattern, compiled size and nesting
