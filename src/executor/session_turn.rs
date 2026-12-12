@@ -38,6 +38,7 @@ use super::patch::Patch;
 use super::redact::Redactor;
 use super::rlimit::CommandLimits;
 use super::run::Place;
+use super::search::{glob_proposal, grep_proposal, read_proposal};
 use super::session::reply::{Heard, Member, Reply, heard, tools};
 use super::session::{Approval, Observer, Stop};
 use super::workspace::Diff;
@@ -58,10 +59,10 @@ const MAX_STEPS: usize = 256;
 const MAX_REFUSED: usize = 3;
 
 /// The standing instruction of every session.
-pub(super) const SYSTEM: &str = "You are Larry, a terminal agent. You work in the directory named below. Reply with exactly one JSON object and nothing else: {\"command\": \"<one shell command>\"} runs it with sh -c in that directory and shows you its exit status and output; {\"read\": \"<repo-relative path>\"} shows you that file and its digest; {\"edit\": {\"path\": \"<repo-relative path>\", \"old\": \"<text in the file>\", \"new\": \"<its replacement>\", \"expect_digest\": \"<the digest your last read or edit of the file showed>\"}} replaces the one place old matches, and is refused when the digest is stale or the match is missing or ambiguous; {\"patch\": {\"text\": \"<a patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections>\", \"expect_digests\": {\"<path you update or delete>\": \"<its digest>\"}}} changes up to 16 files, all or none; {\"read_output\": {\"ref\": \"<the ref a cut output's status named>\", \"offset\": <first byte>, \"length\": <bytes, at most 8192>}} shows that range of the whole output without running the command again; {\"done\": \"<one-line summary>\"} ends the task. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves. Send one object per reply.";
+pub(super) const SYSTEM: &str = "You are Larry, a terminal agent. You work in the directory named below. Reply with exactly one JSON object and nothing else: {\"command\": \"<one shell command>\"} runs it with sh -c in that directory and shows you its exit status and output; {\"read\": \"<repo-relative path>\"} shows you that file's numbered lines and the whole file's digest, and {\"read\": {\"path\": \"<path>\", \"offset\": <first line, negative from the end>, \"limit\": <lines, at most 2000>}} shows a window of it; {\"grep\": {\"pattern\": \"<regex>\", \"path\": \"<optional directory or file>\", \"include\": \"<optional glob>\", \"ignore_case\": <optional true>}} shows the matching lines of the folder's files by path and line; {\"glob\": \"<glob>\"} lists the files it matches; {\"edit\": {\"path\": \"<repo-relative path>\", \"old\": \"<text in the file>\", \"new\": \"<its replacement>\", \"expect_digest\": \"<the digest your last read or edit of the file showed>\"}} replaces the one place old matches, and is refused when the digest is stale or the match is missing or ambiguous; {\"patch\": {\"text\": \"<a patch from *** Begin Patch to *** End Patch with *** Add File: , *** Update File: (optional *** Move to: ) with @@ hunks, and *** Delete File: sections>\", \"expect_digests\": {\"<path you update or delete>\": \"<its digest>\"}}} changes up to 16 files, all or none; {\"read_output\": {\"ref\": \"<the ref a cut output's status named>\", \"offset\": <first byte>, \"length\": <bytes, at most 8192>}} shows that range of the whole output without running the command again; {\"done\": \"<one-line summary>\"} ends the task. Read a file before you edit it. Search with grep and glob, not shell. Every command, read, search, edit and patch runs only after the person approves. Send one object per reply.";
 
 /// The standing instruction of a session that offers its steps as tools.
-pub(super) const SYSTEM_TOOLS: &str = "You are Larry, a terminal agent. You work in the directory named below. Call a tool in every reply: shell runs a command, read shows a file and its digest, read_output shows a range of a cut output by its ref, edit and apply_patch change files, done ends the task. One reply may call up to 16 tools; they run in order. Read a file before you edit it. Every command, read, edit and patch runs only after the person approves.";
+pub(super) const SYSTEM_TOOLS: &str = "You are Larry, a terminal agent. You work in the directory named below. Call a tool in every reply: shell runs a command, read shows numbered lines of a file and its digest, grep and glob search the folder, read_output shows a range of a cut output by its ref, edit and apply_patch change files, done ends the task. One reply may call up to 16 tools; they run in order. Read a file before you edit it. Search with grep and glob, not shell. Every command, read, search, edit and patch runs only after the person approves.";
 
 /// What a `done` that follows a declined or refused call of its reply is
 /// answered, so the model reads that result before it ends the task.
@@ -73,6 +74,9 @@ const DECLINED: &str = "not run: the person declined this command";
 
 /// What the model is shown for a read the person declined.
 const DECLINED_READ: &str = "not run: the person declined this read";
+
+/// What the model is told when the person declines a search.
+const DECLINED_SEARCH: &str = "not run: the person declined this search";
 
 /// What the model is shown for an edit the person declined.
 const DECLINED_EDIT: &str = "not run: the person declined this edit";
@@ -525,15 +529,41 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
                 }
                 Ok((Some(answer), interrupted.then_some(Stop::Cancelled)))
             }
-            Reply::Read { path } => {
-                let summary = format!("read {path}");
+            Reply::Read { path, span } => {
+                let summary = read_proposal(&path, span);
                 if let Some(withheld) = self.consent(step, &summary, DECLINED_READ) {
                     return Ok(withheld);
                 }
                 let command = summary.clone();
                 let scopes = BTreeSet::from([Scope::FileRead]);
                 let ran = self.stepped(step, scopes, &summary, move |hands| {
-                    Ok(hands.run_read(step, command, &path))
+                    Ok(hands.run_read(step, command, &path, span))
+                })?;
+                Ok(self.recorded(ran, |tally| &mut tally.reads))
+            }
+            // A search reads the tree and changes nothing: one `file.read` effect the
+            // person approves, counted as a read (larry#948, ADR 0267).
+            Reply::Grep(grep) => {
+                let summary = grep_proposal(&grep);
+                if let Some(withheld) = self.consent(step, &summary, DECLINED_SEARCH) {
+                    return Ok(withheld);
+                }
+                let command = summary.clone();
+                let scopes = BTreeSet::from([Scope::FileRead]);
+                let ran = self.stepped(step, scopes, &summary, move |hands| {
+                    Ok(hands.run_grep(step, command, &grep))
+                })?;
+                Ok(self.recorded(ran, |tally| &mut tally.reads))
+            }
+            Reply::Glob(glob) => {
+                let summary = glob_proposal(&glob);
+                if let Some(withheld) = self.consent(step, &summary, DECLINED_SEARCH) {
+                    return Ok(withheld);
+                }
+                let command = summary.clone();
+                let scopes = BTreeSet::from([Scope::FileRead]);
+                let ran = self.stepped(step, scopes, &summary, move |hands| {
+                    Ok(hands.run_glob(step, command, &glob))
                 })?;
                 Ok(self.recorded(ran, |tally| &mut tally.reads))
             }

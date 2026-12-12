@@ -35,3 +35,4 @@ sources: [/docs/product/SHIP.md, larry#871]
   - The change goes back whole at any size, as Claude Code and Codex leave a folder (ADR 0251): PR #906, `sim_a_change_over_the_bound_goes_back_whole` failed before (Truncated), live Rust 1/24 with `target/` refused.
 - [x] #910 `larry serve` reuses migrated store connections per store (ADR 0252): PR #916, the pool sims failed before (no `pool`); 10,000 submits on Oracle, p50 18.7 to 5.8 ms, p99 95 to 36 ms, wall 14.4 to 4.7 s, peak RSS 58 to 31 MiB, 0 errors.
 - [x] #917 Larry ships as one crate, `lgwks_larry` with `larry::runtime` and `larry::contracts` (ADR 0253): PR #919, `the_runtime_and_the_contracts_ship_inside_the_one_crate` failed before (no `larry_demo::runtime`).
+- [x] #948 a session reads a numbered window of a file and searches with native `grep` and `glob`, deterministic, bounded and confined (ADR 0267): PR #PENDING, the search and session sims failed before (no `grep` or `glob` tool, a read cut at 4 KiB).

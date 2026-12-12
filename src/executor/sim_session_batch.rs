@@ -19,7 +19,7 @@ const KINDS: [&str; 2] = ["openai-chat", "anthropic-messages"];
 
 /// What a call of a tool the session does not offer is answered.
 const UNKNOWN: &str =
-    "refused: the tool is not shell, read, read_output, edit, apply_patch or done\n";
+    "refused: the tool is not shell, read, grep, glob, read_output, edit, apply_patch or done\n";
 
 /// What a declined command is answered.
 const DECLINED: &str = "not run: the person declined this command\n";

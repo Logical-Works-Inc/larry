@@ -11,14 +11,15 @@ use lgwks_std::json::{Value, json};
 
 use super::super::ExecError;
 use super::super::compact::Answer;
-use super::super::edit::{Edit, EditError, FileView, apply_edit, read_file};
+use super::super::edit::{Edit, FileView, apply_edit, read_file};
 use super::super::outputs::Outputs;
 use super::super::patch::{FileReceipt, Patch, Undo, apply_patch};
 use super::super::redact::Redactor;
 use super::super::run::{
-    CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip, run_command,
+    CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, run_command,
 };
-use super::super::session::{OBSERVED_BYTES, Observer};
+use super::super::search::{self, Glob, Grep, Span};
+use super::super::session::Observer;
 use super::Bench;
 use crate::model::{Completion, Request};
 
@@ -80,17 +81,28 @@ fn receipt_line(receipt: &FileReceipt) -> String {
     )
 }
 
-/// What the model is shown for a file it read: the digest of the whole file,
-/// then the file, redacted whole and then cut like a command's output when it is
-/// long. The digest and length are the file's own, so an edit can name them.
-fn render_view(view: &FileView, redactor: &Redactor) -> String {
+/// What the model is shown for a file it read: the digest of the whole file and
+/// which lines are shown, then those lines numbered, from the file redacted whole
+/// (larry#948). The digest and length are the file's own, so an edit can name
+/// them. `Err` names the line count when the window starts past the end.
+fn render_view(view: &FileView, redactor: &Redactor, span: Span) -> Result<String, String> {
     let head = format!("digest {} ({} bytes)", view.digest, view.text.len());
-    let mut text = redactor.observed(&view.text);
-    if clip(&mut text, OBSERVED_BYTES) {
-        format!("{head}, only the first {OBSERVED_BYTES} bytes shown\n{text}")
-    } else {
-        format!("{head}\n{text}")
+    let text = redactor.observed(&view.text);
+    match search::window(&text, span) {
+        Ok(window) => Ok(format!("{head}; {}\n{}", window.heading(), window.text)),
+        Err(total) => Err(format!(
+            "{head}; offset {} is past the file's {total} lines",
+            span.offset
+        )),
     }
+}
+
+/// A search's record with the step it ran as.
+fn stepped_record(step: usize, mut record: Value) -> Value {
+    if let Some(object) = record.as_object_mut() {
+        object.insert(String::from("step"), json!(step));
+    }
+    record
 }
 
 impl Hands<'_> {
@@ -182,18 +194,27 @@ impl Hands<'_> {
 
     /// Reads one approved file and shows the model its digest and text, or the
     /// typed refusal. The report keeps the digest and length, never the file.
-    pub(super) fn run_read(&self, step: usize, command: String, path: &str) -> Closed {
+    pub(super) fn run_read(&self, step: usize, command: String, path: &str, span: Span) -> Closed {
         self.observer.borrow_mut().started(step, &command);
-        let outcome = read_file(self.tree(), path).map(|view| {
-            let record = json!({
-                "step": step,
-                "kind": "read",
-                "path": path,
-                "digest": view.digest.as_str(),
-                "bytes": view.text.len(),
+        let outcome = read_file(self.tree(), path)
+            .map_err(|cause| cause.to_string())
+            .and_then(|view| {
+                let shown = render_view(&view, &self.redactor, span)?;
+                let mut record = json!({
+                    "step": step,
+                    "kind": "read",
+                    "path": path,
+                    "digest": view.digest.as_str(),
+                    "bytes": view.text.len(),
+                });
+                if span != Span::WHOLE
+                    && let Some(object) = record.as_object_mut()
+                {
+                    object.insert(String::from("offset"), json!(span.offset));
+                    object.insert(String::from("limit"), json!(span.limit));
+                }
+                Ok((record, "read", shown))
             });
-            (record, "read", render_view(&view, &self.redactor))
-        });
         let refused = json!({"step": step, "kind": "read", "path": path});
         self.close(step, command, outcome, refused)
     }
@@ -222,6 +243,30 @@ impl Hands<'_> {
             }
         };
         (record, self.answered(step, command, status, output, passed))
+    }
+
+    /// Runs one approved grep over the session tree, each file redacted before it is
+    /// matched, and shows the model what it found, or the typed refusal. The report
+    /// keeps the counts, never a matched line (larry#948).
+    pub(super) fn run_grep(&self, step: usize, command: String, grep: &Grep) -> Closed {
+        self.observer.borrow_mut().started(step, &command);
+        let observe = |text: &str| self.redactor.observed(text);
+        let outcome = search::grep(self.tree(), grep, &observe)
+            .map(|found| (stepped_record(step, found.record), "searched", found.text));
+        let refused = json!({"step": step, "kind": "grep", "pattern": grep.pattern.as_str()});
+        self.close(step, command, outcome, refused)
+    }
+
+    /// Runs one approved glob over the session tree and shows the model the paths it
+    /// matched, or the typed refusal (larry#948).
+    pub(super) fn run_glob(&self, step: usize, command: String, glob: &Glob) -> Closed {
+        self.observer.borrow_mut().started(step, &command);
+        let outcome = search::glob(self.tree(), glob).map(|found| {
+            let text = self.redactor.observed(&found.text);
+            (stepped_record(step, found.record), "searched", text)
+        });
+        let refused = json!({"step": step, "kind": "glob", "pattern": glob.pattern.as_str()});
+        self.close(step, command, outcome, refused)
     }
 
     /// The answer a closed step shows the model; the observer hears the step end once.
@@ -305,7 +350,7 @@ impl Hands<'_> {
         &self,
         step: usize,
         command: String,
-        outcome: Result<(Value, &str, String), EditError>,
+        outcome: Result<(Value, &str, String), impl std::fmt::Display>,
         mut refused: Value,
     ) -> Closed {
         let passed = outcome.is_ok();
