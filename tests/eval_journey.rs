@@ -12,10 +12,6 @@
 //! gateway is scored as refusals while the arm keeps going; a kill -9 leaves
 //! nothing the next run does not collect; the shipped set runs end to end.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/rng.rs"]
-mod rng;
 #[path = "eval_journey/session.rs"]
 mod session;
 
@@ -31,23 +27,13 @@ mod unprinted;
 #[path = "eval_journey/patch_kill.rs"]
 mod patch_kill;
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/mock_model.rs"]
-mod mock_model;
+use crate::mock_model;
 
 #[path = "support/eval_arm.rs"]
 mod eval_arm;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
 use eval_arm::{Arm, CLAUDE, FLASH, Ran, TestResult};
 use eval_arm::{charged_prompt_tokens, eval_entries, number, operator, origins_left, report};
 use eval_arm::{rss_tool, score_arm, spawn_arm, task, timeless};
@@ -58,17 +44,8 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-#[path = "support/origin.rs"]
-mod origin;
+use crate::origin;
 use origin::TempDir;
-
-/// The temp directory `origin` loads, under the name the journeys use.
-mod temp_dir {
-    pub(crate) use crate::origin::TempDir;
-}
-
-#[path = "support/route_key.rs"]
-mod route_key;
 
 /// The matched set the release ships.
 const SHIPPED_SET: &str = include_str!("../eval/matched-v1.json");

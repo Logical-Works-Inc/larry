@@ -3,8 +3,8 @@
 //! once: a second target over the same support would leave most helpers unused.
 //! The mock model stands in for the gateway, so no test makes a paid call.
 
+use super::pty::Journey;
 use super::{ASK, READY, background_kill_journey, frame, scripted};
-use crate::pty::Journey;
 
 /// Queued turns send in order: while the model's command runs, two more
 /// tasks queue from the composer and each starts when the last ends.

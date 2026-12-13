@@ -7,12 +7,10 @@
 //! malformed rate and unknown id is its own refusal that stores nothing, eight
 //! concurrent pricings bump once each, and every tabled route prices alone.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
-#[path = "support/route_cli.rs"]
-mod route_cli;
+use crate::route_cli;
 
 use route_cli::{POOL, TempDir, TestResult, add, joined, listed, parse, route_run};
 use std::sync::Barrier;

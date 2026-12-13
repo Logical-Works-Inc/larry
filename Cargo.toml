@@ -9,6 +9,7 @@ rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
 default-run = "larry"
+autotests = false
 description = "Larry, the always-on harness organ of Logic OS: a terminal agent that asks before every step, its executor, model client and MCP server"
 keywords = ["agent", "terminal", "sandbox", "llm", "mcp"]
 categories = ["command-line-utilities", "development-tools"]
@@ -148,6 +149,10 @@ path = "src/main.rs"
 name = "larry-rerank"
 path = "src/bin/larry-rerank.rs"
 required-features = ["rerank"]
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
 
 [dev-dependencies]
 # Test support only (tests/support/mock_model.rs, larry#82): the estate's BLAKE3

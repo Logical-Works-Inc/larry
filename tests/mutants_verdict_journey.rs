@@ -6,12 +6,9 @@
 //! main's `larry mutants verdict`; the judged run's artifacts and job list are data read with
 //! fixed bounds, and a missing, malformed, oversized, linked or unexpected one fails closed.
 
-#[path = "support/mutants_case.rs"]
-mod mutants_case;
-#[path = "support/rng.rs"]
-mod rng;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::mutants_case;
+use crate::rng;
+use crate::temp_dir;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -666,19 +663,19 @@ fn the_mutants_verdict_refuses_the_edges_of_a_name_and_a_setting() -> Check {
         ),
         (
             "",
-            "MUTANTS_PER_SHARD: 2",
+            "MUTANTS_PER_SHARD: 10",
             "MUTANTS_PER_SHARD: 0",
             "floor is past 100 or a cap is zero",
         ),
         (
             "",
-            "MUTANTS_MAX_SHARDS: 96",
+            "MUTANTS_MAX_SHARDS: 30",
             "MUTANTS_MAX_SHARDS: 0",
             "floor is past 100 or a cap is zero",
         ),
         (
             "",
-            "MUTANTS_SHARD_CAPACITY: 3",
+            "MUTANTS_SHARD_CAPACITY: 10",
             "MUTANTS_SHARD_CAPACITY: 0",
             "floor is past 100 or a cap is zero",
         ),
@@ -686,13 +683,13 @@ fn the_mutants_verdict_refuses_the_edges_of_a_name_and_a_setting() -> Check {
         // and a fifth artifact is one past it.
         (
             "mutants-outcomes-x86_64-0 mutants-outcomes-x86_64-1 mutants-outcomes-x86_64-2",
-            "MUTANTS_MAX_SHARDS: 96",
+            "MUTANTS_MAX_SHARDS: 30",
             "MUTANTS_MAX_SHARDS: 1",
             "uploaded more than 4 artifacts",
         ),
         (
             "mutants-outcomes-x86_64-0 mutants-outcomes-x86_64-1",
-            "MUTANTS_MAX_SHARDS: 96",
+            "MUTANTS_MAX_SHARDS: 30",
             "MUTANTS_MAX_SHARDS: 1",
             "2 outcomes artifacts for 0 shard(s)",
         ),

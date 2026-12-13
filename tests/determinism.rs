@@ -6,7 +6,7 @@
 //! iteration, a wall-clock read inside a decision, or a projection that
 //! quietly became the source of truth.
 
-mod support;
+use crate::support;
 
 use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
 use lgwks_larry::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};

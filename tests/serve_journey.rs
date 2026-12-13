@@ -16,17 +16,11 @@
 //! refuses a malformed or taken address, a missing state directory or a bad
 //! tenant name with a message naming it and exit 1.
 
-#[path = "support/serve_cli.rs"]
-mod serve_cli;
+use crate::serve_cli;
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/deadline.rs"]
-pub(crate) mod deadline;
-#[path = "support/larry_cli.rs"]
-pub(crate) mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
+use crate::coverage;
+pub(crate) use crate::deadline;
+use crate::larry_guard;
 #[path = "support/pki.rs"]
 mod pki;
 #[path = "serve_journey/tls.rs"]
@@ -38,18 +32,14 @@ mod tls_client;
 mod cancel;
 #[path = "serve_journey/events.rs"]
 mod events;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/origin.rs"]
-mod origin;
+use crate::journal_key;
+use crate::origin;
 #[path = "serve_journey/receipts.rs"]
 mod receipts;
 #[path = "serve_journey/submit.rs"]
 mod submit;
 #[path = "serve_journey/workspace.rs"]
 mod workspace;
-// The one temp guard of this binary: `origin` loads it and `serve_cli` takes it from here.
-use origin::temp_dir;
 
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write as _};

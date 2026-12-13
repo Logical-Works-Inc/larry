@@ -1,16 +1,9 @@
 //! Binary route journey for rows written before the transport rule.
 
-#[path = "support/route_key.rs"]
-mod route_key;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::route_key;
+use crate::temp_dir;
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/route_spawn.rs"]
-mod route_spawn;
+use crate::route_spawn;
 use route_spawn::{larry_route, stderr_of};
 
 use std::error::Error;

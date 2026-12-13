@@ -9,10 +9,8 @@
 //! shape the lane does not know fails closed, and each file ends at 95% line coverage or
 //! more (ADR 0098, larry#387).
 
-#[path = "support/mutants_case.rs"]
-mod mutants_case;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::mutants_case;
+use crate::temp_dir;
 
 use std::error::Error as _;
 use std::ffi::OsString;
@@ -154,32 +152,32 @@ fn hostile_job_bounds_bind_at_one_past_each_limit() -> Check {
     Ok(())
 }
 
-/// Bounds bind the plan at one past each cap: 288 mutants in 96 shards pass with their exact
-/// tally and 289 are refused (CWE-400; ADR 0066, larry#310).
+/// Bounds bind the plan at one past each cap: 300 mutants in 30 shards pass with their exact
+/// tally and 301 are refused (CWE-400; ADR 0066, ADR 0266, larry#310).
 #[test]
 fn hostile_plan_capacity_binds_at_one_past_each_limit() -> Check {
     let settings = read(".github/workflows/mutants.yml")?;
     let per_shard = published(&settings, "MUTANTS_PER_SHARD")?;
     let max_shards = published(&settings, "MUTANTS_MAX_SHARDS")?;
     let dir = TempDir::new()?;
-    let full = sized_run(288, per_shard, max_shards, "CaughtMutant");
+    let full = sized_run(300, per_shard, max_shards, "CaughtMutant");
     let path = write_honest(&dir, &full, &settings)?;
     let output = judge(&path, &dir)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
         output.status.success()
-            && stdout.contains("planned 288 mutants in 96 shard(s) on each of 2 architectures")
-            && stdout.contains("x86_64: viable 288 = caught 288 + missed 0; left out of the denominator: unviable 0, timeout 0")
-            && stdout.lines().last().is_some_and(|line| line == "verdict: pass: x86_64 caught 288 of 288 viable, aarch64 caught 288 of 288 viable, floor 60%"),
-        "288 mutants pass with their exact tally: {stdout}"
+            && stdout.contains("planned 300 mutants in 30 shard(s) on each of 2 architectures")
+            && stdout.contains("x86_64: viable 300 = caught 300 + missed 0; left out of the denominator: unviable 0, timeout 0")
+            && stdout.lines().last().is_some_and(|line| line == "verdict: pass: x86_64 caught 300 of 300 viable, aarch64 caught 300 of 300 viable, floor 60%"),
+        "300 mutants pass with their exact tally: {stdout}"
     );
     let dir = TempDir::new()?;
-    let past = sized_run(289, per_shard, max_shards, "CaughtMutant");
+    let past = sized_run(301, per_shard, max_shards, "CaughtMutant");
     let path = write_honest(&dir, &past, &settings)?;
     refused(
         &judge(&path, &dir)?,
-        "289 mutants exceed the default branch's capacity of 288: split the pull request",
-        "289 mutants",
+        "301 mutants exceed the default branch's capacity of 300: split the pull request",
+        "301 mutants",
     )?;
     Ok(())
 }

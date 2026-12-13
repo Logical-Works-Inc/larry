@@ -11,19 +11,14 @@
 //! temporary page and the previous whole page; the checker never writes; local-ci runs no
 //! Python governance lane.
 
-#[path = "support/deadline.rs"]
-mod deadline;
+use crate::deadline;
 #[path = "../src/governance/fixture.rs"]
 mod fixture;
-#[path = "support/ps.rs"]
-mod ps;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::ps;
+use crate::temp_dir;
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
+use crate::coverage;
+use crate::larry_guard;
 
 use larry_guard::Larry;
 use std::error::Error;
@@ -715,7 +710,8 @@ fn ci_runs_the_test_lane_local_ci_runs() -> TestResult {
         "the declared test lane"
     );
     let workflow = fs::read_to_string(Path::new(ROOT).join(".github/workflows/ci.yml"))?;
-    let hosted = format!("run: {tests}");
+    // CI adds only the `ci` profile, which writes the JUnit report the meta checks read (larry#945).
+    let hosted = format!("run: {tests} --profile ci");
     assert!(
         workflow.lines().any(|line| line.trim() == hosted),
         "ci.yml runs `{tests}` on hosted runners"

@@ -5,7 +5,7 @@
 //! it and refuses a replay of it is kept. Every drive is a seeded simulation over
 //! a virtual clock.
 
-mod support;
+use crate::support;
 
 #[path = "sim_runtime_lifetime/answers.rs"]
 mod answers;
@@ -13,8 +13,7 @@ mod answers;
 mod file;
 #[path = "sim_runtime_lifetime/quota.rs"]
 mod quota;
-#[path = "support/rss.rs"]
-mod rss;
+use crate::rss;
 
 use std::collections::BTreeMap;
 use std::io::Write as _;

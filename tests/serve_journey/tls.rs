@@ -18,10 +18,10 @@ use std::time::{Duration, Instant};
 use lgwks_std::json::{self, Value};
 use lgwks_std::seeded::Seeded;
 
-use crate::pki::Pki;
+use super::pki::Pki;
+use super::tls_client::{TlsClient, config};
+use super::{percentile, refusal};
 use crate::serve_cli::{Serving, TempDir, fresh_state_dir, get, issue_key, probe_body};
-use crate::tls_client::{TlsClient, config};
-use crate::{percentile, refusal};
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -447,7 +447,7 @@ fn column<S: Default>(
 #[test]
 fn ten_thousand_requests_over_tls_all_answer() -> TestResult {
     // The baseline: the same load on a plaintext loopback host.
-    let (mut plain, plain_key, _plain_state) = crate::start()?;
+    let (mut plain, plain_key, _plain_state) = super::start()?;
     let plain_addr = plain.addr();
     column("plaintext, a connection each", |_: &mut ()| {
         get(plain_addr, PROBE, Some(&plain_key))

@@ -31,6 +31,6 @@ part, linked here. A seeded sim file is named in the row of the module it drives
 - [serve](/docs/codebook/serve.md): `larry serve`, its tenant keys, the tasks a tenant submits, the receipts it reads and the workspace it continues over HTTP, what the host says and counts about each answer, and its TLS, ended by the estate app edge's `App::serve_tls` (ADR 0264)
 - [eval](/docs/codebook/eval.md)
 - [governance](/docs/codebook/governance.md)
-- [mascot, mutants and rerank](/docs/codebook/tools.md)
+- [mascot, mutants, junit and rerank](/docs/codebook/tools.md): `larry junit check` judges the one test run's report for the CI checks (ADR 0265)
 - [library root and binaries](/docs/codebook/launcher.md): the root, the `demo` fixture module behind `larry-demo` (larry#872) and every binary
 - [shared test support](/docs/codebook/test-support.md)

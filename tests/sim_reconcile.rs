@@ -1,10 +1,9 @@
 //! Seeded reconciliation-strategy simulations (E56, R72).
 //! Every test drives the real `Runtime` twice from one seed and asserts tallies.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use std::time::Duration;
 

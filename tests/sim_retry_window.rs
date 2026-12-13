@@ -3,10 +3,9 @@
 //! that may have landed needs a contract that rules out a second application. The strategy
 //! is what the submitter declared. Only the owner knows whether its endpoint deduplicates.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use std::time::SystemTime;
 

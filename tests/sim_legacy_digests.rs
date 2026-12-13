@@ -3,7 +3,7 @@
 //! (a question's effect, a receipt) is checked by the rule that wrote it.
 //! Sources: CWE-345; BLAKE3 specification section 2.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::time::Duration;

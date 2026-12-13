@@ -9,8 +9,8 @@ use std::fs;
 
 use lgwks_std::seeded::Seeded;
 
-use crate::TestResult;
-use crate::governed_tree::{DOCUMENTS, Tree, files_under, larry, text};
+use super::TestResult;
+use super::governed_tree::{DOCUMENTS, Tree, files_under, larry, text};
 
 /// The most bytes one load of the governed documents holds.
 const TOTAL_BYTES: u64 = 16 * 1024 * 1024;

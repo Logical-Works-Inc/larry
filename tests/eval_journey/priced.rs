@@ -6,7 +6,7 @@
 //! revision and arithmetic; an unpriced route with no environment prices is
 //! refused before the first model call.
 
-use crate::eval_arm::{FLASH, TestResult, number, operator, origins_left, report, score_arm, task};
+use super::eval_arm::{FLASH, TestResult, number, operator, origins_left, report, score_arm, task};
 use crate::mock_model::{Config, Handle, run};
 use crate::route_key;
 use crate::temp_dir::TempDir;

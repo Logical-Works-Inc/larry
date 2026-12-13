@@ -10,18 +10,12 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-#[path = "json_at.rs"]
-pub(crate) mod json_at;
-#[path = "larry_cli.rs"]
-pub(crate) mod larry_cli;
-#[path = "mock_model.rs"]
-pub(crate) mod mock_model;
-#[path = "origin.rs"]
-pub(crate) mod origin;
-#[path = "route_key.rs"]
-pub(crate) mod route_key;
-#[path = "sealed_report.rs"]
-pub(crate) mod sealed_report;
+pub(crate) use crate::json_at;
+pub(crate) use crate::larry_cli;
+pub(crate) use crate::mock_model;
+pub(crate) use crate::origin;
+pub(crate) use crate::route_key;
+pub(crate) use crate::sealed_report;
 
 use crate::coverage::forward;
 use crate::journal_key;

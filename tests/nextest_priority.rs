@@ -7,8 +7,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-#[path = "support/rust_files.rs"]
-mod rust_files;
+use crate::rust_files;
 
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;

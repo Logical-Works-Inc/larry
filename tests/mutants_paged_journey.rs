@@ -5,12 +5,9 @@
 //! `gh run download`, whose list is paged, and judges the whole run; whatever it cannot fetch
 //! still fails closed. The `gh` here is a stand-in that copies from a directory.
 
-#[path = "support/mutants_case.rs"]
-mod mutants_case;
-#[path = "support/rng.rs"]
-mod rng;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::mutants_case;
+use crate::rng;
+use crate::temp_dir;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -128,6 +125,16 @@ fn refused(output: &Output, why: &str) -> Check {
     Ok(())
 }
 
+/// The lane's published numbers with the sizing of ADR 0066: a download is cut at a page of 100
+/// artifacts only above 49 shards, which the present 30-shard cap (ADR 0266) never plans, and the
+/// verdict still fetches what a page leaves out, so these journeys publish the older sizing.
+fn paged_settings() -> Check<String> {
+    Ok(read(".github/workflows/mutants.yml")?
+        .replacen("MUTANTS_PER_SHARD: 10", "MUTANTS_PER_SHARD: 2", 1)
+        .replacen("MUTANTS_MAX_SHARDS: 30", "MUTANTS_MAX_SHARDS: 96", 1)
+        .replacen("MUTANTS_SHARD_CAPACITY: 10", "MUTANTS_SHARD_CAPACITY: 3", 1))
+}
+
 /// A run of `count` mutants, a seeded share of them missed on both architectures.
 fn drawn(count: usize, settings: &str, rng: &mut Rng) -> Check<Run> {
     let per = count
@@ -152,7 +159,7 @@ fn drawn(count: usize, settings: &str, rng: &mut Rng) -> Check<Run> {
 
 #[test]
 fn the_verdict_fetches_the_artifacts_past_the_first_page() -> Check {
-    let settings = read(".github/workflows/mutants.yml")?;
+    let settings = paged_settings()?;
     let run = Run {
         mutants: (0..112).map(mutant).collect(),
         x86: vec!["CaughtMutant"; 112],
@@ -192,7 +199,7 @@ fn the_verdict_fetches_the_artifacts_past_the_first_page() -> Check {
 
 #[test]
 fn sim_a_cut_download_gets_the_verdict_of_the_whole_run() -> Check {
-    let settings = read(".github/workflows/mutants.yml")?;
+    let settings = paged_settings()?;
     let mut codes = BTreeSet::new();
     for seed in 0..16 {
         let mut rng = Rng(seed);
@@ -220,7 +227,7 @@ fn sim_a_cut_download_gets_the_verdict_of_the_whole_run() -> Check {
 
 #[test]
 fn a_download_under_a_full_page_asks_nothing() -> Check {
-    let settings = read(".github/workflows/mutants.yml")?;
+    let settings = paged_settings()?;
     let mut rng = Rng(4);
     let cut = Cut::new(&drawn(10, &settings, &mut rng)?, &settings, &mut rng)?;
     let name = "mutants-outcomes-x86_64-0";
@@ -240,7 +247,7 @@ fn a_download_under_a_full_page_asks_nothing() -> Check {
 
 #[test]
 fn what_the_page_left_out_and_cannot_be_fetched_fails_closed() -> Check {
-    let settings = read(".github/workflows/mutants.yml")?;
+    let settings = paged_settings()?;
     let mut rng = Rng(9);
     let run = drawn(112, &settings, &mut rng)?;
 

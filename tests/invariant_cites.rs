@@ -7,10 +7,8 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-#[path = "support/governed_whole.rs"]
-mod governed_whole;
-#[path = "support/rust_files.rs"]
-mod rust_files;
+use crate::governed_whole;
+use crate::rust_files;
 
 /// The name openings a test of this repository takes; another backticked name is an item.
 const TEST_OPENINGS: [&str; 7] = ["sim_", "a_", "an_", "the_", "every_", "no_", "each_"];

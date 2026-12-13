@@ -32,21 +32,20 @@ jobs:
     # The lane's published settings. The verdict reads these lines from the
     # default branch's copy of this file, never from the pull request's, so a PR
     # that edits them does not move its own verdict (larry#339, larry#387).
-    # K: mutants per shard. A shard pays its setup, then one
-    # incremental build and one run of the root package's tests per surviving
-    # mutant (about 2.5 minutes measured on a cold cache), so K = 2 is the
-    # ESTIMATE that ends a shard inside 5 minutes warm (ADR 0064). Past
-    # 96 shards a shard holds more than K mutants. A shard of 3 ends inside its
-    # 15-minute timeout: the slowest viable mutant measured 220 s (PR #342,
-    # run 44578190558), and shards of 4 or more were cut at the timeout. A plan
-    # past 96 x 3 fails here, by name, in minutes (ADR 0066). Each shard runs
-    # once per architecture, so the matrix holds at most 2 x 96 = 192 of
+    # K: mutants per shard. A shard pays its setup and one build of the package,
+    # then rebuilds only what each mutant touches, because the shard step turns
+    # incremental compilation on (larry#944, ADR 0266): the first mutant of a
+    # shard cost 150 to 350 s of build, so one shard holds 10 mutants where
+    # shards of 2 paid that build for every pair. Past 30 shards a shard holds
+    # more than 10; a shard of 10 ends inside its 15-minute timeout. A plan
+    # past 30 x 10 fails here, by name, in minutes (ADR 0066). Each shard runs
+    # once per architecture, so the matrix holds at most 2 x 30 = 60 of
     # GitHub's 256 jobs (ADR 0095).
     env:
       MUTANTS_FLOOR: 60
-      MUTANTS_PER_SHARD: 2
-      MUTANTS_MAX_SHARDS: 96
-      MUTANTS_SHARD_CAPACITY: 3
+      MUTANTS_PER_SHARD: 10
+      MUTANTS_MAX_SHARDS: 30
+      MUTANTS_SHARD_CAPACITY: 10
     outputs:
       count: ${{ steps.plan.outputs.count }}
       shards: ${{ steps.plan.outputs.shards }}
@@ -182,8 +181,12 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: mutants-diff
+      # Incremental on: `Swatinem/rust-cache` sets it to 0, so every mutant of a
+      # shard compiled the package and linked every test again (202 s of build
+      # for each mutant against 443 s of tests in all, run 48110554624).
       - name: Run this shard
         env:
+          CARGO_INCREMENTAL: "1"
           SHARD_K: ${{ matrix.k }}
           SHARD_N: ${{ matrix.n }}
         run: |

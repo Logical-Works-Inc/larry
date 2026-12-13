@@ -18,13 +18,12 @@ use std::path::{Path, PathBuf};
 use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_std::json::json;
 
-use crate::eval_arm::{FLASH, TestResult, operator, spawn_arm};
+use super::eval_arm::{FLASH, TestResult, operator, spawn_arm};
 use crate::mock_model::{self, Config, Handle};
 use crate::origin;
 
 /// The one failure deadline the journeys wait on (larry#268).
-#[path = "../support/deadline.rs"]
-mod deadline;
+use crate::deadline;
 
 /// A patch that updates `a.txt`, creates `new/c.txt` and last removes `b.txt`.
 const PATCH: &str = "*** Begin Patch\n*** Update File: a.txt\n@@\n-alpha\n+ALPHA\n*** Add File: new/c.txt\n+gamma\n*** Delete File: b.txt\n*** End Patch\n";

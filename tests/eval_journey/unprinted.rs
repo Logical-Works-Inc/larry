@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::process::Output;
 
-use crate::eval_arm::{
+use super::eval_arm::{
     CLAUDE, FLASH, TestResult, eval_entries, operator, origins_left, spawn_arm, task,
 };
 use crate::json_at::At;

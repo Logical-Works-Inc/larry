@@ -5,10 +5,8 @@
 //! it. Requirement: under coverage every spawned child counts toward the
 //! report and no working tree gains a file; without it nothing changes.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::coverage;
+use crate::temp_dir;
 
 use std::fs;
 use std::path::{Path, PathBuf};

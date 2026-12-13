@@ -4,7 +4,7 @@
 //! Every assertion inspects a real value — a concrete run state, a concrete
 //! disposition, a concrete operation identity — never `is_ok()` alone.
 
-mod support;
+use crate::support;
 
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::CommandAcceptance;

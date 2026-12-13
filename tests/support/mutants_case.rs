@@ -6,8 +6,7 @@
 //! cargo-mutants 27.1.0's `outcomes.json` and `--list --json` shapes; the lane's rule is
 //! ADR 0098 (larry#387).
 
-#[path = "coverage.rs"]
-mod coverage;
+use crate::coverage;
 
 use std::fs;
 use std::path::{Path, PathBuf};

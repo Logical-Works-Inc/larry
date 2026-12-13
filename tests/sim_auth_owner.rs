@@ -5,10 +5,9 @@
 //! the runtime must read it again at a retry because the retry rule decided on
 //! an earlier instant.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use std::time::{Duration, SystemTime};
 

@@ -11,12 +11,10 @@
 //! document is a typed refusal before any store or gateway is asked. Every
 //! actor is a fool: a neighbour, a typo, a saboteur who writes escape bytes.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
-#[path = "support/route_cli.rs"]
-mod route_cli;
+use crate::route_cli;
 
 use std::path::Path;
 use std::sync::Barrier;

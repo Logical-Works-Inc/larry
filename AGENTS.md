@@ -73,8 +73,8 @@ git diff --check
 ```
 The checker, tracker, PTY journeys, reranker and mascot are Rust (ADR 0010, 0011, 0013, 0014), so CI runs no
 Python; `larry tracker` and `larry mascot --svg` regenerate. Agents may not run Python locally. `cargo local-ci`
-mirrors CI. Each CI job picks its runner from `github.event.repository.private`: the self-hosted Mac while
-private, `ubuntu-latest` once public, never self-hosted when public (larry#116). Launch the demo with
+mirrors CI. Every CI job runs on a hosted image, never self-hosted (public repository, larry#116); `test` builds the
+one `it` binary once and `simulation`, `e2e/journey` read its JUnit report (larry#945, ADR 0265). Launch the demo with
 `cargo run --locked --bin larry`; fixture runs are not backend, device or fleet acceptance.
 
 ## Size law
