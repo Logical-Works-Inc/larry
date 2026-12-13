@@ -9,8 +9,8 @@
 //! the file back through the same record store, and adopts it as a first start does.
 //! Sources: CWE-345 (insufficient verification of data authenticity), CWE-639.
 
-mod older_record;
-mod support;
+use crate::older_record;
+use crate::support;
 
 #[path = "sim_forged_restore/records.rs"]
 mod records;

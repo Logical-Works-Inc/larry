@@ -13,8 +13,7 @@
 //! own counts, no line holds a key, and a log reader that stops reading costs lines,
 //! which are counted, and never a request or a clean stop.
 
-#[path = "../support/ps.rs"]
-pub(super) mod ps;
+pub(super) use crate::ps;
 #[path = "submit_lines.rs"]
 mod submit_lines;
 

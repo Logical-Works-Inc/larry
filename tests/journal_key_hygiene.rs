@@ -14,8 +14,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-#[path = "support/rust_files.rs"]
-mod rust_files;
+use crate::rust_files;
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -147,11 +146,9 @@ fn every_larry_child_spawner_names_the_key_file_it_injects() -> TestResult {
     Ok(())
 }
 
-#[path = "support/journal_key.rs"]
-mod journal_key;
+use crate::journal_key;
 
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::temp_dir;
 
 /// The guard behind every journey state tree removes the key tree beside it
 /// when it drops, so no journey leaves a key or a mark behind (larry#913).

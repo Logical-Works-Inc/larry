@@ -16,8 +16,8 @@ fn the_published_package_is_lgwks_larry_at_the_approved_version() {
     assert_eq!(env!("CARGO_PKG_VERSION_MAJOR"), "0", "never a v1 semver");
     assert_eq!(
         env!("CARGO_CRATE_NAME"),
-        "release_manifest",
-        "a test target of the package"
+        "it",
+        "the one test binary of the package (ADR 0265)"
     );
     assert!(
         std::any::type_name::<lgwks_larry::embed::Outcome>().starts_with("lgwks_larry::embed::"),

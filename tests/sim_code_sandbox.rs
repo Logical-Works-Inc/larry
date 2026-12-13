@@ -7,8 +7,7 @@
 //! sphere), and the sparse-array builtins that ran past an interrupt deadline in the engine
 //! measurement of ADR 0232.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;

@@ -2,18 +2,9 @@
 
 use std::ffi::OsStr;
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/origin.rs"]
-mod origin;
-#[path = "support/sealed_report.rs"]
-mod sealed_report;
+use crate::larry_cli;
+use crate::origin;
+use crate::sealed_report;
 
 use larry_cli::spawn_larry_args;
 use origin::fixture;

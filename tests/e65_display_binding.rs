@@ -6,11 +6,10 @@
 mod simulation;
 
 /// The atomic-compare-and-dispatch owner double and its helpers.
-#[path = "support/atomic.rs"]
-mod atomic;
+use crate::atomic;
 
 /// The client of the runtime's one ingress.
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
@@ -36,7 +35,7 @@ use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend, replay
 use lgwks_larry::runtime::protocol::ProtocolError;
 use lgwks_larry::runtime::{Runtime, RuntimeSettings, restore};
 use support::Client;
-use support::admitted::{self, admitted};
+use support::admitted::admitted;
 
 /// Each simulation family exhausts this deterministic seed interval.
 const SEEDS: u64 = 1_024;

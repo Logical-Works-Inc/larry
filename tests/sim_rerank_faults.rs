@@ -5,8 +5,8 @@
 //! interrupted read loses nothing, every bound is checked before the model, and no refused run
 //! leaves a receipt.
 
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+#[cfg(not(feature = "rerank"))]
+use crate::temp_dir;
 
 use std::error::Error as _;
 use std::ffi::OsString;

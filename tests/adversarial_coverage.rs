@@ -9,8 +9,7 @@
 //! CWE-20 (hostile identity bytes), RFC 3339 pre-epoch instants, larry#197
 //! (tenant isolation), E65 (display binding), Cell 04 (run-state algebra).
 
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};

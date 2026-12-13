@@ -5,8 +5,8 @@
 //! history (CWE-407). The projection here is the shipped fold, counting how
 //! often the list is asked for.
 
-mod sim_kit;
-mod support;
+use crate::sim_kit;
+use crate::support;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;

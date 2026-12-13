@@ -15,20 +15,8 @@
 //! route and an unset key variable send nothing; a key is never stored; a repo
 //! file cannot redirect a tenant; a keyed retry answers with the route it sealed.
 
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-
-#[path = "support/route_journey.rs"]
-mod route_journey;
-#[path = "support/route_tenant.rs"]
-mod route_tenant;
-
-#[path = "support/coverage.rs"]
-mod coverage;
+use crate::route_journey;
+use crate::route_tenant;
 
 use std::error::Error;
 use std::ffi::OsStr;

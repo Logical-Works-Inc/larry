@@ -14,8 +14,9 @@ use std::process::{Child, Command, Output, Stdio};
 
 use lgwks_std::json::{self, Value, json};
 
+use super::Check;
+use crate::coverage;
 use crate::origin::{TempDir, fixture, git_command};
-use crate::{Check, coverage};
 
 /// Every lane AGENTS.md declares, in order: its name and command line. Written out here rather than
 /// read from `--list`, so a lane that is dropped, reordered or reworded fails a journey.

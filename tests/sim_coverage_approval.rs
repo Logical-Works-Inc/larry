@@ -9,7 +9,7 @@
 //! binding), D25 (bounded questions), E35 (bounded catch-up) and CWE-20,
 //! CWE-639 (authorization bypass through forged binding).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};

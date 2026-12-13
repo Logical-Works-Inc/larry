@@ -6,12 +6,9 @@
 //! main's `larry mutants verdict`; the judged run's artifacts and job list are data read with
 //! fixed bounds, and a missing, malformed, oversized, linked or unexpected one fails closed.
 
-#[path = "support/mutants_case.rs"]
-mod mutants_case;
-#[path = "support/rng.rs"]
-mod rng;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::mutants_case;
+use crate::rng;
+use crate::temp_dir;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -11,18 +11,14 @@
 //! failure and every bad setting is a typed `ModelError`; no client sends
 //! another's key. Settings come from a table, never the process environment.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
 #[path = "sim_model_client/clock.rs"]
 mod clock;
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/mock_model.rs"]
-mod mock_model;
-#[path = "../src/sim_lanes.rs"]
-mod sim_lanes;
+use crate::http_wire;
+use crate::mock_model;
+use crate::sim_lanes;
 
 use std::error::Error;
 use std::io::Write;

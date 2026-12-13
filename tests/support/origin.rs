@@ -14,8 +14,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-#[path = "temp_dir.rs"]
-pub(crate) mod temp_dir;
+pub(crate) use crate::temp_dir;
 pub(crate) use temp_dir::TempDir;
 
 /// A state dir for the executor and a fresh origin repository, in that order.

@@ -5,16 +5,7 @@
 //! on one tenant beside another. Each sim's reference is the rule the ADR states,
 //! written here rather than read from the binary.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/serve_cli.rs"]
-mod serve_cli;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::serve_cli;
 
 use std::error::Error;
 use std::net::SocketAddr;

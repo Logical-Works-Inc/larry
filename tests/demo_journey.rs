@@ -16,17 +16,13 @@ use lgwks_std::hash;
 use lgwks_std::json::{self, Value};
 use lgwks_std::seeded::Seeded;
 
-#[path = "support/json_at.rs"]
-mod json_at;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::json_at;
+use crate::temp_dir;
 use json_at::At;
 use temp_dir::TempDir;
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
+use crate::coverage;
+use crate::larry_guard;
 use larry_guard::Larry;
 
 /// Failures propagate instead of panicking.

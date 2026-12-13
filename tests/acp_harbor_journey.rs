@@ -17,14 +17,11 @@
 
 #[path = "support/acp_budget.rs"]
 mod budget;
-#[path = "support/coverage.rs"]
-mod coverage;
 #[path = "support/acp_egress.rs"]
 mod egress;
 #[path = "support/acp_intents.rs"]
 mod intents;
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
 #[path = "support/acp_agent.rs"]
@@ -36,22 +33,11 @@ use acp_session::{SESSION_POLICY, agent, scripted};
 mod approval;
 #[path = "acp_harbor_journey/client.rs"]
 mod client;
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/journal_key.rs"]
-mod journal_key;
 #[path = "support/acp_large_prompt.rs"]
 mod large_prompt;
-#[path = "support/larry_child.rs"]
-mod larry_child;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/mock_model.rs"]
-mod mock_model;
-#[path = "support/origin.rs"]
-mod origin;
+use crate::larry_child;
+use crate::mock_model;
+use crate::origin;
 #[path = "support/acp_stream.rs"]
 mod stream;
 #[path = "support/acp_tail.rs"]

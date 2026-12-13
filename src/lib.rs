@@ -24,7 +24,8 @@
 //! - [`mcp`] and [`acp`]: the MCP server and the Agent Client Protocol agent.
 //! - [`serve`]: `larry serve`, the HTTP host with per-tenant keys.
 //! - [`tui`]: the terminal frontend behind bare `larry`.
-//! - [`eval`], [`governance`], [`mutants`], [`rerank`], [`mascot`]: the repository's own tools.
+//! - [`eval`], [`governance`], [`mutants`], [`junit`], [`rerank`], [`mascot`]: the repository's
+//!   own tools.
 //! - [`demo`]: the effect-free fixture behind the `larry-demo` binary (larry#872).
 
 use std::fs;
@@ -49,6 +50,7 @@ pub mod governance;
 #[cfg(test)]
 #[path = "../tests/support/json_at.rs"]
 pub(crate) mod json_at;
+pub mod junit;
 pub mod mascot;
 pub mod mcp;
 pub mod model;

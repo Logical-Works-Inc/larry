@@ -4,7 +4,7 @@
 //! Requirement proved: a session that ends its turn is accepted only when every
 //! acceptance command passes in the origin it worked in.
 
-use crate::eval_arm::{FLASH, Ran, TestResult, operator, origins_left, score_arm};
+use super::eval_arm::{FLASH, Ran, TestResult, operator, origins_left, score_arm};
 use crate::json_at::At;
 use crate::mock_model::{Config, Handle};
 use crate::temp_dir::TempDir;
@@ -248,7 +248,7 @@ fn check_stopped_by_sh(name: &str, body: &[u8], mode: u32) -> TestResult {
     )?;
     let brief = json!({
         "name": name,
-        "tasks": [crate::eval_arm::task("brief", 1, &[])],
+        "tasks": [super::eval_arm::task("brief", 1, &[])],
     })
     .to_string();
     check_stopped(&tools, &brief, "brief", "generated\n")
@@ -307,7 +307,7 @@ fn a_session_verifier_missing_from_path_stops_the_arm() -> TestResult {
 fn a_brief_verifier_missing_from_path_stops_the_arm() -> TestResult {
     let set = json!({
         "name": "unjudged-brief",
-        "tasks": [crate::eval_arm::task("brief", 1, &[])],
+        "tasks": [super::eval_arm::task("brief", 1, &[])],
     })
     .to_string();
     check_stopped_without_sh(&set, "brief", "generated\n")

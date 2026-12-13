@@ -3,8 +3,7 @@
 //! fixture module directly; the shipped driver has `tests/demo_journey.rs` and
 //! the native surface its real-PTY suite in `tests/e2e_journey.rs`.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
 use lgwks_larry::demo::{Demo, MAX_INPUT, Rejected};

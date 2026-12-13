@@ -9,9 +9,9 @@
 //! its unkeyed chain is whole again, are refused at open, before replay. A
 //! journal opened under another key is refused too.
 
-mod older_record;
-mod sim_kit;
-mod support;
+use crate::older_record;
+use crate::sim_kit;
+use crate::support;
 
 use std::path::Path;
 

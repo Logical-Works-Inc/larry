@@ -11,7 +11,7 @@
 //! (tenant shares), Cell 05 (bounded queues) and CWE-20, CWE-400
 //! (unbounded allocation), CWE-665 (improper initialization).
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::time::Duration;

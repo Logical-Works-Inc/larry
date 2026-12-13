@@ -6,8 +6,8 @@
 //! alone. The owner is the scripted fixture double; nothing here reaches Moo,
 //! Sentinel, Nova or a network.
 
-mod fence_kit;
-mod support;
+use crate::fence_kit;
+use crate::support;
 
 use std::time::Duration;
 

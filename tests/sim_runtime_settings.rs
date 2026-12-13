@@ -11,7 +11,7 @@
 //! randomness: identities, instants and the lease all come from the fixture's
 //! pinned epoch, so each trace replays identically.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::time::Duration;
