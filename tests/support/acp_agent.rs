@@ -173,13 +173,17 @@ impl Agent {
         Ok(())
     }
 
-    /// Reads until the response to `id`, returning the notifications before it.
+    /// Reads until the response to `id`, returning the notifications before it. A message with
+    /// neither a method nor an id is no JSON-RPC 2.0 message (section 5): it fails the read at
+    /// once rather than leaving it waiting on a reply that will never come (larry#960).
     pub(crate) fn until(&mut self, id: &Value) -> TestResult<(Vec<Value>, Value)> {
         let mut notes = Vec::new();
         loop {
             let message = self.recv()?;
             if message.get("method").is_some() {
                 notes.push(message);
+            } else if message.get("id").is_none() {
+                return Err(format!("awaiting {id}, larry acp wrote {message}").into());
             } else if message.get("id") == Some(id) {
                 return Ok((notes, message));
             }

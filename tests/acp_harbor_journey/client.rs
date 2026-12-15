@@ -80,6 +80,11 @@ fn a_client_that_dies_mid_prompt_stops_the_session() -> TestResult {
         send_line(&mut stdin, &prompt(2, &session, "wait"))?;
         loop {
             let update = recv_line(&mut out)?;
+            // Anything but a request or a notification ends the prompt before its first
+            // command, so no later line will come to end this wait.
+            if update.get("method").is_none() {
+                return Err(format!("the prompt ended before its first command: {update}").into());
+            }
             if update.get("method").and_then(Value::as_str) == Some("session/request_permission") {
                 send_line(
                     &mut stdin,
