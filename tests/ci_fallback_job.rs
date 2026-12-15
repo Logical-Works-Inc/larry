@@ -543,7 +543,10 @@ fn the_advisory_job_checks_the_lockfile_on_every_pull_request() -> Check {
 fn docs_check_builds_its_binary_unoptimised_within_its_bound() -> Check {
     let text = workflow("governance.yml")?;
     let docs = job(&text, "docs-check")?;
-    assert!(docs.contains("timeout-minutes: 5\n"), "the gate budget never loosens");
+    assert!(
+        docs.contains("timeout-minutes: 5\n"),
+        "the gate budget never loosens"
+    );
     assert!(
         docs.contains(
             "run: cargo build --locked --bin larry --config 'profile.dev.opt-level=0' --config 'profile.dev.package.\"*\".opt-level=0'\n"
