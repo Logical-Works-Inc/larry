@@ -60,8 +60,10 @@ jobs:
         with:
           shared-key: governance-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Opt-level 0: the binary only runs the 0 s checks below, and a cold
+      # hosted build took 2:55 to 4:16 against this job's 5 min (PR #968).
       - name: Build the larry binary
-        run: cargo build --locked --bin larry
+        run: cargo build --locked --bin larry --config 'profile.dev.opt-level=0' --config 'profile.dev.package."*".opt-level=0'
       # `larry governance` replaced tools/check_governance.py (larry#53, ADR 0010).
       - name: Check specification and governance
         run: target/debug/larry governance --report > "$RUNNER_TEMP/larry-governance.json"
