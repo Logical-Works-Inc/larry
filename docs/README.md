@@ -5,7 +5,8 @@ description: Final repository structure; navigation over the canonical specifica
 resource: /docs/README.md
 tags: [larry, structure, navigation, okf]
 generated: {by: opencode, at: 2026-09-16}
-verified: {by: opencode, method: structural gate admission and link validation; content review against canonical owners}
+verified: none
+reviewed: {by: opencode, method: structural gate admission and link validation; content review against canonical owners}
 status: final-structure-v1.2
 stale_after: 2026-12-09
 updated: {by: claude-code, at: 2026-11-09, note: the ADR and split-part directories added to the layout}
@@ -31,6 +32,7 @@ validated by the same structural gate as the root documents.
 | [/docs/product/README.md](/docs/product/README.md) | Product plan v2: tracks against Copilot, Muse, Duet, Dots and Harness², reconciled with the estate 2026-11-03 | None; order of work only |
 | [/docs/product/SHIP.md](/docs/product/SHIP.md) | Ship checklist: every remaining PR in order with its proof, ticked by the PR that ships it | None; state of work only |
 | [/docs/embedding.md](/docs/embedding.md) | Embed Larry: `embed::run` and its `Host`, and the `larry run` line protocol | ADR 0241, ADR 0242 |
+| [/docs/candidate-architecture.md](/docs/candidate-architecture.md) | Candidate architecture of real-time computer use: one graph, and each node's candidates, choice and reversing measurement | larry#969 |
 | [/docs/changelog.md](/docs/changelog.md) | What each release changes, newest first | The issues each entry names |
 | `/docs/adr/` | Architecture decision records, numbered from 0001, one decision each (Status, Context, Decision, Consequences) | The IDs each record names |
 | `/docs/specification/`, `/docs/log/`, `/docs/research-ledger/` | The parts of /specification.md, /log.md and /research-ledger.md, read as one document each (ADR 0015) | The index document |
