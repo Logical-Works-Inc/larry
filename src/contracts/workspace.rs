@@ -8,9 +8,9 @@
 //! [`crate::runtime::workspace::ContinueCoordinator`] (larry#484, ADR 0258).
 //!
 //! Reuse: baseline/fence refusal adapted from forge-harness
-//! `crates/forge-runtime/src/coordinator/scheduler/moo.rs:201-239`.
+//! `crates/forge-runtime/src/coordinator/scheduler/moo.rs`, its baseline and fence check.
 //! Its synthetic pasture allocation is deliberately excluded: the real Moo
-//! owner must atomically revalidate authority, baseline and fence at dispatch.
+//! owner must revalidate authority, baseline and fence together at dispatch.
 
 use std::collections::BTreeMap;
 
@@ -50,7 +50,7 @@ pub struct WorkVersion {
     pub revision: u64,
     /// Baseline the owner must compare before admitting continuation.
     pub baseline: ContentDigest,
-    /// Moo claim fence the owner must revalidate atomically with admission.
+    /// Moo claim fence the owner must revalidate together with admission.
     pub fence: u64,
 }
 
@@ -168,7 +168,7 @@ impl WorkBoard {
         self.scope
     }
 
-    /// Adds or replaces an owner-provided snapshot atomically.
+    /// Adds or replaces an owner-provided snapshot.
     ///
     /// # Errors
     /// Refuses another scope, capacity overflow, stale/conflicting revisions,

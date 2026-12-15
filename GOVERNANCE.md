@@ -5,7 +5,7 @@ description: Authority, change control, enforcement and evidence boundaries for 
 resource: /GOVERNANCE.md
 tags: [governance, assurance, traceability, larry]
 generated: {by: claude-code, at: 2026-11-09}
-verified: {by: claude-code, method: the three workflow files, gh issue list and git log read 2026-11-09}
+verified: {by: claude-code, method: `larry governance` printed `PASS: document structure and governance inventory` and `cargo nextest run -E 'test(/governance|ship|toolchain|readme/)'` passed 209 of 209, 2026-12-15}
 status: active
 stale_after: 2026-12-09
 sources: [Director orders 2026-09-15 to 2026-11-09, /AGENTS.md, /specification.md, larry#68, larry#116, larry#133, larry#177]
@@ -70,7 +70,7 @@ evidence. No background policy writer, model-backed hook or daemon exists or is 
 - design-gate at commit: a recorded plan covers every staged file.
 - rust-surface at commit: a new `pub` item needs a caller outside its crate (tests never count), so new
   `larry-runtime` API lands only once a package depends on the runtime (larry#68 step 4).
-- `lgwks-deps check .` (lgwks_deps 9.3.0): every direct dependency has a schema-3 row in `contract/APPROVED.toml`
+- `lgwks-deps check .` (lgwks_deps 9.4.0): every direct dependency has a schema-3 row in `contract/APPROVED.toml`
   with its license, retirement plan and cost; the suite runs that audit too (`tests/deps_register.rs`, ADR 0197).
 - `larry governance` in CI and locally (ADR 0010): frontmatter, local links, unique contiguous R, D, E, C and axis
   inventories that cannot shrink, requirement-to-decision-and-falsifier mapping, execution-cell allocation,

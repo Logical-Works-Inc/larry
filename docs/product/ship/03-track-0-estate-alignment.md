@@ -5,7 +5,7 @@ description: The Track 0: estate alignment lines of the ship checklist; each shi
 resource: /docs/product/ship/03-track-0-estate-alignment.md
 tags: [larry, plan, checklist, ship]
 generated: {by: claude-code, at: 2026-12-02}
-verified: {by: claude-code, method: lines moved from docs/product/SHIP.md word for word, larry#871}
+verified: {by: claude-code, method: `larry governance` printed `PASS: document structure and governance inventory` and `cargo nextest run -E 'test(/governance|ship|toolchain|readme/)'` passed 209 of 209, 2026-12-15}
 status: live
 stale_after: 2026-12-16
 sources: [/docs/product/SHIP.md, larry#871]
@@ -27,3 +27,4 @@ sources: [/docs/product/SHIP.md, larry#871]
   - the new structural test failed on the old features list, 11 of 11 focused tests on oracle, the seven #505 TLS and non-loopback journeys pass, 10,000 TLS probes at p50 0.78 ms kept alive and 17,060 kB peak RSS.
 - [x] #942 lgwks_std 6.1.0, lgwks_bot 11.0.1, lgwks_ast 6.2.0, lgwks_deps 9.3.0, lgwks_macros 2.2.0 (rust-guard ESTATE-LATEST): no source change; lgwks_deps 9.3.0 reads an SPDX `OR` (crates#1181), so the register audit exempts no licence finding: PR #943.
 - [x] #177 gap: pin the ci.yml `rust` job's three actions to commit SHAs (Director 2026-11-09: not yet): fixed by #314, ee70f83; no workflow uses a mutable tag (read 2026-11-23).
+- [x] #960 lgwks_std 8.1.0, lgwks_bot 13.1.0, lgwks_ast 6.3.2, lgwks_deps 9.4.0, lgwks_macros 2.2.2 and Rust 1.100.1 (rust-guard ESTATE-LATEST, RUST-LATEST): run ids come from one process `V7Generator`; the lint floor adds four lints, and the journal's lost-ack seam moves into its backing (#966).

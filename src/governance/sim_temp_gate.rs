@@ -182,7 +182,7 @@ fn follow(name: &'static str, source: &'static str) -> Arm {
     }
 }
 
-/// Every arm of `first_temp` (`syntax.rs:106`) and `first_pid` (`uses.rs:83`). Each holds
+/// Every arm of `first_temp` and `first_pid`. Each holds
 /// `process` and a temp token.
 fn leaking_arms() -> Vec<Arm> {
     vec![

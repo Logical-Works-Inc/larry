@@ -1,7 +1,7 @@
 //! The answers retired runs keep, as rows of a SQLite database (larry#786,
 //! ADR 0220).
 //!
-//! Each retirement is one batch in one transaction, committed before the journal
+//! Each retirement is one batch, committed before the journal
 //! file is renamed over. The file's keyed records hold the last batch and a
 //! digest chain over every batch up to it, so the rename is the commit point: an
 //! open drops the batches past that seal and refuses a database that no longer
@@ -286,7 +286,7 @@ impl Store {
         self.seal
     }
 
-    /// Adds `answers` as the next batch, in one transaction. A batch an earlier
+    /// Adds `answers` as the next batch. A batch an earlier
     /// call left behind, whose commit it was never told of, is replaced.
     pub(super) fn record(&mut self, mut answers: Vec<Answer>) -> Result<(), RuntimeError> {
         answers.sort_unstable();

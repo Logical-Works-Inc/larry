@@ -244,7 +244,8 @@ impl Watch {
 }
 
 /// The frame's terminal signals and its end of input (larry#252, larry#573).
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use std::io::{Read as _, Write as _};
     use std::os::unix::net::UnixStream;

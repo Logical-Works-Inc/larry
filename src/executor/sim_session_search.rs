@@ -8,7 +8,7 @@
 
 #![cfg(test)]
 
-use lgwks_std::json::{Value, json};
+use lgwks_std::json::json;
 use lgwks_std::seeded::Seeded;
 
 use super::super::super::super::sim_gateway::{Reply, Scripted, TestResult};
@@ -168,6 +168,6 @@ fn a_declined_or_outside_search_runs_nothing_and_the_session_goes_on() -> TestRe
         "only the approved search ran, and was refused"
     );
     assert_eq!(member(&ran, "/session/stop")?, &json!("end_turn"));
-    let _: &Value = member(&ran, "/session/reads")?;
+    member(&ran, "/session/reads")?;
     Ok(())
 }

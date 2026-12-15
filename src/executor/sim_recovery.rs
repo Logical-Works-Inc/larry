@@ -32,7 +32,7 @@ use crate::admitted::admitted;
 use crate::faults::Faults;
 
 /// The keyed journals these simulations write and the refusals of the ones they did not.
-#[path = "sim_recovery/keyed.rs"]
+#[path = "sim_recovery/sim_keyed.rs"]
 mod keyed;
 use keyed::{HOST, admitted_but_never_ticked, evidence, read_evidence_bytes, recover};
 

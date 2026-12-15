@@ -134,6 +134,10 @@ pub(super) fn workspace_of(tenant: &TenantId) -> Result<WorkspaceId, ExecError> 
         .map_err(ExecError::Identifier)
 }
 
+/// The process's run-id generator: one, so the ids strictly increase within a process
+/// (`sim_fresh_run_ids_never_repeat_or_go_backwards_for_every_seed`).
+static RUN_IDS: lgwks_std::id::V7Generator = lgwks_std::id::V7Generator::new();
+
 /// The one identity of a run that carries no process id at all: a UUID version 7
 /// (RFC 9562 section 5.7), so a value never repeats across processes, a fixed
 /// process id in a container cannot mint a killed run's id, and the text is the
@@ -144,7 +148,8 @@ pub(super) fn workspace_of(tenant: &TenantId) -> Result<WorkspaceId, ExecError> 
 /// [`ExecError::Id`] when the wall clock or the OS entropy refuses; nothing is
 /// substituted for a missing value.
 pub(super) fn fresh_id() -> Result<String, ExecError> {
-    lgwks_std::id::Uuid::new_v7()
+    RUN_IDS
+        .new_v7()
         .map(|id| id.to_string())
         .map_err(ExecError::Id)
 }

@@ -105,10 +105,6 @@ pub struct Journal {
     /// outcome is unknown, so this handle takes no new entry. A restore over
     /// the file is the only way to write again.
     refused: bool,
-    /// Whether the next [`Journal::sync`] appends and then refuses as a lost
-    /// acknowledgment (larry#182), for the in-crate admission falsifier.
-    #[cfg(test)]
-    lose_sync: bool,
 }
 
 impl Clone for Journal {
@@ -131,8 +127,6 @@ impl Clone for Journal {
             retired: self.retired.clone(),
             durable: None,
             refused: self.refused,
-            #[cfg(test)]
-            lose_sync: self.lose_sync,
         }
     }
 }
@@ -271,18 +265,6 @@ impl Journal {
                     self.refused = true;
                     return Err(error);
                 }
-                #[cfg(test)]
-                if self.lose_sync {
-                    self.lose_sync = false;
-                    self.refused = true;
-                    return Err(RuntimeError::Durable(
-                        lgwks_bot::kernel::journal::JournalError::OutcomeUnknown {
-                            cause: std::io::Error::other(
-                                "injected: the append's acknowledgment was lost",
-                            ),
-                        },
-                    ));
-                }
                 Ok(())
             }
             None => Ok(()),
@@ -322,7 +304,9 @@ impl Journal {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn lost_acknowledgement(mut self) -> Self {
-        self.lose_sync = true;
+        if let Some(backing) = self.durable.as_mut() {
+            backing.lose_next_ack();
+        }
         self
     }
 
@@ -363,8 +347,6 @@ impl Journal {
             retired: Retired::default(),
             durable: None,
             refused: false,
-            #[cfg(test)]
-            lose_sync: false,
         })
     }
 

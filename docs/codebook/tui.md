@@ -5,7 +5,7 @@ description: The tui part of CODEBOOK.md.
 resource: /docs/codebook/tui.md
 tags: [larry, codebook, modules]
 generated: {by: claude-code, at: 2026-11-29}
-verified: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
+verified: {by: claude-code, method: `larry governance` printed `PASS: document structure and governance inventory` and `cargo nextest run -E 'test(/governance|ship|toolchain|readme/)'` passed 209 of 209, 2026-12-15}
 status: public-alpha
 stale_after: 2026-12-06
 sources: [/CODEBOOK.md, larry#763]
@@ -29,6 +29,6 @@ sources: [/CODEBOOK.md, larry#763]
 |  | a thread that panics ends its task as `Failed` naming the panic (larry#412) |
 | `tui::buffer`, `tui::style` | The cell buffer, its diff and DEC 2026 frame, a cell holding a character and a mark tail only a combining mark allocates, its wire pinned by a digest in `tui::sim_tui::cells` (larry#415); reset-first SGR, widths, wrap, sanitize and the one-line sanitize with no flag |
 | `tui::layout`, `tui::pane`, `tui::sim_tui::chat` | The phone-ratio chat column (44..64) and the artifact pane at 108+ columns; the pane's bounded Output, Diff and Receipt tabs, 512-row live stream ring and sanitized paint (larry#244, ADR 0047, ADR 0129); the chat/pane column sim reads the frame and holds that no chat text paints right of the pane's rule (larry#340) |
-| `tui::cells`, `tui::rows`, `tui::composer` | Transcript entries drawn the Codex way; `rows` keeps each entry's wrap for one width, at most 32,768 rows off the screen, so a paint wraps only what changed (larry#523, ADR 0166, simulated in `sim_paint.rs`, measured in `paint_latency.rs`); the multi-line composer, history, slash popup and the one-pass bounded paste; |
+| `tui::cells`, `tui::rows`, `tui::composer` | Transcript entries drawn the Codex way; `rows` keeps each entry's wrap for one width, at most 32,768 rows off the screen, so a paint wraps only what changed (larry#523, ADR 0166, simulated in `sim_paint.rs`, measured in `paint_latency_tests.rs`); the multi-line composer, history, slash popup and the one-pass bounded paste; |
 |  | a completed word and a recalled entry leave the arrows right, simulated in `sim_popup.rs` (larry#784); its rows, its cursor and the painted cell under the cursor are held in `tui::sim_parts::composing` (larry#799) |
 | `tui::workspace` | `/work` and `/work continue <n>`: the frame's view of the tenant's live task rows and its Continue through the runtime's one coordinator, the same projection generation the serve host serves, answered `awaiting_dependency` by the absent owner; the driver reads the rows, the front projects, lists and continues; simulated in `tui::workspace_sim` (larry#484, ADR 0258) |

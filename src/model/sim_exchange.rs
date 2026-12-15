@@ -30,7 +30,7 @@ type Sim = Result<(), Box<dyn Error>>;
 mod pool;
 
 /// What one call on one route costs (larry#692).
-#[path = "pool_latency.rs"]
+#[path = "pool_latency_tests.rs"]
 mod latency;
 
 /// Reads one request off `stream`: its head and the body the head declares.

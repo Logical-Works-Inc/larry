@@ -5,7 +5,7 @@ description: Why an unnamed task is ranked by meaning on route descriptions with
 resource: /docs/adr/0131-semantic-route-selection.md
 tags: [larry, adr, model, routing]
 generated: {by: codex, at: 2026-11-27}
-verified: {by: codex, method: lgwks-box cargo nextest and clippy on toronto, 2026-11-27}
+verified: {by: claude-code, method: `larry governance` printed `PASS: document structure and governance inventory` and `cargo nextest run -E 'test(/governance|ship|toolchain|readme/)'` passed 209 of 209, 2026-12-15}
 status: accepted
 stale_after: 2027-05-27
 sources: [larry#202]
@@ -72,7 +72,7 @@ standing in for meaning (SD-2).
   own journey: `selection_sends_the_eligible_default_and_seals_default`
   without `rerank`, `selection_ranks_the_eligible_routes_and_seals_the_winner`
   with it, which needs the pinned snapshot on the host (larry#669).
-- `ranked_choice_latency_with_the_pinned_ranker` (in `select_latency.rs`, a
+- `ranked_choice_latency_with_the_pinned_ranker` (in `select_latency_tests.rs`, a
   measurement control outside the `sim_*` modules, feature `rerank` only,
   toronto box): cold 38824.4 ms (weights load over 2 routes, winner `beta`,
   the database-migration route for a database-migration task, stable across

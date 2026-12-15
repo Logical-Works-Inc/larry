@@ -323,7 +323,7 @@ fn route(prompt_no: u64, line: &str) -> Result<(bool, bool, bool), SimError> {
     });
     let book: Book = Mutex::new(BTreeMap::from([(String::from("only"), entry)]));
     let taken = mark(line.as_bytes(), &book, &mut Vec::new())?;
-    let waiting = locked(&book)
+    let waiting = locked(&book)?
         .get("only")
         .is_some_and(|kept| kept.waiting.is_some());
     Ok((taken, waiting, answered.try_recv().is_ok()))
@@ -356,7 +356,7 @@ fn sim_acp_permission_the_reader_routes_each_answer_to_its_waiter() -> Result<()
     let book: Book = Mutex::new(BTreeMap::from([(String::from("only"), entry)]));
     abandon_all(&book);
     assert!(
-        locked(&book)
+        locked(&book)?
             .get("only")
             .is_some_and(|kept| kept.waiting.is_none()),
         "the client is gone"

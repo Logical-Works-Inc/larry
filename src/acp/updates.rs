@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use lgwks_std::json::{Value, json};
 
-use super::{Book, abandon_all, locked, send};
+use super::{Book, Torn, abandon_all, locked, send};
 use crate::executor::{Approval, Handoff, Observer};
 use crate::faults::Faults;
 use crate::mcp::wire;
@@ -170,9 +170,13 @@ impl<W: Write> Observer for Updates<'_, W> {
         self.message(line);
     }
 
+    /// A torn book stops every prompt (larry#960).
     fn cancelled(&self) -> bool {
-        locked(self.book)
-            .get(self.session)
-            .is_some_and(|entry| entry.stops(self.prompt_no))
+        match locked(self.book) {
+            Ok(book) => book
+                .get(self.session)
+                .is_some_and(|entry| entry.stops(self.prompt_no)),
+            Err(Torn {}) => true,
+        }
     }
 }

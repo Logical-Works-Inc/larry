@@ -5,7 +5,7 @@ description: Every Larry capability mapped to its estate owner, a forge port or 
 resource: /docs/dependencies/cargo-sweep.md
 tags: [larry, dependencies, loco, cargo, benchmarks, nine-axes]
 generated: {by: claude-code, at: 2026-11-03}
-verified: {by: claude-code, method: cargo generate-lockfile, cargo tree and timed cold builds on scratch manifests; crates.io API; design-gate research}
+verified: {by: claude-code, method: `larry governance` printed `PASS: document structure and governance inventory` and `cargo nextest run -E 'test(/governance|ship|toolchain|readme/)'` passed 209 of 209, 2026-12-15}
 status: active
 stale_after: 2026-12-03
 sources:
@@ -19,7 +19,7 @@ sources:
 # Cargo sweep
 
 Read 2026-11-26. Rule (Director 2026-10-24, 2026-11-03): estate first (`std`, `lgwks_std`, `lgwks_bot`,
-`lgwks_ast`, `lgwks_deps`, all at their newest release: 6.1.0, 11.0.1, 6.2.0, 9.3.0 on 2026-12-08, larry#942); Loco.rs where the estate
+`lgwks_ast`, `lgwks_deps`, all at their newest release: 8.1.0, 13.1.0, 6.3.2, 9.4.0 on 2026-12-15, larry#960); Loco.rs where the estate
 owns nothing; any other crate only with a `gap` issue on its manifest line. Labels: MEASURED, READ, DOC.
 
 ## Measured with cargo (MEASURED, stable toolchain, load average 4 to 6)

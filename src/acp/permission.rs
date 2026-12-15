@@ -19,8 +19,8 @@ use std::time::Duration;
 use lgwks_macros::Error;
 use lgwks_std::json::{Map, Value, json};
 
-use super::locked;
 use super::updates::{Updates, title};
+use super::{Torn, locked};
 use crate::executor::{Approval, Handoff, MAX_TIMEOUT_MS, Observer};
 use crate::mcp::wire;
 
@@ -233,7 +233,10 @@ impl<W: Write> Updates<'_, W> {
 
     /// Records that the client cancelled this prompt.
     fn cancel_prompt(&mut self) {
-        if let Some(entry) = locked(self.book).get_mut(self.session) {
+        // A torn book stopped every prompt as it refused (larry#960).
+        if let Ok(mut book) = locked(self.book)
+            && let Some(entry) = book.get_mut(self.session)
+        {
             entry.cancelled.insert(self.prompt_no);
         }
     }
@@ -245,15 +248,19 @@ impl<W: Write> Updates<'_, W> {
         *self.requests = self.requests.saturating_add(1);
         let request = format!("larry-permission-{}", self.requests);
         let (answer, answered) = sync_channel(1);
-        match locked(self.book).get_mut(self.session) {
-            Some(entry) if !entry.stops(self.prompt_no) => {
+        // A torn book takes no wait: every prompt stopped as it refused (larry#960).
+        match locked(self.book)
+            .as_deref_mut()
+            .map(|book| book.get_mut(self.session))
+        {
+            Ok(Some(entry)) if !entry.stops(self.prompt_no) => {
                 entry.waiting = Some(Waiting {
                     request: request.clone(),
                     prompt_no: self.prompt_no,
                     answer,
                 });
             }
-            Some(_) | None => return Ok(Verdict::Cancelled),
+            Ok(Some(_) | None) | Err(&mut Torn {}) => return Ok(Verdict::Cancelled),
         }
         let options: Vec<Value> = offered
             .iter()
@@ -268,7 +275,9 @@ impl<W: Write> Updates<'_, W> {
         // A request that could not be written abandoned every session, which
         // dropped the sender: the wait ends at once.
         let received = answered.recv_timeout(self.wait);
-        if let Some(entry) = locked(self.book).get_mut(self.session) {
+        if let Ok(mut book) = locked(self.book)
+            && let Some(entry) = book.get_mut(self.session)
+        {
             entry.waiting = None;
         }
         match received {

@@ -23,6 +23,7 @@ use lgwks_std::json::{self, Value};
 #[cfg(feature = "rerank")]
 mod qwen;
 #[cfg(test)]
+#[path = "rerank/sim_rerank.rs"]
 mod sim;
 
 /// The reranker identity every receipt names, as data: the model id on the first line and the

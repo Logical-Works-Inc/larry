@@ -55,11 +55,11 @@ fn workflow(name: &str) -> Result<String, Box<dyn std::error::Error>> {
 
 /// The compiler every box and every job builds larry with (Director 2026-11-23: "rust 1.100
 /// upgrade mandated for all repos", larry#406).
-const RUST: &str = "1.100.0";
+const RUST: &str = "1.100.1";
 
 /// Requirement: one baseline compiler (NIST SP 800-53 rev. 5 CM-2). `rust-toolchain.toml`
-/// pins 1.100.0, the workspace `rust-version` is 1.100, and every toolchain step of the four
-/// workflows installs 1.100.0, so the Mac, Oracle (default 1.98.0), the x86_64 box (only
+/// pins 1.100.1, the workspace `rust-version` is 1.100.1, and every toolchain step of the four
+/// workflows installs 1.100.1, so the Mac, Oracle (default 1.98.0), the x86_64 box (only
 /// 1.100.0) and the hosted runners compile one way. Catches a lane left on `stable`, a step
 /// that names another release, and a manifest or toolchain file that drifts.
 #[test]
@@ -76,8 +76,8 @@ fn the_toolchain_is_the_mandated_rust() -> Check {
     assert!(
         manifest
             .lines()
-            .any(|line| line.trim() == "rust-version = \"1.100\""),
-        "the workspace rust-version is 1.100"
+            .any(|line| line.trim() == format!("rust-version = \"{RUST}\"")),
+        "the workspace rust-version is {RUST}"
     );
     for name in ["ci.yml", "governance.yml", "mutants.yml", "sim.yml"] {
         let text = workflow(name)?;

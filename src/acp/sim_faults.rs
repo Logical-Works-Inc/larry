@@ -8,21 +8,26 @@
 //! The reference answers are written here, never read from the agent.
 
 use std::collections::BTreeMap;
+use std::hint::black_box;
 use std::io::{self, BufRead, BufReader, Cursor, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Mutex;
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
-use lgwks_std::json::{self, Value, json};
+use lgwks_std::json::{self, Map, Value, json};
 use lgwks_std::seeded::Seeded;
 
-use super::super::permission::Waiting;
-use super::super::{Agent, Book, clear_finished, locked, mark, prove, serve_bounded};
+use super::super::permission::{DEFAULT_WAIT, Waiting};
+use super::super::updates::Updates;
+use super::super::{
+    Agent, Book, MAX_SESSIONS, Torn as TornBook, clear_finished, locked, mark, prove, serve_bounded,
+};
 use super::{host, live, request_line, tmp};
 use crate::executor::sim_gateway::remote_settings;
 use crate::executor::sim_tree::scratch;
-use crate::executor::{ExecError, Settings};
+use crate::executor::{Approval, ExecError, Observer, Settings};
+use crate::faults::Faults;
 use crate::json_at::At;
 use crate::mcp::wire;
 use crate::sim_error::SimError;
@@ -485,7 +490,7 @@ fn sim_acp_a_log_that_cannot_be_written_is_returned_never_dropped() -> TestResul
         );
         clear_finished(&book, "never-opened", seed);
         assert_eq!(
-            locked(&book).len(),
+            locked(&book)?.len(),
             1,
             "seed {seed}: an unknown session changes nothing"
         );
@@ -547,4 +552,146 @@ fn cancel_with_a_dead_log() -> TestResult {
         );
         Ok(())
     })
+}
+
+/// Every session `book` holds when a holder dies with it locked, read past the poison.
+fn torn_entries(book: &Book) -> TestResult<Vec<(bool, bool)>> {
+    match book.lock() {
+        Ok(_) => Err(SimError::Missing("a poisoned book")),
+        Err(poisoned) => Ok(poisoned
+            .into_inner()
+            .values()
+            .map(|entry| (entry.abandoned, entry.waiting.is_none()))
+            .collect()),
+    }
+}
+
+/// A book of `size` sessions, each with a prompt waiting on a permission ask, whose holder
+/// then panicked with it locked; and the receiving end of each wait.
+fn poisoned(cwd: &str, size: usize) -> (Book, Vec<Receiver<Map>>) {
+    let mut entries = BTreeMap::new();
+    let mut answers = Vec::new();
+    for n in 0..size {
+        let (answer, answered) = sync_channel(1);
+        let mut entry = live(cwd);
+        entry.prompts = 1;
+        entry.waiting = Some(Waiting {
+            request: format!("larry-permission-{n}"),
+            prompt_no: 1,
+            answer,
+        });
+        entries.insert(format!("s{n}"), entry);
+        answers.push(answered);
+    }
+    let book: Book = Mutex::new(entries);
+    std::thread::scope(|scope| {
+        let crashed = scope
+            .spawn(|| {
+                let held = book.lock();
+                assert!(
+                    black_box(false),
+                    "size {size}: dies holding {}",
+                    held.is_ok()
+                );
+            })
+            .join();
+        assert!(crashed.is_err(), "size {size}: the holder panicked");
+    });
+    (book, answers)
+}
+
+/// Requirement: a holder that panics with the session book locked may leave a waiter, a cancel
+/// or a slot half written, so the book fails closed (larry#960): every session stops, every
+/// permission wait is dropped, and every new session, prompt, close, cancel and answer is
+/// refused, for every book size up to the bound. Source: `std::sync::Mutex` poisoning, which
+/// marks a lock whose holder panicked. Catches a lock that recovers the map with `into_inner`.
+#[test]
+fn sim_acp_a_poisoned_book_stops_every_session_and_refuses_each_change() -> TestResult {
+    let settings = Err(ExecError::StateDirUnset);
+    let cwd = tmp()?;
+    let refusal = TornBook {}.to_string();
+    for size in 1..=MAX_SESSIONS {
+        let (book, answers) = poisoned(&cwd, size);
+        assert!(
+            matches!(locked(&book), Err(TornBook {})),
+            "size {size}: refused"
+        );
+        for (n, answered) in answers.iter().enumerate() {
+            assert_eq!(
+                answered.try_recv(),
+                Err(TryRecvError::Disconnected),
+                "size {size}: wait {n} is dropped"
+            );
+        }
+        assert_eq!(
+            torn_entries(&book)?,
+            vec![(true, true); size],
+            "size {size}: every session stopped"
+        );
+
+        let mut log = Vec::new();
+        let cancel = json!({"jsonrpc": "2.0", "method": "session/cancel",
+            "params": {"sessionId": "s0"}});
+        let late = json!({"jsonrpc": "2.0", "id": "larry-permission-0", "result": {}});
+        for frame in [cancel, late] {
+            assert!(
+                !mark(frame.to_string().as_bytes(), &book, &mut log)?,
+                "size {size}: {frame} goes on to the agent"
+            );
+        }
+        assert_eq!(
+            String::from_utf8(log)?,
+            format!("larry acp: {refusal}\n").repeat(2),
+            "size {size}: the reader logs the tear"
+        );
+
+        let mut agent = agent(&settings, &book);
+        let prompt = json!({"sessionId": "s0", "prompt": [{"type": "text", "text": "ls"}]});
+        for (method, params) in [
+            ("session/new", json!({"cwd": cwd, "mcpServers": []})),
+            ("session/prompt", prompt),
+            ("session/close", json!({"sessionId": "s0"})),
+        ] {
+            let lines = ask(&mut agent, method, &params)?;
+            let [ref reply] = *lines.as_slice() else {
+                return Err(SimError::Missing("one reply"));
+            };
+            assert_eq!(
+                reply.member("/error/code").and_then(Value::as_i64),
+                Some(-32603),
+                "size {size}: {method} is refused: {reply}"
+            );
+            assert_eq!(
+                reply.member("/error/message").and_then(Value::as_str),
+                Some(refusal.as_str()),
+                "size {size}: {method} names the tear"
+            );
+        }
+
+        let (mut out, mut requests) = (Vec::new(), 0);
+        let faults = Faults::operator(None);
+        let mut updates = Updates::new(
+            &mut out,
+            "s0",
+            &book,
+            1,
+            DEFAULT_WAIT,
+            &mut requests,
+            faults,
+        );
+        assert!(updates.cancelled(), "size {size}: the prompt stops");
+        assert!(
+            matches!(updates.permit_step(0, "ls"), Approval::Decline),
+            "size {size}: nothing is asked"
+        );
+        drop(updates);
+        assert!(out.is_empty(), "size {size}: nothing is written");
+        assert_eq!(requests, 0, "size {size}: no permission request is sent");
+        assert_eq!(
+            torn_entries(&book)?.len(),
+            size,
+            "size {size}: no slot moved"
+        );
+    }
+    Ok(())
 }

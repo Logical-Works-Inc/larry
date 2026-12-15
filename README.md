@@ -5,7 +5,7 @@ description: Larry, the agent harness from Logical Works that asks before it act
 resource: /README.md
 tags: [larry, specification, agent-runtime]
 generated: {by: claude-code, at: 2026-11-09}
-verified: {by: claude-code, method: read against the COMMANDS table in src/bin/larry.rs and the codebook parts, 2026-11-30; not runtime verification}
+verified: {by: claude-code, method: `larry governance` printed `PASS: document structure and governance inventory` and `cargo nextest run -E 'test(/governance|ship|toolchain|readme/)'` passed 209 of 209, 2026-12-15}
 status: public-alpha
 stale_after: 2026-12-30
 sources: [Director orders 2026-09-15 to 2026-11-30, src/bin/larry.rs, larry#858]
@@ -74,8 +74,8 @@ expiry is never consent.
 ## Install
 
 ```sh
-rustup toolchain install 1.100.0 --profile minimal  # or: cargo +1.100.0 install lgwks_larry --version 0.0.5 --locked
-cargo +1.100.0 install --git https://github.com/Logical-Works-Inc/larry --tag v0.0.5 --locked  # never reads rust-toolchain.toml
+rustup toolchain install 1.100.1 --profile minimal  # or: cargo +1.100.1 install lgwks_larry --version 0.0.5 --locked
+cargo +1.100.1 install --git https://github.com/Logical-Works-Inc/larry --tag v0.0.5 --locked  # never reads rust-toolchain.toml
 ```
 `larry mcp` reads `LARRY_STATE_DIR` and a route: add one per tenant, for example a local 9router gateway.
 A route names the variable that holds its key: `LARRY_KEY_<TAG>_<NAME>`, where `<TAG>` is your state

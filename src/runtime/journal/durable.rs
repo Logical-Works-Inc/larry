@@ -65,6 +65,9 @@ pub(super) struct Backing {
     next: u64,
     /// The bytes the file and the staged records take, framing included.
     bytes: usize,
+    /// Whether the next sync appends and then reports its acknowledgment lost, the refusal a
+    /// store gives when the bytes land and the confirmation does not (larry#182, larry#966).
+    lose_ack: bool,
 }
 
 impl Backing {
@@ -126,6 +129,7 @@ impl Backing {
             chain,
             next,
             bytes,
+            lose_ack: false,
         };
         Ok((backing, entries))
     }
@@ -224,8 +228,33 @@ impl Backing {
     /// the bytes landed, and [`RuntimeError::DurabilityShort`] when an
     /// acknowledgment promises less than a process crash. The records stay
     /// staged on a store refusal, so every later sync refuses as well: a fact
-    /// the file could not take is never reported synced.
+    /// the file could not take is never reported synced. After [`Backing::lose_next_ack`],
+    /// the next sync that appends reports the acknowledgment lost.
     pub(super) fn sync(&mut self) -> Result<(), RuntimeError> {
+        self.append_staged()?;
+        if std::mem::take(&mut self.lose_ack) {
+            return Err(RuntimeError::Durable(
+                lgwks_bot::kernel::journal::JournalError::OutcomeUnknown {
+                    cause: std::io::Error::other("the append's acknowledgment was lost"),
+                },
+            ));
+        }
+        Ok(())
+    }
+
+    /// Makes the next sync append what it staged and then refuse as a lost acknowledgment, so
+    /// the admission order is falsified against the exact error a store gives (larry#182).
+    #[cfg(test)]
+    pub(super) fn lose_next_ack(&mut self) {
+        self.lose_ack = true;
+    }
+
+    /// Appends the staged records and checks every acknowledgment's promise.
+    ///
+    /// # Errors
+    ///
+    /// As [`Backing::sync`].
+    fn append_staged(&mut self) -> Result<(), RuntimeError> {
         if self.staged.is_empty() {
             return Ok(());
         }

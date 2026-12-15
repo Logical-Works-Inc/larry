@@ -5,7 +5,7 @@ description: The model part of CODEBOOK.md.
 resource: /docs/codebook/model.md
 tags: [larry, codebook, modules]
 generated: {by: claude-code, at: 2026-11-29}
-verified: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
+verified: {by: claude-code, method: `larry governance` printed `PASS: document structure and governance inventory` and `cargo nextest run -E 'test(/governance|ship|toolchain|readme/)'` passed 209 of 209, 2026-12-15}
 status: public-alpha
 stale_after: 2026-12-06
 sources: [/CODEBOOK.md, larry#763]
@@ -19,7 +19,7 @@ sources: [/CODEBOOK.md, larry#763]
 |---|---|
 | `model` | The blocking completion client, one adapter per provider kind (OpenAI chat, Anthropic Messages, OpenAI Responses), built per task over its route; no gateway or model is compiled in (ADR 0003, 0039, larry#205, larry#546, ADR 0119) |
 | `model::client`, `model::exchange`, `model::limiter`, | `exchange` the one HTTP exchange, on its own thread when a cancel is heard, so a cancelled call returns within 25 ms and settles as spent (larry#522, ADR 0157), simulated in `model::exchange::sim`; every exchange of a client goes through its one kept connection, the route's address rule set on it once (larry#692, ADR 0172), |
-| `model::pacing` | simulated in `model::exchange::sim::pool` and timed in `pool_latency.rs`. `pacing` alone sets when a refused call is sent again: full jitter from a stream the run names, on top of any `Retry-After`, which it reads as seconds or an HTTP-date, at most one day (larry#509, ADR 0158), simulated in `pacing::sim`. One exchange per attempt, |
+| `model::pacing` | simulated in `model::exchange::sim::pool` and timed in `pool_latency_tests.rs`. `pacing` alone sets when a refused call is sent again: full jitter from a stream the run names, on top of any `Retry-After`, which it reads as seconds or an HTTP-date, at most one day (larry#509, ADR 0158), simulated in `pacing::sim`. One exchange per attempt, |
 |  | retried within the `RetryPolicy`, its deadline read on the injected `lgwks_bot::kernel::clock::Clock` the caller passes to `ModelClient::new`, never the wall (larry#436); the call reserves its request size as pending tenant-route tokens and micros in the update that checks them, |
 |  | settling to the reported usage priced in whole micro-dollars once answered, to the reservation when the gateway reports no `usage` and never to zero (larry#204, CWE-770), released on failure (ADR 0118); |
 |  | `limiter` holds that arithmetic over a book, the executor's store or memory for a client with none (larry#672, ADR 0174), simulated in `tests/sim_model_client/clock.rs`, `tests/sim_model_budget.rs`. |
