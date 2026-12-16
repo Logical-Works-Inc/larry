@@ -75,6 +75,8 @@ pub(crate) enum Unwalkable {
     Missing(String),
     /// The start is neither a directory nor a regular file.
     NotSearchable(String),
+    /// A directory on the way to the start would not open, and the kind of error.
+    Unopened(String, io::ErrorKind),
 }
 
 /// Every file a walk found, and what it passed over.
@@ -150,11 +152,10 @@ impl Rules {
             let compiled = (room && pattern.len() <= MAX_RULE_BYTES)
                 .then(|| git_glob(pattern))
                 .flatten()
-                .and_then(|translated| {
-                    let glob = GlobPattern::compile(&translated).ok()?;
-                    Some((glob, literal_ends(&translated)))
+                .map(|translated| {
+                    GlobPattern::compile(&translated).map(|glob| (glob, literal_ends(&translated)))
                 });
-            let Some((glob, (prefix, suffix))) = compiled else {
+            let Some(Ok((glob, (prefix, suffix)))) = compiled else {
                 self.unheeded = self.unheeded.saturating_add(1);
                 continue;
             };
@@ -199,10 +200,9 @@ impl Rules {
             let Some(beneath) = beneath else {
                 continue;
             };
-            let target = if rule.anchored {
-                beneath
-            } else {
-                beneath.rsplit('/').next().unwrap_or(beneath)
+            let target = match beneath.rsplit_once('/') {
+                Some((_, name)) if !rule.anchored => name,
+                Some(_) | None => beneath,
             };
             // The suffix is looked for past the prefix, so the two never overlap.
             let admitted = target
@@ -211,9 +211,11 @@ impl Rules {
             if !admitted {
                 continue;
             }
-            let cost =
-                u64::try_from(rule.bytes.saturating_mul(target.len().max(1))).unwrap_or(u64::MAX);
-            self.work.set(self.work.get().saturating_add(cost));
+            let spent = match u64::try_from(rule.bytes.saturating_mul(target.len().max(1))) {
+                Ok(cost) => self.work.get().saturating_add(cost),
+                Err(_wider_than_u64) => u64::MAX,
+            };
+            self.work.set(spent);
             if rule.glob.is_match(target) {
                 verdict = !rule.negated;
             }
@@ -226,21 +228,38 @@ impl Rules {
 /// translated pattern `glob`: every path it matches starts and ends with them.
 fn literal_ends(glob: &str) -> (String, String) {
     let wild = |scalar: char| matches!(scalar, '*' | '?' | '[' | ']');
-    let head = glob.find(wild).unwrap_or(glob.len());
-    if head == glob.len() {
+    let (Some(head), Some(last)) = (glob.find(wild), glob.rfind(wild)) else {
         return (glob.to_owned(), String::new());
-    }
-    let tail = glob
-        .rfind(wild)
-        .map_or(glob.len(), |at| at.saturating_add(1));
+    };
+    // The wildcards are ASCII, so both cuts fall on character boundaries.
+    let prefix = glob.split_at(head).0;
+    let suffix = glob.split_at(last.saturating_add(1)).1;
     // A `/` beside a `**` belongs to it and may match nothing (`**/c.log` matches `c.log`),
     // so it is no literal end.
-    let prefix = glob.get(..head).unwrap_or_default();
-    let suffix = glob.get(tail..).unwrap_or_default();
     (
-        prefix.strip_suffix('/').unwrap_or(prefix).to_owned(),
-        suffix.strip_prefix('/').unwrap_or(suffix).to_owned(),
+        less_trailing(prefix, '/').to_owned(),
+        less_leading(suffix, '/').to_owned(),
     )
+}
+
+/// `text` less one leading `mark`, when it starts with one.
+fn less_leading(text: &str, mark: char) -> &str {
+    let cut = if text.starts_with(mark) {
+        mark.len_utf8()
+    } else {
+        0
+    };
+    text.split_at(cut).1
+}
+
+/// `text` less one trailing `mark`, when it ends with one.
+fn less_trailing(text: &str, mark: char) -> &str {
+    let kept = if text.ends_with(mark) {
+        text.len().saturating_sub(mark.len_utf8())
+    } else {
+        text.len()
+    };
+    text.split_at(kept).0
 }
 
 /// One ignore line as git reads it, before its pattern is translated.
@@ -259,7 +278,7 @@ struct Parsed<'line> {
 /// comment. Trailing spaces go unless escaped; every other escape is left for
 /// [`git_glob`].
 fn rule_of(line: &str) -> Option<Parsed<'_>> {
-    let line = line.strip_suffix('\r').unwrap_or(line);
+    let line = less_trailing(line, '\r');
     if line.is_empty() || line.starts_with('#') {
         return None;
     }
@@ -278,7 +297,7 @@ fn rule_of(line: &str) -> Option<Parsed<'_>> {
         None => (false, rest),
     };
     let anchored = rest.contains('/');
-    let rest = rest.strip_prefix('/').unwrap_or(rest);
+    let rest = less_leading(rest, '/');
     (!rest.is_empty()).then_some(Parsed {
         pattern: rest,
         negated,
@@ -410,38 +429,48 @@ struct IgnoreText {
 
 /// The text of the ignore file `name` in `directory`: its first
 /// [`MAX_IGNORE_BYTES`], cut at the last line end when it is longer, and whether it
-/// was cut. `None` when it has none it can read.
-fn ignore_text(directory: &Dir, name: &str) -> Option<IgnoreText> {
+/// was cut. `None` when it has none; an error when it has one it cannot read.
+fn ignore_text(directory: &Dir, name: &str) -> io::Result<Option<IgnoreText>> {
     if !matches!(directory.kind(name), Ok(FileKind::File)) {
-        return None;
+        return Ok(None);
     }
-    let file = directory.open_entry(name, OpenFlags::read()).ok()?;
+    let file = directory.open_entry(name, OpenFlags::read())?;
     let mut bytes = Vec::new();
-    let limit = u64::try_from(MAX_IGNORE_BYTES).ok()?.saturating_add(1);
-    file.take(limit).read_to_end(&mut bytes).ok()?;
+    let limit = u64::try_from(MAX_IGNORE_BYTES)
+        .map_err(io::Error::other)?
+        .saturating_add(1);
+    file.take(limit).read_to_end(&mut bytes)?;
     // A byte past the bound means the file is longer.
     let cut = bytes.get(MAX_IGNORE_BYTES).is_some();
     if cut {
         let end = bytes
-            .get(..MAX_IGNORE_BYTES)?
+            .split_at(MAX_IGNORE_BYTES)
+            .0
             .iter()
-            .rposition(|&byte| byte == b'\n')
-            .unwrap_or(0);
-        bytes.truncate(end);
+            .rposition(|&byte| byte == b'\n');
+        match end {
+            Some(end) => bytes.truncate(end),
+            None => bytes.clear(),
+        }
     }
-    Some(IgnoreText {
+    Ok(Some(IgnoreText {
         text: String::from_utf8_lossy(&bytes).into_owned(),
         cut,
-    })
+    }))
 }
 
-/// Adds the rules of `directory`'s ignore file `name`, held beneath `base`.
+/// Adds the rules of `directory`'s ignore file `name`, held beneath `base`; one it
+/// cannot read counts as unheeded, as git would skip it too.
 fn heed(directory: &Dir, name: &str, base: &str, rules: &mut Rules) {
-    if let Some(IgnoreText { text, cut }) = ignore_text(directory, name) {
-        rules.add(base, &text);
-        if cut {
-            rules.unheeded = rules.unheeded.saturating_add(1);
+    match ignore_text(directory, name) {
+        Ok(Some(IgnoreText { text, cut })) => {
+            rules.add(base, &text);
+            if cut {
+                rules.unheeded = rules.unheeded.saturating_add(1);
+            }
         }
+        Ok(None) => {}
+        Err(_unread) => rules.unheeded = rules.unheeded.saturating_add(1),
     }
 }
 
@@ -486,7 +515,7 @@ pub(crate) fn normalized(start: &str) -> &str {
 fn opened(root: &Path, start: &str, rules: &mut Rules) -> Result<Opened, Unwalkable> {
     let outside = || Unwalkable::Outside(start.to_owned());
     let mut directory =
-        Dir::open(root).map_err(|_unopened| Unwalkable::Missing(String::from(".")))?;
+        Dir::open(root).map_err(|why| Unwalkable::Unopened(String::from("."), why.kind()))?;
     heed_exclude(&directory, rules);
     let named = normalized(start);
     if named.is_empty() {
@@ -503,7 +532,9 @@ fn opened(root: &Path, start: &str, rules: &mut Rules) -> Result<Opened, Unwalka
         relative = joined(&relative, name);
         match directory.kind(name) {
             Ok(FileKind::Directory) => {
-                directory = directory.open_subdir(name).map_err(|_swapped| outside())?;
+                directory = directory
+                    .open_subdir(name)
+                    .map_err(|why| Unwalkable::Unopened(start.to_owned(), why.kind()))?;
             }
             Ok(FileKind::File) if at == last => return Ok(Opened::File(relative)),
             Ok(FileKind::Symlink) => return Err(outside()),
@@ -511,7 +542,7 @@ fn opened(root: &Path, start: &str, rules: &mut Rules) -> Result<Opened, Unwalka
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => {
                 return Err(Unwalkable::Missing(start.to_owned()));
             }
-            Err(_) => return Err(outside()),
+            Err(why) => return Err(Unwalkable::Unopened(start.to_owned(), why.kind())),
         }
     }
     Ok(Opened::Directory(directory, relative))

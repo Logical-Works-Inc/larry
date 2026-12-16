@@ -27,6 +27,7 @@ use super::{
 use crate::executor::redact::Redactor;
 use crate::executor::search_walk::{Unwalkable, walk};
 use crate::executor::sim_tree::scratch;
+use crate::sim_error::SimError;
 
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -75,17 +76,21 @@ const RULES: [&str; 15] = [
 ];
 
 /// A generated line of one to six words.
-fn line(rng: &mut Seeded) -> Result<String, Box<dyn std::error::Error>> {
+fn line(rng: &mut Seeded) -> Result<String, SimError> {
     let count = rng.below(6)?.saturating_add(1);
     let mut words = Vec::new();
     for _ in 0..count {
-        words.push(*WORDS.get(rng.index(WORDS.len())?).ok_or("word")?);
+        words.push(
+            *WORDS
+                .get(rng.index(WORDS.len())?)
+                .ok_or(SimError::Missing("word"))?,
+        );
     }
     Ok(words.join(" "))
 }
 
 /// A generated text of `lines` lines, some long and some not ASCII.
-fn text(rng: &mut Seeded, lines: usize) -> Result<String, Box<dyn std::error::Error>> {
+fn text(rng: &mut Seeded, lines: usize) -> Result<String, SimError> {
     let mut out = String::new();
     for _ in 0..lines {
         match rng.below(20)? {
@@ -212,7 +217,7 @@ fn a_read_window_from_the_end_past_the_end_and_of_nothing() -> TestResult {
 }
 
 /// Writes `bytes` at the repo-relative `path` under `root`, making its directories.
-fn put(root: &Path, path: &str, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+fn put(root: &Path, path: &str, bytes: &[u8]) -> Result<(), SimError> {
     let at = root.join(path);
     if let Some(parent) = at.parent() {
         std::fs::create_dir_all(parent)?;
@@ -224,7 +229,7 @@ fn put(root: &Path, path: &str, bytes: &[u8]) -> Result<(), Box<dyn std::error::
 /// A generated tree under `root`, made a git repository with no commit so git can
 /// judge it: files in nested directories, `.gitignore` files at the root and below,
 /// symlinks to a file, to a directory and out of the tree, and files inside `.git`.
-fn tree(root: &Path, rng: &mut Seeded) -> Result<(), Box<dyn std::error::Error>> {
+fn tree(root: &Path, rng: &mut Seeded) -> Result<(), SimError> {
     let git = Command::new("git")
         .args(["init", "-q"])
         .current_dir(root)
@@ -238,10 +243,17 @@ fn tree(root: &Path, rng: &mut Seeded) -> Result<(), Box<dyn std::error::Error>>
         let depth = rng.below(4)?;
         let mut path = String::new();
         for _ in 0..depth {
-            path.push_str(DIRS.get(rng.index(DIRS.len())?).ok_or("dir")?);
+            path.push_str(
+                DIRS.get(rng.index(DIRS.len())?)
+                    .ok_or(SimError::Missing("dir"))?,
+            );
             path.push('/');
         }
-        path.push_str(FILES.get(rng.index(FILES.len())?).ok_or("file")?);
+        path.push_str(
+            FILES
+                .get(rng.index(FILES.len())?)
+                .ok_or(SimError::Missing("file"))?,
+        );
         let lines = usize::try_from(rng.below(40)?)?;
         put(root, &path, text(rng, lines)?.as_bytes())?;
     }
@@ -251,7 +263,11 @@ fn tree(root: &Path, rng: &mut Seeded) -> Result<(), Box<dyn std::error::Error>>
         }
         let mut rules = String::new();
         for _ in 0..rng.below(4)?.saturating_add(1) {
-            rules.push_str(RULES.get(rng.index(RULES.len())?).ok_or("rule")?);
+            rules.push_str(
+                RULES
+                    .get(rng.index(RULES.len())?)
+                    .ok_or(SimError::Missing("rule"))?,
+            );
             rules.push('\n');
         }
         put(root, &format!("{base}.gitignore"), rules.as_bytes())?;
@@ -273,7 +289,7 @@ fn tree(root: &Path, rng: &mut Seeded) -> Result<(), Box<dyn std::error::Error>>
 }
 
 /// The files git lists as untracked and not ignored in `root`, less symlinks, sorted.
-fn git_oracle(root: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+fn git_oracle(root: &Path) -> Result<Vec<String>, SimError> {
     let out = Command::new("git")
         .args([
             "-c",
@@ -346,7 +362,9 @@ fn sim_grep_and_glob_equal_brute_force_and_replay_byte_for_byte() -> TestResult 
         let mut rng = Seeded::from_seed(seed.wrapping_add(2 << 20));
         let root = scratch("search-grep")?;
         tree(&root, &mut rng)?;
-        let word = *WORDS.get(rng.index(WORDS.len())?).ok_or("word")?;
+        let word = *WORDS
+            .get(rng.index(WORDS.len())?)
+            .ok_or(SimError::Missing("word"))?;
         let asked = Grep {
             pattern: word.to_owned(),
             path: String::new(),
@@ -456,6 +474,10 @@ fn a_search_start_outside_through_a_link_or_into_git_is_refused() -> TestResult 
         walk(&root, "nothing", &never),
         Err(Unwalkable::Missing(_))
     ));
+    assert!(matches!(
+        walk(&root.join("gone"), "", &never),
+        Err(Unwalkable::Unopened(ref at, std::io::ErrorKind::NotFound)) if at == "."
+    ));
     assert_eq!(
         walk(&root, "src/a.rs", &never)
             .map_err(|why| format!("{why:?}"))?
@@ -556,5 +578,26 @@ fn a_known_secret_is_masked_in_a_grep_and_cannot_be_probed() -> TestResult {
     );
     let probed = grep(&root, &ask("hunter2"), &observe, &never).map_err(|why| why.to_string())?;
     assert!(probed.text.starts_with("no match"), "{}", probed.text);
+    Ok(())
+}
+
+/// A walk whose root will not open says which path failed and the kind of error,
+/// rather than a bare refusal (larry#1029). The kind must reach what the model sees.
+#[test]
+fn a_search_root_that_cannot_open_keeps_why() -> TestResult {
+    let root = scratch("search-unopened")?;
+    let gone = root.join("gone");
+    let why = match walk(&gone, "", &never) {
+        Err(why) => why,
+        Ok(walked) => return Err(format!("walked a missing root: {walked:?}").into()),
+    };
+    assert_eq!(
+        why,
+        Unwalkable::Unopened(String::from("."), std::io::ErrorKind::NotFound)
+    );
+    assert_eq!(
+        Unsearched::Start(why).to_string(),
+        "path . could not be opened: entity not found"
+    );
     Ok(())
 }
