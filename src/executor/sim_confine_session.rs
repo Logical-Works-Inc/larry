@@ -523,10 +523,13 @@ fn verdict(error: io::Error) -> Result<Verdict, SimError> {
     if cfg!(target_os = "macos") && raw == Some(EBADARCH) {
         return Ok(Verdict::Arch);
     }
-    match error.kind() {
-        io::ErrorKind::NotFound => Ok(Verdict::Missing),
-        io::ErrorKind::PermissionDenied => Ok(Verdict::Denied),
-        _ => Err(SimError::Io(error)),
+    let kind = error.kind();
+    if kind == io::ErrorKind::NotFound {
+        Ok(Verdict::Missing)
+    } else if kind == io::ErrorKind::PermissionDenied {
+        Ok(Verdict::Denied)
+    } else {
+        Err(SimError::Io(error))
     }
 }
 

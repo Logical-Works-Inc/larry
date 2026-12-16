@@ -238,15 +238,15 @@ fn reaped_elsewhere() -> Result<Child, SimError> {
 
 /// A cleanup refusal's step, the refusal it keeps and the errno that stopped the cleanup.
 fn cleanup_refusal(answer: ExecError) -> Result<(&'static str, ExecError, i32), SimError> {
-    match answer {
-        ExecError::Cleanup { cause, step, fault } => match *fault {
-            ExecError::Reap(source) => source
-                .raw_os_error()
-                .map(|errno| (step, *cause, errno))
-                .ok_or(SimError::Io(source)),
-            other => Err(SimError::Exec(other)),
-        },
-        other => Err(SimError::Exec(other)),
+    let ExecError::Cleanup { cause, step, fault } = answer else {
+        return Err(SimError::Exec(answer));
+    };
+    let ExecError::Reap(source) = *fault else {
+        return Err(SimError::Exec(*fault));
+    };
+    match source.raw_os_error() {
+        Some(errno) => Ok((step, *cause, errno)),
+        None => Err(SimError::Io(source)),
     }
 }
 

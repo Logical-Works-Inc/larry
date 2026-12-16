@@ -419,9 +419,10 @@ fn sim_resolved_effect_verify_names_each_changed_field() -> Outcome {
             return Err("the field matrix covers every bound field".into());
         };
         *slot = &big;
-        let expected = match field {
-            BindingField::Payload => Ok(()),
-            _ => Err(BindingError::TooLarge { field }),
+        let expected = if matches!(field, BindingField::Payload) {
+            Ok(())
+        } else {
+            Err(BindingError::TooLarge { field })
         };
         assert_eq!(
             target_over(parts).map(|_| ()),

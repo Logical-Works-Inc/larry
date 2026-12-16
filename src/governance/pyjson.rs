@@ -27,8 +27,7 @@ fn write_value(
 ) -> fmt::Result {
     match *value {
         Value::Null => out.write_str("null"),
-        Value::Bool(true) => out.write_str("true"),
-        Value::Bool(false) => out.write_str("false"),
+        Value::Bool(flag) => out.write_str(if flag { "true" } else { "false" }),
         Value::Number(ref number) => write_number(out, number),
         Value::String(ref text) => write_string(out, text.as_str()),
         Value::Array(ref items) => write_array(out, items, indent, depth),
@@ -190,7 +189,12 @@ fn scientific_form(digits: &str, exponent: i32) -> String {
 pub(crate) fn python_str(value: &Value, classes: &Classes) -> String {
     match *value {
         Value::String(ref text) => String::from(text.as_str()),
-        _ => python_repr(value, classes),
+        Value::Null
+        | Value::Bool(_)
+        | Value::Number(_)
+        | Value::Array(_)
+        | Value::Object(_)
+        | _ => python_repr(value, classes),
     }
 }
 
@@ -224,7 +228,7 @@ pub(crate) fn python_repr(value: &Value, classes: &Classes) -> String {
                 .collect();
             format!("{{{}}}", parts.join(", "))
         }
-        _ => String::from("None"),
+        Value::Null | _ => String::from("None"),
     }
 }
 

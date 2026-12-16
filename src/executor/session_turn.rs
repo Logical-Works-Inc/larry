@@ -27,7 +27,6 @@ use super::Ledger;
 use super::Settings;
 use super::author::is_writable_path;
 use super::compact::{Answer, Conversation};
-use super::digest_hex;
 use super::edit::Edit;
 use super::finish::{Finish, Gate, Verdict};
 use super::gate::steps::{Commands, Reach, Spec};
@@ -42,15 +41,19 @@ use super::rlimit::CommandLimits;
 use super::run::{CommandResult, Place};
 use super::search::{glob_proposal, grep_proposal, read_proposal};
 use super::session::reply::{Heard, Member, Reply, heard, tools};
-use super::session::{Approval, Observer, Stop};
+use super::session::{Observer, Stop};
 use super::workspace::Diff;
 use crate::faults::Fault;
 use crate::governance::read::open_regular;
-use crate::model::{Completion, ModelClient, ModelError, Usage};
+use crate::model::{ModelClient, Usage};
 
 /// What each effect of a session does (larry#771).
 #[path = "session_hands.rs"]
 mod hands;
+
+/// What a turn asks of the person and of the model (larry#771).
+#[path = "session_ask.rs"]
+mod asking;
 
 /// Most steps one session takes before it stops with `MaxTurnRequests`. The
 /// conversation is bounded by compaction, not by this; it bounds the report, whose
@@ -641,17 +644,21 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
     /// before a sync failed), so every one counts and the worst case is one more run of
     /// the check (larry#559). `path` names the file, else the patch's first file does.
     fn landed(&mut self, step: usize, path: Option<&str>) {
-        let first = self
-            .tally
-            .changes
-            .last()
-            .and_then(|kept| kept.get("files"))
-            .and_then(Value::as_array)
-            .and_then(|files| files.first())
-            .and_then(|file| file.get("path"))
-            .and_then(Value::as_str)
-            .unwrap_or("a file");
-        let path = path.unwrap_or(first).to_owned();
+        let named = path.or_else(|| {
+            self.tally
+                .changes
+                .last()
+                .and_then(|kept| kept.get("files"))
+                .and_then(Value::as_array)
+                .and_then(|files| files.first())
+                .and_then(|file| file.get("path"))
+                .and_then(Value::as_str)
+        });
+        let path = match named {
+            Some(path) => path.to_owned(),
+            // A change whose record names no file still counts toward the next check.
+            None => String::from("a file"),
+        };
         self.tally.gate.changed(step, &path);
     }
 
@@ -723,124 +730,6 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
         Ok(match self.fence.reach(spec, move || work(hands))? {
             Reach::Ran(ran) => Ok(ran),
             Reach::Refused(line) => Err(self.withdrawn(line)),
-        })
-    }
-
-    /// Puts `summary` to the person as step `step`. `None` means run it;
-    /// otherwise the outcome of not running it: a decline the model is told of
-    /// with `status`, a refusal when nobody could answer, or a cancellation that
-    /// arrived while the person decided.
-    fn consent(&mut self, step: usize, summary: &str, status: &str) -> Option<Outcome> {
-        let approval = self.hands.observer.borrow_mut().approve(step, summary);
-        match approval {
-            Approval::Run => self
-                .hands
-                .cancelled()
-                .then_some((None, Some(Stop::Cancelled))),
-            Approval::Decline => {
-                self.tally.declined = self.tally.declined.saturating_add(1);
-                let answer = Answer::Observed {
-                    step,
-                    command: summary.to_owned(),
-                    status: status.to_owned(),
-                    output: Some(String::new()),
-                };
-                Some((Some(answer), None))
-            }
-            Approval::Halt(line) => Some((None, Some(self.refuse(line)))),
-        }
-    }
-
-    /// One completion over `conversation`, compacted first when it needs it and
-    /// again each time the gateway answers that the request is past the model's
-    /// window; the stop, said to the person, when there is none. Each send is its
-    /// own effect, bound to the bytes it sends.
-    fn ask(
-        &mut self,
-        conversation: &mut Conversation,
-    ) -> Result<Result<Completion, Stop>, ExecError> {
-        loop {
-            if self.hands.cancelled() {
-                return Ok(Err(Stop::Cancelled));
-            }
-            let request = match conversation.prepare(self.hands.bench.client) {
-                Ok(request) => request,
-                Err(overflow) => return Ok(Err(self.refuse(format!("model: {overflow}")))),
-            };
-            let size = request.bytes();
-            let at = self.calls;
-            self.calls = self.calls.saturating_add(1);
-            let bytes = self.bound(&json!({"call": at, "request": digest_hex(request.body())}))?;
-            let spec = Spec::asked(self.hands.bench.task_id, at, bytes);
-            let hands = self.hands.clone();
-            let cause = match self.fence.reach(spec, move || hands.send(&request)) {
-                Ok(Reach::Ran(completion)) => return Ok(Ok(completion)),
-                Ok(Reach::Refused(line)) => return Ok(Err(self.withdrawn(line))),
-                Err(ExecError::Call(cause)) => cause,
-                Err(other) => return Err(other),
-            };
-            match cause {
-                ModelError::Cancelled => return Ok(Err(Stop::Cancelled)),
-                cause if cause.is_context_overflow() => {
-                    if let Err(overflow) = conversation.shrink(size, cause.window()) {
-                        return Ok(Err(self.refuse(format!("model: {cause}; {overflow}"))));
-                    }
-                }
-                // A gateway that takes no tools (a 400, 404 or 422 whose code or
-                // reason says `tool`, as OpenRouter, vLLM and Ollama word it) is
-                // asked again in the JSON protocol, once, before anything was
-                // said in tools (ADR 0185).
-                ModelError::Client {
-                    status: 400 | 404 | 422,
-                    ref detail,
-                } if conversation.may_drop_tools()
-                    && detail.to_ascii_lowercase().contains("tool") =>
-                {
-                    conversation.drop_tools(&system(self.template, false));
-                }
-                cause => return Ok(Err(self.refuse(format!("model: {cause}")))),
-            }
-        }
-    }
-
-    /// Offers the change the session made in its copy and, on the person's yes, applies it
-    /// as its own effect; a refused apply writes nothing and ends the session as that
-    /// refusal.
-    fn offer(
-        &mut self,
-        island: &'a Island,
-        origin: &'a Path,
-        stop: &mut Stop,
-    ) -> Result<(Offered, Option<Diff>), ExecError> {
-        let diff = island.diff()?;
-        let asked = island
-            .proposed(diff.as_ref(), &mut **self.hands.observer.borrow_mut())
-            .map(|yes| Diff {
-                text: yes.text.clone(),
-                truncated: yes.truncated,
-                bytes: yes.bytes,
-                digest: yes.digest.clone(),
-            });
-        let yes = match asked {
-            Ok(yes) => yes,
-            Err(settled) => return Ok((settled, diff)),
-        };
-        let bytes = self.bound(&json!({"apply": yes.digest.as_str()}))?;
-        let spec = Spec::apply(self.hands.bench.task_id, self.tally.step(), bytes);
-        let hands = self.hands.clone();
-        let applying = self.fence.reach(spec, move || {
-            Ok(island.apply(origin, &yes, &mut **hands.observer.borrow_mut()))
-        })?;
-        Ok(match applying {
-            Reach::Ran(outcome) => (outcome, diff),
-            Reach::Refused(line) => {
-                self.hands.observer.borrow_mut().handed(
-                    &format!("not applied: {line}; your folder is unchanged"),
-                    false,
-                );
-                *stop = self.withdrawn(line);
-                (Offered::Failed, diff)
-            }
         })
     }
 

@@ -70,16 +70,17 @@ fn looked_up(program: &str, workspace: &Path, path_env: &str) -> io::Result<()> 
         let Err(error) = image(&candidate, workspace, INTERPRETERS) else {
             return Ok(());
         };
-        match error.kind() {
-            // execvp goes on past a name that is not there and past one whose interpreter is
-            // not; the second is the better answer when nothing later runs.
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
-                if refusal.kind() == io::ErrorKind::NotFound && candidate.exists() {
-                    refusal = error;
-                }
+        let kind = error.kind();
+        // execvp goes on past a name that is not there and past one whose interpreter is
+        // not; the second is the better answer when nothing later runs.
+        if matches!(kind, io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) {
+            if refusal.kind() == io::ErrorKind::NotFound && candidate.exists() {
+                refusal = error;
             }
-            io::ErrorKind::PermissionDenied => refusal = error,
-            _ => return Err(error),
+        } else if kind == io::ErrorKind::PermissionDenied {
+            refusal = error;
+        } else {
+            return Err(error);
         }
     }
     Err(refusal)
@@ -123,11 +124,14 @@ fn image(path: &Path, workspace: &Path, left: u32) -> io::Result<()> {
 
 /// `error` naming the file the program stands on; a bare errno (ENOEXEC, ELOOP) is kept whole.
 fn standing_on(role: &str, under: &Path, error: io::Error) -> io::Error {
-    match error.kind() {
-        kind @ (io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) => {
-            io::Error::new(kind, format!("its {role} {under:?}: {error}"))
-        }
-        _ => error,
+    let kind = error.kind();
+    if matches!(
+        kind,
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    ) {
+        io::Error::new(kind, format!("its {role} {under:?}: {error}"))
+    } else {
+        error
     }
 }
 

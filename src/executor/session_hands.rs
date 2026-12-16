@@ -7,11 +7,12 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
+use lgwks_macros::Error;
 use lgwks_std::json::{Value, json};
 
 use super::super::ExecError;
 use super::super::compact::Answer;
-use super::super::edit::{Edit, FileView, apply_edit, read_file};
+use super::super::edit::{Edit, EditError, FileView, apply_edit, read_file};
 use super::super::outputs::Outputs;
 use super::super::patch::{FileReceipt, Patch, Undo, apply_patch};
 use super::super::redact::Redactor;
@@ -85,16 +86,35 @@ fn receipt_line(receipt: &FileReceipt) -> String {
 /// which lines are shown, then those lines numbered, from the file redacted whole
 /// (larry#948). The digest and length are the file's own, so an edit can name
 /// them. `Err` names the line count when the window starts past the end.
-fn render_view(view: &FileView, redactor: &Redactor, span: Span) -> Result<String, String> {
+fn render_view(view: &FileView, redactor: &Redactor, span: Span) -> Result<String, ReadRefusal> {
     let head = format!("digest {} ({} bytes)", view.digest, view.text.len());
     let text = redactor.observed(&view.text);
     match search::window(&text, span) {
         Ok(window) => Ok(format!("{head}; {}\n{}", window.heading(), window.text)),
-        Err(total) => Err(format!(
-            "{head}; offset {} is past the file's {total} lines",
-            span.offset
-        )),
+        Err(total) => Err(ReadRefusal::PastEnd {
+            head,
+            offset: span.offset,
+            total,
+        }),
     }
+}
+
+/// Why a read showed the model no lines.
+#[derive(Debug, Error)]
+enum ReadRefusal {
+    /// The file could not be read as the session's text.
+    #[error("{0}")]
+    File(#[from] EditError),
+    /// The window starts past the file's last line.
+    #[error("{head}; offset {offset} is past the file's {total} lines")]
+    PastEnd {
+        /// The file's digest and length, as a shown read opens.
+        head: String,
+        /// The first line asked for.
+        offset: i64,
+        /// The file's line count.
+        total: usize,
+    },
 }
 
 /// A search's record with the step it ran as.
@@ -197,7 +217,7 @@ impl Hands<'_> {
     pub(super) fn run_read(&self, step: usize, command: String, path: &str, span: Span) -> Closed {
         self.observer.borrow_mut().started(step, &command);
         let outcome = read_file(self.tree(), path)
-            .map_err(|cause| cause.to_string())
+            .map_err(ReadRefusal::from)
             .and_then(|view| {
                 let shown = render_view(&view, &self.redactor, span)?;
                 let mut record = json!({

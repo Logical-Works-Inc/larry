@@ -86,9 +86,10 @@ const fn route_prefix(cause: &RouteError) -> &'static str {
 
 /// A refusal of the route table as the command's own, any other fault as the store's.
 fn from_exec(error: ExecError) -> RouteCliError {
-    match error {
-        ExecError::Route(cause) => RouteCliError::Route(cause),
-        other => RouteCliError::Exec(other),
+    if let ExecError::Route(cause) = error {
+        RouteCliError::Route(cause)
+    } else {
+        RouteCliError::Exec(error)
     }
 }
 

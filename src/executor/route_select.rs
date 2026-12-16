@@ -71,9 +71,12 @@ impl Scorer for LazyScorer {
                 let mut make = self.make.take().ok_or_else(|| {
                     RerankError::Engine(String::from("the route ranker is unavailable"))
                 })?;
-                let engine = make().map_err(|cause| match cause {
-                    RouteError::NoRanker { detail } => RerankError::Engine(detail),
-                    _ => RerankError::Engine(cause.to_string()),
+                let engine = make().map_err(|cause| {
+                    if let RouteError::NoRanker { detail } = cause {
+                        RerankError::Engine(detail)
+                    } else {
+                        RerankError::Engine(cause.to_string())
+                    }
                 })?;
                 self.engine
                     .insert(engine)
@@ -134,7 +137,7 @@ pub(super) fn select_for(
     };
     #[cfg(not(feature = "rerank"))]
     let mut engine: Option<Box<dyn Scorer>> = None;
-    // The scorer borrows the engine only for the call below, so each arm
+    // The scorer borrows the engine only for `select`, so each arm
     // ends the borrow before the choice returns. The query stays an option
     // into `select`: a named task resolves before the ranker runs, and an
     // unnamed one ranks only on the text `task_select` built from its brief.

@@ -142,14 +142,17 @@ fn fingerprint(journal: &Journal) -> Vec<(RunId, u64, EventKind, ContentDigest)>
     journal
         .entries()
         .iter()
-        .filter_map(|entry| match *entry {
-            JournalEntry::Event(ref event) => Some((
-                event.run(),
-                event.sequence().value(),
-                event.kind(),
-                event.payload_digest(),
-            )),
-            _ => None,
+        .filter_map(|entry| {
+            if let JournalEntry::Event(ref event) = *entry {
+                Some((
+                    event.run(),
+                    event.sequence().value(),
+                    event.kind(),
+                    event.payload_digest(),
+                ))
+            } else {
+                None
+            }
         })
         .collect()
 }

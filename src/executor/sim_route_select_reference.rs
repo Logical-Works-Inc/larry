@@ -29,9 +29,13 @@ struct World {
     rule: Option<&'static str>,
     /// The tenant's stored policy's one country.
     policy: Option<&'static str>,
-    /// The environment route's declared country, when the environment has a route.
-    environment: Option<Option<&'static str>>,
+    /// The environment's route, when it has one.
+    environment: Option<EnvRoute>,
 }
+
+/// The environment's route, with the country it declares, if any.
+#[derive(Clone, Copy)]
+struct EnvRoute(Option<&'static str>);
 
 /// One of `from`, or none.
 fn draw(rng: &mut Seeded, from: &[&'static str]) -> Result<Option<&'static str>, SimError> {
@@ -49,7 +53,7 @@ fn world(rng: &mut Seeded) -> Result<World, SimError> {
     let default = draw(rng, &ids)?;
     let environment = match rng.index(2)? {
         0 => None,
-        _ => Some(draw(rng, &COUNTRIES)?),
+        _ => Some(EnvRoute(draw(rng, &COUNTRIES)?)),
     };
     Ok(World {
         routes,
@@ -81,7 +85,7 @@ fn winner(
     if let Some(name) = named {
         return match (stored, environment) {
             (Some(&(id, country)), _) => Ok((id, country, "named")),
-            (None, Some(country)) if name == "env" => Ok(("env", country, "environment")),
+            (None, Some(EnvRoute(country))) if name == "env" => Ok(("env", country, "environment")),
             (None, _) => Err(RouteError::NoSuchId {
                 id: name.to_owned(),
             }),
@@ -96,16 +100,16 @@ fn winner(
     let default = eligible
         .iter()
         .find(|&&(held, _)| world.default == Some(held));
-    let fallback = environment.filter(|&country| admits(country));
+    let fallback = environment.filter(|&EnvRoute(country)| admits(country));
     match (eligible.as_slice(), default, fallback) {
-        (&[], _, Some(country)) => Ok(("env", country, "environment")),
+        (&[], _, Some(EnvRoute(country))) => Ok(("env", country, "environment")),
         (&[], _, None) if environment.is_none() && world.routes.is_empty() => {
             Err(RouteError::NoRoute)
         }
         (&[], _, None) => Err(RouteError::NoEligibleRoute),
         (&[(id, country)], _, _) => Ok((id, country, "sole")),
         (_, Some(&(id, country)), _) => Ok((id, country, "default")),
-        (_, None, Some(country)) => Ok(("env", country, "environment")),
+        (_, None, Some(EnvRoute(country))) => Ok(("env", country, "environment")),
         (_, None, None)
             if world.default.is_none()
                 && environment.is_none()
@@ -139,7 +143,7 @@ fn reference(world: &World, named: Option<&str>) -> Choice {
         Err(RouteError::NoEligibleRoute) => {
             let first = match world.default {
                 Some(default) => world.routes.iter().find(|&&(id, _)| id == default).copied(),
-                None => world.environment.map(|country| ("env", country)),
+                None => world.environment.map(|EnvRoute(country)| ("env", country)),
             };
             match first.and_then(|(id, country)| refused(world, id, country)) {
                 Some(refusal) => Err(refusal),
@@ -182,7 +186,7 @@ fn sim_select_for_matches_the_reference_for_every_seed() -> TestResult {
         if let Some(code) = world.rule {
             settings.insert("LARRY_RESIDENCY", code.to_owned());
         }
-        if let Some(country) = world.environment {
+        if let Some(EnvRoute(country)) = world.environment {
             environment_route(&mut settings);
             if let Some(code) = country {
                 settings.insert("LARRY_MODEL_RESIDENCY", code.to_owned());

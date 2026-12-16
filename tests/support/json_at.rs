@@ -56,7 +56,9 @@ impl At for Value {
                     Ok(position) => items.get(position)?,
                     Err(_not_an_index) => return None,
                 },
-                _ => return None,
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | _ => {
+                    return None;
+                }
             };
         }
         Some(node)

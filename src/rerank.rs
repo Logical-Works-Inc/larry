@@ -206,7 +206,20 @@ impl std::error::Error for RerankError {
             Self::Json(ref cause) => Some(cause),
             Self::Io(ref cause) | Self::ReceiptPath(Some(ref cause)) => Some(cause),
             Self::EngineFault { ref cause, .. } => Some(&**cause),
-            _ => None,
+            Self::Usage(_)
+            | Self::Argument(_)
+            | Self::Query
+            | Self::InputTooLarge
+            | Self::Count
+            | Self::NotObject
+            | Self::Fields
+            | Self::TextTooLarge
+            | Self::Duplicate
+            | Self::Bounds
+            | Self::ReceiptPath(_)
+            | Self::Timeout(_)
+            | Self::Engine(_)
+            | Self::Pin => None,
         }
     }
 }

@@ -168,10 +168,8 @@ fn link_or_error(
             Ok(None)
         }
         Ok(_) => Err(cause),
-        Err(stat) => match stat.kind() {
-            io::ErrorKind::NotFound => Ok(None),
-            _ => Err(stat),
-        },
+        Err(stat) if stat.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(stat) => Err(stat),
     }
 }
 

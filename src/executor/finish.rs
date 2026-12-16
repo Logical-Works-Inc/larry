@@ -412,10 +412,10 @@ fn top_level(tokens: &[Tok]) -> impl Iterator<Item = (usize, &Tok)> {
     let mut depth: usize = 0;
     tokens.iter().enumerate().filter(move |&(_, tok)| {
         let outside = depth == 0;
-        match *tok {
-            Tok::Open => depth = depth.saturating_add(1),
-            Tok::Close => depth = depth.saturating_sub(1),
-            _ => {}
+        if *tok == Tok::Open {
+            depth = depth.saturating_add(1);
+        } else if *tok == Tok::Close {
+            depth = depth.saturating_sub(1);
         }
         outside
     })
@@ -439,10 +439,12 @@ fn last_element(tokens: &[Tok]) -> (Option<Join>, &[Tok]) {
     });
     match cut {
         Some((at, tok)) => {
-            let join = match *tok {
-                Tok::And => Join::And,
-                Tok::Or => Join::Or,
-                _ => Join::Seq,
+            let join = if *tok == Tok::And {
+                Join::And
+            } else if *tok == Tok::Or {
+                Join::Or
+            } else {
+                Join::Seq
             };
             (Some(join), after(tokens, at.saturating_add(1)))
         }
@@ -458,9 +460,10 @@ fn last_stage(element: &[Tok]) -> Option<&[Tok]> {
 
 /// The text of `tok` when it is a word.
 fn word(tok: &Tok) -> Option<&str> {
-    match *tok {
-        Tok::Word(ref text) => Some(text.as_str()),
-        _ => None,
+    if let Tok::Word(ref text) = *tok {
+        Some(text.as_str())
+    } else {
+        None
     }
 }
 

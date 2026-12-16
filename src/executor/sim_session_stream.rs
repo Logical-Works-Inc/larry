@@ -25,9 +25,10 @@ fn block(event: Option<&str>, data: &Value) -> String {
 /// An event block named `name` whose data is `members` with `type` set to that name, as
 /// the Messages and Responses streams send each event.
 fn typed(name: &str, members: Value) -> String {
-    let mut object = match members {
-        Value::Object(object) => object,
-        _ => Map::new(),
+    let mut object = if let Value::Object(object) = members {
+        object
+    } else {
+        Map::new()
     };
     object.insert(String::from("type"), json!(name));
     block(Some(name), &Value::Object(object))

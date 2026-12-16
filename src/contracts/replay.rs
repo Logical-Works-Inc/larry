@@ -364,7 +364,14 @@ fn refused_scope(required: &BTreeSet<Scope>, refusal: &KernelError) -> Option<Sc
                 .copied()
                 .find(|&scope| capability(scope) == *missing)
         }
-        _ => None,
+        KernelError::CredentialExpired { .. }
+        | KernelError::Conflict { .. }
+        | KernelError::DomainError { .. }
+        | KernelError::EffectIndeterminate { .. }
+        | KernelError::ActionNotDeclared { .. }
+        | KernelError::EffectUnsettled { .. }
+        | KernelError::EffectRefused { .. }
+        | _ => None,
     };
     named.or_else(|| required.iter().copied().next())
 }

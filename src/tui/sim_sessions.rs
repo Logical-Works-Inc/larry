@@ -324,9 +324,12 @@ fn notices(app: &mut App) -> Vec<String> {
     app.transcript()
         .entries()
         .iter()
-        .filter_map(|entry| match *entry {
-            Entry::Notice(_, ref text) => Some(text.clone()),
-            _ => None,
+        .filter_map(|entry| {
+            if let Entry::Notice(_, ref text) = *entry {
+                Some(text.clone())
+            } else {
+                None
+            }
         })
         .collect()
 }

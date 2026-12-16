@@ -399,7 +399,12 @@ fn a_malformed_200_body_is_a_malformed_error_and_is_not_retried() -> TestResult 
                 Fault::EmptyContent => {
                     matches!(outcome, Ok(ref reply) if reply.content().is_empty())
                 }
-                _ => {
+                Fault::Delay
+                | Fault::RateLimit { .. }
+                | Fault::ServerError { .. }
+                | Fault::PaddedDone
+                | Fault::HostileRefusal { .. }
+                | Fault::Finish { .. } => {
                     matches!(outcome, Err(ModelError::Unfinished { ref reason }) if reason == "length")
                 }
             };

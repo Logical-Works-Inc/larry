@@ -222,7 +222,21 @@ fn generate(rng: &mut Rng, fault: Fault, per_shard: usize, max_shards: usize) ->
         }
         Fault::TimeoutOneSide => first(&mut run.arm, "Timeout"),
         Fault::UnknownSummary => first(&mut run.x86, "Weird"),
-        _ => {}
+        Fault::None
+        | Fault::DropOutcome
+        | Fault::ForeignOutcome
+        | Fault::MissingArtifact
+        | Fault::UnknownArtifact
+        | Fault::ExtraFile
+        | Fault::Malformed
+        | Fault::Oversize
+        | Fault::Symlink
+        | Fault::ScenarioShape
+        | Fault::ShardFailed
+        | Fault::ShardMissing
+        | Fault::PlanFailed
+        | Fault::PlanMalformed
+        | Fault::Settings => {}
     }
     Ok(run)
 }

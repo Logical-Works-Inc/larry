@@ -343,10 +343,12 @@ fn sim_each_kept_entry_of_a_start_is_one_event() -> TestResult {
                 Some(state_dir.as_path()),
                 "seed {seed}: the state directory is named"
             );
-            told.push(match event.fault {
-                Fault::SweepKept { entry, .. } => ("sweep", entry),
-                Fault::RecoveryKept { entry, .. } => ("recovery", entry),
-                other => return Err(format!("seed {seed}: {other:?}").into()),
+            told.push(if let Fault::SweepKept { entry, .. } = event.fault {
+                ("sweep", entry)
+            } else if let Fault::RecoveryKept { entry, .. } = event.fault {
+                ("recovery", entry)
+            } else {
+                return Err(format!("seed {seed}: {:?}", event.fault).into());
             });
         }
         told.sort();

@@ -152,7 +152,20 @@ impl Reading {
             Key::PageDown => self.top.saturating_add(self.window),
             Key::Home => 0,
             Key::End => last,
-            _ => return false,
+            Key::Char(_)
+            | Key::Enter
+            | Key::NewLine
+            | Key::Backspace
+            | Key::Delete
+            | Key::Left
+            | Key::Right
+            | Key::Tab
+            | Key::Esc
+            | Key::Interrupt
+            | Key::EndOfInput
+            | Key::KillStart
+            | Key::KillEnd
+            | Key::KillWord => return false,
         };
         self.top = top.min(last);
         true

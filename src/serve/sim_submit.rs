@@ -375,6 +375,7 @@ fn each_executor_refusal_has_its_status_and_a_host_fault_says_nothing() -> TestR
     let cases = [
         (ExecError::StillRunning, 409, "still_running"),
         (ExecError::Route(RouteError::NoRoute), 409, "no_route"),
+        (ExecError::Route(RouteError::BadUrl), 500, "host_fault"),
         (
             ExecError::PastCeiling {
                 what: "shell",

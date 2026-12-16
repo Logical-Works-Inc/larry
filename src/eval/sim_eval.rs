@@ -216,10 +216,10 @@ fn sim_eval_costs_match_wide_arithmetic_and_cards_keep_their_invariants() -> Tes
                 1 => Ending::Rejected,
                 _ => Ending::Refused(format!("refusal {index}")),
             };
-            let tokens = match ending {
-                Ending::Refused(_) => None,
-                _ if rng.below(10)? == 0 => None,
-                _ => Some(plain(rng.below(1 << 24)?, rng.below(1 << 20)?)),
+            let tokens = if matches!(ending, Ending::Refused(_)) || rng.below(10)? == 0 {
+                None
+            } else {
+                Some(plain(rng.below(1 << 24)?, rng.below(1 << 20)?))
             };
             if let Some(spent) = tokens {
                 let task_cost = reference_cost(spent.prompt, spent.completion, input, output)

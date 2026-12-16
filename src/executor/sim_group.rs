@@ -469,9 +469,11 @@ fn sim_an_abandoned_child_dies_before_its_group_exists() -> TestResult {
         .spawn()?;
     let pid = i32::try_from(child.id())?;
     let why = ExecError::Workspace(io::Error::other("why it was dropped"));
-    match abandon(&clock, &mut child, pid, why) {
-        ExecError::Workspace(cause) => assert_eq!(cause.to_string(), "why it was dropped"),
-        other => return Err(format!("expected the first refusal, got {other}").into()),
+    let refusal = abandon(&clock, &mut child, pid, why);
+    if let ExecError::Workspace(ref cause) = refusal {
+        assert_eq!(cause.to_string(), "why it was dropped");
+    } else {
+        return Err(format!("expected the first refusal, got {refusal}").into());
     }
     let status = child.try_wait()?.ok_or("the child was not reaped")?;
     assert_eq!(status.signal(), Some(KILLED), "killed, not outlived");

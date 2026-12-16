@@ -298,9 +298,12 @@ fn a_wait_whose_reads_keep_failing_names_the_last_cause() -> Result<(), Box<dyn 
 #[test]
 fn a_fifo_guard_releases_on_drop_and_disarms_after_release() -> Result<(), Box<dyn Error>> {
     let root = std::env::temp_dir().join("larry-fifo-guard");
-    std::fs::remove_dir_all(&root).or_else(|cause| match cause.kind() {
-        io::ErrorKind::NotFound => Ok(()),
-        _ => Err(cause),
+    std::fs::remove_dir_all(&root).or_else(|cause| {
+        if cause.kind() == io::ErrorKind::NotFound {
+            Ok(())
+        } else {
+            Err(cause)
+        }
     })?;
     let tree = root.join("probe").join("tree");
     std::fs::create_dir_all(&tree)?;
@@ -326,9 +329,12 @@ fn a_fifo_guard_releases_on_drop_and_disarms_after_release() -> Result<(), Box<d
             "a missing pipe is refused, not released"
         );
     }
-    std::fs::remove_dir_all(&root).or_else(|cause| match cause.kind() {
-        io::ErrorKind::NotFound => Ok(()),
-        _ => Err(cause),
+    std::fs::remove_dir_all(&root).or_else(|cause| {
+        if cause.kind() == io::ErrorKind::NotFound {
+            Ok(())
+        } else {
+            Err(cause)
+        }
     })?;
     Ok(())
 }

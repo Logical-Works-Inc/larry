@@ -71,7 +71,19 @@ fn refused(cause: &AppError) -> ServeError {
     match *cause {
         AppError::Tls { refusal } => ServeError::TlsRefused { refusal },
         // `Tls::from_pem` answers only `Tls`; a future other cause is still a refusal.
-        _ => ServeError::TlsRefused {
+        AppError::BadName { .. }
+        | AppError::TooMany { .. }
+        | AppError::PlanTooLarge { .. }
+        | AppError::MalformedPlan { .. }
+        | AppError::DuplicateRoute { .. }
+        | AppError::MissingCaps { .. }
+        | AppError::NoAuthenticator { .. }
+        | AppError::BadBudget
+        | AppError::BadLimits
+        | AppError::Spawn { .. }
+        | AppError::ServeIo { .. }
+        | AppError::Closed
+        | _ => ServeError::TlsRefused {
             refusal: TlsRefusal::Unusable,
         },
     }

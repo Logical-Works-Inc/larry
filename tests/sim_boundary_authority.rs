@@ -428,11 +428,14 @@ fn intent_bytes(journal: &Journal) -> Outcome<usize> {
     journal
         .entries()
         .iter()
-        .find_map(|entry| match *entry {
-            JournalEntry::Event(ref event) if event.kind() == EventKind::EffectIntentRecorded => {
+        .find_map(|entry| {
+            if let JournalEntry::Event(ref event) = *entry
+                && event.kind() == EventKind::EffectIntentRecorded
+            {
                 Some(event.payload().len())
+            } else {
+                None
             }
-            _ => None,
         })
         .ok_or_else(|| "no intent is recorded".into())
 }

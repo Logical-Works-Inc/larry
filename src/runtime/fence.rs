@@ -259,7 +259,16 @@ fn refused(error: &BrokerError) -> FenceError {
         BrokerError::Exhausted { .. } => FenceError::EpochExhausted,
         BrokerError::RevocationsFull { limit, .. } => FenceError::RevocationsFull { limit },
         BrokerError::Closed { .. } => FenceError::Closed,
-        _ => FenceError::Broker {
+        BrokerError::AlreadyRegistered { .. }
+        | BrokerError::UnknownEnvironment { .. }
+        | BrokerError::Superseded { .. }
+        | BrokerError::NeverIssued { .. }
+        | BrokerError::Revoked { .. }
+        | BrokerError::OfflineExposureExhausted { .. }
+        | BrokerError::ForeignEnvironment { .. }
+        | BrokerError::NothingToAdopt { .. }
+        | BrokerError::Journal(_)
+        | _ => FenceError::Broker {
             cause: error.to_string(),
         },
     }
@@ -283,7 +292,14 @@ fn fenced(error: &BrokerError, intent: &EffectIntent) -> FenceRefusal {
             FenceRefusal::OfflineExposureExhausted { bound }
         }
         BrokerError::Closed { .. } => FenceRefusal::Closed,
-        _ => FenceRefusal::Broker {
+        BrokerError::AlreadyRegistered { .. }
+        | BrokerError::UnknownEnvironment { .. }
+        | BrokerError::RevocationsFull { .. }
+        | BrokerError::ForeignEnvironment { .. }
+        | BrokerError::NothingToAdopt { .. }
+        | BrokerError::Journal(_)
+        | BrokerError::Exhausted { .. }
+        | _ => FenceRefusal::Broker {
             cause: error.to_string(),
         },
     }

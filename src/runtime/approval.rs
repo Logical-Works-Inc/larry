@@ -252,7 +252,7 @@ pub(super) fn run_of(command: &Command) -> Option<Result<RunId, RuntimeError>> {
                 .map(|answer| answer.subject.run)
                 .map_err(RuntimeError::from),
         ),
-        _ => None,
+        CommandKind::Submit | CommandKind::Steer | CommandKind::Cancel => None,
     }
 }
 
@@ -327,7 +327,8 @@ impl Asked {
 pub(super) struct Book {
     /// Questions in identity order, retained for exact answer validation.
     asked: BTreeMap<CommandId, Asked>,
-    /// All subject identities, including settled questions, for O(log n) binding.
+    /// All subject identities, including settled questions, so a second question for one
+    /// effect is refused.
     by_subject: BTreeMap<QuestionKey, CommandId>,
     /// Only questions that can still hold work, keyed by tenant, run and operation.
     pending: BTreeMap<QuestionKey, CommandId>,
@@ -403,7 +404,7 @@ impl Book {
                     self.pending.remove(&key);
                 }
             }
-            _ => {}
+            CommandKind::Submit | CommandKind::Steer | CommandKind::Cancel => {}
         }
         Ok(())
     }
@@ -666,7 +667,11 @@ where
             {
                 Ok(())
             }
-            _ => Err(DenialReason::NotApproved),
+            QuestionStatus::Pending
+            | QuestionStatus::Approved(_)
+            | QuestionStatus::Rejected
+            | QuestionStatus::TimedOut
+            | QuestionStatus::Cancelled => Err(DenialReason::NotApproved),
         }
     }
 
