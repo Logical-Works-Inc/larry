@@ -477,3 +477,7 @@ fn a_start_with_leftovers_prints_its_percentiles() -> TestResult {
     }
     Ok(())
 }
+
+/// The percentile and the resident set the performance tests read (larry#903).
+#[path = "sim_stats.rs"]
+mod stats_sim;

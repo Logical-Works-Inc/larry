@@ -17,9 +17,10 @@ use std::time::{Duration, Instant};
 use lgwks_bot::kernel::clock::Clock;
 
 use super::ExecError;
-use super::confine::{Confine, SETSID, installed};
+use super::confine::{Confine, SETSID};
 use super::ledger::Ledger;
 use super::rlimit::{self, CommandLimits, Which};
+use super::system_tool::installed;
 
 // A command's own process group is what a timeout or a cancel kills; a target without
 // one has no safe way to run it, so the build refuses rather than run it ungrouped.

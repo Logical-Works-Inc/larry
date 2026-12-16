@@ -17,8 +17,8 @@ use lgwks_std::process::{ProcessIdentity, identify_process};
 
 use super::{ExecError, Ledger, abandon, spawn_failure};
 use crate::executor::cgroup::{self, Admitted};
-use crate::executor::confine::installed;
 use crate::executor::rlimit::{CommandLimits, holds_space_and_time};
+use crate::executor::system_tool::installed;
 
 /// dash hands the command the environment it was given, on Linux and macOS alike.
 const DASH: &str = "dash";

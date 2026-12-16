@@ -41,6 +41,7 @@ use lgwks_macros::Error;
 
 use super::ExecError;
 use super::run::clip;
+use super::system_tool::installed;
 
 /// The seccomp filter that closes the network on Linux.
 #[path = "netfilter.rs"]
@@ -317,37 +318,6 @@ fn supported_with(platform: Platform, present: &dyn Fn(&str) -> bool) -> Result<
 /// is [`installed`].
 pub(crate) fn supported(platform: Platform) -> Result<(), ConfineError> {
     supported_with(platform, &|tool| installed(tool).is_some())
-}
-
-/// The system tool `tool` as Larry runs it: the first file of that name in a [`system_owned`]
-/// directory of Larry's own `PATH`, as text.
-pub(super) fn installed(tool: &str) -> Option<String> {
-    installed_on(tool, &std::env::var_os("PATH")?)
-}
-
-/// The first [`system_owned`] file named `tool` in a [`system_owned`] absolute entry of `path`. A
-/// relative entry resolves inside the model's tree and a user-writable one could hold a planted
-/// tool, so both are skipped, as is an entry whose owner cannot be read and a path that is not
-/// UTF-8, which no argv word can hold.
-fn installed_on(tool: &str, path: &OsStr) -> Option<String> {
-    std::env::split_paths(path)
-        .filter(|entry| entry.is_absolute() && matches!(system_owned(entry), Ok(true)))
-        .map(|entry| entry.join(tool))
-        .filter(|candidate| candidate.is_file() && matches!(system_owned(candidate), Ok(true)))
-        .find_map(|candidate| candidate.to_str().map(str::to_owned))
-}
-
-/// Whether root owns `path` and no one else may write it, as with the system's own `/usr/bin`.
-#[cfg(unix)]
-fn system_owned(path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::MetadataExt as _;
-    std::fs::metadata(path).map(|meta| meta.uid() == 0 && meta.mode() & 0o022 == 0)
-}
-
-/// No path is system owned where Larry cannot read an owner, so nothing is trusted.
-#[cfg(not(unix))]
-fn system_owned(_path: &Path) -> io::Result<bool> {
-    Ok(false)
 }
 
 /// `path` as the UTF-8 text a profile and a rule carry.

@@ -15,12 +15,13 @@ use std::time::Duration;
 use lgwks_std::seeded::Seeded;
 
 use super::{
-    Confine, ConfineError, FILTER_FILE, Platform, Reach, SANDBOX_EXEC, SETPRIV, SETSID, installed,
-    installed_on, netfilter, opted_out, supported, supported_with, text,
+    Confine, ConfineError, FILTER_FILE, Platform, Reach, SANDBOX_EXEC, SETPRIV, SETSID, netfilter,
+    opted_out, supported, supported_with, text,
 };
 use crate::executor::rlimit::CommandLimits;
 use crate::executor::run::{Place, RunHooks, run_command};
 use crate::executor::sim_tree::{Scratch, path_env, scratch, tree_digest};
+use crate::executor::system_tool::{installed, installed_on};
 use crate::executor::{ExecError, Ledger};
 use crate::json_at::At;
 use crate::sim_error::SimError;
@@ -734,3 +735,8 @@ mod faults;
 /// (larry#1032).
 #[path = "sim_confine_path.rs"]
 mod path;
+
+/// Which `PATH` entry Larry believes: noise is inert, a link or a data file is no tool, and a
+/// missing wrapper is a typed refusal (larry#1032).
+#[path = "sim_confine_trust.rs"]
+mod trust;
