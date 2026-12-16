@@ -7,8 +7,8 @@ use std::num::TryFromIntError;
 
 use lgwks_macros::Error;
 
-use crate::eval::{peak_rss_kib, percentile};
 use crate::executor::MAX_INSTRUCTION_BYTES;
+use crate::stats::{peak_rss_kib, percentile};
 use crate::tui::app::{App, MAX_ENTRIES};
 use crate::tui::cells::{Entry, Header, wrap_count};
 

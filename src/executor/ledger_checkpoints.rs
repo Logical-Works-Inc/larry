@@ -2,7 +2,7 @@
 //! tenant and session, rewritten before every step, holding the step count, the copy's base
 //! commit, the copy's git tree, and the session's whole state as JSON (its conversation, pinned
 //! facts and the records of every step). A tenant holds at most [`MAX_CHECKPOINTS`] rows, and a
-//! new session past that lets the tenant's oldest row go, in the same transaction. Every read
+//! new session past that lets the tenant's oldest row go. Every read
 //! and write names the exact tenant. A child module so the connection stays private.
 
 use lgwks_deps::storefront::rusqlite::{self, OptionalExtension as _};
@@ -70,7 +70,7 @@ pub(in crate::executor) enum CheckpointError {
 
 impl Ledger {
     /// Writes `row` as its session's checkpoint, after letting the tenant's oldest other rows go
-    /// so it holds at most `bound`, in one transaction. A state past `max_bytes` writes nothing.
+    /// so it holds at most `bound`. A state past `max_bytes` writes nothing.
     pub(in crate::executor) fn checkpoint_save(
         &self,
         row: &Checkpoint<'_>,

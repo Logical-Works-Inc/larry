@@ -113,8 +113,7 @@ fn every_hosted_lane_runs_its_tests_even_when_the_nextest_install_hangs() -> Che
         "cargo test --locked -p lgwks_larry --test e2e_journey",
     )?;
     // The test lane hung in the same download on PR #165's second run. Its
-    // nextest line is the one `cargo local-ci` runs (governance_journey's
-    // ci_runs_the_test_lane_local_ci_runs).
+    // nextest line is the one every local gate run uses.
     let ci = workflow("ci.yml")?;
     assert_lane(
         &ci,
@@ -535,12 +534,12 @@ fn the_advisory_job_checks_the_lockfile_on_every_pull_request() -> Check {
     Ok(())
 }
 
-/// docs-check builds its binary unoptimised inside its 5 minute bound. Source: PR #968, whose cold
+/// docs-check builds its gate tests unoptimised inside its 5 minute bound. Source: PR #968, whose cold
 /// hosted build took 2:55 in one run and 4:16 in the next, and the second was cancelled at 5:00;
-/// Cargo `--config` overrides of `profile.dev`. Requirement: the binary that only runs the
-/// governance checks is built at opt-level 0 for the crate and every dependency, and the bound holds.
+/// Cargo `--config` overrides of `profile.dev`. Requirement: the tests that only run the
+/// governance checks are built at opt-level 0 for the crate and every dependency, and the bound holds.
 #[test]
-fn docs_check_builds_its_binary_unoptimised_within_its_bound() -> Check {
+fn docs_check_builds_its_gates_unoptimised_within_its_bound() -> Check {
     let text = workflow("governance.yml")?;
     let docs = job(&text, "docs-check")?;
     assert!(
@@ -549,9 +548,9 @@ fn docs_check_builds_its_binary_unoptimised_within_its_bound() -> Check {
     );
     assert!(
         docs.contains(
-            "run: cargo build --locked --bin larry --config 'profile.dev.opt-level=0' --config 'profile.dev.package.\"*\".opt-level=0'\n"
+            "run: cargo test --locked --test repository_gates --config 'profile.dev.opt-level=0' --config 'profile.dev.package.\"*\".opt-level=0'\n"
         ),
-        "optimising a binary that runs 0 s checks only costs codegen time"
+        "optimising gates that run in 0 s only costs codegen time"
     );
     Ok(())
 }

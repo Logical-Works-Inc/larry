@@ -59,8 +59,9 @@ jobs:
         with:
           shared-key: rerank-lint-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Lint the binary with the feature on, so the gated path never rots unbuilt.
-      - run: cargo clippy --locked --features rerank --bin larry-rerank -- -D warnings
+      # Lint the library and its tests with the feature on, so the gated path never
+      # rots unbuilt. The reranker has no binary of its own (larry#903).
+      - run: cargo clippy --locked --features rerank --lib --tests -- -D warnings
 
   # The test half of the old `rust` lane: the workspace suite AGENTS.md
   # declares and `cargo local-ci` runs (larry#154).

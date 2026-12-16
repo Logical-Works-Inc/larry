@@ -78,7 +78,7 @@ impl Ledger {
     }
 
     /// Renames what an old binary filed under its path-derived tenant onto the
-    /// stored one, each family whole in one immediate transaction, and only onto
+    /// stored one, each family whole, and only onto
     /// a tenant that holds no row of it: a row filed under the stored tenant
     /// since is the newer answer, so the old rows stay, read by nobody. An open
     /// with nothing to move writes nothing (larry#805).

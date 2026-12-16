@@ -9,7 +9,6 @@
 //! none may raise; and while it is held, it joins its cgroup (`cgroup`).
 
 use std::io::{self, Write as _};
-use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 use lgwks_bot::kernel::clock::Clock;
@@ -18,13 +17,14 @@ use lgwks_std::process::{ProcessIdentity, identify_process};
 
 use super::{ExecError, Ledger, abandon, spawn_failure};
 use crate::executor::cgroup::{self, Admitted};
+use crate::executor::confine::installed;
 use crate::executor::rlimit::{CommandLimits, holds_space_and_time};
 
 /// dash hands the command the environment it was given, on Linux and macOS alike.
-const DASH: &str = "/bin/dash";
+const DASH: &str = "dash";
 
 /// The shell that is the gate on a host without dash.
-const SH: &str = "/bin/sh";
+const SH: &str = "sh";
 
 /// Reads the release word, sets the six limit words of `CommandLimits::gate_words` and only
 /// then becomes what it was held to run. End of file, a torn word or any other word runs
@@ -52,9 +52,19 @@ const NAME: &str = "larry-gate";
 const RELEASE: &[u8] = b"go\n";
 
 /// The command that runs `launch` held behind the gate, under `limits` once released. Its
-/// standard input is the gate; `keeps_input` hands the rest of that pipe to what is launched.
-pub(super) fn held(launch: &[String], keeps_input: bool, limits: CommandLimits) -> Command {
-    let shell = if Path::new(DASH).is_file() { DASH } else { SH };
+/// standard input is the gate; `keeps_input` hands the rest of that pipe to what is launched. The
+/// gate shell is dash, else sh, as [`installed`]; with neither the command does not start.
+pub(super) fn held(
+    launch: &[String],
+    keeps_input: bool,
+    limits: CommandLimits,
+) -> io::Result<Command> {
+    let Some(shell) = installed(DASH).or_else(|| installed(SH)) else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "no system dash or sh to gate the command",
+        ));
+    };
     let rest = if keeps_input { "" } else { NO_INPUT };
     let mut command = Command::new(shell);
     command
@@ -62,7 +72,7 @@ pub(super) fn held(launch: &[String], keeps_input: bool, limits: CommandLimits) 
         .args(limits.gate_words(holds_space_and_time()))
         .args(launch)
         .stdin(Stdio::piped());
-    command
+    Ok(command)
 }
 
 /// Lets the held `child` run and returns the gate's pipe, which closes when dropped.

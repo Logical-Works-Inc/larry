@@ -20,12 +20,12 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::num::{IntErrorKind, ParseIntError};
 use std::path::{Path, PathBuf};
-use std::process::Output;
 
 use lgwks_larry::mutants::run;
 use lgwks_std::json;
 use mutants_case::{
-    Check, Run, child, judge, link, mutant, no_mutants, published, read, write_honest,
+    Check, Judged, Run, judge, judge_arguments, judge_named, link, mutant, no_mutants, published,
+    read, write_honest,
 };
 use temp_dir::TempDir;
 
@@ -40,7 +40,7 @@ fn sized_run(count: usize, per_shard: usize, max_shards: usize, summary: &'stati
 }
 
 /// Judges a fresh tree of `run` with the file at `relative` replaced by `text`.
-fn judge_with(run: &Run, settings: &str, relative: &str, text: &str) -> Check<Output> {
+fn judge_with(run: &Run, settings: &str, relative: &str, text: &str) -> Check<Judged> {
     let dir = TempDir::new()?;
     let path = write_honest(&dir, run, settings)?;
     fs::write(dir.join(relative), text)?;
@@ -48,7 +48,7 @@ fn judge_with(run: &Run, settings: &str, relative: &str, text: &str) -> Check<Ou
 }
 
 /// The refusal `output` prints names `words` and fails the lane closed.
-fn refused(output: &Output, words: &str, what: &str) -> Check {
+fn refused(output: &Judged, words: &str, what: &str) -> Check {
     let stderr = String::from_utf8_lossy(&output.stderr);
     if output.status.code() == Some(1) && stderr.contains(words) && stderr.contains("(fail closed)")
     {
@@ -451,16 +451,18 @@ fn a_bare_settings_name_reads_beside_the_working_tree_and_a_path_with_no_file_is
     let settings = read(".github/workflows/mutants.yml")?;
     let dir = TempDir::new()?;
     write_honest(&dir, &no_mutants(), &settings)?;
-    let run = |name: &str| -> Check<Output> {
-        Ok(child(&[
-            "mutants".as_ref(),
-            "verdict".as_ref(),
-            name.as_ref(),
-            "artifacts".as_ref(),
-            "jobs.json".as_ref(),
-        ])
-        .current_dir(dir.path())
-        .output()?)
+    let run = |name: &str| -> std::io::Result<Judged> {
+        let previous = std::env::current_dir()?;
+        std::env::set_current_dir(dir.path())?;
+        let args = [
+            OsString::from("verdict"),
+            OsString::from(name),
+            OsString::from("artifacts"),
+            OsString::from("jobs.json"),
+        ];
+        let judged = judge_arguments(&args);
+        std::env::set_current_dir(previous)?;
+        Ok(judged)
     };
     let output = run("settings.yml")?;
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -661,9 +663,27 @@ fn an_unlistable_artifact_tree_is_refused_with_the_permission_cause() -> Check {
     Ok(())
 }
 
+/// A source that does not name a repository and a run number fails closed, never reaching a
+/// command line (CWE-78, CWE-88; ADR 0098, larry#387, larry#903).
+#[test]
+fn an_unnamed_source_is_a_fail_closed_refusal() -> Check {
+    let settings = read(".github/workflows/mutants.yml")?;
+    let dir = TempDir::new()?;
+    let path = write_honest(&dir, &no_mutants(), &settings)?;
+    let output = judge_named(&path, &dir, "o/r", "7; true", Path::new("/bin/false"));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.code() == Some(1)
+            && stderr.contains("REPO or RUN_ID does not name a judged run")
+            && stderr.contains("(fail closed)"),
+        "an unnamed source fails closed: {stderr}"
+    );
+    Ok(())
+}
+
 /// A report nobody can read is a typed refusal, never an unwritten pass (CWE-391; ADR 0098,
-/// larry#387): the shipped binary writes into a pipe whose reader is already gone, so a run
-/// that would pass exits 1 naming the report it could not write.
+/// larry#387): a writer whose reader is already gone refuses the verdict with the report it
+/// could not write. The library call takes the broken writer directly.
 #[test]
 fn an_unwritable_report_is_a_typed_refusal() -> Check {
     let settings = read(".github/workflows/mutants.yml")?;
@@ -672,24 +692,15 @@ fn an_unwritable_report_is_a_typed_refusal() -> Check {
     let dir = TempDir::new()?;
     let one = sized_run(1, per_shard, max_shards, "CaughtMutant");
     let path = write_honest(&dir, &one, &settings)?;
-    let (reader, writer) = std::io::pipe()?;
-    drop(reader);
-    let artifacts = dir.join("artifacts");
-    let jobs = dir.join("jobs.json");
-    let output = child(&[
-        "mutants".as_ref(),
-        "verdict".as_ref(),
-        path.as_os_str(),
-        artifacts.as_os_str(),
-        jobs.as_os_str(),
-    ])
-    .stdout(writer)
-    .stderr(std::process::Stdio::piped())
-    .spawn()?
-    .wait_with_output()?;
-    refused(
-        &output,
+    let mut closed = Failing {
+        write: Some(ErrorKind::BrokenPipe),
+        flush: None,
+    };
+    refuses_with(
+        dir.path(),
+        &path,
+        &mut closed,
         "the report cannot be written",
-        "a closed report pipe",
+        &Cause::Io(ErrorKind::BrokenPipe),
     )
 }

@@ -5,14 +5,14 @@ description: The Product rules of INVARIANTS.md, part 1 of 2, one rule per line.
 resource: /docs/invariants/08-product-1.md
 tags: [larry, invariants]
 generated: {by: claude-code, at: 2026-12-02}
-verified: {by: claude-code, method: rules moved from INVARIANTS.md word for word, larry#871}
+verified: none
+reviewed: {by: claude-code, method: rules moved from INVARIANTS.md word for word, larry#871}
 status: public-alpha
 stale_after: 2026-12-16
 sources: [/INVARIANTS.md, larry#871]
 ---
 
 # Larry invariants: Product, part 1 of 2
-
 - Model transport is fail-closed: a route uses HTTPS unless its host is exactly loopback (`localhost`, `localhost.`, a quad in `127.0.0.0/8` or `[::1]`, each with nothing or a port number after it), decided by the one `model::route_transport::is_loopback`,
   - and a pre-rule non-loopback plaintext row stays listable and removable while `resolve` refuses it typed. Why: a bearer key and a request body must not leave over plaintext, and a suffix, a short quad, an unbracketed literal or text after a bracket read as loopback sends both (larry#531, larry#588, ADR 0134). Test:
   - `model::route::sim_route::sim_plaintext_non_loopback_is_refused_before_send`, `model::route_transport::tests::loopback_refuses_every_non_loopback_host`, `tests/legacy_route_journey.rs` (`a_legacy_plaintext_route_lists_and_removes_but_resolution_refuses`, `an_unbracketed_loopback_literal_is_refused_plaintext`),
@@ -32,7 +32,7 @@ sources: [/INVARIANTS.md, larry#871]
   - and the next start reaps its group and recovers its journal. Why: the alternate screen froze until the call in flight returned (larry#522, ADR 0157). Test: `tui::sim_tui::worker_panics` (`finish_returns_before_blocked_job_is_released`, `sim_a_session_left_behind_is_never_waited_for_twice`, `sim_quit_restores_the_screen_before_it_waits_on_the_session`),
   - `model::exchange::sim` (`sim_a_cancel_answers_while_the_gateway_holds_the_reply`, `sim_a_call_cancelled_in_flight_is_counted_against_the_budget`), `executor::session::sim_run` (`sim_a_call_is_interrupted_exactly_when_the_session_is_cancelled`), `tests/e2e_journey/quit.rs` (`tui_journey_quit_mid_command_returns_the_prompt_and_leaves_no_child`,
   - `tui_journey_quit_mid_model_call_returns_the_prompt`).
-- Synthetic data stays visibly DEMO and orchestration is never simulated; the driver's frames equal the library's for any command stream. Why: a demo must not become evidence (larry#147). Test: `tests/demo.rs`, `tests/demo_journey.rs` (`sim_driver_frames_match_the_library_for_every_seed`, `sim_a_kill_at_any_seeded_point_leaves_the_next_session_ready`).
+- Synthetic data stays visibly DEMO and orchestration is never simulated; the fixture domain's frames are its own and no driver binary ships. Why: a demo must not become evidence (larry#147), and a fixture driver is no consumer entry point (larry#903, ADR 0260). Test: `tests/demo.rs`.
 - Every subcommand `larry` dispatches appears in `larry help`, `larry --help` and `larry -h`, one line each with the `LARRY_*` variables it reads, rendered from the one `COMMANDS` table in `src/bin/larry.rs`, which also holds each row's handler, so dispatch is a lookup in that table and a word no row names is refused before anything runs;
   - each handler refuses arguments it does not take; more than 32 arguments is refused with a typed error naming the bound, never truncated (larry#338); a wrong-typed `acceptance` names its door's form (argv arrays such as `[["true"]]` for `larry exec`, shell command strings for `larry_submit_task`), `route add` errors carry one `route` word,
   - and every route refusal that names no field opens with `route: `. Why: a first-time user finds how to drive the binary, help cannot drift from the handlers, and a hand-typed list of arms beside the table was a second copy (larry#228, larry#295, ADR 0054, ADR 0065). Test: `tests/cli_help_journey.rs` (`help_lists_every_subcommand_with_its_env`,

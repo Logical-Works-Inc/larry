@@ -15,8 +15,8 @@ use std::time::Duration;
 use lgwks_std::seeded::Seeded;
 
 use super::{
-    Confine, ConfineError, FILTER_FILE, Platform, Reach, SANDBOX_EXEC, SETPRIV, SETSID, netfilter,
-    opted_out, supported, supported_with, text,
+    Confine, ConfineError, FILTER_FILE, Platform, Reach, SANDBOX_EXEC, SETPRIV, SETSID, installed,
+    installed_on, netfilter, opted_out, supported, supported_with, text,
 };
 use crate::executor::rlimit::CommandLimits;
 use crate::executor::run::{Place, RunHooks, run_command};
@@ -340,6 +340,7 @@ fn sim_confine_each_refusal_gets_its_exact_variant() -> TestResult {
             tree: tree.clone(),
             scratch: tmp.clone(),
             prefix,
+            tools: &[],
         };
         match broken.probe(&path) {
             Err(ConfineError::Probe { detail }) => {
@@ -728,3 +729,8 @@ mod walk;
 /// Filesystem faults under the profile and the probe (larry#635).
 #[path = "sim_confine_faults.rs"]
 mod faults;
+
+/// Where a wrapper comes from: only a `PATH` directory root owns and only root may write
+/// (larry#1032).
+#[path = "sim_confine_path.rs"]
+mod path;

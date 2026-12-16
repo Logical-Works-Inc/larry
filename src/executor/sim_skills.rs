@@ -17,7 +17,7 @@ use super::{
 };
 use crate::executor::sim_gateway::{Reply, Scripted, StubGateway, TestResult};
 use crate::executor::sim_tree::scratch;
-use crate::executor::{Isolation, Ledger, SessionDoor, Settings, digest_hex, run_session};
+use crate::executor::{Isolation, Ledger, Settings, digest_hex, run_session};
 use crate::json_at::At;
 use crate::sim_error::SimError;
 
@@ -463,7 +463,6 @@ fn sim_a_session_sends_its_skills_and_names_them_in_the_report() -> TestResult {
                 &settings,
                 Isolation::Host,
                 &mut observer,
-                SessionDoor::Tenant,
             )?)
         })?;
         let request = requests.first().ok_or("one request")?.to_string();

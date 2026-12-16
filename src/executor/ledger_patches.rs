@@ -1,6 +1,6 @@
 //! The undo records of the patches sessions are writing (larry#640): one
 //! `patch_writes` row per patch and one `patch_files` row per file it changes
-//! and per folder it makes, written in one transaction before the first byte and
+//! and per folder it makes, written before the first byte and
 //! deleted once the last write has landed. The ledger owns the SQL and the row
 //! shape; [`crate::executor::patch::undo`] owns what a record means.
 

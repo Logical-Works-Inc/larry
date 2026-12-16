@@ -58,7 +58,7 @@ const MAX_PROMPT_BYTES: usize = 8192;
 /// The first route price-table revision.
 pub(crate) const DEFAULT_PRICE_VERSION: u32 = 1;
 /// Highest price a route table may carry, in micro-dollars per million tokens:
-/// the same bound the eval price grammar enforces, so a stored rate and a
+/// the same bound the route price grammar enforces, so a stored rate and a
 /// `route price` rate answer to one ceiling.
 pub(crate) const MAX_PRICE_MICRO: u64 = 10_000_000_000;
 

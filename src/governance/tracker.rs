@@ -147,7 +147,7 @@ pub(crate) fn render(root: &Path) -> Result<String, TrackerError> {
     render_with(&data, &template)
 }
 
-/// Writes the rendered page atomically, a fresh temporary sibling then a rename over
+/// Writes the rendered page through a fresh temporary sibling then a rename over
 /// `index.html`, and returns its byte length. A failed write removes its temporary file.
 ///
 /// # Errors

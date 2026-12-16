@@ -41,29 +41,18 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// Every subcommand the binary dispatches, as its arms name them (larry#228).
 /// A new arm that help forgets fails `help_lists_every_subcommand_with_its_env`.
-const SUBCOMMANDS: [&str; 17] = [
-    "help",
-    "mcp",
-    "acp",
-    "model",
-    "exec",
-    "verify",
-    "key",
-    "route",
-    "limits",
-    "eval",
-    "governance",
-    "tracker",
-    "mascot",
-    "floor",
-    "withdraw",
-    "code",
-    "serve",
+const SUBCOMMANDS: [&str; 15] = [
+    "help", "mcp", "acp", "run", "model", "exec", "verify", "key", "route", "limits", "floor",
+    "withdraw", "task", "code", "serve",
 ];
+
+/// The repository's own gates are `cargo nextest` tests, not words a consumer runs
+/// (Director 2026-12-02, larry#903): help names none and the dispatcher refuses each.
+const REPOSITORY_GATES: [&str; 5] = ["eval", "governance", "tracker", "mascot", "mutants"];
 
 /// The `LARRY_*` variables a user must be able to find in help: one per command
 /// that reads one, and the two wildcards the executor and the routes use.
-const VARIABLES: [&str; 13] = [
+const VARIABLES: [&str; 11] = [
     "LARRY_STATE_DIR",
     "LARRY_POLICY",
     "LARRY_EXEC_TIMEOUT_MS",
@@ -74,8 +63,6 @@ const VARIABLES: [&str; 13] = [
     "LARRY_SERVE_ADDR",
     "LARRY_SERVE_TLS_CERT",
     "LARRY_SERVE_TLS_KEY",
-    "LARRY_EVAL_PRICE_IN",
-    "LARRY_EVAL_PRICE_OUT",
     "LARRY_KEY_*",
 ];
 
@@ -132,6 +119,28 @@ fn help_lists_every_subcommand_with_its_env() -> TestResult {
     Ok(())
 }
 
+/// The repository's gates are tests the suite runs, never subcommands a consumer
+/// reads (Director 2026-12-02, larry#903): `larry help` names none of them and
+/// each word is refused as unknown, with nothing on standard output.
+#[test]
+fn the_repository_gates_are_tests_not_commands() -> TestResult {
+    let help = spawn_larry_args(&["help"], &[], b"")?.wait_with_output()?;
+    let help = String::from_utf8(help.stdout)?;
+    let rows = help_rows(&help);
+    for word in REPOSITORY_GATES {
+        assert!(!rows.contains(&word), "help names no {word}: {help}");
+        let output = spawn_larry_args(&[word], &[], b"")?.wait_with_output()?;
+        assert_eq!(output.status.code(), Some(1), "{word} is not a command");
+        assert!(output.stdout.is_empty(), "{word} runs nothing");
+        assert!(
+            stderr_of(&output).contains("unknown arguments"),
+            "{word} is refused as unknown: {}",
+            stderr_of(&output)
+        );
+    }
+    Ok(())
+}
+
 /// Every door that runs a task reads the host's journal key, so bare `larry`
 /// and each of those words name the variable that moves it (larry#487).
 #[test]
@@ -143,7 +152,7 @@ fn help_names_the_journal_key_file_for_every_door_that_runs_a_task() -> TestResu
             .find(|line| line.trim_start().starts_with(opening))
             .is_some_and(|line| line.contains("LARRY_JOURNAL_KEY_FILE"))
     };
-    for opening in ["(env:", "mcp ", "acp ", "exec ", "eval "] {
+    for opening in ["(env:", "mcp ", "acp ", "exec ", "run "] {
         assert!(named(opening), "the {opening} line names the file: {help}");
     }
     for opening in ["model ", "verify ", "serve "] {
@@ -172,14 +181,13 @@ fn an_unknown_word_is_refused_and_names_help() -> TestResult {
 /// in the help table and that row's handler owns its arity (larry#295).
 #[test]
 fn a_listed_word_with_arguments_it_does_not_take_is_refused() -> TestResult {
-    let cases: [&[&str]; 9] = [
+    let cases: [&[&str]; 8] = [
         &["mcp", "--extra"],
         &["acp", "--extra"],
         &["model", "--extra"],
         &["exec", "--extra"],
         &["verify", "--extra"],
         &["key", "--extra"],
-        &["eval", "--extra"],
         &["serve", "--extra"],
         &["serve", "key", "t1", "--extra"],
     ];
@@ -244,12 +252,6 @@ fn route_usage_ends_with_one_newline() -> TestResult {
     const SYNOPSIS: &str = "usage: larry route add <id> --url <url> --model <model> --key-env <LARRY_KEY_NAME> --residency <CC> [--kind <openai-chat|anthropic-messages|openai-responses>] [--temperature <t>] [--request-bytes <n>] [--prompt <template>] [--describe <text>] [--default] | residency <CC,...> | residency --clear | price <id> --in <dollars> --out <dollars> | list [--json] | remove <id> | default <id> | resolve [<id>]";
     /// The refusal for arguments no row of the help table describes.
     const UNKNOWN: &str = "larry: unknown arguments; run `larry help` for every subcommand and its LARRY_* variables\n";
-    /// The shared `governance`/`tracker` usage refusal for `--bogus`.
-    const GOVERNANCE: &str = "usage: larry governance [--report] [--root DIR] | larry tracker [--check] [--root DIR] (got [\"--bogus\"])\n";
-    /// `larry mutants` with no judged run to read.
-    const MUTANTS: &str = "larry mutants verdict: usage: larry mutants verdict <settings> <artifacts> <jobs.json> (fail closed)\n";
-    /// `larry mascot --bogus`.
-    const MASCOT: &str = "usage: larry mascot [--preview] [--pet DIR] [--svg PATH] [--check [--root DIR]] (got [\"--bogus\"])\n";
 
     /// Runs `larry <words>` and asserts the exact refusal bytes: exit 1,
     /// nothing on stdout, `expected` on stderr.
@@ -304,16 +306,11 @@ fn route_usage_ends_with_one_newline() -> TestResult {
         vec!["exec", "--extra"],
         vec!["verify", "--extra"],
         vec!["key", "--extra"],
-        vec!["eval", "--extra"],
         vec!["serve", "--extra"],
         vec!["serve", "key", "t1", "--extra"],
     ] {
         check(&words, &[], UNKNOWN)?;
     }
-    check(&["governance", "--bogus"], &[], GOVERNANCE)?;
-    check(&["tracker", "--bogus"], &[], GOVERNANCE)?;
-    check(&["mutants"], &[], MUTANTS)?;
-    check(&["mascot", "--bogus"], &[], MASCOT)?;
     Ok(())
 }
 

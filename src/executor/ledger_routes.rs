@@ -7,7 +7,7 @@
 //! default, leaves the tenant with none; `set_default` moves the one flag in a
 //! single statement, so there is never a moment with two defaults or a default
 //! naming a route that is gone. Past the bound only `remove` writes: `put`,
-//! price and default check it in their own transaction and change nothing.
+//! price and default check it first and change nothing.
 //!
 //! A route's optional prompt template lives beside its row in `route_prompts`
 //! (larry#205), keyed by the same tenant and id.
@@ -170,8 +170,7 @@ impl Ledger {
 
     /// Stores `route` for `tenant`, replacing the fields the route names, and
     /// makes it the tenant's default when `make_default`. A replacement keeps
-    /// the default flag and the price table it found. One transaction, so a
-    /// crash leaves the route stored or not, and the default moved or not.
+    /// the default flag and the price table it found.
     ///
     /// # Errors
     ///
@@ -263,7 +262,7 @@ impl Ledger {
     /// validation (a key variable outside `LARRY_KEY_*` included) or a second
     /// default; [`ExecError::Sql`] otherwise.
     pub(crate) fn routes(&self, tenant: &str) -> Result<Table, ExecError> {
-        // One read transaction, so the bound, the rows and the prompts are one state.
+        // A deferred read, so the bound, the rows and the prompts are one state.
         let snapshot = Transaction::new_unchecked(&self.conn, TransactionBehavior::Deferred)
             .map_err(ExecError::Sql)?;
         let table = self.table(tenant)?;
@@ -387,7 +386,7 @@ impl Ledger {
         Ok(prompts)
     }
 
-    /// Removes `tenant`'s route `id` and its prompt in one transaction. A removed
+    /// Removes `tenant`'s route `id` and its prompt. A removed
     /// default leaves the tenant with none. It checks no bound: removing rows is
     /// how a person brings an overfull store back (larry#518).
     ///
