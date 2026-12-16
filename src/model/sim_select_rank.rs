@@ -4,7 +4,7 @@
 //! keyword or regex overlap is never the ranker (SD-2): the scores come from
 //! the `Scorer` the shipped `larry-rerank` runs, here a seeded stub, so the
 //! same table seals the same winner on every replay. (The pinned-ranker
-//! latency control lives in `select_latency.rs`: it reads the wall clock, so
+//! latency control lives in `select_latency_tests.rs`: it reads the wall clock, so
 //! it cannot live in a replay-identical sim.)
 //!
 //! Source: larry#202 (rank after filters, stable order, the rank/scores/pin

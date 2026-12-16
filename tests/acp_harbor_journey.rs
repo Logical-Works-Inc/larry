@@ -31,6 +31,8 @@ use json_at::At;
 mod acp_agent;
 #[path = "support/acp_session.rs"]
 mod acp_session;
+#[path = "support/deadline.rs"]
+mod deadline;
 use acp_session::{SESSION_POLICY, agent, scripted};
 #[path = "acp_harbor_journey/approval.rs"]
 mod approval;

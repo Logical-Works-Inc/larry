@@ -5,7 +5,8 @@ description: The Product rules of INVARIANTS.md, part 2 of 2, one rule per line.
 resource: /docs/invariants/09-product-2.md
 tags: [larry, invariants]
 generated: {by: claude-code, at: 2026-12-02}
-verified: {by: claude-code, method: rules moved from INVARIANTS.md word for word, larry#871}
+verified: none
+reviewed: {by: claude-code, method: rules moved from INVARIANTS.md word for word, larry#871}
 status: public-alpha
 stale_after: 2026-12-16
 sources: [/INVARIANTS.md, larry#871]

@@ -23,7 +23,7 @@ mod composing;
 #[path = "sim_paint.rs"]
 mod painting;
 
-#[path = "paint_latency.rs"]
+#[path = "paint_latency_tests.rs"]
 mod latency;
 
 /// Seeds each simulation runs.

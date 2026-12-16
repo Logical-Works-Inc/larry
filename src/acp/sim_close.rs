@@ -172,7 +172,7 @@ fn sim_acp_a_close_stops_the_running_prompt_and_every_queued_one() -> SimResult 
     let params = json!({"sessionId": "closing"});
     let reply = agent.close_session(&json!(4), params.as_object());
     assert_eq!(*reply.at("/result")?, json!({}), "an empty result");
-    let left: Vec<String> = locked(&book).keys().cloned().collect();
+    let left: Vec<String> = locked(&book)?.keys().cloned().collect();
     assert_eq!(left, ["other"], "the closed session left the book");
     Ok(())
 }
@@ -207,7 +207,7 @@ fn sim_acp_an_abandoned_session_keeps_its_slot_in_stream_order() -> SimResult {
         "the 17th session is refused: {reply}"
     );
     assert_eq!(
-        locked(&book).len(),
+        locked(&book)?.len(),
         BOUND,
         "every abandoned session keeps its slot"
     );

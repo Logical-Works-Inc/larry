@@ -28,9 +28,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Mutex;
 use std::sync::mpsc::{SendError, SyncSender, sync_channel};
-use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use lgwks_macros::Error;
@@ -42,6 +42,10 @@ use crate::executor::{
 use crate::faults::Faults;
 use crate::mcp::wire::{self, Envelope, Frame};
 
+/// The sessions the reader and the agent share, and its lock (larry#960).
+mod book;
+pub(crate) use book::Torn;
+use book::{Book, Entry, abandon_all, clear_finished, locked, mark};
 /// The `session/request_permission` ask (larry#507).
 mod permission;
 /// A running prompt's updates and its observer.
@@ -55,37 +59,6 @@ const MAX_SESSIONS: usize = 16;
 /// Most frames read ahead while a prompt runs.
 const INBOX: usize = 64;
 
-/// One session this process opened.
-#[derive(Debug)]
-struct Entry {
-    /// The directory every command runs in.
-    cwd: PathBuf,
-    /// How many `session/prompt` frames the reader has numbered for this session.
-    prompts: u64,
-    /// How many `session/prompt` frames the agent has started for this session.
-    /// Frames arrive in reader order, so a prompt's agent number is the reader's.
-    started: u64,
-    /// The prompt numbers a `session/cancel` followed. A cancel binds to the prompt
-    /// it follows, so a queued prompt never clears a running prompt's cancel
-    /// (larry#338).
-    cancelled: BTreeSet<u64>,
-    /// The client hung up or a reply could not be written: every prompt stops.
-    abandoned: bool,
-    /// The reader read a `session/close` for it: every prompt stops, and the agent's answer
-    /// removes the session from the book (larry#411).
-    closing: bool,
-    /// The permission ask the running prompt waits on; the reader answers it or,
-    /// by dropping it, cancels it (larry#507).
-    waiting: Option<permission::Waiting>,
-}
-
-impl Entry {
-    /// Whether prompt `prompt_no` must stop.
-    fn stops(&self, prompt_no: u64) -> bool {
-        self.abandoned || self.closing || self.cancelled.contains(&prompt_no)
-    }
-}
-
 /// What this process settled about its host as it started (larry#507).
 #[derive(Debug, Clone, Copy)]
 struct Host {
@@ -93,28 +66,6 @@ struct Host {
     isolation: Isolation,
     /// How long a permission ask waits for the client.
     wait: Duration,
-}
-
-/// What a frame the reader reads does to its session, in stream order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mark {
-    /// `session/prompt`: the session's next prompt number.
-    Prompt,
-    /// `session/cancel`: binds to the prompt it follows (larry#338).
-    Cancel,
-    /// `session/close`: stops every prompt of the session (larry#411).
-    Close,
-}
-
-/// The sessions, shared by the reader thread (which flags cancels) and the agent.
-type Book = Mutex<BTreeMap<String, Entry>>;
-
-/// Lock, recovering the map if a holder panicked: a flag is a plain bool.
-fn locked(book: &Book) -> MutexGuard<'_, BTreeMap<String, Entry>> {
-    match book.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
 }
 
 /// Serves ACP until the reader reaches end of input. The executor's settings are
@@ -322,112 +273,6 @@ fn read_loop<R: BufRead, L: Write>(
     }
 }
 
-/// Applies a frame's effect on a session's prompt numbers in stream order: a
-/// `session/prompt` takes the next number, and a `session/cancel` binds to the
-/// prompt it follows, so a queued prompt never clears a running one's cancel
-/// (larry#338). A response to a pending permission ask is handed to it, and
-/// only then is `true` answered: the frame is spent (larry#507).
-///
-/// # Errors
-///
-/// The acknowledgement line for a cancel could not be written to the log.
-fn mark<L: Write>(bytes: &[u8], book: &Book, log: &mut L) -> io::Result<bool> {
-    let Ok(frame) = wire::object(bytes) else {
-        return Ok(false);
-    };
-    let (kind, params) = match wire::envelope(&frame) {
-        Ok(Envelope::Notification {
-            method: "session/cancel",
-            params: Some(params),
-        }) => (Mark::Cancel, params),
-        Ok(Envelope::Request {
-            method: "session/prompt",
-            params: Some(params),
-            ..
-        }) => (Mark::Prompt, params),
-        Ok(Envelope::Request {
-            method: "session/close",
-            params: Some(params),
-            ..
-        }) => (Mark::Close, params),
-        Ok(Envelope::Response) => return answered(&frame, book, log),
-        _ => return Ok(false),
-    };
-    let Some(session) = params.get("sessionId").and_then(Value::as_str) else {
-        return Ok(false);
-    };
-    if let Some(entry) = locked(book).get_mut(session) {
-        match kind {
-            Mark::Cancel => {
-                entry.cancelled.insert(entry.prompts);
-                if entry
-                    .waiting
-                    .as_ref()
-                    .is_some_and(|waiting| waiting.prompt_no == entry.prompts)
-                {
-                    entry.waiting = None;
-                }
-            }
-            Mark::Prompt => entry.prompts = entry.prompts.saturating_add(1),
-            Mark::Close => {
-                entry.closing = true;
-                entry.waiting = None;
-            }
-        }
-    }
-    let requested = match kind {
-        Mark::Cancel => "cancel",
-        Mark::Close => "close",
-        Mark::Prompt => return Ok(false),
-    };
-    // The stop is recorded; the log line is the observable acknowledgement that it was
-    // read, and a failed write is reported.
-    writeln!(log, "larry acp: session {session} {requested} requested")?;
-    Ok(false)
-}
-
-/// Hands the response `frame` to the prompt waiting on its id, and says whether
-/// one was: a response nobody asked for is left to the agent, which ignores it.
-///
-/// # Errors
-///
-/// An answer that came after its wait ended could not be logged.
-fn answered<L: Write>(frame: &Map, book: &Book, log: &mut L) -> io::Result<bool> {
-    let Some(id) = frame.get("id").and_then(Value::as_str) else {
-        return Ok(false);
-    };
-    let waiting = locked(book)
-        .values_mut()
-        .find_map(|entry| entry.waiting.take_if(|waiting| waiting.request == id));
-    let Some(waiting) = waiting else {
-        return Ok(false);
-    };
-    if let Err(cause) = waiting.answer.try_send(frame.clone()) {
-        writeln!(
-            log,
-            "larry acp: an answer to {id} found its wait over: {cause}"
-        )?;
-    }
-    Ok(true)
-}
-
-/// Marks every session abandoned, so every prompt running in this process stops:
-/// the client that would read their replies is gone (larry#338).
-fn abandon_all(book: &Book) {
-    for entry in locked(book).values_mut() {
-        entry.abandoned = true;
-        entry.waiting = None;
-    }
-}
-
-/// Forgets the cancel decisions of prompts that ended; a queued prompt's decision
-/// stays until that prompt runs (larry#338).
-fn clear_finished(book: &Book, session: &str, through: u64) {
-    if let Some(entry) = locked(book).get_mut(session) {
-        entry.cancelled = entry.cancelled.split_off(&through.saturating_add(1));
-    }
-}
-
 /// Writes one message as its line and flushes; a reply that cannot be encoded is one event
 /// on `faults` (larry#515).
 fn send<W: Write>(out: &mut W, value: &Value, faults: &Faults) -> io::Result<()> {
@@ -567,7 +412,10 @@ impl Agent<'_> {
         // An abandoned session keeps its slot: the reader abandons every session at end of
         // input while frames sent before it still wait here, so freeing one would answer them
         // by thread timing, not stream order (larry#411, ADR 0102).
-        let mut book = locked(self.book);
+        let mut book = match locked(self.book) {
+            Ok(book) => book,
+            Err(fault) => return fault.reply(id),
+        };
         if book.len() >= MAX_SESSIONS {
             return wire::error(
                 id,
@@ -602,8 +450,13 @@ impl Agent<'_> {
         else {
             return wire::error(id, wire::INVALID_PARAMS, "sessionId must be a string");
         };
-        locked(self.book).remove(session);
-        wire::result(id, json!({}))
+        match locked(self.book) {
+            Ok(mut book) => {
+                book.remove(session);
+                wire::result(id, json!({}))
+            }
+            Err(fault) => fault.reply(id),
+        }
     }
 
     /// `session/prompt`: runs one terminal session and answers with its stop reason.
@@ -625,12 +478,16 @@ impl Agent<'_> {
         };
         // This prompt's number, in the order the reader numbered the same
         // `session/prompt` frames (larry#338).
-        let (cwd, prompt_no) = match locked(self.book).get_mut(session) {
-            Some(entry) => {
+        let (cwd, prompt_no) = match locked(self.book)
+            .as_deref_mut()
+            .map(|book| book.get_mut(session))
+        {
+            Ok(Some(entry)) => {
                 entry.started = entry.started.saturating_add(1);
                 (entry.cwd.clone(), entry.started)
             }
-            None => return Ok(wire::error(id, wire::INVALID_PARAMS, "unknown session")),
+            Ok(None) => return Ok(wire::error(id, wire::INVALID_PARAMS, "unknown session")),
+            Err(fault) => return Ok(fault.reply(id)),
         };
         let instruction = match instruction(params) {
             Ok(text) => text,

@@ -14,7 +14,7 @@ use std::path::{Component, Path};
 
 use lgwks_macros::Error;
 use lgwks_std::fs::capability::{Dir, OpenFlags};
-use lgwks_std::id::Uuid;
+use lgwks_std::id::V7Generator;
 use rustix::fs::{AtFlags, fsync, linkat};
 
 use super::cells::Entry;
@@ -322,7 +322,7 @@ fn publish(
     bytes: &[u8],
     fill: &mut impl FnMut(&mut File, &[u8]) -> io::Result<()>,
 ) -> io::Result<Option<io::Error>> {
-    let id = Uuid::new_v7().map_err(io::Error::other)?;
+    let id = V7Generator::new().new_v7().map_err(io::Error::other)?;
     let part = format!("{PART_PREFIX}{id}{PART_SUFFIX}");
     let mut file = directory.create_new(&part)?;
     let linked = file

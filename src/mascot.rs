@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use lgwks_macros::Error;
 
 #[cfg(test)]
+#[path = "mascot/sim_mascot.rs"]
 mod sim;
 mod webp;
 

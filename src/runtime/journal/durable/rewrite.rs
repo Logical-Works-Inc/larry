@@ -136,6 +136,7 @@ impl Backing {
             chain: Digest::from_bytes([0; TAG_BYTES]),
             next: 0,
             bytes: 0,
+            lose_ack: false,
         };
         let mut written = 0_usize;
         for record in kept {
@@ -158,6 +159,7 @@ impl Backing {
         fresh.sync()?;
         std::fs::rename(&next, &self.path).map_err(device)?;
         sync_parent(&self.path)?;
+        fresh.lose_ack = self.lose_ack;
         // The old handle drops here, and with it the lock on the replaced file.
         *self = fresh;
         Ok(())

@@ -107,7 +107,8 @@ pub(crate) fn validate_name(name: &str) -> Result<String, SessionStoreError> {
 ///
 /// [`ExecError::Id`] when the OS entropy or the clock refuses.
 pub(crate) fn mint_id() -> Result<String, ExecError> {
-    lgwks_std::id::Uuid::new_v7()
+    lgwks_std::id::V7Generator::new()
+        .new_v7()
         .map(|id| id.to_string())
         .map_err(ExecError::Id)
 }

@@ -53,15 +53,17 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
       # Its own key, saved only from main (larry#307): this is the one
       # governance build per run, and a PR never writes the cache main uses.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: governance-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Opt-level 0: the binary only runs the 0 s checks below, and a cold
+      # hosted build took 2:55 to 4:16 against this job's 5 min (PR #968).
       - name: Build the larry binary
-        run: cargo build --locked --bin larry
+        run: cargo build --locked --bin larry --config 'profile.dev.opt-level=0' --config 'profile.dev.package."*".opt-level=0'
       # `larry governance` replaced tools/check_governance.py (larry#53, ADR 0010).
       - name: Check specification and governance
         run: target/debug/larry governance --report > "$RUNNER_TEMP/larry-governance.json"

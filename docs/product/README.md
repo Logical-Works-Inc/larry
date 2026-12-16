@@ -5,7 +5,7 @@ description: What Larry ships against Copilot, Muse, Duet, Dots and Harness², i
 resource: /docs/product/README.md
 tags: [larry, product, competitors, copilot, operator, executor, learning]
 generated: {by: claude-code, at: 2026-11-03}
-verified: {by: claude-code, method: plan-v1 of 2026-10-22 reconciled against ~/.codex/AGENTS.md, province#3 to #10 and logic-os-kernel#850; track state re-read from git log and gh 2026-11-09; no runtime run}
+verified: {by: claude-code, method: `larry governance` printed `PASS: document structure and governance inventory` and `cargo nextest run -E 'test(/governance|ship|toolchain|readme/)'` passed 209 of 209, 2026-12-15}
 status: plan-v2
 stale_after: 2026-12-03
 sources:
@@ -31,7 +31,7 @@ proven; the date is the worst case. Requirement and decision IDs stay owned by /
 | Repos moved to Logical-Works-Inc (2026-11-03); public alpha (2026-11-06) | Larry is `Logical-Works-Inc/larry`, public, HL3, no contributions. |
 | Kernel deprecated by absorption; one owner per capability (logic-os-kernel#850, province#4, #7) | Larry's own journal and fold move onto `lgwks_bot`; authority comes from secure-authority. |
 | Revenue gate (province#5): nothing off the revenue slice's critical path | Face 2 is the agent gateway of the revenue slice (moo#184) and moves ahead of Face 3. |
-| Newest estate pins and `gap` issues (2026-11-03) | Every change moves to the newest release: lgwks_std 6.1.0, lgwks_bot 11.0.1, lgwks_ast 6.2.0 and lgwks_deps 9.3.0 (2026-12-08, larry#942); thiserror cites crates#842, closed (larry#339). |
+| Newest estate pins and `gap` issues (2026-11-03) | Every change moves to the newest release: lgwks_std 8.1.0, lgwks_bot 13.1.0, lgwks_ast 6.3.2 and lgwks_deps 9.4.0 (2026-12-15, larry#960); thiserror cites crates#842, closed (larry#339). |
 | Python banned in product repos (2026-10-13) | The governance tooling ports to Rust (larry#53) before more tooling is added. |
 | Harness² published (larry#60) | Measurable learning is a track with a matched benchmark, not a README promise. |
 | HL3 ordered (2026-11-03) | LICENSE is HL3-FULL plus Part B; Part B's Safeguards are product requirements, not just terms. |

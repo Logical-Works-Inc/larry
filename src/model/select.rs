@@ -174,7 +174,7 @@ pub(crate) struct Policy {
 
 impl Policy {
     /// Reads the policy from `read`: the residency rule and the ranking
-    /// deadline; the budget is unbounded until #204 records it.
+    /// deadline; the budget is unbounded.
     ///
     /// # Errors
     ///
@@ -191,7 +191,7 @@ impl Policy {
 
 impl Budget {
     /// Whether `route` is affordable: everything while unbounded, and
-    /// anything while either remainder is unspent once #204 prices routes.
+    /// anything while either remainder is unspent.
     pub(crate) const fn admits(&self, _route: &Route) -> bool {
         match *self {
             Self::Unbounded => true,
@@ -514,9 +514,8 @@ fn rank(
         ordered.push(score);
     }
     let Some(&(winner, _)) = ranked.first() else {
-        // The ranker scored at least two candidates, so the ranking is never
-        // empty; the refusal below is unreachable and only keeps a missing
-        // winner from misrouting.
+        // The ranker scored at least two candidates; a missing winner is
+        // refused rather than misrouted.
         return Err(RouteError::NoRanker {
             detail: String::from("the ranker ranked no candidate"),
         });
@@ -547,5 +546,5 @@ mod sim_select_rank;
 /// Route-choice latency with the pinned ranker on (larry#202); a measurement
 /// control, not a seeded sim, so it lives outside the `sim_*` modules.
 #[cfg(test)]
-#[path = "select_latency.rs"]
+#[path = "select_latency_tests.rs"]
 mod select_latency;

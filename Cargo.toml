@@ -37,9 +37,9 @@ edition = "2024"
 license-file = "LICENSE"
 repository = "https://github.com/Logical-Works-Inc/larry"
 # The mandated compiler (Director 2026-11-23, larry#406, ADR 0097): every box
-# and every job builds with 1.100.0 (`rust-toolchain.toml`), so the floor is
-# 1.100 too; `the_toolchain_is_the_mandated_rust` refuses a drift.
-rust-version = "1.100"
+# and every job builds with 1.100.1 (`rust-toolchain.toml`), so the floor is
+# 1.100.1 too; `the_toolchain_is_the_mandated_rust` refuses a drift.
+rust-version = "1.100.1"
 
 [workspace.dependencies]
 # Estate foundation (crates.io releases; exact pins = controlled deps).
@@ -48,7 +48,7 @@ rust-version = "1.100"
 # `default-features` when the workspace declaration omits it, so leaving it
 # out would silently keep defaults on. Select only the capabilities used by
 # each member. 6.1.0 is the newest release (larry#942).
-lgwks_std = { version = "=6.1.0", default-features = false }
+lgwks_std = { version = "=8.1.0", default-features = false }
 # The runtime's owner (larry#68). Defaults off; each member names its features. larry-runtime
 # takes `wire`. The larry package takes `edge` (the `lgwks_bot::app` HTTP edge of `larry serve`,
 # ADR 0021), which pulls `script` and with it the tick, and `signal` for its drain. 11.0.1 is
@@ -58,23 +58,23 @@ lgwks_std = { version = "=6.1.0", default-features = false }
 # made one Darwin temp scan per machine (crates#1130), 10.0.0 raised the Landlock allowlist to
 # 4,096 rules (crates#1114), and 8.3.0 (larry#187) added `RecordJournal::admits` and
 # `RecordProjection::admit` (crates#898, #905, #906), which larry#90 builds on.
-lgwks_bot = { version = "=11.0.1", default-features = false }
+lgwks_bot = { version = "=13.1.0", default-features = false }
 # The dependency-admission storefront. The larry package opts into `sqlite`; the
 # published storefront owns that dependency and its transitive admission. 9.3.0 is the newest
 # release (larry#942); 9.2.0's `edge-tls` feature serves `lgwks_bot` 11's TLS (larry#930), and since 11.0.0 the
 # lock holds this one lgwks_deps (10.1.0 pulled 8.0.0 too); 9.0.0 shipped rusqlite's statement
 # `cache` (larry#909); 7.2.0 (larry#189) set the ledger's `sqlite::open` and `sqlite::migrate`
 # API.
-lgwks_deps = { version = "=9.3.0", default-features = false }
+lgwks_deps = { version = "=9.4.0", default-features = false }
 # The estate's one Rust reader (larry#293, ADR 0061). The governance temp-path rule parses
 # test sources with its tree-sitter grammar and takes its byte, node, depth and time bounds;
 # 6.2.0 is the newest release (larry#942). `lang-rust` selects the Rust grammar and the parser it needs.
-lgwks_ast = { version = "=6.2.0", default-features = false }
+lgwks_ast = { version = "=6.3.2", default-features = false }
 # The estate's `Error` derive (larry#435): `Display`, `Error` with `source`, and `From` for every
 # `#[from]` field, replacing the hand-written impls of every error enum. 2.2.0 is the newest
 # release (larry#942); the crate has no feature and is already in the lock through `lgwks_bot`, so this edge
 # adds no crate.
-lgwks_macros = { version = "=2.2.0", default-features = false }
+lgwks_macros = { version = "=2.2.2", default-features = false }
 # Handle-relative mode reset for the workspace sweep (larry#366): `Dir` holds a descriptor but has no
 # call that resets a child's mode from it, so the sweep opens with `openat` and resets through
 # `chmodat`/`O_PATH` itself. Already in the lock through `lgwks_std` `fs-raw`, so this adds no crate.
@@ -204,6 +204,7 @@ trivial_numeric_casts = "deny"
 unnameable_types = "deny"
 unreachable_pub = "deny"
 unused_lifetimes = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 
 # 66 clippy lints, all `forbid` — a `deny` is defeated by any single
 # `#[allow]`; `forbid` cannot be lowered from source (E0453).
@@ -282,6 +283,7 @@ get_unwrap = "deny"
 host_endian_bytes = "deny"
 indexing_slicing = "deny"
 infinite_loop = "deny"
+large_enum_variant = "deny"
 large_futures = "deny"
 large_include_file = "deny"
 let_underscore_untyped = "deny"
@@ -294,7 +296,9 @@ needless_pass_by_value = "deny"
 partial_pub_fields = "deny"
 pub_underscore_fields = "deny"
 rc_mutex = "deny"
+result_large_err = "deny"
 string_slice = "deny"
+struct_excessive_bools = "deny"
 too_many_lines = "deny"
 try_err = "deny"
 unnecessary_wraps = "deny"
@@ -303,3 +307,4 @@ unused_async = "deny"
 unused_result_ok = "deny"
 verbose_file_reads = "deny"
 wildcard_dependencies = "deny"
+zombie_processes = "deny"

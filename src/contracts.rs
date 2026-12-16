@@ -34,6 +34,7 @@ pub mod effect;
 pub mod error;
 pub mod event;
 #[cfg(test)]
+#[path = "contracts/fixture_tests.rs"]
 mod fixture;
 pub mod ids;
 pub mod replay;
