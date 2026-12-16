@@ -3,9 +3,9 @@
 //! is each refused by its exact condition; the check run last passes, the first good
 //! `finish` answers a checklist and the same `finish` again ends the session sealed
 //! verified with the check and its step. `done` ends sealed unverified, and a failing
-//! check is never accepted. Both protocols show the same text. Sources: Meta-Harness
-//! (a second `task_complete`), Codelia (UNVERIFIED); Codex, opencode and gemini-cli end
-//! on the model's word alone (read 2026-12-12).
+//! check is never accepted. Both protocols show the same text. Source: a
+//! second `task_complete` call as the confirmation step; agents that end on the model's
+//! word alone (read 2026-12-12).
 
 #![cfg(test)]
 

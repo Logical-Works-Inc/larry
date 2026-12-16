@@ -3,7 +3,7 @@
 //! edit applied then reverted gives the original bytes, and every path, file,
 //! digest or anchor that cannot be taken gets its own typed refusal with the
 //! file unchanged. Source: CWE-59 (a link that leaves the tree), CWE-367 (a
-//! check that another writer can pass between) and Codelia's three-level edit
+//! check that another writer can pass between) and a three-level edit
 //! match with a content-hash precondition.
 
 use std::path::Path;

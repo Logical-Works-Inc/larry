@@ -12,7 +12,7 @@
 //!   the redactor knows is neither shown nor matchable.
 //!
 //! Sources: CWE-59 (a link out of the tree), CWE-770 (every bound holds), CWE-1333
-//! (ReDoS), gitignore(5), and the opencode and gemini-cli searches read 2026-12-12
+//! (ReDoS), gitignore(5), and the failures other agents' searches showed 2026-12-12
 //! (unsorted results, a truncation flag that fires at exactly the cap, dotfile secrets).
 
 use std::path::Path;

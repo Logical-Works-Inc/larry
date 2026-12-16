@@ -510,7 +510,7 @@ fn sim_a_change_with_binary_files_goes_back_whole() -> TestResult {
     Ok(())
 }
 
-/// A change past the review bound goes back whole, as Claude Code and Codex leave it: the
+/// A change past the review bound goes back whole: the
 /// `target/` a `cargo test` writes (megabytes of binaries) and the source edit beside it land
 /// byte for byte. The whole change is the spilled `change.patch`, applied only while it hashes
 /// to the sealed digest; altered it is refused, and gone it is refused typed (ADR 0251).

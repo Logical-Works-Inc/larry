@@ -1,5 +1,5 @@
 //! Each test an invariant names as its proof is a test in the tree (larry#871). An invariant is
-//! one line holding the rule, why and the test that enforces it (`~/.codex/AGENTS.md`); a test
+//! one line holding the rule, why and the test that enforces it (the operating contract); a test
 //! renamed or deleted leaves the rule citing a proof that no longer runs, and the next agent
 //! trusts it. Source: the split of INVARIANTS.md into parts, where every rule was re-read.
 

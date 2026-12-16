@@ -101,7 +101,7 @@ pub(crate) enum EditError {
         #[source]
         cause: io::Error,
     },
-    /// The patch is not in the Codex shape.
+    /// The patch is not in the `apply_patch` shape.
     #[error("patch line {line}: {detail}")]
     PatchSyntax {
         /// The 1-based patch line.

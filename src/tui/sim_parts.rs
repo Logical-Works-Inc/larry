@@ -2,7 +2,7 @@
 //! the composer's edits, the footer hints, the elapsed format, the welcome box, a command's
 //! output tail and the grid's bounds. Each oracle is a model written here from the rule, never
 //! the code's own output. Sources: GNU Readline's emacs bindings (C-a, C-e, C-u, C-k, C-w),
-//! Codex `footer_hint.rs` and `status_indicator_widget.rs`, ECMA-48 for the grid.
+//! ECMA-48 for the grid.
 
 use std::time::Duration;
 

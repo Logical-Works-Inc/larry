@@ -3,8 +3,8 @@
 //! whole file's digest, and an `edit` that names that digest lands. The person is
 //! asked once for each step, a search counts as a read, and the sealed report keeps
 //! the counts and never a matched line. Both protocols, the JSON reply and the native
-//! tool call, show the same text. Sources: opencode `read` (offset and limit),
-//! Claude Code `Grep`, CWE-770 (every bound holds).
+//! tool call, show the same text. Sources: a `read` with offset and limit,
+//! a `grep` that counts, CWE-770 (every bound holds).
 
 #![cfg(test)]
 
