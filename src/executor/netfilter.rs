@@ -114,7 +114,7 @@ pub(super) fn program(abi: Abi, network: bool) -> Vec<u8> {
         instruction(LOAD, 0, 0, CALL_NUMBER),
     ];
     if let Some(first) = abi.second_table {
-        // One more than the ring check below, which sits between this jump and the tail.
+        // One more than the `IO_URING_SETUP` check, which sits between this jump and the tail.
         filter.push(instruction(
             JUMP_AT_LEAST,
             to_refusal.saturating_add(1),
