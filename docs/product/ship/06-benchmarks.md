@@ -5,7 +5,8 @@ description: The Benchmarks lines of the ship checklist; each shipping PR ticks 
 resource: /docs/product/ship/06-benchmarks.md
 tags: [larry, plan, checklist, ship]
 generated: {by: claude-code, at: 2026-12-02}
-verified: {by: claude-code, method: lines moved from docs/product/SHIP.md word for word, larry#871}
+verified: none
+reviewed: {by: claude-code, method: lines moved from docs/product/SHIP.md word for word, larry#871}
 status: live
 stale_after: 2026-12-16
 sources: [/docs/product/SHIP.md, larry#871]
