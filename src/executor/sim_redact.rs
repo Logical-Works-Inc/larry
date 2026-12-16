@@ -156,3 +156,43 @@ fn sim_a_directory_is_renamed_inner_first_and_never_a_sibling() -> TestResult {
     assert!(!redactor.holds_secret(&text), "a path is not a secret");
     Ok(())
 }
+
+/// Larry's own `lk_` tenant bearer keys (64 hex chars) and Google `ya29.` OAuth tokens are
+/// masked across seeded contexts without masking short prefixes or interior words (larry#958).
+#[test]
+fn sim_larry_bearer_keys_and_oauth_tokens_are_masked() -> TestResult {
+    let redactor = Redactor::default();
+    let hex = "0123456789abcdef";
+    for seed in 0..256_u64 {
+        let mut rng = Seeded::from_seed(seed);
+        let mut key = String::from("lk_");
+        for _ in 0..64 {
+            let at = rng.index(hex.len())?;
+            let ch = hex.as_bytes().get(at).copied().ok_or("hex")?;
+            key.push(char::from(ch));
+        }
+        let bearer = format!("Authorization: Bearer {key}\n");
+        let masked = redactor.observed(&bearer);
+        assert_eq!(
+            masked,
+            format!("Authorization: Bearer {}\n", "*".repeat(key.len())),
+            "seed {seed}: Larry bearer key must be masked"
+        );
+        assert!(
+            redactor.holds_secret(&bearer),
+            "seed {seed}: holds_secret must flag lk_ key"
+        );
+    }
+    let oauth = "token=ya29.a0AfH6SMC_0123456789abcdefghij";
+    assert_eq!(
+        redactor.observed(oauth),
+        format!("token={}", "*".repeat(oauth.len().saturating_sub(6))),
+        "Google OAuth token must be masked"
+    );
+    assert_eq!(
+        redactor.observed("lk_short"),
+        "lk_short",
+        "short lk_ identifier stays unmasked"
+    );
+    Ok(())
+}

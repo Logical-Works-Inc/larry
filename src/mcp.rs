@@ -8,8 +8,7 @@
 //! client opens (2026-07-28 Versioning): an `initialize` request selects legacy
 //! semantics for this process, a request carrying the per-request version in
 //! `_meta` is served statelessly, in either order, on the same process. The
-//! forge-mcp copy this replaces is not the reference: its Codex-adapted client
-//! framing is not ported.
+//! client framing of the copy this replaces is not the reference.
 //!
 //! Bounds: a frame over `wire::MAX_FRAME_BYTES` (1 MiB) is discarded as it
 //! streams in and answered with `-32600`; the server keeps serving. The reader

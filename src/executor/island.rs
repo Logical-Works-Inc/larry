@@ -274,7 +274,7 @@ impl Island {
 /// Shows the person `diff`, made in `workspace`, and applies exactly it to `origin` only on
 /// their yes: the one way a change crosses into their folder. A change that is empty is not
 /// offered; one past the review bound is offered with its first 1 MiB and its whole size, and
-/// a yes applies all of it, as Claude Code and Codex leave a folder (ADR 0251).
+/// a yes applies all of it (ADR 0251).
 pub(super) fn offer(
     workspace: &Workspace,
     origin: &Path,

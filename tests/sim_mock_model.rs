@@ -1,7 +1,7 @@
 //! Seeded deterministic simulations of the mock model endpoint (larry#82).
 //!
-//! Source: the OpenAI chat-completions wire contract the forge client speaks
-//! (`srinji-kaggss/forge-harness` `sdk/forge-providers`), HTTP/1.1 (RFC 9110)
+//! Source: the OpenAI chat-completions wire contract the model client
+//! speaks, HTTP/1.1 (RFC 9110)
 //! for the 413, 429 with `Retry-After`, 503 and 411 semantics, and the estate's
 //! seeded-simulation rule (AGENTS.md: one seed, same seed same trace hash).
 //! Requirement proved: one seed names one byte-identical response sequence and

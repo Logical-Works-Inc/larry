@@ -1,5 +1,5 @@
-//! The transcript's entries and the lines each paints (larry#239), in the Codex
-//! TUI's vocabulary: `› ` for what the person typed, `• Ran` with an `└` output
+//! The transcript's entries and the lines each paints (larry#239), in a
+//! terminal chat vocabulary: `› ` for what the person typed, `• Ran` with an `└` output
 //! tail for a command, `• ` for the model's summary, `■ ` for a notice. Every
 //! text here came from a model, a command or a paste, and is sanitized before
 //! it becomes a span.

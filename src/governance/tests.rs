@@ -434,8 +434,8 @@ fn locked_versions_reads_only_whole_package_entries() {
     assert!(locked_versions("name = \"a\"", "a").is_empty(), "truncated");
 }
 
-/// The frontend's dependency budget (larry#239, ADR 0045): AppCUI and its
-/// macro are gone from the lock, and the two frame crates sit at their pins.
+/// The frontend's dependency budget (larry#239, ADR 0045): the old frame
+/// crate and its macro are gone from the lock, and the two frame crates sit at their pins.
 #[test]
 fn tui_dep_budget_lock_drops_appcui() -> Result<(), Box<dyn std::error::Error>> {
     let lock = std::fs::read_to_string(root().join("Cargo.lock"))?;

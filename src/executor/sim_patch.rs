@@ -1,8 +1,8 @@
 //! Seeded simulations of a session's patch (larry#624): a patch applied then
 //! reverted gives the original bytes, a corrupted patch is refused with a typed
 //! error and nothing written, every file needs the digest the model read, and a
-//! write that fails puts every file back. Source: openai/codex
-//! `apply_patch.lark` (the shape a trained model writes), CWE-20 (improper input
+//! write that fails puts every file back. Source: the
+//! `apply_patch.lark` grammar (the shape a trained model writes), CWE-20 (improper input
 //! validation) and CWE-367 (a check another writer can pass between).
 
 use std::cell::Cell;

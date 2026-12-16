@@ -2,7 +2,7 @@
 //! session's events go in; effects for the driver and one painted frame come
 //! out. It reads no clock, no terminal and no thread, so a seeded script of
 //! inputs gives the same frames on every run, and the same machine can sit
-//! behind the Mac, iOS and Android shells the Director named after the TUI.
+//! behind the Mac, iOS and Android shells planned after the TUI.
 //!
 //! Phases: idle (the composer takes a task), working (a session runs; Esc
 //! interrupts), asking (the session waits on the person: y runs, a runs and

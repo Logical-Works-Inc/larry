@@ -5,9 +5,8 @@
 //! real estate being used for artifact like visualizations". A phone is 9:19.5;
 //! a terminal cell is about twice as tall as it is wide, so a column as tall as
 //! the screen keeps that shape at `rows * 18 / 19.5`, or `rows * 12 / 13`,
-//! columns. The width is held to OpenCode's chat bounds (`ui/layout.ts`:
-//! `SESSION_CONTENT_MIN_WIDTH = 44`, `PREFERRED = 64`), and the artifact pane
-//! takes the rest once the screen is 108 columns (`SESSION_PANEL_SPLIT_MIN_WIDTH`).
+//! columns. The width is held between 44 and 64 columns, and the artifact pane
+//! takes the rest once the screen is 108 columns.
 //! Below that the chat is the whole screen, as on a phone.
 
 use super::buffer::Rect;

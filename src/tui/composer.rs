@@ -1,6 +1,5 @@
 //! The text box at the bottom of the chat column (larry#239): readline keys,
-//! history recall, bracketed paste and the slash popup, as in the Codex and
-//! Claude Code composers. Its text is the task's instruction, so it holds at
+//! history recall, bracketed paste and the slash popup. Its text is the task's instruction, so it holds at
 //! most [`MAX_INSTRUCTION_BYTES`]; a paste past that is cut, and the person is
 //! told.
 

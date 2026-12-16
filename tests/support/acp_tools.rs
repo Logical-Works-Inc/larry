@@ -71,7 +71,7 @@ fn a_large_patch_beside_another_call_is_taken_and_kept_whole() -> TestResult {
     })
 }
 
-/// Source: the Codex `apply_patch` shape. Requirement proved (larry#716): the
+/// Source: the `apply_patch` shape. Requirement proved (larry#716): the
 /// shipped `larry acp` writes a 20 KiB file from one patch, said as a tool call
 /// or as the JSON object, keeps that reply whole in the next request, and seals
 /// a record that holds the file's digests and never its text.

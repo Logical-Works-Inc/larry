@@ -62,7 +62,9 @@ fn expected(history: &[Event], at: usize) -> &'static str {
     let Some(asked) = asked_at(history, at) else {
         return "none";
     };
-    let before = history.get(..at).unwrap_or_default();
+    let Some(before) = history.get(..at) else {
+        return "none";
+    };
     let last_command = before
         .iter()
         .rposition(|event| matches!(*event, Event::Command(..)));
@@ -297,6 +299,94 @@ fn one_reply_cannot_finish_twice_and_a_vacuous_check_is_refused() -> TestResult 
         assert!(
             matches!(gate.judge(&asked(real), &present), Verdict::Checklist(_)),
             "{real} is a real check"
+        );
+    }
+    Ok(())
+}
+
+/// Adversarial bypasses of `vacuous`: trailing semicolons, newline separators, quoted `#`,
+/// fake `pipefail` substrings, backslash escapes and subshell/brace wrappers are all refused,
+/// while real checks with `set -o pipefail` or quoted metacharacters still pass (larry#958).
+#[test]
+fn sim_vacuous_refuses_adversarial_bypasses() -> TestResult {
+    let present = |_: &str| true;
+    let asked = |check: &str| Finish {
+        summary: String::from("s"),
+        check: check.to_owned(),
+        artifacts: Vec::new(),
+    };
+    for bypass in [
+        "true;",
+        "echo ok;",
+        "cargo test || true;",
+        "cargo test; echo done;",
+        "cargo test | tail -n 5;",
+        "cargo test\ntrue",
+        "cargo test\necho ok",
+        "cargo test \" #not-a-comment\" || true",
+        "cargo test ' #also-quoted' | tail -n 5",
+        "cargo test \" #bg\" &",
+        "cargo test pipefail | tail -n 10",
+        "cargo test --filter pipefail | head -n 5",
+        "echo pipefail && cargo test | tee out.log",
+        "cargo test || \\true",
+        "cargo test || (true)",
+        "cargo test || { true; }",
+        "cargo test || exit 0;",
+        "cargo test || true # trailing comment",
+    ] {
+        let mut gate = Gate::default();
+        gate.replied();
+        gate.command(0, bypass, None);
+        assert!(
+            matches!(gate.judge(&asked(bypass), &present), Verdict::Refused(_)),
+            "bypass must be refused: {bypass:?}"
+        );
+    }
+    for legitimate in [
+        "set -o pipefail; cargo test | tail -n 5",
+        "set -euo pipefail\ncargo test | head -n 20",
+        "set -o errexit -o pipefail && cargo test | tee run.log",
+        "cargo test -- 'a; true'",
+        "cargo test -- \"x\ntrue\"",
+        "cargo test # || true",
+        "cargo test\ncargo clippy",
+    ] {
+        let mut gate = Gate::default();
+        gate.replied();
+        gate.command(0, legitimate, None);
+        assert!(
+            matches!(
+                gate.judge(&asked(legitimate), &present),
+                Verdict::Checklist(_)
+            ),
+            "legitimate check must pass: {legitimate:?}"
+        );
+    }
+    let wrappers = [
+        "true",
+        "true;",
+        "\\true",
+        "(true)",
+        "{ true; }",
+        "exit 0",
+        "echo ok",
+    ];
+    let separators = [" || ", "; ", "\n", " \" #x\" || "];
+    for seed in 0..128_u64 {
+        let mut rng = Seeded::from_seed(seed);
+        let separator = *separators
+            .get(rng.index(separators.len())?)
+            .ok_or("separator")?;
+        let wrapper = *wrappers.get(rng.index(wrappers.len())?).ok_or("wrapper")?;
+        let trailing = if rng.below(2)? == 0 { ";" } else { "" };
+        let crafted = format!("cargo test{separator}{wrapper}{trailing}");
+        let mut gate = Gate::default();
+        gate.replied();
+        gate.command(0, &crafted, None);
+        assert!(
+            matches!(gate.judge(&asked(&crafted), &present), Verdict::Refused(_)),
+            "seed {seed}: crafted bypass must be refused: {crafted:?}"
         );
     }
     Ok(())

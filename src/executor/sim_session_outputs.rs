@@ -3,7 +3,7 @@
 //! `read_output` of that ref shows the asked range without asking the person or
 //! running the command again; a ref the session never kept is refused by name.
 //! Both protocols, the JSON reply and the native tool call, see the same text.
-//! Sources: Codex `compact_retained_tool_outputs`, CWE-770 (every bound holds).
+//! Sources: larry#272, CWE-770 (every bound holds).
 
 #![cfg(test)]
 

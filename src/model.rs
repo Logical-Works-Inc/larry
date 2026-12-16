@@ -4,8 +4,7 @@
 //! task resolves to (#201): a gateway and a model the tenant owns as data,
 //! never one compiled into the binary.
 //!
-//! Ported from forge-harness `sdk/forge-providers` (`openai_compatible.rs`,
-//! `completion_body.rs`) onto `lgwks_std::http`, `retry` and `json`. Every
+//! An OpenAI-compatible chat-completions client on `lgwks_std::http`, `retry` and `json`. Every
 //! request is non-streaming and carries the route's model and its temperature
 //! only when the route pins one. Every bound refuses with a typed error: 256
 //! messages, the route's request body bound (1 MiB unless the route names

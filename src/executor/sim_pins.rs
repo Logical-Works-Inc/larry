@@ -1,7 +1,7 @@
 //! The pinned block of auto-compaction (larry#272, ADR 0240), driven by seeds: the facts of
 //! an early turn are in the request at turn 200, every list keeps its bound, a passed check
-//! closes its failure, and a window below the block is a typed refusal. Sources: Codex
-//! `compact_retained_tool_outputs`, CWE-770 (every bound holds).
+//! closes its failure, and a window below the block is a typed refusal. Source:
+//! CWE-770 (every bound holds).
 
 #![cfg(test)]
 

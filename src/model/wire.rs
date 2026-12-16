@@ -2,8 +2,8 @@
 //! reply it reads. Pure functions over bytes, so every shape is testable without
 //! a socket.
 //!
-//! Ported from forge-harness `completion_body.rs` (tolerant reply framing) and
-//! the body and reply handling of `openai_compatible.rs`.
+//! The request body and a tolerant reading of the reply of an OpenAI-compatible
+//! chat-completions route.
 
 use lgwks_std::json::{self, Map, Value, json};
 

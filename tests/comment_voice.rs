@@ -29,10 +29,34 @@ const PHRASES: &[&str] = &[
     "as python did",
     // A deferral the Director's newer order settled (2026-10-26, larry#68).
     "left open by the director",
+    // Competitor agents, replaced repositories and process narration (larry#958).
+    "claude code",
+    "claude-code",
+    "gemini-cli",
+    "meta-harness",
+    "forge-mcp",
+    "forge-harness",
+    "goose's",
+    "the director named",
+    "ported from",
 ];
 
 /// Words refused only as whole words (no letter, digit or underscore on either side).
-const WORDS: &[&str] = &["todo", "fixme", "xxx", "hack", "mvp", "honest"];
+const WORDS: &[&str] = &[
+    "todo",
+    "fixme",
+    "xxx",
+    "hack",
+    "mvp",
+    "honest",
+    "codex",
+    "opencode",
+    "openhands",
+    "agy",
+    "antigravity",
+    "appcui",
+    "codelia",
+];
 
 /// The Rust source roots the scan covers.
 const ROOTS: &[&str] = &["src/", "crates/", "tests/"];
@@ -143,12 +167,25 @@ fn the_matcher_refuses_each_phrase_and_whole_word_only() {
     assert!(refused("//! TODO: wire it"), "whole word");
     assert!(refused("// a best-effort scan"), "hyphenated phrase");
     assert!(
+        refused("//! Codex, opencode and gemini-cli check nothing"),
+        "competitor agents"
+    );
+    assert!(
+        refused("//! Ported from forge-harness beside Claude Code"),
+        "replaced repo and agent"
+    );
+    assert!(refused("// agy and antigravity notes"), "agent whole word");
+    assert!(
         !refused("// a todos list and hackathon notes"),
         "words inside longer words pass"
     );
     assert!(
         !refused("// dishonest is not honestly"),
         "honest inside longer words passes"
+    );
+    assert!(
+        !refused("// strategy and pedagogy stay allowed"),
+        "agy inside longer words passes"
     );
     assert!(
         !refused("// CPython `urlsplit` order"),

@@ -1,4 +1,4 @@
-//! A session's patch (larry#624): the Codex `apply_patch` shape (openai/codex
+//! A session's patch (larry#624): the `apply_patch` shape (its grammar,
 //! `apply_patch.lark`) over several files, all of them or none. `*** Add File: `
 //! carries `+` lines, `*** Delete File: ` nothing, and `*** Update File: `, with
 //! an optional `*** Move to: `, carries hunks of space, `-` and `+` lines. A
@@ -288,7 +288,7 @@ fn updated(path: &str, content: &str, hunks: &[Hunk<'_>]) -> Result<String, Edit
                 .map(|line| line.1)
                 .collect();
             if wanted.is_empty() {
-                // A hunk of additions alone lands at the end of the file, as Codex applies it.
+                // A hunk of additions alone lands at the end of the file.
                 tail.extend(body.iter().map(|line| [line.1, newline].concat()));
                 break;
             }
