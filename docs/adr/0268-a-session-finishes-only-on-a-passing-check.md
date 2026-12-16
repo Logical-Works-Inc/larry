@@ -5,7 +5,8 @@ description: Why a typed finish step ends a session only when the exact check it
 resource: /docs/adr/0268-a-session-finishes-only-on-a-passing-check.md
 tags: [larry, adr, session, verification]
 generated: {by: claude-code, at: 2026-12-12}
-verified: {by: claude-code, method: the gate sim against a whole-history rule and the session journey on both protocols, red then green, 2026-12-12}
+verified: none
+reviewed: {by: claude-code, method: the gate sim against a whole-history rule and the session journey on both protocols, red then green, 2026-12-12}
 status: accepted
 stale_after: 2027-06-12
 sources: [larry#559, larry#271, larry#948, larry#955, ADR 0267, "https://github.com/openai/codex", "https://github.com/sst/opencode", "https://github.com/google-gemini/gemini-cli"]

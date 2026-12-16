@@ -5,7 +5,8 @@ description: Why a session reads a numbered window of a file and searches the fo
 resource: /docs/adr/0267-a-ranged-read-and-a-native-search.md
 tags: [larry, adr, session, search]
 generated: {by: claude-code, at: 2026-12-12}
-verified: {by: claude-code, method: the search, reply and session sims red then green, 2026-12-12}
+verified: none
+reviewed: {by: claude-code, method: the search, reply and session sims red then green, 2026-12-12}
 status: accepted
 stale_after: 2027-06-12
 sources: [larry#948, larry#255, larry#586, larry#272, ADR 0240, "https://github.com/openai/codex", "https://github.com/sst/opencode", "https://github.com/google-gemini/gemini-cli", "https://cwe.mitre.org/data/definitions/1333.html", "https://cwe.mitre.org/data/definitions/59.html"]

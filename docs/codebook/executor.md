@@ -5,7 +5,8 @@ description: The executor part of CODEBOOK.md.
 resource: /docs/codebook/executor.md
 tags: [larry, codebook, modules]
 generated: {by: claude-code, at: 2026-11-29}
-verified: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
+verified: none
+reviewed: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
 status: public-alpha
 stale_after: 2026-12-06
 sources: [/CODEBOOK.md, larry#763]
