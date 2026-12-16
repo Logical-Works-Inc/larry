@@ -602,11 +602,12 @@ impl App {
             return false;
         }
         let body = Pane::body(self.height);
-        match key {
-            Key::PageUp => self.pane.page(true, body),
-            Key::PageDown => self.pane.page(false, body),
-            Key::Tab if self.composer.popup().is_none() => self.pane.next_tab(),
-            _ => return false,
+        if matches!(key, Key::PageUp | Key::PageDown) {
+            self.pane.page(matches!(key, Key::PageUp), body);
+        } else if matches!(key, Key::Tab) && self.composer.popup().is_none() {
+            self.pane.next_tab();
+        } else {
+            return false;
         }
         true
     }

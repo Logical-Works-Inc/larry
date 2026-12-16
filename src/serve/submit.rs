@@ -426,20 +426,51 @@ pub(super) fn reported(bytes: &[u8], task_id: Option<&str>, task_digest: Option<
 /// The answer to a run of `tenant` the executor refused. A cause the client made is told
 /// to it; any other goes to the operator's standard error and the client gets a code.
 fn failed(tenant: &str, cause: &ExecError) -> Answer {
-    let (status, error) = match *cause {
-        ExecError::StillRunning => (409, "still_running"),
-        ExecError::Route(RouteError::NoRoute) => (409, "no_route"),
-        ExecError::PastCeiling { .. } => (403, "past_ceiling"),
-        ExecError::RepoNotAllowed { .. }
-        | ExecError::RepoPath { .. }
-        | ExecError::RepoInsideState { .. }
-        | ExecError::NotARepo { .. }
-        | ExecError::BadBase { .. } => (403, "repository_refused"),
-        ExecError::ReportQuota { .. } => (429, "report_quota"),
-        ExecError::Task(_) => (400, "task"),
-        ref host => return host_fault("submit", tenant, host),
+    let Some((status, error)) = told(cause) else {
+        return host_fault("submit", tenant, cause);
     };
     Answer::refused(status, error, &cause.to_string())
+}
+
+/// The status and code a client is told for a `cause` it made; `None` is the host's own.
+fn told(cause: &ExecError) -> Option<(u16, &'static str)> {
+    let rows = [
+        (
+            matches!(cause, ExecError::StillRunning),
+            409,
+            "still_running",
+        ),
+        (
+            matches!(cause, ExecError::Route(RouteError::NoRoute)),
+            409,
+            "no_route",
+        ),
+        (
+            matches!(cause, ExecError::PastCeiling { .. }),
+            403,
+            "past_ceiling",
+        ),
+        (
+            matches!(
+                cause,
+                ExecError::RepoNotAllowed { .. }
+                    | ExecError::RepoPath { .. }
+                    | ExecError::RepoInsideState { .. }
+                    | ExecError::NotARepo { .. }
+                    | ExecError::BadBase { .. }
+            ),
+            403,
+            "repository_refused",
+        ),
+        (
+            matches!(cause, ExecError::ReportQuota { .. }),
+            429,
+            "report_quota",
+        ),
+        (matches!(cause, ExecError::Task(_)), 400, "task"),
+    ];
+    rows.into_iter()
+        .find_map(|(hit, status, error)| hit.then_some((status, error)))
 }
 
 /// The answer to `tenant`'s `ask` that failed for `cause`, the host's own: the cause goes

@@ -150,14 +150,13 @@ impl Rollback {
 /// Whether `cause` can pass by itself: a held file or a failing device or mode.
 /// A name that is gone, taken or no folder is another writer's, and stays so.
 fn passes(cause: &EditError) -> bool {
-    match *cause {
-        EditError::Busy { .. } => true,
-        EditError::Io { ref cause, .. } => !matches!(
+    if let EditError::Io { ref cause, .. } = *cause {
+        return !matches!(
             cause.kind(),
             io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists | io::ErrorKind::NotADirectory
-        ),
-        _ => false,
+        );
     }
+    matches!(*cause, EditError::Busy { .. })
 }
 
 /// Whether every folder on the way to `path` under `root` is a real folder: one

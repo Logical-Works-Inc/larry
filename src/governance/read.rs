@@ -100,7 +100,13 @@ pub(crate) fn open_regular(
         match directory.kind(name).map_err(missing_or_unreadable)? {
             FileKind::Directory => {}
             FileKind::Symlink => return Err(ReadFault::Symlink),
-            _ => return Err(not_a_directory(&current)),
+            FileKind::File
+            | FileKind::Fifo
+            | FileKind::CharDevice
+            | FileKind::BlockDevice
+            | FileKind::Socket
+            | FileKind::Unknown
+            | _ => return Err(not_a_directory(&current)),
         }
         directory = directory
             .open_subdir(name)
@@ -117,7 +123,12 @@ fn check_final(directory: &Dir, name: &str) -> Result<(), ReadFault> {
         FileKind::File => Ok(()),
         FileKind::Symlink => Err(ReadFault::Symlink),
         FileKind::Directory => Err(ReadFault::NotRegular { directory: true }),
-        _ => Err(ReadFault::NotRegular { directory: false }),
+        FileKind::Fifo
+        | FileKind::CharDevice
+        | FileKind::BlockDevice
+        | FileKind::Socket
+        | FileKind::Unknown
+        | _ => Err(ReadFault::NotRegular { directory: false }),
     }
 }
 

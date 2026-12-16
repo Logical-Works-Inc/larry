@@ -26,7 +26,7 @@ fn members(field: &Value, allowed: &[&str], shape: &'static str) -> Result<Map, 
     let mut object = Map::new();
     match *field {
         Value::String(_) => {
-            let first = allowed.first().copied().unwrap_or_default();
+            let first = allowed.first().copied().ok_or(ReplyFault::Shape(shape))?;
             object.insert(first.to_owned(), field.clone());
         }
         Value::Object(ref given)
@@ -37,7 +37,12 @@ fn members(field: &Value, allowed: &[&str], shape: &'static str) -> Result<Map, 
         {
             object.clone_from(given);
         }
-        _ => return Err(ReplyFault::Shape(shape)),
+        Value::Null
+        | Value::Bool(_)
+        | Value::Number(_)
+        | Value::Array(_)
+        | Value::Object(_)
+        | _ => return Err(ReplyFault::Shape(shape)),
     }
     Ok(object)
 }
@@ -98,7 +103,7 @@ pub(super) fn parse_grep(field: &Value) -> Result<Reply, ReplyFault> {
     };
     Ok(Reply::Grep(Grep {
         pattern,
-        path: text_member(&object, "path", GREP_SHAPE)?.unwrap_or_default(),
+        path: root_or(text_member(&object, "path", GREP_SHAPE)?),
         include: text_member(&object, "include", GREP_SHAPE)?,
         ignore_case,
     }))
@@ -111,8 +116,16 @@ pub(super) fn parse_glob(field: &Value) -> Result<Reply, ReplyFault> {
         text_member(&object, "pattern", GLOB_SHAPE)?.ok_or(ReplyFault::Shape(GLOB_SHAPE))?;
     Ok(Reply::Glob(Glob {
         pattern,
-        path: text_member(&object, "path", GLOB_SHAPE)?.unwrap_or_default(),
+        path: root_or(text_member(&object, "path", GLOB_SHAPE)?),
     }))
+}
+
+/// The search path a reply named, or the workspace root, `.`, when it named none.
+fn root_or(path: Option<String>) -> String {
+    match path {
+        Some(path) => path,
+        None => String::from("."),
+    }
 }
 
 /// The shape a `finish` object takes.
@@ -146,7 +159,12 @@ pub(super) fn parse_finish(field: &Value) -> Result<Reply, ReplyFault> {
                     }
                     Ok(text.to_owned())
                 }
-                _ => Err(ReplyFault::Shape(FINISH_SHAPE)),
+                Value::Null
+                | Value::Bool(_)
+                | Value::Number(_)
+                | Value::Array(_)
+                | Value::Object(_)
+                | _ => Err(ReplyFault::Shape(FINISH_SHAPE)),
             })
             .collect::<Result<_, _>>()?,
     };
@@ -204,7 +222,7 @@ mod tests {
             parse_reply(r#"{"grep":{"pattern":"fn main","include":"*.rs","ignore_case":true}}"#),
             Ok(Reply::Grep(Grep {
                 pattern: String::from("fn main"),
-                path: String::new(),
+                path: String::from("."),
                 include: Some(String::from("*.rs")),
                 ignore_case: true,
             })),
@@ -213,7 +231,7 @@ mod tests {
             parse_reply(r#"{"glob":"**/*.md"}"#),
             Ok(Reply::Glob(Glob {
                 pattern: String::from("**/*.md"),
-                path: String::new()
+                path: String::from(".")
             })),
         );
         assert_eq!(

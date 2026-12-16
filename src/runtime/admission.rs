@@ -380,7 +380,11 @@ where
         match command.content().kind() {
             CommandKind::Steer if !self.settled(run) => Some(Hold::Correction),
             CommandKind::Submit if self.awaits_answer(run, command, at) => Some(Hold::Answer),
-            _ => None,
+            CommandKind::Submit
+            | CommandKind::Steer
+            | CommandKind::Cancel
+            | CommandKind::Ask
+            | CommandKind::Answer => None,
         }
     }
 

@@ -497,11 +497,13 @@ fn is_retryable(refusal: &ModelError) -> bool {
 
 /// The wait the gateway asked for on a 429, when it asked for one.
 fn retry_after_wait(refusal: &ModelError) -> Option<Duration> {
-    match *refusal {
-        ModelError::RateLimited {
-            retry_after: Some(seconds),
-        } => Some(Duration::from_secs(seconds)),
-        _ => None,
+    if let ModelError::RateLimited {
+        retry_after: Some(seconds),
+    } = *refusal
+    {
+        Some(Duration::from_secs(seconds))
+    } else {
+        None
     }
 }
 
@@ -519,7 +521,11 @@ pub(super) fn map_transport(error: HttpError) -> ModelError {
             kind: FailureKind::Timeout,
             ..
         } => ModelError::Timeout,
-        other => ModelError::Transport(other),
+        other @ (HttpError::InvalidUrl
+        | HttpError::Failure { .. }
+        | HttpError::RedirectLimitTooLarge { .. }
+        | HttpError::ProxyBypassesAddressRule
+        | _) => ModelError::Transport(other),
     }
 }
 

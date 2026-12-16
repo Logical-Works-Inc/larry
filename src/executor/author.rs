@@ -293,9 +293,12 @@ impl Authoring<'_> {
             .step
             .client
             .send_unless(&call.request, Some(watch.cancelled))
-            .map_err(|cause| match cause {
-                ModelError::Cancelled => ExecError::Cancelled,
-                cause => refused(path, AuthorFault::Model(cause)),
+            .map_err(|cause| {
+                if matches!(cause, ModelError::Cancelled) {
+                    ExecError::Cancelled
+                } else {
+                    refused(path, AuthorFault::Model(cause))
+                }
             })?;
         let route = &self.step.route;
         let content =

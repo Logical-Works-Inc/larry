@@ -286,7 +286,9 @@ pub(super) fn shard_outcomes(
             arch,
             summary: written,
         },
-        other => Fault::Shape {
+        other @ EntryFault::NotOutcomes
+        | other @ EntryFault::Scenario
+        | other @ EntryFault::NoSummary => Fault::Shape {
             path,
             what: other.what(),
         },

@@ -83,7 +83,10 @@ fn settle(path: &Path) -> PathBuf {
             {
                 settled.pop();
             }
-            _ => settled.push(part),
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::ParentDir
+            | Component::Normal(_) => settled.push(part),
         }
     }
     settled
