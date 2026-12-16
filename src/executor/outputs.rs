@@ -7,8 +7,7 @@
 //! the oldest output let go first. A ref the store no longer holds is a typed
 //! refusal the model reads, never an empty answer. Nothing here reads a clock or a
 //! random source: a ref is a digest of the text, so one seed replays one session.
-//! Sources: Codex `compact_retained_tool_outputs`, Codelia's tool-output cache by
-//! ref (larry#272), CWE-770 (every bound holds).
+//! Sources: larry#272 (a tool output kept by ref), CWE-770 (every bound holds).
 
 use std::collections::{BTreeMap, VecDeque};
 

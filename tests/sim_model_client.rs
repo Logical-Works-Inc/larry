@@ -1,9 +1,8 @@
 //! Seeded deterministic simulations of the model client (#83) against the
 //! seeded mock endpoint (larry#82), driven through its public interface.
 //!
-//! Source: the OpenAI chat-completions contract the forge client speaks
-//! (`forge-harness` `sdk/forge-providers`, `openai_compatible.rs` and
-//! `completion_body.rs`), HTTP/1.1 (RFC 9110 sections 10.2.3 and 15.5.20) for
+//! Source: the OpenAI chat-completions contract the model client
+//! speaks, HTTP/1.1 (RFC 9110 sections 10.2.3 and 15.5.20) for
 //! 429 with `Retry-After`, 5xx and status-class retry semantics, and the
 //! estate's seeded-simulation rule (one seed, same trace hash). Requirement
 //! proved: a configured model and temperature always reach the gateway; only

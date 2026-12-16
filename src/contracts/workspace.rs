@@ -7,8 +7,7 @@
 //! stateful coordinator that binds requests to identities is
 //! [`crate::runtime::workspace::ContinueCoordinator`] (larry#484, ADR 0258).
 //!
-//! Reuse: baseline/fence refusal adapted from forge-harness
-//! `crates/forge-runtime/src/coordinator/scheduler/moo.rs`, its baseline and fence check.
+//! The refusal checks the baseline and the fence together.
 //! Its synthetic pasture allocation is deliberately excluded: the real Moo
 //! owner must revalidate authority, baseline and fence together at dispatch.
 

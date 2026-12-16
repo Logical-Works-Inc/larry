@@ -57,7 +57,7 @@ pub(crate) struct View<'frame> {
     pub reading: &'frame Cell<Reading>,
 }
 
-/// `elapsed` the way Codex's status row shows it: `12s`, `1m 05s`, `1h 02m`.
+/// `elapsed` as a status row shows it: `12s`, `1m 05s`, `1h 02m`.
 pub(crate) fn compact(elapsed: Duration) -> String {
     let seconds = elapsed.as_secs();
     match (seconds.checked_div(60), seconds.checked_rem(60)) {
@@ -71,7 +71,7 @@ pub(crate) fn compact(elapsed: Duration) -> String {
 }
 
 /// Footer hints joined by ` · ` to fit `width`; a hint that does not fit is
-/// dropped whole and `…` marks the cut (Codex `footer_hint.rs`).
+/// dropped whole and `…` marks the cut.
 pub(crate) fn hints(items: &[&str], width: usize) -> Line {
     let mut text = String::new();
     for (index, item) in items.iter().enumerate() {

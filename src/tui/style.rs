@@ -2,11 +2,11 @@
 //!
 //! A tone names a meaning, never a colour: the frame paints it with the
 //! terminal's own 16-colour palette (ECMA-48 SGR 30-37, 39), so a light or a
-//! dark terminal theme keeps its own look, as Goose's ANSI default and Codex do.
+//! dark terminal theme keeps its own look.
 //! Every run of cells is written with a full SGR that starts from reset (SGR 0),
-//! so a bold cell never loses its colour the way AppCUI's crossterm backend
-//! lost it (SGR 0 sent after the colour). Widths are Unicode display widths
-//! (UAX #11), so CJK and emoji take two cells and combining marks none.
+//! so a bold cell never loses its colour (SGR 0 sent after the colour would
+//! drop it). Widths are Unicode display widths (UAX #11), so CJK and emoji
+//! take two cells and combining marks none.
 
 use lgwks_std::json::{Deserialize, Serialize};
 use unicode_width::UnicodeWidthChar as _;
@@ -181,6 +181,17 @@ fn is_invisible(character: char) -> bool {
         .is_ok()
 }
 
+/// Whether `character` is a blank that is not an ASCII space: Braille Pattern Blank and the
+/// non-ASCII `Zs` separators. It draws as a space, yet `sh -c` reads it as a word byte, so an
+/// approval prompt marks it (Unicode 16.0.0 `DerivedGeneralCategory.txt`; CVE-2021-42574).
+const fn is_confusable_blank(character: char) -> bool {
+    matches!(
+        character,
+        '\u{00a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{2800}' | '\u{3000}'
+    )
+}
+
 /// Pushes the visible stand-in for one dropped character: `⟨U+200B⟩`.
 fn push_marker(out: &mut String, character: char) {
     out.push('⟨');
@@ -226,8 +237,8 @@ pub(crate) fn sanitize_line(text: &str) -> String {
     filtered(text, false, false)
 }
 
-/// [`sanitize`] for a command the person approves: each dropped character is shown as
-/// `⟨U+XXXX⟩`, so the command on screen is the command that runs (larry#337).
+/// [`sanitize`] for a command the person approves: each dropped character and each confusable
+/// blank is shown as `⟨U+XXXX⟩`, so the command on screen is the command that runs (larry#337).
 pub(crate) fn sanitize_shown(text: &str) -> String {
     filtered(text, true, true)
 }
@@ -253,11 +264,14 @@ fn shown(character: char, keep_newlines: bool) -> Shown {
 }
 
 /// `text` filtered for a cell: tabs become spaces, and every control or invisible character
-/// is dropped, or shown as a marker when `mark`.
+/// is dropped, or shown as a marker when `mark`, which also marks each confusable blank.
 fn filtered(text: &str, keep_newlines: bool, mark: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
         match shown(character, keep_newlines) {
+            Shown::Kept(_) if mark && is_confusable_blank(character) => {
+                push_marker(&mut out, character);
+            }
             Shown::Kept(kept) => out.push(kept),
             Shown::Tab => out.push_str("    "),
             Shown::Dropped => {
@@ -450,6 +464,36 @@ mod tests {
         assert_eq!(sanitize("a\nb", true), "a\nb");
         assert_eq!(sanitize_shown("a\nb"), "a\nb");
         assert_eq!(sanitize_shown("a\u{200b}b"), "a⟨U+200B⟩b");
+    }
+
+    /// Every blank that is not an ASCII space (Braille Pattern Blank and each non-ASCII `Zs`) is
+    /// marked in a command shown for approval, wherever a seeded walk puts it, while the other
+    /// sanitizers keep it and an ASCII space stays a space (larry#958).
+    #[test]
+    fn sim_confusable_blanks_are_marked_in_an_approval_and_kept_elsewhere() {
+        let blanks: Vec<char> = ['\u{00a0}', '\u{1680}']
+            .into_iter()
+            .chain('\u{2000}'..='\u{200a}')
+            .chain(['\u{202f}', '\u{205f}', '\u{2800}', '\u{3000}'])
+            .collect();
+        assert_eq!(blanks.len(), 17);
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        for blank in blanks {
+            let code = u32::from(blank);
+            for _ in 0..8 {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let pad: String = (0..state >> 61).map(|_| 'x').collect();
+                let command = format!("{pad}rm{blank}-rf{blank}/ ok");
+                assert_eq!(
+                    sanitize_shown(&command),
+                    format!("{pad}rm⟨U+{code:04X}⟩-rf⟨U+{code:04X}⟩/ ok"),
+                    "{blank:?} must be marked"
+                );
+                assert_eq!(sanitize(&command, true), command, "{blank:?} is kept");
+            }
+        }
     }
 
     /// The one invisible table is sorted, disjoint and complete: every code point of every range

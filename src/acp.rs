@@ -1,6 +1,6 @@
 //! `larry acp`: Larry as an Agent Client Protocol agent on stdio (larry#93), the
 //! surface Harbor's generic `acp` agent runs Terminal-Bench 2.0 tasks through,
-//! beside Claude Code, Codex CLI and OpenHands, with no Python anywhere.
+//! with no Python anywhere.
 //!
 //! The Agent Client Protocol, version 1: `initialize` (version negotiation and capabilities),
 //! `session/new` (an absolute `cwd`, the `mcpServers` list, a unique session id),

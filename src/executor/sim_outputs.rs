@@ -1,7 +1,7 @@
 //! The session's output store (larry#272, ADR 0240), driven by seeds: a kept output read
 //! back range by range is the text kept, to the byte; a ref the store never held or let go is
 //! refused by name; the store never holds past its bound, and the newest output always stays.
-//! The oracle is the text written here. Sources: Codex compact_retained_tool_outputs,
+//! The oracle is the text written here. Sources: larry#272,
 //! CWE-770 (every bound holds), RFC 3629 (a range never splits a character).
 
 #![cfg(test)]

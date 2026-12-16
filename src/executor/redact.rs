@@ -42,7 +42,7 @@ impl Settings {
 const MIN_KEY_BYTES: usize = 8;
 
 /// Token shapes: the prefix a provider documents and the fewest bytes after it.
-const SHAPES: [(&str, usize); 11] = [
+const SHAPES: [(&str, usize); 13] = [
     ("sk-", 20),
     ("ghp_", 20),
     ("gho_", 20),
@@ -54,6 +54,9 @@ const SHAPES: [(&str, usize); 11] = [
     ("xoxp-", 20),
     ("AIza", 33),
     ("eyJ", 20),
+    ("ya29.", 20),
+    // Larry's own tenant bearer key, `lk_` and 64 hex characters (src/serve/keys.rs).
+    ("lk_", 64),
 ];
 
 /// The two prefixes of an AWS access key id, which is 16 capitals or digits more.
