@@ -4,26 +4,23 @@ title: Larry repository execution contract
 description: Working rules for humans and agents in Larry, reconciled with the estate rulings to 2026-11-03.
 resource: /AGENTS.md
 tags: [governance, agents, larry]
-generated: {by: claude-code, at: 2026-11-03}
-verified: {by: claude-code, method: estate rulings in ~/.codex/AGENTS.md, province program issues and logic-os-kernel#850}
+generated: {by: claude-code, at: 2026-12-15}
+verified: none
 status: active
-stale_after: 2026-12-03
+stale_after: 2027-01-15
 sources: [Director orders 2026-09-15 to 2026-11-03, /GOVERNANCE.md, /specification.md, /docs/product/README.md]
 ---
 
 # Larry execution contract
 
-`~/.codex/AGENTS.md` governs every session here; this file adds what is specific to Larry. A newer Director
-order beats every older line, including lines in this repository. Read this file, GOVERNANCE.md,
-INVARIANTS.md and the plan before the first edit.
+A newer Director order beats every older line, including lines in this repository. Read this file,
+GOVERNANCE.md, INVARIANTS.md and the plan before the first edit.
 
 ## What Larry is
 
-- Larry (`Logical-Works-Inc/larry`, public alpha, formerly Rocco) is the always-on harness organ of Logic OS, which
-  replaces Microsoft's whole stack by 2027-03-21. Larry answers Microsoft Copilot (Copilot, Copilot Studio,
-  Agent 365): an agent that works for a person, asks before it acts and can account for every effect.
-- Rocco names a separate embedded harness that cannot speak (the in-app dock); nothing in this repository is
-  Rocco. Every crate, binary and document here says Larry (Director 2026-11-06: "Rename Rocco to Larry", larry#131).
+- Larry (`Logical-Works-Inc/larry`, public alpha, formerly Rocco) is an always-on agent harness: an agent that
+  works for a person, asks before it acts and can account for every effect.
+- Rocco is a separate embedded harness; nothing here is Rocco, and every crate and document says Larry (larry#131).
 - The plan is [the product plan](/docs/product/README.md); the next PR is the first open line of its
   [ship checklist](/docs/product/SHIP.md). specification.md owns every requirement, decision, falsifier,
   cell and axis ID; INVARIANTS.md holds the runtime rules; LICENSE is HL3-FULL plus Part B, not open source.
@@ -35,7 +32,6 @@ INVARIANTS.md and the plan before the first edit.
 - Secure-Authority owns capabilities and authority; Logical-DB owns state, sync and the memory store;
   Nova owns sandboxed code execution; Moo owns workspace claims and the revenue-slice journey (moo#184);
   Sentinel keeps its owner; Drishti owns the UI stack; logical_ci owns verdicts.
-- logic-os-kernel is deprecated by absorption (logic-os-kernel#850). Larry never depends on it.
 - Memory implementation waits for Logical-DB readiness: no substitute store, no pretend adapter.
 - MatrAIx is one evaluation source; never modify it or pass simulated satisfaction off as human results.
 
@@ -43,10 +39,8 @@ INVARIANTS.md and the plan before the first edit.
 
 - Locate code with `codegraph`, recall estate memory with `wwfd query`, read with the Read tool.
 - Before an owned edit: `design-gate.mjs research` then `design-gate.mjs plan` from the repository root.
-- The reranker mandate (pre/post receipts) is retired by the Python ban (2026-10-13); no new receipt is
-  required. `larry-rerank` (`--features rerank`, ADR 0013) ranks with the pinned local Qwen3 when wanted,
-  and `larry governance` checks every receipt, retained SHA-256 or new BLAKE3, is well formed.
-- Answer implementation questions from the repository's own text before asking the Director.
+- `larry-rerank` (`--features rerank`, ADR 0013) ranks with the pinned local Qwen3 when wanted, and
+  `larry governance` checks that every receipt is well formed.
 
 ## Dependencies
 
@@ -56,7 +50,7 @@ INVARIANTS.md and the plan before the first edit.
   `contract/APPROVED.toml` names that issue. Loco.rs fills web, ORM, jobs, mail and auth gaps; the
   owner of every capability is set in `docs/dependencies/cargo-sweep.md`, and a new edge updates it.
 - New workspace members or crates of ours need the Director's name.
-- A broken upstream edge gets a pin plus an issue (logicalworks-crates#841 held appcui_proc_macro until ADR 0045).
+- A broken upstream edge gets a pin plus an issue.
 
 ## Gates
 
@@ -73,9 +67,8 @@ git diff --check
 ```
 The checker, tracker, PTY journeys, reranker and mascot are Rust (ADR 0010, 0011, 0013, 0014), so CI runs no
 Python; `larry tracker` and `larry mascot --svg` regenerate. Agents may not run Python locally. `cargo local-ci`
-mirrors CI. Each CI job picks its runner from `github.event.repository.private`: the self-hosted Mac while
-private, `ubuntu-latest` once public, never self-hosted when public (larry#116). Launch the demo with
-`cargo run --locked --bin larry`; fixture runs are not backend, device or fleet acceptance.
+mirrors CI. CI runs on `ubuntu-latest`, never self-hosted, as the repository is public (larry#116). Launch the
+demo with `cargo run --locked --bin larry`; fixture runs are not backend, device or fleet acceptance.
 
 ## Size law
 
@@ -105,11 +98,10 @@ codebook row into its organ's part, ADR 0205), and log.md inventory lines move o
 
 ## Delivery
 
-- One task, one issue, one branch, one PR (Director 2026-11-03: "work based on each pr carries GH issues").
-  Planned work is filed as issues sized to one PR, as sub-issues of the order they serve; the PR body says
-  `Closes #N` (a keyword only in a commit does not link the PR, and any "close #N" left in a branch commit
-  message links that issue too: write issue lists without closing verbs). Commit only on
-  `rust-guard: GO COMMIT` with a design-gate plan trailer.
+- One task, one issue, one branch, one PR. Planned work is filed as issues sized to one PR, as sub-issues of
+  the order they serve; the PR body says `Closes #N` (a keyword only in a commit does not link the PR, and a
+  "close #N" left in a branch commit links that issue too: write issue lists without closing verbs). Commit
+  only on `rust-guard: GO COMMIT` with a design-gate plan trailer.
 - `main` has no branch protection (read 2026-11-03), so the endpoint is a merged PR on a green CI run, then
   local and remote in sync. Merge each falsifier PR as it goes green; stacked PRs left open conflict.
 - Subagents only on the Director's explicit order; a subagent never merges its own PR.
@@ -118,3 +110,11 @@ codebook row into its organ's part, ADR 0205), and log.md inventory lines move o
 Prohibited: claiming done without the gate output; reaching into other repositories without an order;
 weakening lints, gates or pins to make a failure disappear; installing host hooks or daemons from here;
 publishing anything from this repository without the Director naming it.
+
+## Engineering standard
+Build for the user, who never sees the complexity: a simple, fast surface over a core that survives crashes, load,
+hostile input and other tenants. Each change answers its user's questions: is it better than what I use, is it
+instant, can I reach it, does it work for me and on my device, does my work survive a crash and a rush, is my data
+mine alone, is it safe, will it act the same tomorrow, will you know when it breaks, is it what it says, can it be
+changed and replaced safely, does it cost only what I asked for. Past fixes and one-user notes are defects, never
+the design: read them for the class, then build for every user.
