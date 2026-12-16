@@ -115,8 +115,8 @@ impl Window {
 
 /// `line` cut to at most `bound` bytes at a character boundary.
 fn cut_at(line: &str, bound: usize) -> &str {
-    line.get(..line.floor_char_boundary(bound))
-        .unwrap_or_default()
+    // `floor_char_boundary` returns a char boundary at most `line.len()`, as `split_at` needs.
+    line.split_at(line.floor_char_boundary(bound)).0
 }
 
 /// The numbered window of `text` that `span` names, or the line count when the
@@ -129,9 +129,10 @@ pub(crate) fn window(text: &str, span: Span) -> Result<Window, usize> {
     // one counts back from the end.
     let start = match usize::try_from(span.offset) {
         Ok(line) => line.saturating_sub(1),
-        Err(_negative) => {
-            total.saturating_sub(usize::try_from(span.offset.unsigned_abs()).unwrap_or(usize::MAX))
-        }
+        Err(_negative) => match usize::try_from(span.offset.unsigned_abs()) {
+            Ok(back) => total.saturating_sub(back),
+            Err(_past_every_line) => 0,
+        },
     };
     if total == 0 {
         return if start == 0 {
@@ -222,6 +223,9 @@ impl std::fmt::Display for Unsearched {
             Self::Start(Unwalkable::NotSearchable(ref path)) => {
                 write!(out, "path {path} is neither a directory nor a regular file")
             }
+            Self::Start(Unwalkable::Unopened(ref path, kind)) => {
+                write!(out, "path {path} could not be opened: {kind}")
+            }
         }
     }
 }
@@ -253,7 +257,7 @@ impl PathGlob {
                 "it must be 1 to {MAX_PATTERN_BYTES} bytes"
             )));
         }
-        let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
+        let pattern = pattern.trim_start_matches("./");
         let glob =
             GlobPattern::compile(pattern).map_err(|why| Unsearched::Glob(why.to_string()))?;
         Ok(Self {
@@ -264,17 +268,18 @@ impl PathGlob {
 
     /// Whether the repo-relative `path` matches, read beneath the start `base`.
     fn matches(&self, path: &str, base: &str) -> bool {
-        let beneath = if base.is_empty() {
-            path
-        } else {
-            path.strip_prefix(base)
+        let beneath = if !base.is_empty()
+            && let Some(rest) = path
+                .strip_prefix(base)
                 .and_then(|rest| rest.strip_prefix('/'))
-                .unwrap_or(path)
-        };
-        let target = if self.by_name {
-            beneath.rsplit('/').next().unwrap_or(beneath)
+        {
+            rest
         } else {
-            beneath
+            path
+        };
+        let target = match beneath.rsplit_once('/') {
+            Some((_, name)) if self.by_name => name,
+            Some(_) | None => beneath,
         };
         self.glob.is_match(target)
     }
@@ -395,7 +400,8 @@ fn regex_of(grep: &Grep) -> Result<BoundedRegex, Unsearched> {
     } else {
         grep.pattern.clone()
     };
-    let input = usize::try_from(SEARCH_FILE_BYTES).unwrap_or(usize::MAX);
+    let input =
+        usize::try_from(SEARCH_FILE_BYTES).map_err(|why| Unsearched::Regex(why.to_string()))?;
     let config = PatternConfig::with_limits(
         MAX_PATTERN_BYTES.saturating_add(4),
         COMPILED_BYTES,
@@ -413,7 +419,7 @@ fn shown_line(line: &str, at: usize) -> String {
         return line.to_owned();
     }
     let start = line.floor_char_boundary(at.saturating_sub(MATCH_LEAD_BYTES));
-    let rest = line.get(start..).unwrap_or_default();
+    let rest = line.split_at(start).1;
     let kept = cut_at(rest, MATCH_LINE_BYTES);
     let head = if start != 0 { "…" } else { "" };
     let tail = if start.saturating_add(kept.len()) != line.len() {
@@ -545,7 +551,10 @@ fn searchable(root: &Path, path: &str, passed: &mut Passed, spent: &mut u64) -> 
             return None;
         }
     };
-    *spent = spent.saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+    *spent = match u64::try_from(bytes.len()) {
+        Ok(read) => spent.saturating_add(read),
+        Err(_wider_than_u64) => u64::MAX,
+    };
     if bytes.iter().take(SNIFF_BYTES).any(|byte| *byte == 0) {
         passed.binary = passed.binary.saturating_add(1);
         return None;

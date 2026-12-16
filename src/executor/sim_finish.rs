@@ -10,6 +10,7 @@
 use lgwks_std::seeded::Seeded;
 
 use super::{Finish, Gate, Verdict};
+use crate::sim_error::SimError;
 
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -35,11 +36,18 @@ enum Event {
 }
 
 /// A generated finish.
-fn finish(rng: &mut Seeded) -> Result<Finish, Box<dyn std::error::Error>> {
-    let check = COMMANDS.get(rng.index(2)?).ok_or("check")?;
+fn finish(rng: &mut Seeded) -> Result<Finish, SimError> {
+    let check = COMMANDS
+        .get(rng.index(2)?)
+        .ok_or(SimError::Missing("check"))?;
     let mut artifacts = Vec::new();
     for _ in 0..rng.below(3)? {
-        artifacts.push((*PATHS.get(rng.index(PATHS.len())?).ok_or("path")?).to_owned());
+        artifacts.push(
+            (*PATHS
+                .get(rng.index(PATHS.len())?)
+                .ok_or(SimError::Missing("path"))?)
+            .to_owned(),
+        );
     }
     Ok(Finish {
         summary: String::from("done"),
