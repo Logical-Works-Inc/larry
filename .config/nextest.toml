@@ -18,3 +18,36 @@ tick_with_cancelling_runs|wider_byte_quota|sim_same_seed_same_route_trace_hash|\
 cannot_re_tenant_an_intent|fills_ready_and_tenant_b_still_admits|\
 concurrent_tenants_are_all_answered|governance_once_passes_the_shipped_tree/)"""
 priority = 100
+
+# A wall-clock bound measures its neighbours' load beside the parallel suite (larry#224), so each
+# test that asserts one runs alone in this lane.
+[test-groups.serial-budget]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = "test(a_task_past_its_deadline_seals_rejected_with_its_group_reaped)"
+test-group = "serial-budget"
+
+[[profile.default.overrides]]
+filter = "test(tools_list_latency_is_reported_and_bounded)"
+test-group = "serial-budget"
+
+[[profile.default.overrides]]
+filter = "test(ping_and_cancel_are_answered_while_a_task_runs)"
+test-group = "serial-budget"
+
+[[profile.default.overrides]]
+filter = "test(end_of_input_cancels_the_running_task_and_exits)"
+test-group = "serial-budget"
+
+[[profile.default.overrides]]
+filter = "test(a_cancel_while_the_model_answers_ends_the_task)"
+test-group = "serial-budget"
+
+[[profile.default.overrides]]
+filter = "test(a_rate_limit_is_reported_at_once_never_waited_out)"
+test-group = "serial-budget"
+
+[[profile.default.overrides]]
+filter = "test(quit)"
+test-group = "serial-budget"

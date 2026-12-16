@@ -475,7 +475,7 @@ fn a_bare_settings_name_reads_beside_the_working_tree_and_a_path_with_no_file_is
     let output = run("..")?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        output.status.code() == Some(1) && stderr.contains("usage: larry mutants verdict"),
+        output.status.code() == Some(1) && stderr.contains("usage: verdict"),
         ".. as the settings is refused as usage: {stderr}"
     );
     Ok(())

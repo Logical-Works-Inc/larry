@@ -14,6 +14,8 @@ mod confine_default;
 mod coverage;
 #[path = "e2e_journey/edit.rs"]
 mod edit;
+#[path = "e2e_journey/hostile_path.rs"]
+mod hostile_path;
 #[path = "support/http_wire.rs"]
 mod http_wire;
 #[path = "e2e_journey/init.rs"]

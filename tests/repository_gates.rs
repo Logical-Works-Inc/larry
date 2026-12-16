@@ -225,8 +225,10 @@ fn the_mutants_verdict_judges_an_honest_run() -> Check {
 
 /// The mutation workflow calls this test with the judged run's downloaded artifacts and job
 /// list in `LARRY_MUTANTS_SETTINGS`, `LARRY_MUTANTS_ARTIFACTS` and `LARRY_MUTANTS_JOBS`, and
-/// writes the report to `LARRY_MUTANTS_LOG`. Without them it runs a local fixture, so the test
-/// always runs and a developer can drive it by hand.
+/// writes the report to `LARRY_MUTANTS_LOG`. With none of them it runs a local fixture, so the
+/// test always runs and a developer can drive it by hand; with some but not all it fails, so a
+/// workflow that lost a variable never passes on the fixture
+/// (a_half_named_run_never_falls_back_to_the_local_fixture).
 #[test]
 fn the_workflow_judges_the_downloaded_run() -> Check {
     let named = |name: &str| std::env::var_os(name).map(PathBuf::from);
@@ -237,9 +239,14 @@ fn the_workflow_judges_the_downloaded_run() -> Check {
         named("LARRY_MUTANTS_JOBS"),
     ) {
         (Some(settings), Some(artifacts), Some(jobs)) => (settings, artifacts, jobs),
-        _ => {
+        (None, None, None) => {
             let settings = honest_run(&tree, &lane_settings()?)?;
             (settings, tree.join("artifacts"), tree.join("jobs.json"))
+        }
+        (Some(_) | None, Some(_) | None, Some(_) | None) => {
+            return Err("the workflow named some of LARRY_MUTANTS_SETTINGS, \
+                        LARRY_MUTANTS_ARTIFACTS and LARRY_MUTANTS_JOBS, not all three"
+                .into());
         }
     };
     let args = [
@@ -270,8 +277,132 @@ fn the_mutants_verdict_refuses_a_wrong_command_line() -> Check {
         .err()
         .ok_or("a short command line was judged")?;
     assert!(
-        error.to_string().contains("usage: larry mutants verdict"),
+        error.to_string().contains("usage: verdict"),
         "the refusal names the form: {error}"
     );
+    Ok(())
+}
+
+/// Runs this very test target's `the_workflow_judges_the_downloaded_run`, as the workflow's
+/// `cargo test` does, with exactly the `LARRY_MUTANTS_*` variables in `named` set, and returns
+/// whether it passed.
+fn workflow_gate_passes(named: &[(&str, &Path)]) -> Check<bool> {
+    workflow_gate_with(named, &[])
+}
+
+/// [`workflow_gate_passes`] with the judged run's `source` (`REPO`, `RUN_ID`) set as the workflow
+/// sets them, and nothing else of those two.
+fn workflow_gate_with(named: &[(&str, &Path)], source: &[(&str, &str)]) -> Check<bool> {
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command
+        .args([
+            "the_workflow_judges_the_downloaded_run",
+            "--exact",
+            "--nocapture",
+        ])
+        .env_remove("LARRY_MUTANTS_SETTINGS")
+        .env_remove("LARRY_MUTANTS_ARTIFACTS")
+        .env_remove("LARRY_MUTANTS_JOBS")
+        .env_remove("LARRY_MUTANTS_LOG")
+        .env_remove("REPO")
+        .env_remove("RUN_ID");
+    for &(name, value) in named {
+        command.env(name, value);
+    }
+    for &(name, value) in source {
+        command.env(name, value);
+    }
+    let output = command.output()?;
+    Ok(output.status.success())
+}
+
+/// The workflow's Judge step loses a variable (a renamed key, a deleted line, an expression that
+/// expands to nothing) on the day a pull request's mutation run is red: the gate must fail, never
+/// fall back to its own passing fixture and post `success` on a run nobody judged. With all three
+/// named the red run fails; with none named the fixture passes (the developer's control); with
+/// any one or two named the answer is the red run's, which is a failure. Bug caught: a `_` arm
+/// that treats a half-set environment like an unset one, so a typo in the workflow turns every
+/// red mutation lane green (larry#903, ADR 0098's fail-closed rule).
+#[test]
+fn a_half_named_run_never_falls_back_to_the_local_fixture() -> Check {
+    let tree = TempDir::new()?;
+    let settings = honest_run(&tree, &lane_settings()?)?;
+    fs::remove_file(tree.join("artifacts/mutants-outcomes-x86_64-0/outcomes.json"))?;
+    let (artifacts, jobs) = (tree.join("artifacts"), tree.join("jobs.json"));
+    let all: [(&str, &Path); 3] = [
+        ("LARRY_MUTANTS_SETTINGS", &settings),
+        ("LARRY_MUTANTS_ARTIFACTS", &artifacts),
+        ("LARRY_MUTANTS_JOBS", &jobs),
+    ];
+    assert!(
+        workflow_gate_passes(&[])?,
+        "the control: with nothing named the gate judges its own honest fixture"
+    );
+    assert!(
+        !workflow_gate_passes(&all)?,
+        "the control: a red run that is fully named fails the gate"
+    );
+    for left_out in 0..all.len() {
+        let kept: Vec<(&str, &Path)> = all
+            .iter()
+            .enumerate()
+            .filter(|&(at, _)| at != left_out)
+            .map(|(_, &pair)| pair)
+            .collect();
+        let names: Vec<&str> = kept.iter().map(|&(name, _)| name).collect();
+        assert!(
+            !workflow_gate_passes(&kept)?,
+            "{names:?} named and one left out: the gate passed on a fixture, not on the run"
+        );
+    }
+    for only in 0..all.len() {
+        let one: Vec<(&str, &Path)> = all.iter().skip(only).take(1).copied().collect();
+        assert!(
+            !workflow_gate_passes(&one)?,
+            "{one:?} alone named: the gate passed on a fixture, not on the run"
+        );
+    }
+    Ok(())
+}
+
+/// The Judge step runs with `REPO` and `RUN_ID` set from the judged run. Whatever those hold, a
+/// run that is whole needs no `gh` and passes; a value that is not `owner/name` or a run number
+/// is refused before any judging and fails the gate, so a pasted URL, an option or a second
+/// command in either never reaches a command line; `REPO` alone names no run and is ignored.
+/// Bug caught: a `from_env` that returns `None` for every value turns a malformed source into
+/// silence, and the gate that was told to fetch from a run it cannot name judges the page alone
+/// (CWE-88, larry#903).
+#[test]
+fn a_source_the_workflow_sets_is_read_and_a_malformed_one_fails_the_gate() -> Check {
+    let tree = TempDir::new()?;
+    let settings = honest_run(&tree, &lane_settings()?)?;
+    let (artifacts, jobs) = (tree.join("artifacts"), tree.join("jobs.json"));
+    let all: [(&str, &Path); 3] = [
+        ("LARRY_MUTANTS_SETTINGS", &settings),
+        ("LARRY_MUTANTS_ARTIFACTS", &artifacts),
+        ("LARRY_MUTANTS_JOBS", &jobs),
+    ];
+    assert!(
+        workflow_gate_with(&all, &[("REPO", "o/r"), ("RUN_ID", "7")])?,
+        "a whole run with a source the workflow could set passes"
+    );
+    assert!(
+        workflow_gate_with(&all, &[("REPO", "not a repository")])?,
+        "REPO alone names no run"
+    );
+    for (repo, run) in [
+        ("o/r x", "7"),
+        ("-o/r", "7"),
+        ("o/r/s", "7"),
+        ("o/r", "7; true"),
+        ("o/r", "0x7"),
+        ("o/r", ""),
+        ("", "7"),
+    ] {
+        assert!(
+            !workflow_gate_with(&all, &[("REPO", repo), ("RUN_ID", run)])?,
+            "{repo:?} {run:?} named a source and the gate passed"
+        );
+    }
     Ok(())
 }

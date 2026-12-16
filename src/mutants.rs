@@ -224,9 +224,7 @@ fn refused(cause: &ReadFault) -> String {
 impl fmt::Display for Fault {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::Usage => {
-                out.write_str("usage: larry mutants verdict <settings> <artifacts> <jobs.json>")
-            }
+            Self::Usage => out.write_str("usage: verdict <settings> <artifacts> <jobs.json>"),
             Self::Read {
                 ref path,
                 ref cause,

@@ -6,7 +6,7 @@ name: mutants verdict
 # or its floor is still judged by main. Nothing of the pull request is checked
 # out, built or run here: its run's artifacts and job list are data that
 # `the_workflow_judges_the_downloaded_run` reads with fixed bounds and fails
-# closed on (larry#903, ADR 0265). The one write is a commit status on the
+# closed on (larry#903, ADR 0260). The one write is a commit status on the
 # judged head commit. It never takes the trigger that hands a pull request the
 # base repository's token.
 on:

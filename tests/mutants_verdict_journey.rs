@@ -646,7 +646,7 @@ fn no_mutants_pass_and_a_wrong_command_line_is_refused() -> Check {
         let output = judge_arguments(&words);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            output.status.code() == Some(1) && stderr.contains("usage: larry mutants verdict"),
+            output.status.code() == Some(1) && stderr.contains("usage: verdict"),
             "{args:?} is refused with the usage: {stderr}"
         );
     }

@@ -197,7 +197,7 @@ pub(crate) fn drift_errors(root: &Path, spec: &str, patterns: &Patterns) -> Vec<
         match read_bounded(root, &relative(OUTPUT_NAME)) {
             Ok(actual) if actual == expected => {}
             Ok(_) => errors.push(String::from(
-                "progress tracker: tools/tracker/index.html is stale — regenerate with `larry tracker`",
+                "progress tracker: tools/tracker/index.html is stale — regenerate it with `lgwks_larry::governance::tracker::write`",
             )),
             Err(error) => return vec![format!("progress tracker: {error}")],
         }

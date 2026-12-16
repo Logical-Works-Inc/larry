@@ -61,7 +61,7 @@ jobs:
           shared-key: governance-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The document, tracker and mascot checks are `cargo nextest` tests now
-      # (larry#53, larry#152, larry#903, ADR 0010, ADR 0014, ADR 0265). The
+      # (larry#53, larry#152, larry#903, ADR 0010, ADR 0014, ADR 0260). The
       # governance test writes the report CI keeps. Opt-level 0: the checks run
       # in 0 s, and a cold hosted build took 2:55 to 4:16 against this job's
       # 5 min (PR #968).

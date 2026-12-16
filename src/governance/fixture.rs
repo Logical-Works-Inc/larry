@@ -39,8 +39,8 @@ const INVARIANTS: &str = "# Larry invariants\n\nOne part per organ, \
 const TEMPLATE: &str = "<!doctype html>\n<script>const tracker = __TRACKER_DATA__;</script>\n";
 
 /// Writes a complete governed fixture tree under `root`, without `tools/tracker/index.html`:
-/// the caller writes that page with the product's one renderer (`larry tracker` or
-/// `tracker::write`), so the fixture never carries a second one. `retained` is the product's
+/// the caller writes that page with the product's one renderer,
+/// `tracker::write`, so the fixture never carries a second one. `retained` is the product's
 /// `tools/receipts` directory, copied whole so the checker's pinned identity keeps one home.
 ///
 /// # Errors
