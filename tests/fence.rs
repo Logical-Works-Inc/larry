@@ -89,9 +89,8 @@ fn e71_the_fence_sits_between_the_durable_intent_and_the_owner_call()
         .journal()
         .entries()
         .iter()
-        .filter(|entry| match **entry {
-            JournalEntry::Event(ref event) => event.kind() == EventKind::EffectIntentRecorded,
-            _ => false,
+        .filter(|entry| {
+            matches!(**entry, JournalEntry::Event(ref event) if event.kind() == EventKind::EffectIntentRecorded)
         })
         .count();
     assert_eq!(

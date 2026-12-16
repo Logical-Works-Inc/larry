@@ -122,6 +122,28 @@ enum Forgery {
     RefusedRun,
 }
 
+#[rustfmt::skip]
+/// The forgeries of an answer, each refused as its own `QuestionError`.
+macro_rules! answer_forgery {
+    () => {
+        Forgery::AnswerTenant | Forgery::AnswerPrincipal | Forgery::AnswerNoPrincipal
+            | Forgery::AnswerRespondent | Forgery::AnswerSubject | Forgery::AnswerUnasked
+            | Forgery::AnswerScope | Forgery::AnswerTwice | Forgery::AnswerSelf
+    };
+}
+
+#[rustfmt::skip]
+/// The forgeries of a state, intent, outcome, receipt or command fact, none of a question.
+macro_rules! record_forgery {
+    () => {
+        Forgery::FromState | Forgery::IntentRun | Forgery::OutcomeUnreserved
+            | Forgery::OutcomeForeign | Forgery::OutcomeIntent | Forgery::OutcomeAfterReceipt
+            | Forgery::ReceiptRun | Forgery::ReceiptTenant | Forgery::ReceiptForeign
+            | Forgery::ReceiptDisposition | Forgery::ReceiptUnobserved | Forgery::ReceiptTwice
+            | Forgery::AcceptedRun | Forgery::RefusedRun
+    };
+}
+
 /// Every forgery.
 const FORGERIES: [Forgery; 24] = [
     Forgery::FromState,
@@ -393,7 +415,7 @@ fn forge(history: &mut Vec<Value>, forgery: Forgery, byte: u8, other: u8) -> Out
         Forgery::AcceptedRun | Forgery::RefusedRun => {
             forge_command_fact(history, forgery, byte, other)
         }
-        _ => forge_question(history, forgery, byte, other),
+        answer_forgery!() | Forgery::QuestionTwice => forge_question(history, forgery, byte, other),
     }
 }
 
@@ -457,7 +479,7 @@ fn forge_question(history: &mut Vec<Value>, forgery: Forgery, byte: u8, other: u
             records::set_body(records::at(history, index)?, "Command", &claim)
         }
         Forgery::QuestionTwice => records::append_command(history, asked(byte), command_id(0x79)),
-        _ => Err(format!("{forgery:?} forges no question or answer").into()),
+        record_forgery!() => Err(format!("{forgery:?} forges no question or answer").into()),
     }
 }
 
@@ -493,7 +515,7 @@ fn claimed(forgery: Forgery) -> Option<&'static str> {
         Forgery::QuestionTwice => "a second question for one effect",
         Forgery::AcceptedRun => "an acceptance naming another run",
         Forgery::RefusedRun => "a refusal naming another run",
-        _ => return None,
+        Forgery::FromState | Forgery::ReceiptTwice | answer_forgery!() => return None,
     })
 }
 
@@ -509,23 +531,27 @@ fn fails(forgery: Forgery, cause: &QuestionError) -> bool {
         Forgery::AnswerScope => matches!(*cause, QuestionError::ScopeOutsideQuestion { .. }),
         Forgery::AnswerTwice => matches!(*cause, QuestionError::AlreadyAnswered { .. }),
         Forgery::AnswerSelf => matches!(*cause, QuestionError::RequesterIsRespondent),
-        _ => false,
+        record_forgery!() | Forgery::QuestionTwice => false,
     }
 }
 
 /// Whether `error` is the refusal `forgery` earns, and one a recovery sets the journal
 /// aside for.
 fn names(forgery: Forgery, error: &RuntimeError) -> bool {
-    let named = match *error {
-        RuntimeError::FoldDivergence {
-            recorded: RunState::Finalizing,
-            rederived: RunState::Draft,
-            ..
-        } => matches!(forgery, Forgery::FromState),
-        RuntimeError::ForgedRecord { claim, .. } => claimed(forgery) == Some(claim),
-        RuntimeError::ReceiptAlreadyPublished { .. } => matches!(forgery, Forgery::ReceiptTwice),
-        RuntimeError::ForgedAnswer { ref cause, .. } => fails(forgery, cause),
-        _ => false,
+    let named = if let RuntimeError::FoldDivergence {
+        recorded: RunState::Finalizing,
+        rederived: RunState::Draft,
+        ..
+    } = *error
+    {
+        matches!(forgery, Forgery::FromState)
+    } else if let RuntimeError::ForgedRecord { claim, .. } = *error {
+        claimed(forgery) == Some(claim)
+    } else if let RuntimeError::ForgedAnswer { ref cause, .. } = *error {
+        fails(forgery, cause)
+    } else {
+        matches!(*error, RuntimeError::ReceiptAlreadyPublished { .. })
+            && matches!(forgery, Forgery::ReceiptTwice)
     };
     named && error.refuses_the_record()
 }

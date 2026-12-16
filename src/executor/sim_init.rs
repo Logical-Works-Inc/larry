@@ -441,11 +441,12 @@ fn sim_init_tells_a_secondary_fault_on_the_hosts_channel() -> Result<(), SimErro
         let told = seen.faults().map(|faults| {
             faults
                 .iter()
-                .map(|fault| match *fault {
-                    Fault::LinkKept { ref entry } => {
+                .map(|fault| {
+                    if let Fault::LinkKept { ref entry } = *fault {
                         entry.file_name().map(|link| link.display().to_string())
+                    } else {
+                        Some(format!("{fault:?}"))
                     }
-                    ref other => Some(format!("{other:?}")),
                 })
                 .collect::<Vec<_>>()
         });

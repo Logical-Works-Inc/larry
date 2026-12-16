@@ -272,7 +272,9 @@ fn sim_code_sandbox_ends_a_program_that_leaves_the_interpreter() -> TestResult {
     )?;
     match *run.end() {
         CodeEnd::Threw(ref cause) => assert!(cause.contains("exit"), "{cause}"),
-        ref other => return Err(format!("an exit returns nothing: {other:?}").into()),
+        ref other @ (CodeEnd::Returned(_) | CodeEnd::Bound(_) | _) => {
+            return Err(format!("an exit returns nothing: {other:?}").into());
+        }
     }
     Ok(())
 }

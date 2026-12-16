@@ -54,9 +54,12 @@ impl TempDir {
 
     /// The guard over the empty directory at `path`: one already there is removed first.
     fn at(path: PathBuf) -> io::Result<TempDir> {
-        fs::remove_dir_all(&path).or_else(|cause| match cause.kind() {
-            io::ErrorKind::NotFound => Ok(()),
-            _ => Err(cause),
+        fs::remove_dir_all(&path).or_else(|cause| {
+            if cause.kind() == io::ErrorKind::NotFound {
+                Ok(())
+            } else {
+                Err(cause)
+            }
         })?;
         fs::create_dir_all(&path)?;
         Ok(TempDir { path })

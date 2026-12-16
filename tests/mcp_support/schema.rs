@@ -58,7 +58,7 @@ pub(crate) fn pointer<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
             match *node {
                 Value::Object(ref members) => members.get(&token),
                 Value::Array(ref items) => items.get(token.parse::<usize>().ok()?),
-                _ => None,
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | _ => None,
             }
         })
 }

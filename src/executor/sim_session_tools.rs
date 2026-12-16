@@ -145,7 +145,9 @@ fn unmarked(value: &Value) -> Value {
                 .map(|(name, item)| (name.to_owned(), unmarked(item)))
                 .collect(),
         ),
-        ref other => other.clone(),
+        ref other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | _) => {
+            other.clone()
+        }
     }
 }
 

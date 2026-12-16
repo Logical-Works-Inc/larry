@@ -58,7 +58,9 @@ fn message(requests: &[Value], number: usize, index: usize) -> TestResult<&str> 
 fn refusal(stop: &Stop) -> TestResult<&str> {
     match *stop {
         Stop::Refusal(ref line) => Ok(line),
-        ref other => Err(format!("the turn did not refuse: {other:?}").into()),
+        ref other @ (Stop::EndTurn | Stop::MaxTurnRequests | Stop::Cancelled) => {
+            Err(format!("the turn did not refuse: {other:?}").into())
+        }
     }
 }
 

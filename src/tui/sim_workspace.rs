@@ -54,9 +54,12 @@ fn rows() -> Vec<WorkspaceRow> {
 fn notices(app: &App) -> Vec<(Style, String)> {
     app.entries()
         .iter()
-        .filter_map(|entry| match *entry {
-            Entry::Notice(style, ref line) => Some((style, line.clone())),
-            _ => None,
+        .filter_map(|entry| {
+            if let Entry::Notice(style, ref line) = *entry {
+                Some((style, line.clone()))
+            } else {
+                None
+            }
         })
         .collect()
 }
@@ -65,9 +68,12 @@ fn notices(app: &App) -> Vec<(Style, String)> {
 fn infos(app: &App) -> Vec<String> {
     app.entries()
         .iter()
-        .filter_map(|entry| match *entry {
-            Entry::Info(ref lines) => Some(lines.clone()),
-            _ => None,
+        .filter_map(|entry| {
+            if let Entry::Info(ref lines) = *entry {
+                Some(lines.clone())
+            } else {
+                None
+            }
         })
         .flatten()
         .collect()

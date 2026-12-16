@@ -185,9 +185,12 @@ fn sim_a_workspace_that_cannot_be_removed_is_counted_stranded() -> TestResult {
         let counted: Vec<u64> = seen
             .faults()?
             .into_iter()
-            .map(|fault| match fault {
-                Fault::Stranded { stranded, .. } => Ok(stranded),
-                other => Err(format!("not a stranded event: {other:?}")),
+            .map(|fault| {
+                if let Fault::Stranded { stranded, .. } = fault {
+                    Ok(stranded)
+                } else {
+                    Err(format!("not a stranded event: {fault:?}"))
+                }
             })
             .collect::<Result<_, _>>()?;
         assert_eq!(

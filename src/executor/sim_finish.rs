@@ -52,17 +52,16 @@ fn finish(rng: &mut Seeded) -> Result<Finish, Box<dyn std::error::Error>> {
 fn asked_at(history: &[Event], at: usize) -> Option<&Finish> {
     match *history.get(at)? {
         Event::Finish(ref asked) => Some(asked),
-        _ => None,
+        Event::Command(..) | Event::Change => None,
     }
 }
 
 /// The kind of verdict the reference rule expects for the finish at `at`, read from the
 /// whole history: `refused`, `checklist` or `finished`.
 fn expected(history: &[Event], at: usize) -> &'static str {
-    let Some(asked) = asked_at(history, at) else {
+    let (Some(asked), Some(before)) = (asked_at(history, at), history.get(..at)) else {
         return "none";
     };
-    let before = history.get(..at).unwrap_or_default();
     let last_command = before
         .iter()
         .rposition(|event| matches!(*event, Event::Command(..)));
@@ -107,9 +106,12 @@ fn sim_finish_verdicts_equal_the_whole_history_rule() -> TestResult {
                 }
                 4 => Event::Change,
                 // Half of the finishes repeat the last one, so the checklist is answered.
-                _ => match history.iter().rev().find_map(|event| match *event {
-                    Event::Finish(ref last) => Some(last.clone()),
-                    _ => None,
+                _ => match history.iter().rev().find_map(|event| {
+                    if let Event::Finish(ref last) = *event {
+                        Some(last.clone())
+                    } else {
+                        None
+                    }
                 }) {
                     Some(last) if rng.below(2)? == 0 => Event::Finish(last),
                     _ => Event::Finish(finish(&mut rng)?),
@@ -274,7 +276,9 @@ fn one_reply_cannot_finish_twice_and_a_vacuous_check_is_refused() -> TestResult 
         gate.command(0, vacuous, None);
         match gate.judge(&asked(vacuous), &present) {
             Verdict::Refused(ref text) => assert!(text.contains(why), "{vacuous}: {text}"),
-            ref other => return Err(format!("{vacuous}: {other:?}").into()),
+            ref other @ (Verdict::Checklist(_) | Verdict::Accepted { .. }) => {
+                return Err(format!("{vacuous}: {other:?}").into());
+            }
         }
     }
     for real in [

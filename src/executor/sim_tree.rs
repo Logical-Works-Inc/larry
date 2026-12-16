@@ -112,9 +112,12 @@ pub(crate) struct Leftover {
 /// A leftover at the old `<label>-<pid>` name, holding one stale file named `file`.
 pub(crate) fn leftover(label: &str, file: &str) -> Result<Leftover, SimError> {
     let dir = std::env::temp_dir().join(format!("{label}-{}", std::process::id()));
-    std::fs::remove_dir_all(&dir).or_else(|cause| match cause.kind() {
-        io::ErrorKind::NotFound => Ok(()),
-        _ => Err(cause),
+    std::fs::remove_dir_all(&dir).or_else(|cause| {
+        if cause.kind() == io::ErrorKind::NotFound {
+            Ok(())
+        } else {
+            Err(cause)
+        }
     })?;
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join(file), "left by a dead run")?;
