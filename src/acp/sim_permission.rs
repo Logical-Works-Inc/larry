@@ -33,6 +33,11 @@ use crate::sim_error::SimError;
 /// The policy a Harbor operator sets inside a task container.
 const FULL: &str = "file.read,file.write,process.spawn,model.invoke,model.command,net.egress";
 
+/// How long the client waits for one frame: a failure deadline, never the pace. A mutant that
+/// answers nothing fails the sim inside it instead of holding the mutation shard to its
+/// 300 s bound (larry#960, PR #968).
+const HEARD_WITHIN: Duration = Duration::from_secs(30);
+
 /// The same without leave for the model to choose commands on the host.
 const NO_COMMANDS: &str = "file.read,file.write,process.spawn,model.invoke,net.egress";
 
@@ -64,6 +69,7 @@ fn hear(from: &mut BufReader<UnixStream>) -> Result<Value, SimError> {
 /// returns the asks and the prompt's reply.
 fn client(mut to: UnixStream, work: &Path, option: &str) -> Result<(Vec<Value>, Value), SimError> {
     let mut from = BufReader::new(to.try_clone()?);
+    from.get_ref().set_read_timeout(Some(HEARD_WITHIN))?;
     tell(
         &mut to,
         &json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}),

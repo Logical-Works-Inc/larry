@@ -8,12 +8,16 @@
 use std::collections::VecDeque;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
+use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use lgwks_std::json::{self, Value, json};
 
+use crate::deadline::PATIENCE;
 use crate::journal_key;
 use crate::json_at::At;
 use crate::larry_child;
@@ -50,9 +54,9 @@ pub(crate) struct Agent {
     /// The protocol stream in; `None` once closed.
     stdin: Option<ChildStdin>,
     /// The protocol stream out.
-    out: BufReader<ChildStdout>,
+    out: Lines,
     /// The agent's log.
-    log: BufReader<ChildStderr>,
+    log: Lines,
     /// The answers to the next permission requests; once spent, the client
     /// selects the first allow option, as Harbor's ACP runner does.
     pub(crate) answers: VecDeque<Answer>,
@@ -92,14 +96,14 @@ impl Agent {
             None => OsString::from(""),
         };
         let (mut child, stdin, out) = larry_child::start("acp", &borrowed, Stdio::piped())?;
-        let log = BufReader::new(child.stderr.take().ok_or("stderr was not piped")?);
+        let log = child.stderr.take().ok_or("stderr was not piped")?;
         Ok(Self {
             child,
             state,
             policy,
             stdin: Some(stdin),
-            out,
-            log,
+            out: Lines::read(out, "protocol line")?,
+            log: Lines::read(log, "log line")?,
             answers: VecDeque::new(),
             asked: Vec::new(),
             drafts: Vec::new(),
@@ -121,8 +125,8 @@ impl Agent {
     /// kept in [`Self::drafts`] and read past.
     pub(crate) fn recv(&mut self) -> TestResult<Value> {
         loop {
-            let mut line = String::new();
-            if self.out.read_line(&mut line)? == 0 {
+            let line = self.out.next()?;
+            if line.is_empty() {
                 return Err("larry acp closed its output".into());
             }
             let message: Value = json::from_str(&line)?;
@@ -233,10 +237,9 @@ impl Agent {
 
     /// Reads log lines until one holds `text`.
     pub(crate) fn logged(&mut self, text: &str) -> TestResult {
-        let mut line = String::new();
         loop {
-            line.clear();
-            if self.log.read_line(&mut line)? == 0 {
+            let line = self.log.next()?;
+            if line.is_empty() {
                 return Err(format!("the log ended before {text:?}").into());
             }
             if line.contains(text) {
@@ -256,6 +259,76 @@ impl Agent {
     pub(crate) fn finish(mut self) -> TestResult<Option<i32>> {
         self.stdin = None;
         Ok(self.child.wait()?.code())
+    }
+}
+
+/// One pipe of the agent, read on its own thread so every read fails inside [`PATIENCE`]: an
+/// agent that answers nothing fails the journey naming what it awaited, instead of holding
+/// it until the mutation lane's 300 s bound cancels the shard (larry#960, PR #968).
+struct Lines {
+    /// Each line as read, then one empty line at end of output.
+    lines: Receiver<io::Result<String>>,
+    /// The reader, joined once the pipe ends; it ends when the killed child's pipe closes.
+    reader: Option<JoinHandle<()>>,
+    /// What one line of this pipe is, for the timeout's error.
+    what: &'static str,
+}
+
+impl Lines {
+    /// Starts reading `pipe`; the channel holds 64 unread lines before the reader waits.
+    fn read(pipe: impl Read + Send + 'static, what: &'static str) -> io::Result<Self> {
+        let (send, lines) = sync_channel(64);
+        let reader = thread::Builder::new()
+            .name(format!("acp-{what}"))
+            .spawn(move || {
+                let mut pipe = BufReader::new(pipe);
+                loop {
+                    let mut line = String::new();
+                    let read = pipe.read_line(&mut line);
+                    let ended = !matches!(read, Ok(1..));
+                    if send.send(read.map(|_| line)).is_err() || ended {
+                        return;
+                    }
+                }
+            })?;
+        Ok(Self {
+            lines,
+            reader: Some(reader),
+            what,
+        })
+    }
+
+    /// The next line, empty at end of output.
+    fn next(&self) -> TestResult<String> {
+        match self.lines.recv_timeout(PATIENCE) {
+            Ok(line) => Ok(line?),
+            Err(RecvTimeoutError::Disconnected) => Ok(String::new()),
+            Err(RecvTimeoutError::Timeout) => {
+                Err(format!("larry acp wrote no {} inside {PATIENCE:?}", self.what).into())
+            }
+        }
+    }
+}
+
+impl Drop for Lines {
+    /// Drains to the reader's end inside [`PATIENCE`], then joins it. The child is killed
+    /// before its pipes drop (`Agent::child` is its first field), so the pipe ends and the
+    /// reader with it; a drop never waits on the pipe past that bound.
+    fn drop(&mut self) {
+        let start = Instant::now();
+        while let Some(left) = PATIENCE.checked_sub(start.elapsed()) {
+            if let Err(RecvTimeoutError::Disconnected) = self.lines.recv_timeout(left) {
+                break;
+            }
+        }
+        if let Some(reader) = self.reader.take().filter(JoinHandle::is_finished) {
+            let joined = reader.join();
+            assert!(
+                joined.is_ok() || thread::panicking(),
+                "the acp {} reader panicked: {joined:?}",
+                self.what
+            );
+        }
     }
 }
 
