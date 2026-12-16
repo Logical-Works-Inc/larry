@@ -577,7 +577,7 @@ impl Workspace {
     /// Applies `diff`, the change this workspace's commands made, to the folder `origin`.
     /// The change must still hash to its digest: the kept text when it is whole, else the
     /// whole change spilled to [`CHANGE_FILE`] as it streamed (ADR 0251). git applies it
-    /// atomically, so a refusal leaves the folder as it was, and a diff already applied is
+    /// whole, so a refusal leaves the folder as it was, and a diff already applied is
     /// refused.
     pub(crate) fn apply(&self, origin: &Path, diff: &Diff) -> Result<(), ApplyFault> {
         let patch = if diff.truncated {

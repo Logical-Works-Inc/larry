@@ -21,6 +21,7 @@ use super::{
 use crate::executor::rlimit::CommandLimits;
 use crate::executor::run::{Place, RunHooks, run_command};
 use crate::executor::sim_tree::{Scratch, path_env, scratch, tree_digest};
+use crate::executor::system_tool::{installed, installed_on};
 use crate::executor::{ExecError, Ledger};
 use crate::json_at::At;
 use crate::sim_error::SimError;
@@ -340,6 +341,7 @@ fn sim_confine_each_refusal_gets_its_exact_variant() -> TestResult {
             tree: tree.clone(),
             scratch: tmp.clone(),
             prefix,
+            tools: &[],
         };
         match broken.probe(&path) {
             Err(ConfineError::Probe { detail }) => {
@@ -728,3 +730,13 @@ mod walk;
 /// Filesystem faults under the profile and the probe (larry#635).
 #[path = "sim_confine_faults.rs"]
 mod faults;
+
+/// Where a wrapper comes from: only a `PATH` directory root owns and only root may write
+/// (larry#1032).
+#[path = "sim_confine_path.rs"]
+mod path;
+
+/// Which `PATH` entry Larry believes: noise is inert, a link or a data file is no tool, and a
+/// missing wrapper is a typed refusal (larry#1032).
+#[path = "sim_confine_trust.rs"]
+mod trust;

@@ -1,6 +1,6 @@
 //! The evidence a recovery keeps of each dead run, before it reaches the store (larry#502,
-//! ADR 0257): one sweep's journals read, written in one transaction, and removed only once
-//! that transaction returns. The store's rows, its quota and its reads are
+//! ADR 0257): one sweep's journals read, written, and removed only once
+//! that write returns. The store's rows, its quota and its reads are
 //! `executor::ledger::evidence`.
 
 use std::collections::BTreeSet;
@@ -16,8 +16,7 @@ use crate::governance::read::{ReadFault, read_bounded};
 use super::{JOURNALS_DIR, Recovery, RunLock, task_of};
 
 /// The most journal bytes one store write carries: a sweep holds at most this much evidence
-/// in memory, and the store's write is one transaction, so a start of a full window costs one
-/// sync rather than one per journal.
+/// in memory, and a start of a full window costs one sync rather than one per journal.
 pub(super) const EVIDENCE_BATCH_BYTES: usize = 16 * 1024 * 1024;
 
 /// One dead run's journal read, its evidence not yet in the store.
@@ -54,7 +53,7 @@ impl EvidenceWindow {
         self.bytes >= EVIDENCE_BATCH_BYTES
     }
 
-    /// Writes the window's evidence in one store transaction, then removes each journal and
+    /// Writes the window's evidence to the store, then removes each journal and
     /// releases its lock. A file that cannot be removed stays a journal for the next start;
     /// the next start finds its row and only finishes the removal.
     ///

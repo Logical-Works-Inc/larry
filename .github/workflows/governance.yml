@@ -60,23 +60,15 @@ jobs:
         with:
           shared-key: governance-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Opt-level 0: the binary only runs the 0 s checks below, and a cold
-      # hosted build took 2:55 to 4:16 against this job's 5 min (PR #968).
-      - name: Build the larry binary
-        run: cargo build --locked --bin larry --config 'profile.dev.opt-level=0' --config 'profile.dev.package."*".opt-level=0'
-      # `larry governance` replaced tools/check_governance.py (larry#53, ADR 0010).
-      - name: Check specification and governance
-        run: target/debug/larry governance --report > "$RUNNER_TEMP/larry-governance.json"
-      - name: Check the tracker render
-        if: always()
-        run: target/debug/larry tracker --check
-      # `larry mascot` replaced tools/rocco_pixel.py (larry#152, ADR 0014).
-      - name: Check the mascot render
-        if: always()
-        run: target/debug/larry mascot --check
-      # The governance and reranker controls (larry#150, ADR 0013) run with the
-      # workspace tests (ci.yml, test); `larry governance` above admits the
-      # BLAKE3 receipts `larry-rerank` writes.
+      # The document, tracker and mascot checks are `cargo nextest` tests now
+      # (larry#53, larry#152, larry#903, ADR 0010, ADR 0014, ADR 0260). The
+      # governance test writes the report CI keeps. Opt-level 0: the checks run
+      # in 0 s, and a cold hosted build took 2:55 to 4:16 against this job's
+      # 5 min (PR #968).
+      - name: Check the governed tree and its renders
+        env:
+          LARRY_GOVERNANCE_REPORT: ${{ runner.temp }}/larry-governance.json
+        run: cargo test --locked --test repository_gates --config 'profile.dev.opt-level=0' --config 'profile.dev.package."*".opt-level=0'
       - name: Check whitespace
         if: always()
         env:

@@ -66,7 +66,7 @@ pub trait EffectOwner {
         Err(crate::contracts::binding::BindingError::UnsupportedOwner)
     }
 
-    /// Atomically compares the intent binding with current owner state and
+    /// Compares the intent binding with current owner state and
     /// executes exactly that resolved target, retaining handles or using an
     /// owner transaction. Never re-resolve a mutable name after the comparison.
     /// The default refuses: there is no fall-through to legacy dispatch.

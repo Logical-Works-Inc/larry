@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::time::Instant;
 
-use crate::eval::percentile;
 use crate::executor::Ledger;
 use crate::executor::patch::{Patch, Undo, apply_patch};
 use crate::executor::sim_tree::scratch;
+use crate::stats::percentile;
 
 /// What the measurement returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;

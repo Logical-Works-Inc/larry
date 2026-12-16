@@ -2,9 +2,9 @@ name: mutants
 # Pull requests judge a diff (larry#310, ADR 0064); a push to main has none, so
 # on main only the ARM64 cache is warmed for the shards (larry#404, ADR 0095).
 # This file plans and runs the shards and judges nothing: mutants-verdict.yml
-# judges every run on `workflow_run`, from the default branch's own build of
-# `larry mutants verdict`, so a pull request that edits this file cannot pass
-# itself (larry#387, ADR 0098).
+# judges every run on `workflow_run`, from the default branch's own checkout and
+# its `the_workflow_judges_the_downloaded_run` test, so a pull request that edits
+# this file cannot pass itself (larry#387, ADR 0098, larry#903).
 # Hosted only, like the macOS journey lane in ci.yml: a public repository never
 # runs on a self-hosted machine, the x64 org runners included (larry#116), and a
 # lane that installs cargo-mutants must not install it into a shared machine.

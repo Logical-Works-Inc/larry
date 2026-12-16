@@ -4,7 +4,7 @@
 //! cleared environment, so no test touches the network: pricing never sends a
 //! model call.
 //!
-//! Source: the tenant route table (larry#201), the eval price grammar
+//! Source: the tenant route table (larry#201), the route price grammar
 //! (dollars per million tokens, at most ten thousand) and POSIX exit status.
 //! Requirement proved: a priced row round trips with its revision, every set
 //! bumps, and a bad price or an unknown id is a typed refusal that changes

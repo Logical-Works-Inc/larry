@@ -5,7 +5,8 @@ description: Module map, owners and invariants for the Larry workspace.
 resource: /CODEBOOK.md
 tags: [larry, codebook, modules]
 generated: {by: claude-code, at: 2026-11-07}
-verified: {by: claude-code, method: read of each crate root and module declaration, 2026-11-19}
+verified: none
+reviewed: {by: claude-code, method: read of each crate root and module declaration, 2026-11-19}
 status: public-alpha
 stale_after: 2026-12-06
 sources: [src/contracts.rs, src/runtime.rs, src/lib.rs, INVARIANTS.md]
@@ -29,8 +30,7 @@ part, linked here. A seeded sim file is named in the row of the module it drives
 - [tui](/docs/codebook/tui.md): the terminal, its frame, the composer and its cursor, sessions and the workspace a person continues
 - [mcp and acp](/docs/codebook/mcp-acp.md)
 - [serve](/docs/codebook/serve.md): `larry serve`, its tenant keys, the tasks a tenant submits, the receipts it reads and the workspace it continues over HTTP, what the host says and counts about each answer, and its TLS, ended by the estate app edge's `App::serve_tls` (ADR 0264)
-- [eval](/docs/codebook/eval.md)
 - [governance](/docs/codebook/governance.md)
 - [mascot, mutants and rerank](/docs/codebook/tools.md)
-- [library root and binaries](/docs/codebook/launcher.md): the root, the `demo` fixture module behind `larry-demo` (larry#872) and every binary
+- [library root and binary](/docs/codebook/launcher.md): the root, the `demo` fixture module, the one installed binary and the repository gates as nextest tests
 - [shared test support](/docs/codebook/test-support.md)

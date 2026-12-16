@@ -139,7 +139,7 @@ impl Ledger {
         }
     }
 
-    /// Records one sweep's dead runs at `now`, in one immediate transaction: each tenant's
+    /// Records one sweep's dead runs at `now`: each tenant's
     /// evidence past its day window expires, each run's row is inserted unless its id already
     /// holds one, and each tenant's oldest rows leave until its tally is inside its row and
     /// byte quota. Returns how many rows the store now holds for their tenants.

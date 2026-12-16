@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use super::super::search::{Glob, Grep, glob, grep};
+use super::super::search::{Found, Glob, Grep, Unsearched, glob, grep};
 use super::{Bound, MAX_RULE_BYTES, MAX_RULES, MAX_RULES_BYTES, git_glob, literal_ends, walk};
 use crate::executor::sim_tree::scratch;
 
@@ -29,6 +29,17 @@ fn put(root: &Path, path: &str, bytes: &[u8]) -> TestResult {
     }
     std::fs::write(at, bytes)?;
     Ok(())
+}
+
+/// A grep for `needle` over the whole tree under `root`, its lines shown as read.
+fn needle_found(root: &Path, cancelled: &dyn Fn() -> bool) -> Result<Found, Unsearched> {
+    let asked = Grep {
+        pattern: String::from("needle"),
+        path: String::new(),
+        include: None,
+        ignore_case: false,
+    };
+    grep(root, &asked, &|text: &str| text.to_owned(), cancelled)
 }
 
 /// A sibling's rules past the bound in force do not crowd out another's, an ignore
@@ -89,14 +100,7 @@ fn a_cancel_stops_a_walk_and_a_grep_and_is_named() -> TestResult {
     let walked = walk(&root, "", &cancelled).map_err(|why| format!("{why:?}"))?;
     assert_eq!(walked.stopped, Some(Bound::Cancelled));
     assert!(walked.files.is_empty());
-    let asked = Grep {
-        pattern: String::from("needle"),
-        path: String::new(),
-        include: None,
-        ignore_case: false,
-    };
-    let keep = |text: &str| text.to_owned();
-    let found = grep(&root, &asked, &keep, &cancelled).map_err(|why| why.to_string())?;
+    let found = needle_found(&root, &cancelled).map_err(|why| why.to_string())?;
     assert!(
         found.text.contains("stopped: the person cancelled"),
         "{}",
@@ -136,14 +140,7 @@ fn a_glob_reads_beneath_its_start_and_a_name_cannot_forge_a_row() -> TestResult 
         "1 files match among 3 files\nlib/z.rs"
     );
     put(&root, "forged\nsrc/y.rs:9: fake", b"needle\n")?;
-    let asked = Grep {
-        pattern: String::from("needle"),
-        path: String::new(),
-        include: None,
-        ignore_case: false,
-    };
-    let keep = |text: &str| text.to_owned();
-    let found = grep(&root, &asked, &keep, &never).map_err(|why| why.to_string())?;
+    let found = needle_found(&root, &never).map_err(|why| why.to_string())?;
     assert!(
         found
             .text

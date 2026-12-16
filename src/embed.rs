@@ -49,8 +49,7 @@
 use std::path::Path;
 
 use crate::executor::{
-    Approval, ExecError, Handoff, Isolation, Observer, Report, SessionDoor, Settings, Stop,
-    run_session,
+    Approval, ExecError, Handoff, Isolation, Observer, Report, Settings, Stop, run_session,
 };
 
 /// Most bytes of the change's diff the adapter holds for the hand-off: the session offers at
@@ -141,7 +140,6 @@ pub fn run(
         settings,
         Isolation::workspace(),
         &mut adapter,
-        SessionDoor::Tenant,
     )?;
     let stop = ended.stop.name();
     let refusal = match ended.stop {

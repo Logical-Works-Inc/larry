@@ -17,7 +17,8 @@ use std::path::Path;
 use lgwks_std::seeded::Seeded;
 
 use super::{
-    ConfineError, Platform, SANDBOX_EXEC, SETSID, confined, layout, shell, supported_with,
+    ConfineError, Platform, SANDBOX_EXEC, SETSID, confined, installed, layout, shell,
+    supported_with,
 };
 use crate::executor::ExecError;
 use crate::executor::rlimit::CommandLimits;
@@ -165,7 +166,11 @@ fn sim_a_program_missing_from_path_is_refused_typed() -> TestResult {
 #[test]
 fn sim_a_confined_program_the_host_lacks_is_refused_typed() -> TestResult {
     let (_root, state, tree, tmp) = layout("lacks", "w")?;
-    for platform in [Platform::Linux, Platform::Macos] {
+    // A launch runs the host's own wrapper (larry#1032), so only the host's platform launches.
+    for platform in [Platform::Linux, Platform::Macos]
+        .into_iter()
+        .filter(|platform| *platform == Platform::host())
+    {
         let confine = confined(platform, &state, &tree, &tmp)?;
         let build = |program: &str| {
             command_for(
@@ -224,22 +229,27 @@ fn sim_confine_linux_needs_setsid_and_starts_its_own_session() -> TestResult {
         Some(SETSID),
         "the Linux wrapper starts the session before Landlock"
     );
-    let (built, program) = command_for(&command, Place::Confined(&linux), "/usr/bin:/bin", ROW)?;
-    assert_eq!(program, SETSID, "the session tool is the program");
-    // The first nine words are the start gate's own (larry#645) and its six limits
-    // (larry#499); the launch follows them.
-    let mut launched = built.get_args().skip(9);
-    assert_eq!(launched.next(), Some(OsStr::new(SETSID)));
-    assert!(
-        launched.all(|word| word != SETSID),
-        "the command runs through exactly one setsid"
-    );
-    let mac = confined(Platform::Macos, &state, &tree, &tmp)?;
-    let (_, mac_program) = command_for(&command, Place::Confined(&mac), "/usr/bin:/bin", ROW)?;
-    assert_eq!(
-        mac_program, SANDBOX_EXEC,
-        "macOS runs its own wrapper first"
-    );
+    // A launch runs each wrapper by its installed path (larry#1032), so only the host's launches.
+    if Platform::host() == Platform::Linux {
+        let setsid = installed(SETSID).ok_or("a Linux host holds a system setsid")?;
+        let (built, program) =
+            command_for(&command, Place::Confined(&linux), "/usr/bin:/bin", ROW)?;
+        assert_eq!(program, setsid, "the session tool is the program");
+        // The first nine words are the start gate's own (larry#645) and its six limits
+        // (larry#499); the launch follows them.
+        let mut launched = built.get_args().skip(9);
+        assert_eq!(launched.next(), Some(OsStr::new(&setsid)));
+        assert!(
+            launched.all(|word| word != OsStr::new(&setsid)),
+            "the command runs through exactly one setsid"
+        );
+    }
+    if Platform::host() == Platform::Macos {
+        let mac = confined(Platform::Macos, &state, &tree, &tmp)?;
+        let wrapper = installed(SANDBOX_EXEC).ok_or("macOS holds sandbox-exec")?;
+        let (_, mac_program) = command_for(&command, Place::Confined(&mac), "/usr/bin:/bin", ROW)?;
+        assert_eq!(mac_program, wrapper, "macOS runs its own wrapper first");
+    }
     Ok(())
 }
 
@@ -581,12 +591,8 @@ fn sim_the_lookup_answers_as_the_kernel_does() -> TestResult {
         plant(image, &tool, &mut rng)?;
         let path_env = format!("{}:{}", first.display(), later.display());
         let absolute = tool.to_string_lossy().into_owned();
-        let platform = if rng.below(2)? == 0 {
-            Platform::Linux
-        } else {
-            Platform::Macos
-        };
-        let confine = confined(platform, &state, &tree, &tmp)?;
+        // A launch runs the host's own wrapper (larry#1032), so the place is the host's.
+        let confine = confined(Platform::host(), &state, &tree, &tmp)?;
         let want = expected(image);
 
         if cfg!(target_os = "linux") {

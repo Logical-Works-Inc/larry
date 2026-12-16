@@ -216,7 +216,8 @@ impl Demo {
         Ok(())
     }
 
-    /// Retain a bounded note and hold its selected synthetic owner atomically.
+    /// Retain a bounded note and hold its selected synthetic owner; every refusal comes before
+    /// either change.
     fn feedback(&mut self, text: &str) -> Result<(), Rejected> {
         if text.is_empty() {
             return Err(Rejected::EmptyFeedback);

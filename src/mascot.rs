@@ -72,8 +72,7 @@ const MAX_SVG_BYTES: u64 = 64 * 1024;
 /// The pet manifest, as `json.dumps(manifest, indent=2)` printed it, renamed per ADR 0005.
 const MANIFEST: &str = "{\n  \"id\": \"larry\",\n  \"displayName\": \"Larry\",\n  \"description\": \"Logical Works' Toronto raccoon. Warm, intelligent, calm, concrete. Blocky 24x24 translation of the canonical larry-flat.webp.\",\n  \"spritesheetPath\": \"spritesheet.webp\"\n}\n";
 /// Every flag `larry mascot` reads.
-const USAGE: &str =
-    "usage: larry mascot [--preview] [--pet DIR] [--svg PATH] [--check [--root DIR]]";
+const USAGE: &str = "usage: mascot [--preview] [--pet DIR] [--svg PATH] [--check [--root DIR]]";
 
 /// Why `larry mascot` stopped; each variant keeps its cause.
 #[derive(Debug, Error)]
@@ -99,7 +98,7 @@ pub enum MascotError {
     TooLarge(PathBuf),
     /// `--check` found the committed SVG differs from the render.
     #[error(
-        "FAIL: docs/larry-mascot.svg is stale — run `larry mascot --svg docs/larry-mascot.svg`"
+        "FAIL: docs/larry-mascot.svg is stale — regenerate it with `lgwks_larry::mascot::run` and `--svg docs/larry-mascot.svg`"
     )]
     Stale,
     /// The spritesheet could not be encoded; the encoder's error is kept as the cause.

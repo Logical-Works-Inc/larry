@@ -39,7 +39,7 @@ const STORE_FILES: [&str; 3] = ["executor.db", "executor.db-wal", "executor.db-s
 
 /// Makes `state` and then each of `names` below it, one level at a time, each readable by
 /// its owner alone, and returns the last one: the one way a directory of the state tree is
-/// made, since it holds every tenant's work trees, journals and eval origins (larry#782,
+/// made, since it holds every tenant's work trees and journals (larry#782,
 /// ADR 0212, CWE-732).
 ///
 /// # Errors

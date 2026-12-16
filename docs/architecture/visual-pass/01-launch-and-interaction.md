@@ -6,7 +6,8 @@ resource: /docs/architecture/visual-pass/01-launch-and-interaction.md
 tags: [larry, demo, appcui, fixtures, evidence]
 generated: {by: agent:rust-coder, at: 2026-09-17}
 updated: {by: agent:claude-code, at: 2026-09-18, note: Forge terminal language pass}
-verified: {by: agent:rust-coder, method: source inspection; execution receipts in log}
+verified: none
+reviewed: {by: agent:rust-coder, method: source inspection; execution receipts in log}
 status: forge-look-implemented-visual-review-pending
 stale_after: 2026-10-18
 sources: [Director continuation 2026-09-17, /specification.md, /log.md, https://github.com/gdt050579/AppCUI-rs, https://crates.io/api/v1/crates/lgwks_std/0.6.3, https://crates.io/api/v1/crates/lgwks_deps]
@@ -98,5 +99,5 @@ runaway-output bound moved 512 KiB to 1 MiB (`OUTPUT_BOUND` in
 and a crash closes the PTY and fails distinctly.
 sixteen messages are retained, evicting the oldest when full. Notes reject at
 sixteen without losing existing notes. The JSON driver remains available via
-`cargo run --locked --bin larry-demo`; its EOF/quit exits, while oversized or invalid UTF-8 transport input exits
+`lgwks_larry::demo::Demo` (`tests/demo.rs`); its EOF/quit exits, while oversized or invalid UTF-8 transport input exits
 nonzero. Recoverable invalid commands emit an error and the unchanged view.

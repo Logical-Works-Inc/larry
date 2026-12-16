@@ -214,7 +214,9 @@ fn sim_a_missing_stale_or_unreadable_page_is_reported_apart() -> SimResult {
     assert!(!is_current(tree.path())?);
     assert_eq!(
         drift(),
-        ["progress tracker: tools/tracker/index.html is stale — regenerate with `larry tracker`"]
+        [
+            "progress tracker: tools/tracker/index.html is stale — regenerate it with `lgwks_larry::governance::tracker::write`"
+        ]
     );
 
     let page = tree.path().join("tools/tracker/index.html");

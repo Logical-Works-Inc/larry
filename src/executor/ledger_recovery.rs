@@ -30,7 +30,7 @@ impl Ledger {
             .map_err(ExecError::Sql)
     }
 
-    /// One sweep's outcome, in one transaction: each of `kept` counts one more attempt, and
+    /// One sweep's outcome: each of `kept` counts one more attempt, and
     /// each of `gone` (set aside, or no longer a journal) loses its row.
     pub(crate) fn note_recovery(&self, kept: &[String], gone: &[String]) -> Result<(), ExecError> {
         let transaction = self.conn.unchecked_transaction().map_err(ExecError::Sql)?;

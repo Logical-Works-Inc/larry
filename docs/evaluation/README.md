@@ -5,7 +5,8 @@ description: Evaluation lanes, portfolio sources and falsifier inventory layout;
 resource: /docs/evaluation/README.md
 tags: [larry, evaluation, falsifiers, benchmarks]
 generated: {by: opencode, at: 2026-09-16}
-verified: {by: opencode, method: structural gate and source review of /specification.md Cell 09/10 and /research-ledger.md; nothing executed}
+verified: none
+reviewed: {by: opencode, method: structural gate and source review of /specification.md Cell 09/10 and /research-ledger.md; nothing executed}
 status: final-structure-v1.2
 stale_after: 2026-12-09
 updated: {by: claude-code, at: 2026-11-28, note: larry acp asks first and confines outside a container (larry#507)}
@@ -16,8 +17,8 @@ sources: [Director conversation 2026-09-16, /specification.md, /research-ledger.
 
 Canonical targets: /specification.md Cells 05–10; canonical source claims:
 /research-ledger.md. This file organizes how the inventory is navigated.
-`larry eval` scores one arm over the matched set `eval/matched-v1.json`, run
-so far only on the mock endpoint (larry#87, ADR 0009). The Harness-Bench runner
+The matched-set scorer left the package with ADR 0260 (larry#903); a future
+evaluation returns as a user command with its own ADR. The Harness-Bench runner
 (#94) and the scored runs (#95) follow. Every scored benchmark, persona run and
 human study is NOT RUN; nothing here is a score.
 

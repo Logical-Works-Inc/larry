@@ -20,6 +20,7 @@ use super::ExecError;
 use super::confine::{Confine, SETSID};
 use super::ledger::Ledger;
 use super::rlimit::{self, CommandLimits, Which};
+use super::system_tool::installed;
 
 // A command's own process group is what a timeout or a cancel kills; a target without
 // one has no safe way to run it, so the build refuses rather than run it ungrouped.
@@ -407,13 +408,9 @@ pub(super) fn command_for(
     let Some(named) = argv.first() else {
         return Err(empty());
     };
-    let (workspace, scratch, wrapped) = match place {
+    let (workspace, scratch, confine) = match place {
         Place::Open(path) | Place::Server(path) => (path, None, None),
-        Place::Confined(confine) => (
-            confine.tree(),
-            Some(confine.scratch()),
-            Some(confine.wrap(argv)),
-        ),
+        Place::Confined(confine) => (confine.tree(), Some(confine.scratch()), Some(confine)),
     };
     program::startable(named, scratch, workspace, path_env)
         .map_err(|source| spawn_failure(named, source))?;
@@ -421,18 +418,24 @@ pub(super) fn command_for(
     // A confined command takes it from its wrapper, which on Linux always starts with it
     // (larry#386); macOS has none and its profile refuses `/dev/tty` (larry#323). Exactly one:
     // a second would find a session leader, fork, and leave the executor waiting on its parent.
-    let launch: Vec<String> = match wrapped {
-        Some(prefixed) => prefixed,
-        None if Path::new(SETSID).is_file() => [&[String::from(SETSID)], argv].concat(),
-        None => argv.to_vec(),
+    // Each wrapper word runs by the path [`installed`] finds, never a name the command's `PATH`
+    // could answer from the model's tree (larry#1032).
+    let setsid = installed(SETSID);
+    let launch: Vec<String> = match (confine, setsid.as_ref()) {
+        (Some(confine), _) => confine.launch(argv).map_err(ExecError::Confine)?,
+        (None, Some(setsid)) => [std::slice::from_ref(setsid), argv].concat(),
+        (None, None) => argv.to_vec(),
     };
-    let session = launch.first().is_some_and(|word| word == SETSID);
+    let session = launch
+        .first()
+        .is_some_and(|word| Some(word) == setsid.as_ref());
     let Some(program) = launch.first() else {
         return Err(empty());
     };
     // The child is the gate and then, in the same process, the program: its pid, start and
     // group are the command's.
-    let mut command = hold::held(&launch, matches!(place, Place::Server(_)), limits);
+    let mut command = hold::held(&launch, matches!(place, Place::Server(_)), limits)
+        .map_err(|source| spawn_failure(program, source))?;
     command
         .current_dir(workspace)
         .env_clear()

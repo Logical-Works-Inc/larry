@@ -4,12 +4,12 @@
 //! read and write is refused by the kernel, whatever the model chose or the repository holds.
 //!
 //! The mechanism is the platform's own wrapper in front of the command's argv:
-//! `/usr/bin/sandbox-exec -p <profile>` on macOS (file contents denied except the read
+//! `sandbox-exec -p <profile>` on macOS (file contents denied except the read
 //! directories and the workspace; the state directory denied but the session's own copy; writes
 //! denied except the tree, its scratch directory and one shell device; the network denied
 //! without a grant, and local sockets with one but the host resolver's; launch services,
 //! signals outside the command's process group and the `open`, `launchctl` and `osascript`
-//! launchers denied, larry#326), and `/usr/bin/setsid` then `/usr/bin/setpriv` with a Landlock
+//! launchers denied, larry#326), and `setsid` then `setpriv` with a Landlock
 //! allowlist and a seccomp filter on Linux (own session with no controlling terminal,
 //! larry#386; reads beneath the allowlist; read and write beneath the tree and scratch
 //! directory; the `netfilter` filter). Every descendant inherits it. Source: Apple's Seatbelt
@@ -18,6 +18,9 @@
 //! anything before a spawn. The estate has no public std-spawn wrapper, deny-default read
 //! profile or network rule (logicalworks-crates#1075), so the argv spellings are Larry's.
 //! `sandbox-exec` is deprecated by Apple; Nova is its replacement (logicalworks-crates#846).
+//! Each wrapper is a bare name found at launch in a directory of Larry's own `PATH` that only root
+//! may write, and run by that path: a relative entry resolves inside the model's tree and a
+//! user-writable one is where an earlier command could plant a `setpriv` (CWE-427, larry#1032).
 //!
 //! The state directory is not a read root (larry#322, ADR 0081): `executor.db` holds the
 //! receipt signing seed. The one path beneath it a command reads is the session's own copy
@@ -33,31 +36,39 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use lgwks_bot::rt::process::{LandlockRules, PathAccess, SandboxProfile};
+use lgwks_bot::rt::process::{LandlockRules, PathAccess};
 use lgwks_macros::Error;
 
 use super::ExecError;
 use super::run::clip;
+use super::system_tool::installed;
 
 /// The seccomp filter that closes the network on Linux.
 #[path = "netfilter.rs"]
 mod netfilter;
 
+/// The Seatbelt profile that confines a command on macOS.
+#[path = "seatbelt.rs"]
+mod seatbelt;
+
 /// The macOS wrapper: it confines itself, then execs the command.
-const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+const SANDBOX_EXEC: &str = "sandbox-exec";
 
 /// The util-linux wrapper that applies Landlock rules and the seccomp filter, then execs the
 /// command.
-const SETPRIV: &str = "/usr/bin/setpriv";
+const SETPRIV: &str = "setpriv";
 
 /// The util-linux tool that starts the command in a session of its own, so it has no
 /// controlling terminal and `/dev/tty` opens nothing (larry#386, ADR 0091). The executor
 /// launches through it whenever it is the wrapper's first word, and never adds a second one.
-pub(super) const SETSID: &str = "/usr/bin/setsid";
+pub(super) const SETSID: &str = "setsid";
 
 /// The tools a Linux confinement runs, in launch order: no host confines a command without
 /// both, because `setpriv` alone leaves the person's terminal open (larry#386).
 const LINUX_TOOLS: [&str; 2] = [SETSID, SETPRIV];
+
+/// The shell the probe runs behind the wrapper.
+const SH: &str = "sh";
 
 /// The system directories a command reads on Linux: programs, libraries and configuration.
 const LINUX_SYSTEM: [&str; 8] = [
@@ -303,9 +314,10 @@ fn supported_with(platform: Platform, present: &dyn Fn(&str) -> bool) -> Result<
     }
 }
 
-/// Whether `platform` can confine a command on this host: it has a wrapper and every program of it is installed.
+/// Whether `platform` can confine a command on this host: it has a wrapper and every program of it
+/// is [`installed`].
 pub(crate) fn supported(platform: Platform) -> Result<(), ConfineError> {
-    supported_with(platform, &|tool| Path::new(tool).is_file())
+    supported_with(platform, &|tool| installed(tool).is_some())
 }
 
 /// `path` as the UTF-8 text a profile and a rule carry.
@@ -420,105 +432,6 @@ fn bounded(roots: Vec<PathBuf>, bound: usize) -> Result<Vec<PathBuf>, ConfineErr
     Ok(roots)
 }
 
-/// `value` as one SBPL string literal's content.
-fn quoted(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            _ => out.push(character),
-        }
-    }
-    out
-}
-
-/// ` (<filter> "<path>")` for each of `paths`.
-fn filters(source: &mut String, filter: &str, paths: &[&str]) {
-    for path in paths {
-        source.push_str(" (");
-        source.push_str(filter);
-        source.push_str(" \"");
-        source.push_str(&quoted(path));
-        source.push_str("\")");
-    }
-}
-
-/// The macOS argv prefix: deny every read beneath `state` but the session's own copy
-/// (`workspace`, which holds the tree and the scratch directory), the contents of every file
-/// outside `reads` and that copy, every write but beneath the tree and scratch directory and
-/// to the one device, and the network unless the task holds a grant.
-fn seatbelt(
-    state: &str,
-    workspace: &str,
-    tree: &str,
-    scratch: &str,
-    reads: &[PathBuf],
-    network: bool,
-) -> Result<Vec<String>, ConfineError> {
-    let mut read_texts = Vec::with_capacity(reads.len());
-    for root in reads {
-        read_texts.push(text(root)?);
-    }
-    let own = [workspace, tree, scratch];
-    let mut source = String::from("(version 1)(allow default)(deny file-read* (require-all");
-    filters(&mut source, "subpath", &[state]);
-    source.push_str(" (require-not (require-any");
-    filters(&mut source, "subpath", &own);
-    source.push_str("))))");
-    // Contents only: a name is still resolved and statted, and nothing outside is read.
-    source.push_str("(deny file-read-data file-read-xattr (require-not (require-any");
-    filters(&mut source, "literal", &["/", DEVICE_WRITE]);
-    filters(&mut source, "literal", &DEVICE_READS);
-    filters(&mut source, "literal", &["/dev/dtracehelper"]);
-    filters(&mut source, "subpath", &["/dev/fd"]);
-    filters(&mut source, "subpath", &read_texts);
-    filters(&mut source, "subpath", &own);
-    source.push_str(")))");
-    source.push_str("(deny file-write* (require-not (require-any");
-    filters(&mut source, "subpath", &[tree, scratch]);
-    filters(&mut source, "literal", &[DEVICE_WRITE]);
-    source.push_str(")))");
-    // The person's controlling terminal is no route to a command's paint or its keys
-    // (larry#323): Linux gives the command a session of its own, and here the profile refuses
-    // the device for reading, the write deny above having already left it out.
-    source.push_str("(deny file-read* (literal \"/dev/tty\"))");
-    // The one kernel interface that returns another process's arguments and
-    // environment (`KERN_PROCARGS2`), which `ps e` reads: the executor's holds its
-    // model keys (larry#322).
-    source.push_str("(deny sysctl-read (sysctl-name \"kern.procargs2\"))");
-    // A launch service asks another process to act with the person's authority, and a name
-    // lookup is one too, so every one is denied (larry#326).
-    source.push_str("(deny mach-lookup)");
-    // SBPL gives the last matching rule the decision, so each allow follows its deny.
-    if network {
-        // A name lookup is a client of the host resolver, so a grant keeps its services and
-        // its socket. Every other local socket runs work outside the profile.
-        source.push_str(
-            "(allow mach-lookup (global-name \"com.apple.mDNSResponder\") \
-             (global-name \"com.apple.dnssd.service\"))",
-        );
-        source.push_str("(deny network-outbound (remote unix-socket))");
-        source.push_str(
-            "(allow network-outbound (remote unix-socket (path-literal \"/private/var/run/mDNSResponder\")))",
-        );
-    } else {
-        source.push_str("(deny network*)");
-    }
-    source.push_str("(deny signal (require-not (require-any (target self) (target pgrp))))");
-    source.push_str(
-        "(deny process-exec (literal \"/usr/bin/open\") (literal \"/bin/launchctl\") \
-         (literal \"/usr/bin/osascript\"))",
-    );
-    let profile = SandboxProfile::new(source);
-    profile.validate().map_err(ConfineError::Invalid)?;
-    Ok(vec![
-        String::from(SANDBOX_EXEC),
-        String::from("-p"),
-        String::from(profile.source()),
-    ])
-}
-
 /// The Linux argv prefix: read `reads`, the session's own copy and the `/proc` entries, read
 /// and write beneath `tree` and `scratch`, and run behind the seccomp filter in `filter`.
 fn landlock(
@@ -595,6 +508,8 @@ pub(crate) struct Confine {
     scratch: PathBuf,
     /// The wrapper's argv, which the command's argv follows.
     prefix: Vec<String>,
+    /// The bare names of the prefix's first words, each [`installed`] at launch.
+    tools: &'static [&'static str],
 }
 
 impl Confine {
@@ -633,28 +548,32 @@ impl Confine {
         if scratch.parent() != Some(workspace.as_path()) {
             return Err(ConfineError::Scratch { scratch, workspace });
         }
-        let prefix = match platform {
-            Platform::Macos => seatbelt(
-                text(&state)?,
-                text(&workspace)?,
-                text(&tree)?,
-                text(&scratch)?,
-                &read_roots(&MACOS_SYSTEM, &state, reach)?,
-                reach.network,
-            )?,
+        let (prefix, tools): (Vec<String>, &'static [&'static str]) = match platform {
+            Platform::Macos => (
+                seatbelt::prefix(
+                    text(&state)?,
+                    text(&workspace)?,
+                    text(&tree)?,
+                    text(&scratch)?,
+                    &read_roots(&MACOS_SYSTEM, &state, reach)?,
+                    reach.network,
+                )?,
+                &[SANDBOX_EXEC],
+            ),
             Platform::Linux => {
                 let mut system = LINUX_SYSTEM.to_vec();
                 if reach.network {
                     system.push(LINUX_RESOLVER);
                 }
                 let filter = write_filter(&workspace, reach.network)?;
-                landlock(
+                let prefix = landlock(
                     &read_roots(&system, &state, reach)?,
                     &workspace,
                     text(&tree)?,
                     text(&scratch)?,
                     text(&filter)?,
-                )?
+                )?;
+                (prefix, &LINUX_TOOLS)
             }
             Platform::Other => {
                 return Err(ConfineError::Unsupported {
@@ -666,6 +585,7 @@ impl Confine {
             tree,
             scratch,
             prefix,
+            tools,
         })
     }
 
@@ -684,6 +604,16 @@ impl Confine {
         let mut wrapped = self.prefix.clone();
         wrapped.extend_from_slice(argv);
         wrapped
+    }
+
+    /// [`Confine::wrap`] with each wrapper word [`installed`], the argv a launch runs. A wrapper
+    /// that is not installed is [`ConfineError::MissingWrapper`].
+    pub(crate) fn launch(&self, argv: &[String]) -> Result<Vec<String>, ConfineError> {
+        let mut wrapped = self.wrap(argv);
+        for (word, tool) in wrapped.iter_mut().zip(self.tools) {
+            *word = installed(tool).ok_or(ConfineError::MissingWrapper { tool })?;
+        }
+        Ok(wrapped)
     }
 
     /// Proves this host enforces it before the model is called: a write beneath the
@@ -708,14 +638,15 @@ impl Confine {
                 source,
             })?;
         }
-        let argv = self.wrap(&[
-            String::from("/bin/sh"),
+        let sh = installed(SH).ok_or(ConfineError::MissingWrapper { tool: SH })?;
+        let argv = self.launch(&[
+            sh,
             String::from("-c"),
             String::from(PROBE_SCRIPT),
             String::from("sh"),
             text(&allowed)?.to_owned(),
             text(&outside)?.to_owned(),
-        ]);
+        ])?;
         let Some((program, arguments)) = argv.split_first() else {
             return Err(ConfineError::Probe {
                 detail: String::from("the probe has no argv"),

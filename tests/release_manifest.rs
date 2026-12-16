@@ -5,6 +5,88 @@
 //! the package with no rename writes `lgwks_larry::embed` (larry#872, ADR 0259 proposed).
 //! Source: the Cargo manifest format (`package.name`, `package.version`, `lib.name`) and
 //! Semantic Versioning 2.0.0 item 4 (major version zero is for initial development).
+//!
+//! The package also ships one entry point (Director 2026-12-02, larry#903): `cargo install`
+//! must install `larry` alone, so the fixture driver, the local CI tool and the reranker are
+//! not binaries of the published package.
+
+use std::error::Error;
+use std::process::Command;
+
+use lgwks_std::json::{self, Value};
+
+/// The strings of a JSON array, or none.
+fn strings(value: Option<&Value>) -> Vec<&str> {
+    match value.and_then(Value::as_array) {
+        Some(items) => items.iter().filter_map(Value::as_str).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// The binary targets `cargo install --path .` would install with the package's default
+/// features, sorted: a target with required features not in `default` is not installed.
+fn installed_binaries(metadata: &Value) -> Result<Vec<String>, Box<dyn Error>> {
+    let packages = metadata
+        .get("packages")
+        .and_then(Value::as_array)
+        .ok_or("cargo metadata holds no packages")?;
+    let package = packages
+        .iter()
+        .find(|package| package.get("name").and_then(Value::as_str) == Some(env!("CARGO_PKG_NAME")))
+        .ok_or("cargo metadata does not hold this package")?;
+    let default = strings(
+        package
+            .get("features")
+            .and_then(|features| features.get("default")),
+    );
+    let targets = package
+        .get("targets")
+        .and_then(Value::as_array)
+        .ok_or("cargo metadata holds no targets")?;
+    let mut installed = Vec::new();
+    for target in targets {
+        let kinds = strings(target.get("kind"));
+        if !kinds.contains(&"bin") {
+            continue;
+        }
+        let required = strings(target.get("required-features"));
+        if required.iter().all(|feature| default.contains(feature)) {
+            installed.push(
+                target
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or("a binary target has no name")?
+                    .to_owned(),
+            );
+        }
+    }
+    installed.sort();
+    Ok(installed)
+}
+
+/// Requirement: `cargo install --path . --locked` installs one binary, `larry`, the only
+/// entry point a consumer runs (Director 2026-12-02, larry#903). Source: the Cargo manifest
+/// format, `cargo metadata --no-deps` (`targets[].kind`, `targets[].required-features`,
+/// `features.default`). Adversarial: a new `src/bin/*.rs` or `[[bin]]` appears here first.
+#[test]
+fn the_installed_binary_set_is_only_larry() -> Result<(), Box<dyn Error>> {
+    let output = Command::new(std::env::var_os("CARGO").ok_or("CARGO is not set")?)
+        .args(["metadata", "--no-deps", "--locked", "--format-version", "1"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: Value = json::from_slice(&output.stdout)?;
+    assert_eq!(
+        installed_binaries(&metadata)?,
+        ["larry"],
+        "the installed package builds one entry point"
+    );
+    Ok(())
+}
 
 use std::fs;
 

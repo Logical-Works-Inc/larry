@@ -11,6 +11,8 @@
 mod fetch;
 mod read;
 
+pub use fetch::Source;
+
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt;
@@ -222,9 +224,7 @@ fn refused(cause: &ReadFault) -> String {
 impl fmt::Display for Fault {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::Usage => {
-                out.write_str("usage: larry mutants verdict <settings> <artifacts> <jobs.json>")
-            }
+            Self::Usage => out.write_str("usage: verdict <settings> <artifacts> <jobs.json>"),
             Self::Read {
                 ref path,
                 ref cause,
@@ -344,14 +344,33 @@ struct Judgement {
 /// A [`VerdictError`] when the command line is wrong or the run's data is missing, malformed,
 /// oversized, linked, unexpected or does not match its plan.
 pub fn run<W: Write>(args: &[OsString], out: &mut W) -> Result<bool, VerdictError> {
+    let source = Source::from_env().map_err(VerdictError)?;
+    run_with(args, out, source.as_ref())
+}
+
+/// [`run`] over the artifacts `source` names, or none: a test names the judged run and its
+/// `gh` directly instead of writing `REPO` and `RUN_ID` into the process environment.
+///
+/// # Errors
+/// The same refusals as [`run`].
+pub fn run_with<W: Write>(
+    args: &[OsString],
+    out: &mut W,
+    source: Option<&Source>,
+) -> Result<bool, VerdictError> {
     let [ref word, ref settings, ref artifacts, ref jobs] = *args else {
         return Err(VerdictError(Fault::Usage));
     };
     if word != "verdict" {
         return Err(VerdictError(Fault::Usage));
     }
-    let judgement =
-        judge(Path::new(settings), Path::new(artifacts), Path::new(jobs)).map_err(VerdictError)?;
+    let judgement = judge(
+        Path::new(settings),
+        Path::new(artifacts),
+        Path::new(jobs),
+        source,
+    )
+    .map_err(VerdictError)?;
     for line in &judgement.lines {
         writeln!(out, "{line}").map_err(|cause| VerdictError(Fault::Output(cause)))?;
     }
@@ -387,7 +406,12 @@ fn check_shard_jobs(jobs: &[Job], shards: usize) -> Result<(), Fault> {
 }
 
 /// Judges the run whose settings, artifacts and jobs the command line names.
-fn judge(settings: &Path, root: &Path, jobs_path: &Path) -> Result<Judgement, Fault> {
+fn judge(
+    settings: &Path,
+    root: &Path,
+    jobs_path: &Path,
+    source: Option<&Source>,
+) -> Result<Judgement, Fault> {
     let text = String::from_utf8_lossy(&read::read_path(settings)?).into_owned();
     let settings = Settings::parse(&text)?;
     let jobs = read::jobs(jobs_path)?;
@@ -399,7 +423,7 @@ fn judge(settings: &Path, root: &Path, jobs_path: &Path) -> Result<Judgement, Fa
     let limit = settings.max_shards.saturating_mul(2).saturating_add(2);
     // A download cut at one page is completed here, the plan first because it sizes the rest.
     let held = read::artifacts(root, limit)?.len();
-    fetch::missing(root, held, &["mutants-plan".to_owned()])?;
+    fetch::missing(root, held, &["mutants-plan".to_owned()], source)?;
     let planned = read::plan(root)?;
     let count = planned.len();
     if count > settings.capacity() {
@@ -414,7 +438,7 @@ fn judge(settings: &Path, root: &Path, jobs_path: &Path) -> Result<Judgement, Fa
         .iter()
         .flat_map(|arch| (0..shards).map(move |shard| read::outcomes_artifact(arch, shard)))
         .collect();
-    fetch::missing(root, held, &names)?;
+    fetch::missing(root, held, &names, source)?;
     let present: BTreeSet<(&str, usize)> = read::artifacts(root, limit)?
         .iter()
         .filter_map(|kind| match *kind {

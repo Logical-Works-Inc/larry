@@ -223,6 +223,7 @@ fn sim_confine_a_scratch_that_takes_no_write_refuses_the_session() -> TestResult
         tree,
         scratch: PathBuf::from("/"),
         prefix: Vec::new(),
+        tools: &[],
     };
     assert_eq!(
         probe_detail(&rootless)?,
