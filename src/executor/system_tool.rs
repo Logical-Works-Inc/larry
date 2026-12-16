@@ -43,11 +43,21 @@ fn system_owned(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
     path.ancestors().all(|step| {
         matches!(
-            std::fs::symlink_metadata(step)
-                .map(|meta| meta.uid() == 0 && (meta.is_symlink() || meta.mode() & 0o022 == 0)),
+            std::fs::symlink_metadata(step).map(|meta| root_only(
+                meta.uid(),
+                meta.mode(),
+                meta.is_symlink()
+            )),
             Ok(true)
         )
     })
+}
+
+/// Whether an entry owned by `uid` with `mode` is one only root may change: root owns it and, a
+/// link aside, neither its group nor any other user may write it (sim_system_tool).
+#[cfg(unix)]
+const fn root_only(uid: u32, mode: u32, link: bool) -> bool {
+    uid == 0 && (link || mode & 0o022 == 0)
 }
 
 /// Whether `path` is a file someone may execute, so a data file ahead on `PATH` never shadows the
@@ -73,3 +83,8 @@ fn system_owned(_path: &Path) -> bool {
 fn executable(_path: &Path) -> bool {
     false
 }
+
+/// The owner and mode rule over every combination an unprivileged test cannot build on disk.
+#[cfg(all(test, unix))]
+#[path = "sim_system_tool.rs"]
+mod sim;
