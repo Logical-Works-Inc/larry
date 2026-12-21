@@ -38,11 +38,11 @@ fn advance(seed: &mut u64) -> u64 {
 /// E55: replaying an empty journal folds an empty projection.
 #[test]
 fn sim_replay_empty_journal_folds_empty() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(0_u64..6, |_| -> Sim<usize> {
         let runtime: TestRuntime = reader(ScriptedOwner::new(), 100)?;
         let mut rebuilt = FoldProjection::default();
-        refold(&mut rebuilt, runtime.journal())?;
+        rebuilt.rebuild(runtime.journal())?;
         assert_eq!(rebuilt.run_count(), 0, "no runs folded");
         assert_eq!(rebuilt.receipts().len(), 0, "no receipts folded");
         Ok(rebuilt.run_count())
@@ -52,7 +52,7 @@ fn sim_replay_empty_journal_folds_empty() -> Outcome {
 /// E55: a rebuilt projection reproduces every live run state.
 #[test]
 fn sim_replay_reproduces_run_states() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(6_u64..12, |_| -> Sim<ContentDigest> {
         let mut runtime: TestRuntime = reader(
             ScriptedOwner::scripted([succeeded(operation(1)), succeeded(operation(2))]),
@@ -66,7 +66,7 @@ fn sim_replay_reproduces_run_states() -> Outcome {
         )?;
         runtime.tick()?;
         let mut rebuilt = FoldProjection::default();
-        refold(&mut rebuilt, runtime.journal())?;
+        rebuilt.rebuild(runtime.journal())?;
         assert_eq!(
             rebuilt.run_count(),
             runtime.projection().run_count(),
@@ -106,7 +106,7 @@ fn sim_replay_projection_clone_folds_alike() -> Outcome {
 /// E55: a rebuilt projection reproduces every recorded receipt.
 #[test]
 fn sim_replay_reproduces_receipts() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(14_u64..20, |_| -> Sim<usize> {
         let mut runtime: TestRuntime = reader(
             ScriptedOwner::scripted([succeeded(operation(4)), succeeded(operation(5))]),
@@ -120,7 +120,7 @@ fn sim_replay_reproduces_receipts() -> Outcome {
         )?;
         runtime.tick()?;
         let mut rebuilt = FoldProjection::default();
-        refold(&mut rebuilt, runtime.journal())?;
+        rebuilt.rebuild(runtime.journal())?;
         assert_eq!(
             rebuilt.receipts(),
             runtime.projection().receipts(),
@@ -181,7 +181,7 @@ fn sim_replay_mutated_record_diverges() -> Outcome {
 /// E55: replaying after restore matches the live restored projection.
 #[test]
 fn sim_replay_after_restore_matches_live() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
 
     replay(32_u64..38, |_| -> Sim<ContentDigest> {
         let mut runtime: TestRuntime =
@@ -191,7 +191,7 @@ fn sim_replay_after_restore_matches_live() -> Outcome {
         runtime.tick()?;
         let restored = reopen(runtime.into_journal(), 100)?;
         let mut rebuilt = FoldProjection::default();
-        refold(&mut rebuilt, restored.journal())?;
+        rebuilt.rebuild(restored.journal())?;
         assert_eq!(
             rebuilt.receipts(),
             restored.projection().receipts(),
@@ -209,7 +209,7 @@ fn sim_replay_after_restore_matches_live() -> Outcome {
 /// E55: replaying into two projections folds the same view twice.
 #[test]
 fn sim_replay_two_projections_fold_alike() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(38_u64..44, |_| -> Sim<ContentDigest> {
         let mut runtime: TestRuntime =
             reader(ScriptedOwner::scripted([succeeded(operation(10))]), 100)?;
@@ -218,8 +218,8 @@ fn sim_replay_two_projections_fold_alike() -> Outcome {
         runtime.tick()?;
         let mut first = FoldProjection::default();
         let mut second = FoldProjection::default();
-        refold(&mut first, runtime.journal())?;
-        refold(&mut second, runtime.journal())?;
+        first.rebuild(runtime.journal())?;
+        second.rebuild(runtime.journal())?;
         assert_eq!(first.receipts(), second.receipts(), "receipts fold alike");
         assert_eq!(
             first.run_count(),
@@ -238,14 +238,14 @@ fn sim_replay_two_projections_fold_alike() -> Outcome {
 /// E55: a denied run replays to Failed with no authorization recorded.
 #[test]
 fn sim_replay_denied_run_folds_failed() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(44_u64..50, |_| -> Sim<ContentDigest> {
         let mut runtime: TestRuntime = reader(ScriptedOwner::new(), 5)?;
         let body = read_work(11, 6, ReconciliationStrategy::Queryable);
         runtime.offer(11, &body)?;
         runtime.tick()?;
         let mut rebuilt = FoldProjection::default();
-        refold(&mut rebuilt, runtime.journal())?;
+        rebuilt.rebuild(runtime.journal())?;
         assert_state(&rebuilt, run(11), RunState::Failed)?;
         assert_eq!(
             rebuilt.authorizations().len(),
@@ -259,7 +259,7 @@ fn sim_replay_denied_run_folds_failed() -> Outcome {
 /// E55: a cancelled run replays to Cancelled with no receipt.
 #[test]
 fn sim_replay_cancelled_run_folds_cancelled() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     use support::cancel;
     replay(50_u64..56, |_| -> Sim<ContentDigest> {
         let mut runtime: TestRuntime = reader(ScriptedOwner::new(), 100)?;
@@ -274,7 +274,7 @@ fn sim_replay_cancelled_run_folds_cancelled() -> Outcome {
         runtime.submit(cancel(command_id(12), &body)?)?;
         runtime.tick()?;
         let mut rebuilt = FoldProjection::default();
-        refold(&mut rebuilt, runtime.journal())?;
+        rebuilt.rebuild(runtime.journal())?;
         assert_state(&rebuilt, run(12), RunState::Cancelled)?;
         assert_eq!(rebuilt.receipts().len(), 0, "cancel receipts nothing");
         Ok(trace(runtime.journal()))
@@ -284,7 +284,7 @@ fn sim_replay_cancelled_run_folds_cancelled() -> Outcome {
 /// E55: an unknown-permanent run replays to OutcomeUnknown.
 #[test]
 fn sim_replay_unknown_permanent_folds_outcome_unknown() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(56_u64..62, |_| -> Sim<ContentDigest> {
         let mut runtime: TestRuntime =
             reader(ScriptedOwner::scripted([unknown(operation(13))]), 100)?;
@@ -292,7 +292,7 @@ fn sim_replay_unknown_permanent_folds_outcome_unknown() -> Outcome {
         runtime.offer(13, &body)?;
         runtime.tick()?;
         let mut rebuilt = FoldProjection::default();
-        refold(&mut rebuilt, runtime.journal())?;
+        rebuilt.rebuild(runtime.journal())?;
         assert_state(&rebuilt, run(13), RunState::OutcomeUnknown)?;
         Ok(trace(runtime.journal()))
     })
@@ -301,7 +301,7 @@ fn sim_replay_unknown_permanent_folds_outcome_unknown() -> Outcome {
 /// E28/E55: a duplicate never double-folds the same run.
 #[test]
 fn sim_replay_duplicate_never_double_folds() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(62_u64..68, |_| -> Sim<ContentDigest> {
         let mut runtime: TestRuntime =
             reader(ScriptedOwner::scripted([succeeded(operation(14))]), 100)?;
@@ -311,7 +311,7 @@ fn sim_replay_duplicate_never_double_folds() -> Outcome {
         runtime.offer(14, &body)?;
         runtime.tick()?;
         let mut rebuilt = FoldProjection::default();
-        refold(&mut rebuilt, runtime.journal())?;
+        rebuilt.rebuild(runtime.journal())?;
         assert_state(&rebuilt, run(14), RunState::Completed)?;
         assert_eq!(rebuilt.receipts().len(), 1, "duplicate folds once");
         Ok(trace(runtime.journal()))
@@ -321,7 +321,7 @@ fn sim_replay_duplicate_never_double_folds() -> Outcome {
 /// E37/E55: two tenants' runs replay to the same two states.
 #[test]
 fn sim_replay_two_tenants_fold_both() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(68_u64..74, |_| -> Sim<ContentDigest> {
         let mut runtime: TestRuntime = reader(
             ScriptedOwner::scripted([succeeded(operation(15)), succeeded(operation(16))]),
@@ -339,7 +339,7 @@ fn sim_replay_two_tenants_fold_both() -> Outcome {
         }
         runtime.tick()?;
         let mut rebuilt = FoldProjection::default();
-        refold(&mut rebuilt, runtime.journal())?;
+        rebuilt.rebuild(runtime.journal())?;
         assert_eq!(rebuilt.run_count(), 2, "both tenants' runs folded");
         assert_eq!(rebuilt.receipts().len(), 2, "both tenants' receipts folded");
         Ok(trace(runtime.journal()))
@@ -419,7 +419,7 @@ fn sim_replay_holds_each_decision_to_own_snapshot() -> Outcome {
 /// E55: a cloned journal replays identically to the original.
 #[test]
 fn sim_replay_cloned_journal_replays_identically() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(86_u64..92, |_| -> Sim<ContentDigest> {
         let mut runtime: TestRuntime =
             reader(ScriptedOwner::scripted([succeeded(operation(22))]), 100)?;
@@ -428,8 +428,8 @@ fn sim_replay_cloned_journal_replays_identically() -> Outcome {
         runtime.tick()?;
         let mut first = FoldProjection::default();
         let mut second = FoldProjection::default();
-        refold(&mut first, runtime.journal())?;
-        refold(&mut second, &runtime.journal().clone())?;
+        first.rebuild(runtime.journal())?;
+        second.rebuild(&runtime.journal().clone())?;
         assert_eq!(first.receipts(), second.receipts(), "clone replays alike");
         Ok(trace(runtime.journal()))
     })
@@ -438,7 +438,7 @@ fn sim_replay_cloned_journal_replays_identically() -> Outcome {
 /// E55: seeded run shapes replay to the same live view on both runs.
 #[test]
 fn sim_replay_seeded_shapes_match_live() -> Outcome {
-    use lgwks_larry::runtime::replay as refold;
+    use lgwks_larry::runtime::projection::ProjectionBackend as _;
     replay(92_u64..100, |seed| -> Sim<ContentDigest> {
         let mut random = seed.saturating_add(41);
         let count = usize::try_from(advance(&mut random) & 3)?.saturating_add(1);
@@ -461,7 +461,7 @@ fn sim_replay_seeded_shapes_match_live() -> Outcome {
         )?;
         let mut rebuilt = FoldProjection::default();
         runtime.tick()?;
-        refold(&mut rebuilt, runtime.journal())?;
+        rebuilt.rebuild(runtime.journal())?;
         assert_eq!(
             rebuilt.run_count(),
             runtime.projection().run_count(),
@@ -541,4 +541,18 @@ fn sim_replay_from_the_file_matches_the_memory_trace_for_every_seed() -> Outcome
         std::fs::remove_file(&path)?;
         Ok(live)
     })
+}
+
+#[test]
+fn sim_replay_docs_name_the_projection_rebuild_method() {
+    let page =
+        include_str!("../docs/architecture/runtime/01-adr-r01-the-journal-is-authoritative.md");
+    assert!(
+        page.contains("ProjectionBackend::rebuild"),
+        "the journal page names the projection trait method"
+    );
+    assert!(
+        !page.contains("runtime::replay"),
+        "the removed replay wrapper is gone from the journal page"
+    );
 }

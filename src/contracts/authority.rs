@@ -42,9 +42,8 @@ pub const MAX_DELEGATION_DEPTH: u8 = 3;
 /// all of it at one total-order point, with no per-effect reconciliation.
 ///
 /// The type is monotone: no decrement, no arithmetic, no constructor that lowers a fence.
-/// [`SecurityEpoch::successor`] and [`SecurityEpoch::later_of`] only go up, so a replayed
-/// device, grant or policy snapshot reports an epoch the fence has passed and is absorbed,
-/// never obeyed (E71).
+/// [`SecurityEpoch::successor`] only goes up, so a replayed device, grant or policy snapshot
+/// reports an epoch the fence has passed and the broker absorbs it, never obeys it (E71).
 ///
 /// The number is not a version and not a clock: it moves only by explicit host action, so a
 /// rolled-back clock extends nothing.
@@ -82,23 +81,6 @@ impl SecurityEpoch {
             Some(next) => Some(Self(next)),
             None => None,
         }
-    }
-
-    /// The later of two generations.
-    ///
-    /// This is the anti-replay rule in one function. Raising a fence to
-    /// whatever the authority source reports, and never lowering it to what
-    /// an older snapshot reports, is what makes a replayed snapshot a
-    /// non-event instead of an authorization.
-    #[must_use]
-    pub const fn later_of(self, other: Self) -> Self {
-        if self.0 >= other.0 { self } else { other }
-    }
-
-    /// Whether this generation is strictly later than `floor`.
-    #[must_use]
-    pub const fn is_later_than(self, floor: Self) -> bool {
-        self.0 > floor.0
     }
 }
 
