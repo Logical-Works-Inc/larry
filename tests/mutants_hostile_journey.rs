@@ -154,32 +154,32 @@ fn hostile_job_bounds_bind_at_one_past_each_limit() -> Check {
     Ok(())
 }
 
-/// Bounds bind the plan at one past each cap: 288 mutants in 96 shards pass with their exact
-/// tally and 289 are refused (CWE-400; ADR 0066, larry#310).
+/// Bounds bind the plan at one past the cap: 6 mutants in one shard pass with their exact tally
+/// and 7 are refused (CWE-400; ADR 0066, larry#310, larry#944).
 #[test]
 fn hostile_plan_capacity_binds_at_one_past_each_limit() -> Check {
     let settings = read(".github/workflows/mutants.yml")?;
     let per_shard = published(&settings, "MUTANTS_PER_SHARD")?;
     let max_shards = published(&settings, "MUTANTS_MAX_SHARDS")?;
     let dir = TempDir::new()?;
-    let full = sized_run(288, per_shard, max_shards, "CaughtMutant");
+    let full = sized_run(6, per_shard, max_shards, "CaughtMutant");
     let path = write_honest(&dir, &full, &settings)?;
     let output = judge(&path, &dir)?;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     assert!(
         output.status.success()
-            && stdout.contains("planned 288 mutants in 96 shard(s) on each of 2 architectures")
-            && stdout.contains("x86_64: viable 288 = caught 288 + missed 0; left out of the denominator: unviable 0, timeout 0")
-            && stdout.lines().last().is_some_and(|line| line == "verdict: pass: x86_64 caught 288 of 288 viable, aarch64 caught 288 of 288 viable, floor 60%"),
-        "288 mutants pass with their exact tally: {stdout}"
+            && stdout.contains("planned 6 mutants in 1 shard(s) on each of 2 architectures")
+            && stdout.contains("x86_64: viable 6 = caught 6 + missed 0; left out of the denominator: unviable 0, timeout 0")
+            && stdout.lines().last().is_some_and(|line| line == "verdict: pass: x86_64 caught 6 of 6 viable, aarch64 caught 6 of 6 viable, floor 60%"),
+        "6 mutants pass with their exact tally: {stdout}"
     );
     let dir = TempDir::new()?;
-    let past = sized_run(289, per_shard, max_shards, "CaughtMutant");
+    let past = sized_run(7, per_shard, max_shards, "CaughtMutant");
     let path = write_honest(&dir, &past, &settings)?;
     refused(
         &judge(&path, &dir)?,
-        "289 mutants exceed the default branch's capacity of 288: split the pull request",
-        "289 mutants",
+        "7 mutants exceed the default branch's capacity of 6: split the pull request",
+        "7 mutants",
     )?;
     Ok(())
 }
