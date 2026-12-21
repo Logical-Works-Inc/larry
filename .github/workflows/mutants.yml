@@ -63,7 +63,6 @@ jobs:
         id: plan
         env:
           BASE_REF: ${{ github.base_ref }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           # -M: a moved file plans mutants only on the lines it changed. Without
@@ -74,13 +73,13 @@ jobs:
           all="$(cargo mutants --workspace --in-diff pr.diff --list --json --cargo-arg=--locked \
             | jq -s '(.[0] // []) | length')"
           # Every `of`-th mutant is the sample, so it spreads over every changed
-          # file. The pull request's number picks where it starts: a run or a commit
-          # would let a reopen or an empty push draw again until the sample passed.
+          # file. It always starts at the first: a start picked by a run, a commit or a
+          # pull request number could be drawn again until the sample passed.
           of=$(( (all + MUTANTS_SHARD_CAPACITY - 1) / MUTANTS_SHARD_CAPACITY ))
           if [ "$of" -lt 1 ]; then
             of=1
           fi
-          sample="$(( 10#$PR % of ))/$of"
+          sample="0/$of"
           cargo mutants --workspace --in-diff pr.diff --shard "$sample" --sharding round-robin \
             --list --json --cargo-arg=--locked > list.json
           count="$(jq -s '(.[0] // []) | length' list.json)"

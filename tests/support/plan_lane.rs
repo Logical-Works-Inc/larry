@@ -120,13 +120,6 @@ impl Draw {
     }
 }
 
-/// A pull request's number as GitHub gives it, of 1 to 18 digits.
-pub(crate) fn pull_of(draw: &mut Draw) -> String {
-    let digits = draw.below(18).saturating_add(1);
-    let text: String = (0..digits).map(|_| draw.below(10).to_string()).collect();
-    text
-}
-
 /// The name of mutant `index`, in the shape cargo-mutants lists it.
 pub(crate) fn mutant_name(index: usize) -> String {
     let line = index.saturating_add(LINE_BASE);
@@ -355,28 +348,19 @@ impl Tree {
         })
     }
 
-    /// The plan step for a pull request into `base` numbered `pull` (no `PR` at all when none).
-    pub(crate) fn plan(&self, lane: &Lane, pull: Option<&str>, base: &str) -> Check<Ran> {
-        self.plan_with(lane, pull, base, &[])
+    /// The plan step for a pull request into `base`.
+    pub(crate) fn plan(&self, lane: &Lane, base: &str) -> Check<Ran> {
+        self.plan_with(lane, base, &[])
     }
 
     /// [`Tree::plan`] with `extra` set last, so it replaces what the runner would set.
-    pub(crate) fn plan_with(
-        &self,
-        lane: &Lane,
-        pull: Option<&str>,
-        base: &str,
-        extra: &[(&str, &str)],
-    ) -> Check<Ran> {
+    pub(crate) fn plan_with(&self, lane: &Lane, base: &str, extra: &[(&str, &str)]) -> Check<Ran> {
         let mut envs: Vec<(&str, &str)> = lane
             .settings
             .iter()
             .map(|pair| (pair.0.as_str(), pair.1.as_str()))
             .collect();
         envs.push(("BASE_REF", base));
-        if let Some(number) = pull {
-            envs.push(("PR", number));
-        }
         envs.extend_from_slice(extra);
         self.run(&lane.plan, &envs)
     }
@@ -458,32 +442,32 @@ impl Tree {
     }
 }
 
-/// A tree that lists `count` mutants and the plan step of pull request `pull` into `main`, which must pass.
-pub(crate) fn planned(lane: &Lane, count: usize, pull: &str) -> Check<(Tree, Ran)> {
+/// A tree that lists `count` mutants and the plan step into `main`, which must pass.
+pub(crate) fn planned(lane: &Lane, count: usize) -> Check<(Tree, Ran)> {
     let tree = Tree::new(count, "")?;
-    let ran = tree.plan(lane, Some(pull), "main")?;
+    let ran = tree.plan(lane, "main")?;
     if ran.code != Some(0) {
-        return Err(format!("{count} mutants in {pull}: {} {}", ran.stdout, ran.stderr).into());
+        return Err(format!("{count} mutants: {} {}", ran.stdout, ran.stderr).into());
     }
     Ok((tree, ran))
 }
 
 /// Asserts `kept` is one evenly spread class of at most 6 of `count` mutants: every `of`-th from
-/// the first, which is before the `of`-th.
-pub(crate) fn assert_spread(kept: &[usize], count: usize, context: &str) {
+/// the first changed line.
+pub(crate) fn assert_spread(kept: &[usize], count: usize) {
     let of = count.div_ceil(6).max(1);
     assert!(
         !kept.is_empty() && kept.len() <= 6 && kept.len() >= count.min(3),
-        "{context}: {count} mutants keep {kept:?}"
+        "{count} mutants keep {kept:?}"
     );
     assert!(
         kept.windows(2)
             .all(|pair| matches!(*pair, [one, next] if next == one.saturating_add(of)))
-            && kept.first().is_some_and(|&first| first < of)
+            && kept.first() == Some(&0)
             && kept
                 .last()
                 .is_some_and(|&last| last.saturating_add(of) >= count),
-        "{context}: {count} mutants are not spread by {of}: {kept:?}"
+        "{count} mutants are not spread by {of}: {kept:?}"
     );
 }
 

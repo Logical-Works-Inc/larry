@@ -290,10 +290,9 @@ fn the_mutants_lane_caps_its_shards_and_bounds_each_one() -> Check {
         "the lane publishes the floor and the shard size the verdict reads from main"
     );
     assert!(
-        plan.contains("PR: ${{ github.event.pull_request.number }}\n")
-            && !plan.contains("github.run_id")
-            && !plan.contains("head.sha"),
-        "the pull request picks the sample: a reopen or an empty commit never draws another (larry#944)"
+        plan.contains("        env:\n          BASE_REF: ${{ github.base_ref }}\n        run: |\n")
+            && plan.matches("${{ github.").count() == 1,
+        "the plan reads the base branch and no other name, so the code alone picks the sample (larry#944)"
     );
     // Run 48110554624: 202 s of build a mutant with incremental off; run 48235918: 11 to 21 s on.
     let (_, run) = shard
