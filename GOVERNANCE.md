@@ -8,19 +8,16 @@ generated: {by: claude-code, at: 2026-11-09}
 verified: {by: claude-code, method: `larry governance` printed `PASS: document structure and governance inventory` and `cargo nextest run -E 'test(/governance|ship|toolchain|readme/)'` passed 209 of 209, 2026-12-15}
 status: active
 stale_after: 2026-12-09
-sources: [Director orders 2026-09-15 to 2026-11-09, /AGENTS.md, /specification.md, larry#68, larry#116, larry#133, larry#177]
+sources: [Director orders 2026-09-15 to 2026-11-09, /AGENTS.md, /specification.md, larry#116, larry#133, larry#177]
 ---
 
 # Larry governance
 
-Governance version 1.5 (2026-11-16): every change goes through a completed human frontend, the TUI
-first (larry#241, ADR 0045); AppCUI left the lock. Version 1.4 (2026-11-09): the falsifier ports landed, the action-pin gap filed, every
-document renamed Larry. Version 1.3 (2026-11-07): the public flip, runners by visibility, the dependency
-register gate and the falsifier order. Version 1.2 (2026-11-03) folded in the Logical-Works-Inc move, the Python ban, the
-120-line law, the dependency relaxation, the kernel absorption and the HL3 license. AGENTS.md is the operating entry point; specification.md owns product
-requirements; research-ledger.md owns source claims; log.md owns accepted directions up to 2026-10-13;
-INVARIANTS.md owns runtime rules and their tests; the product plan owns the order of work; LICENSE owns the
-terms of use. README, index and the docs tree navigate and never redefine a canonical item.
+Governance version 1.5 (2026-11-16): every change goes through a completed human frontend, the TUI first (larry#241,
+ADR 0045). AGENTS.md is the operating entry point; specification.md owns product requirements; research-ledger.md owns
+source claims; log.md owns accepted directions up to 2026-10-13; INVARIANTS.md owns runtime rules and their tests; the
+product plan owns the order of work; LICENSE owns the terms of use. README, index and the docs tree navigate and never
+redefine a canonical item.
 
 ## Rank
 
@@ -72,21 +69,21 @@ evidence. No background policy writer, model-backed hook or daemon exists or is 
   `larry-runtime` API lands only once a package depends on the runtime (larry#68 step 4).
 - `lgwks-deps check .` (lgwks_deps 9.4.0): every direct dependency has a schema-3 row in `contract/APPROVED.toml`
   with its license, retirement plan and cost; the suite runs that audit too (`tests/deps_register.rs`, ADR 0197).
-- The governance test in CI and locally (`tests/repository_gates.rs`, ADR 0010, ADR 0260): frontmatter, local links, unique contiguous R, D, E, C and axis
-  inventories that cannot shrink, requirement-to-decision-and-falsifier mapping, execution-cell allocation,
-  log.md inventory agreement, the crash-case fraction, four diagrams in the specification, the owner and
-  memory anchors in AGENTS.md, reranker receipts (SHA-256 or BLAKE3, never both, ADR 0013), the tracker render,
-  a temp path named by a process id outside the two test guards (larry#267, larry#293, larry#311, ADR 0051, ADR 0061, ADR 0063) and
-  the 120-line law on every governed document; a split document is read as its index and parts (ADR 0015).
-  Its seeded violations run in the same test target. It checks structure, never runtime behaviour, Mermaid
+- The governance test in CI and locally (`tests/repository_gates.rs`, ADR 0010, ADR 0260): frontmatter, local links,
+  unique contiguous R, D, E, C and axis inventories that cannot shrink, requirement-to-decision-and-falsifier mapping,
+  execution-cell allocation, log.md inventory agreement, the crash-case fraction, four diagrams in the specification,
+  the owner and memory anchors in AGENTS.md, reranker receipts (SHA-256 or BLAKE3, never both, ADR 0013), the tracker
+  render, a temp path named by a process id outside the two test guards (larry#267, larry#293, larry#311, ADR 0051,
+  ADR 0061, ADR 0063) and the 120-line law on every governed document; a split document is read as its index and parts
+  (ADR 0015). Its seeded violations run in the same test target. It checks structure, never runtime behaviour, Mermaid
   rendering or prose truth.
 - Cargo lanes in CI: fmt, clippy with every lint at `forbid`, and the workspace tests on
   `cargo nextest run --workspace --locked` (larry#154).
 - `issue-link` in CI: a PR whose `closingIssuesReferences` is empty fails (larry#103, ADR 0012).
-- `mutants` in CI (larry#310, ADR 0064, ADR 0066): on a PR only, hosted only, a plan over a rename-aware diff, up
-  to 96 shards of 3 on the changed lines (a plan past 288 fails by name), and one `verdict` that fails under 60% of
-  viable mutants caught, or when any shard did not run.
-- The mascot render test in CI and locally: `docs/larry-mascot.svg` equals the render of the one grid (`tests/repository_gates.rs`, ADR 0014, ADR 0260).
+- `mutants` in CI (larry#310, ADR 0064, ADR 0066): on a PR only, hosted only, a plan over a rename-aware diff, one
+  machine an architecture on at most 6 mutants spread over the changed lines (larry#944), and one `verdict` that
+  fails under 60% of viable mutants caught, or when any shard did not run.
+- The mascot test: `docs/larry-mascot.svg` equals the render of the one grid (`tests/repository_gates.rs`, ADR 0014).
 
 ## CI and platform enforcement
 
