@@ -9,6 +9,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Command;
 
+use super::coverage;
 use super::temp_dir::TempDir;
 
 /// Failures propagate instead of panicking.
@@ -337,6 +338,7 @@ impl Tree {
             .env("LC_ALL", "C")
             .env("CARGO_INCREMENTAL", "0")
             .env("GITHUB_OUTPUT", self.dir.join("outputs"));
+        coverage::forward(&mut command);
         for &(key, value) in envs {
             command.env(key, value);
         }
