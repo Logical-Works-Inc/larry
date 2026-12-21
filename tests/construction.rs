@@ -198,3 +198,30 @@ fn unrecognized_wire_variants_are_rejected_instead_of_authorized() {
         "unsupported authorization must not decode"
     );
 }
+
+#[test]
+fn contracts_keep_no_dead_supersession_or_entropy_surface() {
+    let ids = include_str!("../src/contracts/ids.rs");
+    assert!(
+        !ids.contains("new_v4"),
+        "contract identifiers draw no OS entropy"
+    );
+    let effect = include_str!("../src/contracts/effect.rs");
+    assert!(
+        !effect.contains("SupersedingResolution"),
+        "no dead supersession type"
+    );
+    assert!(
+        !effect.contains("fn supersede"),
+        "no dead supersession method"
+    );
+    let authority = include_str!("../src/contracts/authority.rs");
+    assert!(
+        !authority.contains("fn later_of"),
+        "no dead epoch later_of helper"
+    );
+    assert!(
+        !authority.contains("fn is_later_than"),
+        "no dead epoch is_later_than helper"
+    );
+}
