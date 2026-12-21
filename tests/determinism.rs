@@ -100,7 +100,7 @@ fn sim_replay_is_identical_for_every_seed_and_its_cost_is_printed()
         );
         let mut rebuilt = FoldProjection::default();
         let started = std::time::Instant::now();
-        lgwks_larry::runtime::replay(&mut rebuilt, live.journal())?;
+        lgwks_larry::runtime::projection::ProjectionBackend::rebuild(&mut rebuilt, live.journal())?;
         samples.push(started.elapsed());
         assert_eq!(
             rebuilt.receipts(),
@@ -259,7 +259,7 @@ fn replay_reproduces_the_projection_exactly() -> Result<(), Box<dyn std::error::
     rt.tick()?;
 
     let mut rebuilt = FoldProjection::default();
-    lgwks_larry::runtime::replay(&mut rebuilt, rt.journal())?;
+    lgwks_larry::runtime::projection::ProjectionBackend::rebuild(&mut rebuilt, rt.journal())?;
 
     assert_eq!(rebuilt.run_count(), rt.projection().run_count());
     for n in [1u8, 2] {
@@ -490,7 +490,7 @@ fn the_projection_is_discardable() -> Result<(), Box<dyn std::error::Error>> {
 
     // A fresh view over the same journal agrees with the live one.
     let mut fresh = FoldProjection::default();
-    lgwks_larry::runtime::replay(&mut fresh, rt.journal())?;
+    lgwks_larry::runtime::projection::ProjectionBackend::rebuild(&mut fresh, rt.journal())?;
 
     assert_eq!(fresh.run_state(run(1)), state_before);
     assert_eq!(rt.journal().len(), before);
