@@ -32,16 +32,16 @@ jobs:
     # The lane's published settings. The verdict reads these lines from the
     # default branch's copy of this file, never from the pull request's, so a PR
     # that edits them does not move its own verdict (larry#339, larry#387).
-    # One machine an architecture judges at most 12 mutants (larry#944, ADR 0066):
-    # the first build is most of its time and each later mutant rebuilds only
-    # what it touched. A pull request with more is judged on a sample of 12, so
-    # its size never adds a machine: 89 mutants took 90 machines and 656 job
-    # minutes (run 50734540784).
+    # One machine an architecture judges at most 8 mutants (larry#944, ADR 0066):
+    # one full build, 338 s at most, then 26 to 123 s for each later mutant (run
+    # 50867255685). A pull request with more is judged on a sample of 8, so its
+    # size never adds a machine: 89 mutants took 90 machines and 656 job minutes
+    # (run 50734540784).
     env:
       MUTANTS_FLOOR: 60
-      MUTANTS_PER_SHARD: 12
+      MUTANTS_PER_SHARD: 8
       MUTANTS_MAX_SHARDS: 1
-      MUTANTS_SHARD_CAPACITY: 12
+      MUTANTS_SHARD_CAPACITY: 8
     outputs:
       count: ${{ steps.plan.outputs.count }}
       shards: ${{ steps.plan.outputs.shards }}
@@ -118,7 +118,8 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.shards != '0' }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    # 338 s and seven of the slowest later mutants, tests included, is 21 minutes.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

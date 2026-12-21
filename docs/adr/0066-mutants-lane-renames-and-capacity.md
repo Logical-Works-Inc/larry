@@ -1,7 +1,7 @@
 ---
 type: ADR
 title: "ADR 0066: the mutants lane detects renames and judges a bounded sample"
-description: Why the lane diffs with -M, and why one machine an architecture judges at most 12 mutants spread over the changed lines.
+description: Why the lane diffs with -M, and why one machine an architecture judges at most 8 mutants spread over the changed lines.
 resource: /docs/adr/0066-mutants-lane-renames-and-capacity.md
 tags: [larry, adr, ci, mutants]
 generated: {by: claude-code, at: 2026-11-19}
@@ -22,14 +22,15 @@ Its 96 shards of 3 are reversed, 2026-12-21 (larry#944). Director: "10-20x reduc
 Measured on run 50734540784 (PR #1042, 89 mutants): 90 machines and 656 job minutes, about 200 s of
 build and 6 s of tests for each mutant, 0 missed and none judged apart.
 
-- Each architecture runs one shard of at most 12 mutants, with incremental compilation on. It pays
-  the package's build once.
-- A plan with more is judged on every n-th mutant, `n = ceil(count / 12)`, so each changed file is
+- Each architecture runs one shard of at most 8 mutants, with incremental compilation on. It pays
+  the package's build once, then 26 to 123 s a mutant (run 50867255685, which held 10 and ended 7 s
+  inside a 15-minute limit; the limit is now 25).
+- A plan with more is judged on every n-th mutant, `n = ceil(count / 8)`, so each changed file is
   sampled in proportion. The head commit picks the start. No pull request is refused for its size.
 - The cost: a gap in the tests on lines outside the sample can pass this lane. The next push
   judges other lines.
 - Reverse this if a defect reaches main on changed lines the sample left out, or if a machine is cut
-  at its 15-minute timeout.
+  at its 25-minute timeout.
 
 The `-M` diff below stands. The rest records the sizing this replaced.
 

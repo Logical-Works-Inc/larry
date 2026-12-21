@@ -81,7 +81,7 @@ evidence. No background policy writer, model-backed hook or daemon exists or is 
   `cargo nextest run --workspace --locked` (larry#154).
 - `issue-link` in CI: a PR whose `closingIssuesReferences` is empty fails (larry#103, ADR 0012).
 - `mutants` in CI (larry#310, ADR 0064, ADR 0066): on a PR only, hosted only, a plan over a rename-aware diff, one
-  machine an architecture on at most 12 mutants spread over the changed lines (larry#944), and one `verdict` that
+  machine an architecture on at most 8 mutants spread over the changed lines (larry#944), and one `verdict` that
   fails under 60% of viable mutants caught, or when any shard did not run.
 - The mascot test: `docs/larry-mascot.svg` equals the render of the one grid (`tests/repository_gates.rs`, ADR 0014).
 

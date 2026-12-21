@@ -201,9 +201,9 @@ fn first(side: &mut [&'static str], summary: &'static str) {
     }
 }
 
-/// Draws a run of 0 to 12 mutants and applies the fault's change to its summaries.
+/// Draws a run of 0 to 8 mutants and applies the fault's change to its summaries.
 fn generate(rng: &mut Rng, fault: Fault, per_shard: usize, max_shards: usize) -> Check<Run> {
-    let mut count = rng.index(13)?;
+    let mut count = rng.index(9)?;
     if fault.needs_outcomes() && count == 0 {
         count = 1;
     }
@@ -699,7 +699,7 @@ fn the_mutants_verdict_refuses_the_edges_of_a_name_and_a_setting() -> Check {
         ),
         (
             "",
-            "MUTANTS_PER_SHARD: 12",
+            "MUTANTS_PER_SHARD: 8",
             "MUTANTS_PER_SHARD: 0",
             "floor is past 100 or a cap is zero",
         ),
@@ -711,7 +711,7 @@ fn the_mutants_verdict_refuses_the_edges_of_a_name_and_a_setting() -> Check {
         ),
         (
             "",
-            "MUTANTS_SHARD_CAPACITY: 12",
+            "MUTANTS_SHARD_CAPACITY: 8",
             "MUTANTS_SHARD_CAPACITY: 0",
             "floor is past 100 or a cap is zero",
         ),
