@@ -18,6 +18,10 @@ use crate::executor::ExecError;
 use crate::executor::sim_tree::{Scratch, scratch};
 use crate::sim_error::SimError;
 
+/// What an operator does to a running host's state directory, told at the ledger's door.
+#[path = "sim_ledger_pool_stories.rs"]
+mod stories;
+
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
