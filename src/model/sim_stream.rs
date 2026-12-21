@@ -11,7 +11,7 @@ use lgwks_std::seeded::Seeded;
 
 use super::super::route::Kind;
 use super::super::{MAX_REPLY_BYTES, ModelError, wire};
-use super::{Gather, cache_key, fits, heard};
+use super::{CHAT_FRAMING_BYTES, Gather, MAX_MESSAGE_BLOCKS, cache_key, fits, heard};
 
 /// What a sim returns.
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
@@ -198,11 +198,11 @@ fn sim_a_reply_fits_its_bound_to_the_byte() -> TestResult {
         assert!(!fits(held, room.saturating_add(1)), "seed {seed}: one past");
     }
     let mut gather = Gather::new(Kind::OpenAiChat);
-    let whole = "x".repeat(MAX_REPLY_BYTES);
+    let pad = "x".repeat(MAX_REPLY_BYTES.saturating_sub(CHAT_FRAMING_BYTES));
     assert_eq!(
-        gather.event(&whole),
+        gather.event(&pad),
         Ok(String::new()),
-        "a stream of the bound"
+        "a chat stream of the bound"
     );
     let bound = ModelError::Malformed("the streamed reply passed its byte bound");
     assert_eq!(gather.event("x"), Err(bound), "one byte past it");
@@ -211,6 +211,157 @@ fn sim_a_reply_fits_its_bound_to_the_byte() -> TestResult {
         body.get("stream_options"),
         Some(&json!({"include_usage": true})),
         "a chat stream asks for its usage"
+    );
+    Ok(())
+}
+
+/// One-byte chat events pay their eight framing bytes, so the stored wire text cannot grow
+/// past [`MAX_REPLY_BYTES`] with amplification (larry#961).
+#[test]
+fn sim_chat_framing_is_charged_against_the_reply_bound() {
+    let mut gather = Gather::new(Kind::OpenAiChat);
+    let per_event = CHAT_FRAMING_BYTES.saturating_add(1);
+    let expected = MAX_REPLY_BYTES.div_euclid(per_event);
+    let mut accepted = 0_usize;
+    loop {
+        match gather.event("x") {
+            Ok(_) => accepted = accepted.saturating_add(1),
+            Err(cause) => {
+                assert_eq!(
+                    cause,
+                    ModelError::Malformed("the streamed reply passed its byte bound")
+                );
+                break;
+            }
+        }
+        assert!(
+            accepted <= expected.saturating_add(1),
+            "framing bytes are charged"
+        );
+    }
+    assert_eq!(accepted, expected, "the bound counts every framing byte");
+    assert!(gather.chat.len() <= MAX_REPLY_BYTES);
+}
+
+/// Messages blocks are capped explicitly and a block past the cap is refused typed (larry#961).
+#[test]
+fn sim_messages_blocks_are_capped_typed() -> TestResult {
+    let mut gather = Gather::new(Kind::AnthropicMessages);
+    for index in 0..MAX_MESSAGE_BLOCKS {
+        let event = json!({
+            "type": "content_block_start",
+            "index": u64::try_from(index)?,
+            "content_block": {"type": "text", "text": ""}
+        });
+        assert_eq!(gather.event(&event.to_string())?, String::new());
+    }
+    let past = json!({
+        "type": "content_block_start",
+        "index": u64::try_from(MAX_MESSAGE_BLOCKS)?,
+        "content_block": {"type": "text", "text": ""}
+    });
+    assert_eq!(
+        gather.event(&past.to_string()),
+        Err(ModelError::Malformed(
+            "the stream declared too many content blocks"
+        ))
+    );
+    Ok(())
+}
+
+/// A stopped tool block parses and then releases its raw JSON buffer (larry#961).
+#[test]
+fn sim_stopped_tool_input_drains_the_raw_buffer() -> TestResult {
+    let mut gather = Gather::new(Kind::AnthropicMessages);
+    gather.event(
+        &json!({"type": "message_start", "message": {"id": "m", "role": "assistant"}}).to_string(),
+    )?;
+    gather.event(
+        &json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "tool_use", "id": "t", "name": "read", "input": {}}})
+        .to_string(),
+    )?;
+    gather.event(
+        &json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"a\"}"}})
+        .to_string(),
+    )?;
+    gather.event(&json!({"type": "content_block_stop", "index": 0}).to_string())?;
+    assert!(
+        gather.inputs.first().is_some_and(String::is_empty),
+        "the raw input is drained"
+    );
+    assert_eq!(
+        gather.inputs.first().map(String::capacity),
+        Some(0),
+        "the drained input releases its buffer"
+    );
+    assert_eq!(
+        gather.blocks.first().and_then(|block| block.get("input")),
+        Some(&json!({"path": "a"})),
+        "the parsed input stays on the block"
+    );
+    Ok(())
+}
+
+/// A message_delta cannot overwrite the message identity or content (larry#961).
+#[test]
+fn sim_message_delta_keeps_only_stop_fields() -> TestResult {
+    let mut gather = Gather::new(Kind::AnthropicMessages);
+    gather.event(
+        &json!({"type": "message_start",
+                "message": {"id": "m1", "role": "assistant", "content": []}})
+        .to_string(),
+    )?;
+    gather.event(
+        &json!({"type": "message_delta",
+                "delta": {"stop_reason": "max_tokens", "stop_sequence": "END",
+                          "id": "evil", "role": "evil", "content": [{"type": "text", "text": "x"}]}})
+        .to_string(),
+    )?;
+    let body: Value = json::from_slice(&gather.finish()?)?;
+    assert_eq!(body.get("id"), Some(&json!("m1")));
+    assert_eq!(body.get("role"), Some(&json!("assistant")));
+    assert_eq!(body.get("stop_reason"), Some(&json!("max_tokens")));
+    assert_eq!(body.get("stop_sequence"), Some(&json!("END")));
+    assert_eq!(body.get("content"), Some(&json!([])));
+    Ok(())
+}
+
+/// An extended-thinking block keeps its signature delta (larry#961).
+#[test]
+fn sim_thinking_signature_delta_is_kept() -> TestResult {
+    let mut gather = Gather::new(Kind::AnthropicMessages);
+    gather.event(
+        &json!({"type": "message_start", "message": {"id": "m", "role": "assistant"}}).to_string(),
+    )?;
+    gather.event(
+        &json!({"type": "content_block_start", "index": 0,
+                "content_block": {"type": "thinking", "thinking": ""}})
+        .to_string(),
+    )?;
+    gather.event(
+        &json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "thinking_delta", "thinking": "plan"}})
+        .to_string(),
+    )?;
+    gather.event(
+        &json!({"type": "content_block_delta", "index": 0,
+                "delta": {"type": "signature_delta", "signature": "sig-1"}})
+        .to_string(),
+    )?;
+    let body: Value = json::from_slice(&gather.finish()?)?;
+    let block = body
+        .get("content")
+        .and_then(Value::as_array)
+        .and_then(|blocks| blocks.first());
+    assert_eq!(
+        block.and_then(|block| block.get("thinking")),
+        Some(&json!("plan"))
+    );
+    assert_eq!(
+        block.and_then(|block| block.get("signature")),
+        Some(&json!("sig-1"))
     );
     Ok(())
 }
