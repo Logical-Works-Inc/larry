@@ -32,25 +32,20 @@ jobs:
     # The lane's published settings. The verdict reads these lines from the
     # default branch's copy of this file, never from the pull request's, so a PR
     # that edits them does not move its own verdict (larry#339, larry#387).
-    # K: mutants per shard. A shard pays its setup, then one
-    # incremental build and one run of the root package's tests per surviving
-    # mutant (about 2.5 minutes measured on a cold cache), so K = 2 is the
-    # ESTIMATE that ends a shard inside 5 minutes warm (ADR 0064). Past
-    # 96 shards a shard holds more than K mutants. A shard of 3 ends inside its
-    # 15-minute timeout: the slowest viable mutant measured 220 s (PR #342,
-    # run 44578190558), and shards of 4 or more were cut at the timeout. A plan
-    # past 96 x 3 fails here, by name, in minutes (ADR 0066). Each shard runs
-    # once per architecture, so the matrix holds at most 2 x 96 = 192 of
-    # GitHub's 256 jobs (ADR 0095).
+    # One machine an architecture judges at most 6 mutants (larry#944, ADR 0066):
+    # one full build, 476 s at most, then 26 to 172 s for each later mutant (runs
+    # 50867255685, 50870529070). A larger pull request is judged on a sample of 6, so its
+    # size never adds a machine: 89 mutants took 90 machines and 656 job minutes
+    # (run 50734540784).
     env:
       MUTANTS_FLOOR: 60
-      MUTANTS_PER_SHARD: 2
-      MUTANTS_MAX_SHARDS: 96
-      MUTANTS_SHARD_CAPACITY: 3
+      MUTANTS_PER_SHARD: 6
+      MUTANTS_MAX_SHARDS: 1
+      MUTANTS_SHARD_CAPACITY: 6
     outputs:
       count: ${{ steps.plan.outputs.count }}
       shards: ${{ steps.plan.outputs.shards }}
-      matrix: ${{ steps.plan.outputs.matrix }}
+      sample: ${{ steps.plan.outputs.sample }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -74,36 +69,29 @@ jobs:
           # rename detection, eight mod.rs moves planned 358 mutants on untouched
           # lines (ADR 0066).
           git diff --no-color --no-ext-diff -M "origin/${BASE_REF}...HEAD" -- '*.rs' > pr.diff
-          cargo mutants --workspace --in-diff pr.diff --list --json --cargo-arg=--locked > list.json
           # An empty diff prints nothing, not `[]`; both mean zero mutants.
+          all="$(cargo mutants --workspace --in-diff pr.diff --list --json --cargo-arg=--locked \
+            | jq -s '(.[0] // []) | length')"
+          # Every `of`-th mutant is the sample, so it spreads over every changed
+          # file. It always starts at the first: a start picked by a run, a commit or a
+          # pull request number could be drawn again until the sample passed.
+          of=$(( (all + MUTANTS_SHARD_CAPACITY - 1) / MUTANTS_SHARD_CAPACITY ))
+          if [ "$of" -lt 1 ]; then
+            of=1
+          fi
+          sample="0/$of"
+          cargo mutants --workspace --in-diff pr.diff --shard "$sample" --sharding round-robin \
+            --list --json --cargo-arg=--locked > list.json
           count="$(jq -s '(.[0] // []) | length' list.json)"
-          capacity=$(( MUTANTS_MAX_SHARDS * MUTANTS_SHARD_CAPACITY ))
-          if [ "$count" -gt "$capacity" ]; then
-            echo "::error::$count mutants on the changed lines exceed the lane's capacity of $capacity ($MUTANTS_MAX_SHARDS shards of $MUTANTS_SHARD_CAPACITY): split the pull request"
-            exit 1
-          fi
-          # cargo-mutants hands shard k the k-th run of ceil(count / n) mutants,
-          # so n is sized from that run: 266 mutants in 96 shards left shards
-          # 89 to 95 empty, with no outcomes file (run 44638202506).
-          per=$(( (count + MUTANTS_MAX_SHARDS - 1) / MUTANTS_MAX_SHARDS ))
-          if [ "$per" -lt "$MUTANTS_PER_SHARD" ]; then
-            per="$MUTANTS_PER_SHARD"
-          fi
-          shards=$(( (count + per - 1) / per ))
-          # Every shard on both architectures: x86_64 on ubuntu-24.04 and
-          # aarch64 on ubuntu-24.04-arm, each named by its rustc host triple.
-          matrix="$(jq -cn --argjson n "$shards" '{include: [
-            {arch: "x86_64", runner: "ubuntu-24.04", host: "x86_64-unknown-linux-gnu"},
-            {arch: "aarch64", runner: "ubuntu-24.04-arm", host: "aarch64-unknown-linux-gnu"}
-            | . as $a | range(0; $n) | $a + {k: ., n: $n}]}')"
-          echo "mutants on the changed lines: $count in $shards shard(s) on each of 2 architectures"
+          shards=$(( count > 0 ? 1 : 0 ))
+          echo "mutants on the changed lines: $all, judged: $count (sample $sample) on each of 2 architectures"
           jq -sr '(.[0] // [])[] | .name' list.json
           {
             echo "count=$count"
             echo "shards=$shards"
-            echo "matrix=$matrix"
+            echo "sample=$sample"
           } >> "$GITHUB_OUTPUT"
-      # Every shard reads this one diff, so they agree on the mutants and on n.
+      # Both machines read this one diff, so they agree on the sample.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: mutants-diff
@@ -120,7 +108,7 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # One slice of the mutant list on a warm build, on one architecture. A caught
+  # The sample on a warm build, on one architecture. A caught
   # or missed mutant is data, not a failure: cargo-mutants exits 2 for a missed
   # one and 3 for a timeout, and the verdict owns the floor. Any other exit
   # code is a shard that did not run.
@@ -129,10 +117,14 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.shards != '0' }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    # Six mutants that all hang: the builds above and six `--timeout 300` is 52 minutes.
+    timeout-minutes: 55
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-24.04, host: x86_64-unknown-linux-gnu, k: 0, n: 1}
+          - {arch: aarch64, runner: ubuntu-24.04-arm, host: aarch64-unknown-linux-gnu, k: 0, n: 1}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
@@ -184,20 +176,21 @@ jobs:
           name: mutants-diff
       - name: Run this shard
         env:
-          SHARD_K: ${{ matrix.k }}
-          SHARD_N: ${{ matrix.n }}
+          # rust-cache sets this to 0, so every mutant rebuilt the whole package.
+          CARGO_INCREMENTAL: "1"
+          SAMPLE: ${{ needs.plan.outputs.sample }}
         run: |
           set -uo pipefail
           rc=0
           # --baseline skip: ci.yml's test lane is the baseline, run once there
           # and not on every shard. --timeout bounds a mutant that loops.
-          cargo mutants --workspace --in-diff pr.diff --shard "${SHARD_K}/${SHARD_N}" \
-            --in-place --baseline skip --test-tool nextest --no-shuffle \
+          cargo mutants --workspace --in-diff pr.diff --shard "$SAMPLE" \
+            --sharding round-robin --in-place --baseline skip --test-tool nextest --no-shuffle \
             --timeout 300 --cargo-arg=--locked || rc=$?
           case "$rc" in
             0 | 2 | 3) echo "cargo mutants exited $rc: the outcomes are the verdict's" ;;
             *)
-              echo "::error::cargo mutants exited $rc on shard ${SHARD_K}/${SHARD_N}: it did not judge its mutants"
+              echo "::error::cargo mutants exited $rc on sample $SAMPLE: it did not judge its mutants"
               exit "$rc"
               ;;
           esac
