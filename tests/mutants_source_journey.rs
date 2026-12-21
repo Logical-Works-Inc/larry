@@ -396,18 +396,18 @@ fn planned(count: usize, head: &str) -> Check<Planned> {
 
 /// Source: larry#944, the Director's order of 2026-12-21 ("10-20x reduction in compute usage") and
 /// run 50734540784, where 89 mutants took 90 machines and 656 job minutes. Requirement: whatever a
-/// pull request's size, the plan asks for one shard of at most 12 mutants, spread from its first
+/// pull request's size, the plan asks for one shard of at most 8 mutants, spread from its first
 /// changed lines to its last, and the head commit alone picks them.
 #[test]
 fn a_pull_request_of_any_size_is_one_shard_of_a_spread_sample() -> Check {
     let heads = ["00000000aa", "00000001aa", "7fffffffaa", "ffffffffaa"];
-    for count in [0_usize, 1, 11, 12, 13, 24, 25, 89, 288, 1_500] {
-        let step = count.div_ceil(12).max(1);
+    for count in [0_usize, 1, 7, 8, 9, 16, 17, 89, 288, 1_500] {
+        let step = count.div_ceil(8).max(1);
         for head in heads {
             let plan = planned(count, head)?;
             let kept = plan.sampled.len();
             assert!(
-                kept <= 12 && kept >= count.min(6),
+                kept <= 8 && kept >= count.min(4),
                 "{count} mutants at {head} keep {kept}"
             );
             assert!(

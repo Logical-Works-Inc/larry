@@ -263,8 +263,8 @@ fn the_mutants_lane_passes_a_diff_with_no_rust_lines() -> Check {
 fn the_mutants_lane_caps_its_shards_and_bounds_each_one() -> Check {
     let text = workflow("mutants.yml")?;
     assert!(
-        text.contains("MUTANTS_MAX_SHARDS: 1\n") && text.contains("MUTANTS_SHARD_CAPACITY: 12\n"),
-        "an architecture judges at most 12 mutants on one machine"
+        text.contains("MUTANTS_MAX_SHARDS: 1\n") && text.contains("MUTANTS_SHARD_CAPACITY: 8\n"),
+        "an architecture judges at most 8 mutants on one machine"
     );
     let plan = job(&text, "plan")?;
     // PR #342: eight mod.rs moves planned 358 of its 572 mutants on lines no one changed.
@@ -274,7 +274,7 @@ fn the_mutants_lane_caps_its_shards_and_bounds_each_one() -> Check {
     );
     let shard = job(&text, "shard")?;
     assert!(
-        shard.contains("timeout-minutes: 15\n    strategy:\n      fail-fast: false\n"),
+        shard.contains("timeout-minutes: 25\n    strategy:\n      fail-fast: false\n"),
         "an overrunning shard ends at its timeout and never stops its siblings"
     );
     assert!(
@@ -286,7 +286,7 @@ fn the_mutants_lane_caps_its_shards_and_bounds_each_one() -> Check {
         "a shard treats exit 0, 2 and 3 as outcomes and every other code as a shard that did not run"
     );
     assert!(
-        plan.contains("MUTANTS_FLOOR: 60") && plan.contains("MUTANTS_PER_SHARD: 12\n"),
+        plan.contains("MUTANTS_FLOOR: 60") && plan.contains("MUTANTS_PER_SHARD: 8\n"),
         "the lane publishes the floor and the shard size the verdict reads from main"
     );
     // Run 48110554624: 202 s of build a mutant with incremental off; run 48235918: 11 to 21 s on.
