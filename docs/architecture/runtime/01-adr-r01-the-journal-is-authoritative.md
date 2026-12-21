@@ -5,7 +5,8 @@ description: Part 1 of /docs/architecture/runtime.md, in order; the index lists 
 resource: /docs/architecture/runtime/01-adr-r01-the-journal-is-authoritative.md
 tags: [larry, runtime, determinism, replay, ecs, bevy]
 generated: {by: claude-code, at: 2026-09-20}
-verified: {by: claude-code, method: cargo build/test/clippy/fmt, lgwks-deps check, check_governance.py, unittest, all local; no hosted CI}
+verified: none
+reviewed: {by: claude-code, method: cargo build/test/clippy/fmt, lgwks-deps check, check_governance.py, unittest, all local; no hosted CI}
 status: implementation-verified-locally-owner-integration-pending
 stale_after: 2026-10-20
 sources: [/specification.md, /AGENTS.md, /contract/APPROVED.toml, /log.md, Director decisions 2026-09-20]
@@ -14,7 +15,7 @@ sources: [/specification.md, /AGENTS.md, /contract/APPROVED.toml, /log.md, Direc
 
 Decision: an append-only, bounded journal is the only source of truth. The
 run-state view, the effect phases and the receipt list are a fold over it.
-`runtime::replay` rebuilds a projection from a journal alone and consults no
+`ProjectionBackend::rebuild` rebuilds a projection from a journal alone and consults no
 live state, so recovery is a re-fold and a projection is discardable at any
 moment.
 
