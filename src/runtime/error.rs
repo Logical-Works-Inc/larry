@@ -251,6 +251,13 @@ pub enum RuntimeError {
         /// when it is past the last broker generation.
         field: &'static str,
     },
+    /// The tenant label could not be recorded as a deduplication scope (larry#870).
+    #[error("tenant deduplication scope refused: {cause}")]
+    DedupScope {
+        /// The estate's scope refusal.
+        #[source]
+        cause: lgwks_runtime::kernel::retry::ScopeError,
+    },
     /// The dispatch fence refused a change or a read (larry#76).
     #[error("dispatch fence refused: {0}")]
     Fence(#[from] crate::runtime::fence::FenceError),
@@ -372,6 +379,7 @@ impl RuntimeError {
             | Self::ForgedRecord { .. }
             | Self::ForgedAnswer { .. }
             | Self::EffectIdentity { .. }
+            | Self::DedupScope { .. }
             | Self::Protocol(_)
             | Self::Question(_)
             | Self::Fence(_)

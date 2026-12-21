@@ -586,6 +586,7 @@ where
     ) -> Result<(), RuntimeError> {
         let (tenant, command_id) = (command.tenant(), command.id());
         let run = proposal.run();
+        let dedup_scope = super::retry::dedup_scope(tenant)?;
         // A display approved at an earlier epoch is not a standing entitlement.
         // The command may have waited in the pending set since it was shown,
         // and a revocation since then withdraws the generation it approved
@@ -717,6 +718,7 @@ where
             intent.operation(),
             LiveEffect {
                 intent,
+                dedup_scope,
                 proof,
                 boundary,
                 // Nothing has reached the owner yet: the reservation is
