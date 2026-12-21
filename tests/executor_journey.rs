@@ -439,7 +439,6 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
     use lgwks_larry::contracts::state::RunState;
     use lgwks_larry::runtime::journal::Journal;
     use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
-    use lgwks_larry::runtime::replay;
 
     let (state, origin) = fixture()?;
     let scratch = TempDir::new()?;
@@ -508,7 +507,7 @@ fn a_kill_9_mid_task_leaves_a_journal_the_next_start_restores_without_rerunning(
     fs::write(&replay_path, &bytes)?;
     let kept = Journal::open(&replay_path, 4096, &keyed::journal_key(&replay_path)?)?;
     let mut folded = FoldProjection::default();
-    replay(&mut folded, &kept)?;
+    folded.rebuild(&kept)?;
     // Each effect is its own run (larry#768): the task's own effect completed, and the command
     // the executor died in settles as unknown, never as done or retried.
     let runs = folded.run_ids();
