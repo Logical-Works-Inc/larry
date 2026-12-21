@@ -46,7 +46,9 @@ pub struct Bounds {
     pub wall: Duration,
     /// Interpreter fuel, which stops one program at the same place on every host. It is not an
     /// instruction count: a JavaScript loop pass spends about 170,000 units and a step inside a
-    /// built-in far fewer, so [`Bounds::wall`] is what ends long built-ins (ADR 0232).
+    /// built-in far fewer, so [`Bounds::wall`] is what ends long built-ins (ADR 0232). The
+    /// default is 2^37: at the measured ~83 G units/s on the Oracle box that is ~1.7 s, well
+    /// inside the 30 s wall budget.
     pub fuel: u64,
     /// Bytes of linear memory.
     pub memory: usize,
@@ -62,7 +64,7 @@ impl Default for Bounds {
     fn default() -> Self {
         Self {
             wall: Duration::from_secs(30),
-            fuel: 1 << 40,
+            fuel: 1 << 37,
             memory: 64 << 20,
             output: 256 << 10,
             calls: 256,
