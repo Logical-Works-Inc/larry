@@ -201,9 +201,9 @@ fn first(side: &mut [&'static str], summary: &'static str) {
     }
 }
 
-/// Draws a run of 0 to 8 mutants and applies the fault's change to its summaries.
+/// Draws a run of 0 to 6 mutants and applies the fault's change to its summaries.
 fn generate(rng: &mut Rng, fault: Fault, per_shard: usize, max_shards: usize) -> Check<Run> {
-    let mut count = rng.index(9)?;
+    let mut count = rng.index(7)?;
     if fault.needs_outcomes() && count == 0 {
         count = 1;
     }
@@ -529,7 +529,7 @@ fn sim_a_pass_implies_a_viable_mutant_caught_at_the_floor() -> Check {
     for seed in 0_u64..512 {
         let mut rng = Rng(seed);
         let floor = rng.index(101)?;
-        let count = rng.index(8)?.saturating_add(1);
+        let count = rng.index(6)?.saturating_add(1);
         // How many draws in ten name no verdict, so some seeds have no viable mutant at all.
         let left_out = rng.index(11)?;
         let mut x86 = Vec::new();
@@ -699,7 +699,7 @@ fn the_mutants_verdict_refuses_the_edges_of_a_name_and_a_setting() -> Check {
         ),
         (
             "",
-            "MUTANTS_PER_SHARD: 8",
+            "MUTANTS_PER_SHARD: 6",
             "MUTANTS_PER_SHARD: 0",
             "floor is past 100 or a cap is zero",
         ),
@@ -711,7 +711,7 @@ fn the_mutants_verdict_refuses_the_edges_of_a_name_and_a_setting() -> Check {
         ),
         (
             "",
-            "MUTANTS_SHARD_CAPACITY: 8",
+            "MUTANTS_SHARD_CAPACITY: 6",
             "MUTANTS_SHARD_CAPACITY: 0",
             "floor is past 100 or a cap is zero",
         ),

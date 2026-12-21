@@ -1,7 +1,7 @@
 ---
 type: ADR
 title: "ADR 0066: the mutants lane detects renames and judges a bounded sample"
-description: Why the lane diffs with -M, and why one machine an architecture judges at most 8 mutants spread over the changed lines.
+description: Why the lane diffs with -M, and why one machine an architecture judges at most 6 mutants spread over the changed lines.
 resource: /docs/adr/0066-mutants-lane-renames-and-capacity.md
 tags: [larry, adr, ci, mutants]
 generated: {by: claude-code, at: 2026-11-19}
@@ -22,15 +22,16 @@ Its 96 shards of 3 are reversed, 2026-12-21 (larry#944). Director: "10-20x reduc
 Measured on run 50734540784 (PR #1042, 89 mutants): 90 machines and 656 job minutes, about 200 s of
 build and 6 s of tests for each mutant, 0 missed and none judged apart.
 
-- Each architecture runs one shard of at most 8 mutants, with incremental compilation on. It pays
-  the package's build once, then 26 to 123 s a mutant (run 50867255685, which held 10 and ended 7 s
-  inside a 15-minute limit; the limit is now 25).
-- A plan with more is judged on every n-th mutant, `n = ceil(count / 8)`, so each changed file is
-  sampled in proportion. The head commit picks the start. No pull request is refused for its size.
+- Each architecture runs one shard of at most 6 mutants, with incremental compilation on. It pays
+  the package's build once, then 26 to 172 s a mutant. Measured on the same pull request: 26.5 job
+  minutes on 10 mutants (run 50867255685), 28.6 on 7 on slower machines (run 50870529070).
+- A plan with more is judged on every n-th mutant, `n = ceil(count / 6)`, so each changed file is
+  sampled in proportion. The run picks the start, never
+  the head commit, which its author could choose to miss a gap. No pull request is refused for its size.
 - The cost: a gap in the tests on lines outside the sample can pass this lane. The next push
   judges other lines.
 - Reverse this if a defect reaches main on changed lines the sample left out, or if a machine is cut
-  at its 25-minute timeout.
+  at its 55-minute limit, which outlasts six mutants that all hang.
 
 The `-M` diff below stands. The rest records the sizing this replaced.
 
@@ -66,8 +67,8 @@ about 10 s, and every shard that held 4 or more mutants was cut at the timeout.
 - A PR past 288 mutants on its changed lines is red within minutes, and says to split.
 - A PR near the cap queues up to 96 hosted shards. The wall time grows with the org's job
   concurrency. ESTIMATE, not measured: about 25 minutes at 20 concurrent jobs.
-- `tests/ci_fallback_job.rs` holds the `-M` diff and the bounds; `tests/mutants_source_journey.rs`
-  (`a_pull_request_of_any_size_is_one_shard_of_a_spread_sample`) runs the plan step.
+- `tests/ci_fallback_job.rs` holds the `-M` diff and the bounds; `tests/mutants_plan_adversary_journey.rs`
+  (`sim_a_push_judges_one_evenly_spread_class_of_at_most_six`) runs the plan step.
 
 ## Rejected
 

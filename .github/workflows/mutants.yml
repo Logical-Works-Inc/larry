@@ -32,16 +32,16 @@ jobs:
     # The lane's published settings. The verdict reads these lines from the
     # default branch's copy of this file, never from the pull request's, so a PR
     # that edits them does not move its own verdict (larry#339, larry#387).
-    # One machine an architecture judges at most 8 mutants (larry#944, ADR 0066):
-    # one full build, 338 s at most, then 26 to 123 s for each later mutant (run
-    # 50867255685). A pull request with more is judged on a sample of 8, so its
+    # One machine an architecture judges at most 6 mutants (larry#944, ADR 0066):
+    # one full build, 476 s at most, then 26 to 172 s for each later mutant (runs
+    # 50867255685, 50870529070). A larger pull request is judged on a sample of 6, so its
     # size never adds a machine: 89 mutants took 90 machines and 656 job minutes
     # (run 50734540784).
     env:
       MUTANTS_FLOOR: 60
-      MUTANTS_PER_SHARD: 8
+      MUTANTS_PER_SHARD: 6
       MUTANTS_MAX_SHARDS: 1
-      MUTANTS_SHARD_CAPACITY: 8
+      MUTANTS_SHARD_CAPACITY: 6
     outputs:
       count: ${{ steps.plan.outputs.count }}
       shards: ${{ steps.plan.outputs.shards }}
@@ -63,7 +63,7 @@ jobs:
         id: plan
         env:
           BASE_REF: ${{ github.base_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           # -M: a moved file plans mutants only on the lines it changed. Without
@@ -74,13 +74,13 @@ jobs:
           all="$(cargo mutants --workspace --in-diff pr.diff --list --json --cargo-arg=--locked \
             | jq -s '(.[0] // []) | length')"
           # Every `of`-th mutant is the sample, so it spreads over every changed
-          # file. The head commit picks where it starts: a rerun judges the same
-          # mutants and the next push judges others.
+          # file. The run picks where it starts, never the head commit, which its
+          # author chooses: a rerun judges the same mutants and a push others.
           of=$(( (all + MUTANTS_SHARD_CAPACITY - 1) / MUTANTS_SHARD_CAPACITY ))
           if [ "$of" -lt 1 ]; then
             of=1
           fi
-          sample="$(( 16#${HEAD_SHA:0:8} % of ))/$of"
+          sample="$(( 10#$RUN_ID % of ))/$of"
           cargo mutants --workspace --in-diff pr.diff --shard "$sample" --sharding round-robin \
             --list --json --cargo-arg=--locked > list.json
           count="$(jq -s '(.[0] // []) | length' list.json)"
@@ -118,8 +118,8 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.shards != '0' }}
     runs-on: ${{ matrix.runner }}
-    # 338 s and seven of the slowest later mutants, tests included, is 21 minutes.
-    timeout-minutes: 25
+    # Six mutants that all hang: the builds above and six `--timeout 300` is 52 minutes.
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:

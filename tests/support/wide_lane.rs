@@ -5,6 +5,6 @@
 /// `settings` with 96 shards of 2 mutants.
 pub(crate) fn wide(settings: &str) -> String {
     settings
-        .replacen("MUTANTS_PER_SHARD: 8", "MUTANTS_PER_SHARD: 2", 1)
+        .replacen("MUTANTS_PER_SHARD: 6", "MUTANTS_PER_SHARD: 2", 1)
         .replacen("MUTANTS_MAX_SHARDS: 1\n", "MUTANTS_MAX_SHARDS: 96\n", 1)
 }
