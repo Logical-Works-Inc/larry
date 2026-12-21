@@ -86,6 +86,49 @@ impl Drop for FifoRelease {
 /// Pipes the drop release could not end, counted so a stuck pipe is never silent.
 static STUCK: AtomicU64 = AtomicU64::new(0);
 
+/// One test binary's own FIFO guard root, claimed by an atomic directory creation and removed
+/// when the guard drops. Concurrent test binaries each claim a different path.
+struct GuardRoot {
+    /// The directory this guard owns.
+    path: PathBuf,
+}
+
+impl GuardRoot {
+    /// Claims the first free `larry-fifo-guard-<attempt>` under the temp dir.
+    fn new() -> io::Result<Self> {
+        let base = std::env::temp_dir();
+        for attempt in 0..4096_u32 {
+            let path = base.join(format!("larry-fifo-guard-{attempt}"));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(cause) => return Err(cause),
+            }
+        }
+        Err(io::Error::other("no free fifo guard root"))
+    }
+
+    /// The directory this guard owns.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for GuardRoot {
+    fn drop(&mut self) {
+        let removed = match std::fs::remove_dir_all(&self.path) {
+            Ok(()) => Ok(()),
+            Err(cause) if cause.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(cause) => Err(cause),
+        };
+        assert!(
+            std::thread::panicking() || removed.is_ok(),
+            "the fifo guard root {} outlived its guard: {removed:?}",
+            self.path.display()
+        );
+    }
+}
+
 /// Every `stream.fifo` still present under `workspaces`, one per live workspace tree.
 fn find_fifos(workspaces: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(workspaces)
@@ -297,20 +340,13 @@ fn a_wait_whose_reads_keep_failing_names_the_last_cause() -> Result<(), Box<dyn 
 /// the `cat` holding its command (larry#252).
 #[test]
 fn a_fifo_guard_releases_on_drop_and_disarms_after_release() -> Result<(), Box<dyn Error>> {
-    let root = std::env::temp_dir().join("larry-fifo-guard");
-    std::fs::remove_dir_all(&root).or_else(|cause| {
-        if cause.kind() == io::ErrorKind::NotFound {
-            Ok(())
-        } else {
-            Err(cause)
-        }
-    })?;
-    let tree = root.join("probe").join("tree");
+    let root = GuardRoot::new()?;
+    let tree = root.path().join("probe").join("tree");
     std::fs::create_dir_all(&tree)?;
     let fifo = tree.join("stream.fifo");
     std::fs::write(&fifo, b"")?;
     {
-        let _guard = FifoRelease::arm(root.join("probe"));
+        let _guard = FifoRelease::arm(root.path().join("probe"));
     }
     assert!(
         fifo.exists(),
@@ -322,19 +358,44 @@ fn a_fifo_guard_releases_on_drop_and_disarms_after_release() -> Result<(), Box<d
         "a present pipe releases, nothing sticks"
     );
     {
-        let mut guard = FifoRelease::arm(root.join("probe"));
+        let mut guard = FifoRelease::arm(root.path().join("probe"));
         guard.release(&fifo)?;
         assert!(
             guard.release(&tree.join("absent")).is_err(),
             "a missing pipe is refused, not released"
         );
     }
-    std::fs::remove_dir_all(&root).or_else(|cause| {
-        if cause.kind() == io::ErrorKind::NotFound {
-            Ok(())
-        } else {
-            Err(cause)
-        }
-    })?;
+    Ok(())
+}
+
+/// Concurrent guards take separate roots and neither removes the other's files.
+#[test]
+fn two_fifo_guards_made_and_dropped_at_once_keep_separate_roots() -> Result<(), Box<dyn Error>> {
+    for _ in 0..16 {
+        let (first, second) = std::thread::scope(|scope| {
+            let first = scope.spawn(GuardRoot::new);
+            let second = scope.spawn(GuardRoot::new);
+            (first.join(), second.join())
+        });
+        let first = first.map_err(|cause| {
+            io::Error::other(format!("the first guard thread panicked: {cause:?}"))
+        })??;
+        let second = second.map_err(|cause| {
+            io::Error::other(format!("the second guard thread panicked: {cause:?}"))
+        })??;
+        assert_ne!(
+            first.path(),
+            second.path(),
+            "concurrent guards claim separate roots"
+        );
+        std::fs::write(first.path().join("first"), b"one")?;
+        std::fs::write(second.path().join("second"), b"two")?;
+        drop(first);
+        assert!(
+            second.path().join("second").exists(),
+            "dropping one guard leaves the other's files"
+        );
+        drop(second);
+    }
     Ok(())
 }
