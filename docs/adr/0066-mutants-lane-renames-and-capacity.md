@@ -27,7 +27,8 @@ build and 6 s of tests for each mutant, 0 missed and none judged apart.
   minutes on 10 mutants (run 50867255685), 28.6 on 7 on slower machines (run 50870529070).
 - A plan with more is judged on every n-th mutant, `n = ceil(count / 6)`, so each changed file is
   sampled in proportion. No pull request is refused for its size.
-- The sample starts at the first mutant, so the code alone picks it. A start picked by the head
+- The sample starts at the first mutant, so the code alone picks it for a given base branch. A pull
+  request into another base has another diff, so another sample. A start picked by the head
   commit, the run or the pull request number was tried and refused in review: each can be made
   again with no code change until an easier sample passes.
 - The cost: a gap in the tests on lines outside the sample can pass this lane, an author can work
