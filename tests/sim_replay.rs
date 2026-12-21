@@ -542,3 +542,18 @@ fn sim_replay_from_the_file_matches_the_memory_trace_for_every_seed() -> Outcome
         Ok(live)
     })
 }
+
+#[test]
+fn sim_replay_docs_name_the_projection_rebuild_method() -> Outcome {
+    let page =
+        include_str!("../docs/architecture/runtime/01-adr-r01-the-journal-is-authoritative.md");
+    assert!(
+        page.contains("ProjectionBackend::rebuild"),
+        "the journal page names the projection trait method"
+    );
+    assert!(
+        !page.contains("runtime::replay"),
+        "the removed replay wrapper is gone from the journal page"
+    );
+    Ok(())
+}
