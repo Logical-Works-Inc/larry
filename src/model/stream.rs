@@ -16,6 +16,12 @@ use super::{MAX_REPLY_BYTES, ModelError, wire};
 /// to answer, which is a 5xx the retry policy may send again.
 const STREAM_FAILED: u16 = 502;
 
+/// The SSE framing each stored chat chunk carries: `data: ` and the blank line after it.
+const CHAT_FRAMING_BYTES: usize = "data: ".len() + "\n\n".len();
+
+/// The most content blocks one Messages reply may declare.
+const MAX_MESSAGE_BLOCKS: usize = 1024;
+
 /// The characters of the prompt-cache key: 128 bits of the tenant and route digest.
 const CACHE_KEY_CHARS: usize = 32;
 
@@ -135,13 +141,18 @@ impl Gather {
     /// out of order or missing its text, a tool input that is no JSON, and the stream's
     /// own `error` event.
     pub(super) fn event(&mut self, data: &str) -> Result<String, ModelError> {
-        let held = self.taken;
-        self.taken = held.saturating_add(data.len());
-        if !fits(held, data.len()) {
+        let framed = match self.kind {
+            Kind::OpenAiChat if data.trim() != "[DONE]" => {
+                data.len().saturating_add(CHAT_FRAMING_BYTES)
+            }
+            Kind::OpenAiChat | Kind::AnthropicMessages | Kind::OpenAiResponses => data.len(),
+        };
+        if !fits(self.taken, framed) {
             return Err(ModelError::Malformed(
                 "the streamed reply passed its byte bound",
             ));
         }
+        self.taken = self.taken.saturating_add(framed);
         match self.kind {
             Kind::OpenAiChat => Ok(self.chat_event(data)),
             Kind::AnthropicMessages => self.messages_event(&document(data)?, data),
@@ -229,6 +240,11 @@ impl Gather {
                 if index != u64::try_from(self.blocks.len()).ok() {
                     return Err(ModelError::Malformed("a block starts out of order"));
                 }
+                if self.blocks.len() >= MAX_MESSAGE_BLOCKS {
+                    return Err(ModelError::Malformed(
+                        "the stream declared too many content blocks",
+                    ));
+                }
                 self.blocks.push(block);
                 self.inputs.push(String::new());
             }
@@ -277,6 +293,10 @@ impl Gather {
                 extend(block, "thinking", piece("thinking")?);
                 Ok(String::new())
             }
+            Some("signature_delta") => {
+                extend(block, "signature", piece("signature")?);
+                Ok(String::new())
+            }
             Some("input_json_delta") => {
                 let written = piece("partial_json")?;
                 input.push_str(written);
@@ -289,12 +309,14 @@ impl Gather {
     /// A `content_block_stop`: a tool block takes its whole input.
     fn stopped(&mut self, index: Option<u64>) -> Result<(), ModelError> {
         let (block, input) = self.block(index)?;
-        if input.is_empty() {
+        let written = std::mem::take(input);
+        if written.is_empty() {
             return Ok(());
         }
-        let parsed = json::from_str::<Value>(input).map_err(|cause| ModelError::StreamedInput {
-            column: cause.column(),
-        })?;
+        let parsed =
+            json::from_str::<Value>(&written).map_err(|cause| ModelError::StreamedInput {
+                column: cause.column(),
+            })?;
         if let Some(object) = block.as_object_mut() {
             object.insert(String::from("input"), parsed);
         }
@@ -307,8 +329,10 @@ impl Gather {
             "a message_delta came before its message",
         ))?;
         if let Some(delta) = event.get("delta").and_then(Value::as_object) {
-            for (name, value) in delta {
-                message.insert(name.to_owned(), value.clone());
+            for name in ["stop_reason", "stop_sequence"] {
+                if let Some(value) = delta.get(name) {
+                    message.insert(name.to_owned(), value.clone());
+                }
             }
         }
         if let Some(counts) = event.get("usage").and_then(Value::as_object) {
