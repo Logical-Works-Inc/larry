@@ -303,7 +303,7 @@ fn sim_ledger_pool_a_store_past_the_bound_is_served_unshelved_while_all_are_held
     assert_eq!(shelves.stores(), STORES, "a shelf past the bound was made");
     assert_eq!(shelves.shelved(&extra.database), 0, "the extra was shelved");
     drop(served);
-    let first = stores
+    let idle = stores
         .get(STORES.saturating_sub(1))
         .ok_or(SimError::Missing("a store"))?;
     held.truncate(STORES.saturating_sub(1));
@@ -315,6 +315,6 @@ fn sim_ledger_pool_a_store_past_the_bound_is_served_unshelved_while_all_are_held
         "the idle shelf made room and the bound held"
     );
     assert_eq!(shelves.shelved(&extra.database), 1, "the extra got a shelf");
-    assert_eq!(shelves.shelved(&first.database), 0, "the idle shelf stayed");
+    assert_eq!(shelves.shelved(&idle.database), 0, "the idle shelf stayed");
     Ok(())
 }
