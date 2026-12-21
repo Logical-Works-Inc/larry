@@ -42,9 +42,9 @@ pub enum IdError {
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum TransitionError {
-    /// A terminal disposition is immutable; no event may leave it. Later
-    /// evidence is recorded as a superseding resolution, never as an
-    /// in-place state rewrite (Cell 04: durable terminal receipt).
+    /// A terminal disposition is immutable; no event may leave it and
+    /// later evidence never rewrites it in place (Cell 04: durable terminal
+    /// receipt).
     #[error("run state {state} is terminal and immutable; no transition may leave it")]
     Terminal {
         /// The terminal state that refused the event.

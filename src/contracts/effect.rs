@@ -410,8 +410,8 @@ impl TerminalReceipt {
     /// Publishes the durable terminal receipt for one effect.
     ///
     /// The receipt digest is computed over the operation ID, run, tenant
-    /// and disposition (BLAKE3, deterministic), giving the superseding
-    /// mechanism a stable reference to the exact record being superseded.
+    /// and disposition (BLAKE3, deterministic), so it names this exact
+    /// record.
     #[must_use]
     pub fn publish(
         operation: OperationId,
@@ -473,8 +473,7 @@ impl TerminalReceipt {
         self.0.disposition
     }
 
-    /// The receipt's content digest — the reference a superseding
-    /// resolution cites.
+    /// The receipt's content digest, which names this exact record.
     #[must_use]
     pub const fn digest(&self) -> ContentDigest {
         self.0.digest

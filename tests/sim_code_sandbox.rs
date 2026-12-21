@@ -454,3 +454,82 @@ fn sim_code_sandbox_gives_a_program_that_never_ends_no_result() -> TestResult {
     );
     Ok(())
 }
+
+/// Tools whose call number `at` answers with `reply` and moves the clock to `after`.
+struct Late<'clock> {
+    /// Calls that reached the tools.
+    reached: u64,
+    /// The call that passes the bound, from 0.
+    at: u64,
+    /// What that call answers.
+    reply: String,
+    /// The time once that call has answered.
+    after: Duration,
+    /// The clock the run reads.
+    clock: &'clock Cell<Duration>,
+}
+
+impl CodeTools for Late<'_> {
+    fn call(&mut self, _name: &str, _arguments: &Value) -> Result<Value, ToolRefused> {
+        let turn = self.reached;
+        self.reached = turn.saturating_add(1);
+        if turn != self.at {
+            return Ok(json!(1));
+        }
+        self.clock.set(self.after);
+        Ok(Value::from(self.reply.as_str()))
+    }
+}
+
+/// A program writes up to 8 edit frames in one write and one of them answers past the input bound, or past the
+/// wall time (CWE-400). The edits still queued must never reach a tool: each is an effect on the
+/// person's files made after the run was over.
+#[test]
+fn sim_code_sandbox_calls_no_tool_after_a_batch_passes_its_bound() -> TestResult {
+    let mut draw = Seeded::from_seed(1045);
+    for round in 0..SEEDS {
+        let batch = draw.below(8)?.saturating_add(1);
+        let at = draw.below(batch)?;
+        let mut program = String::from("std.out.puts('");
+        for turn in 0..batch {
+            write!(program, "[\"call\",\"edit\",{{\"i\":{turn}}}]\\n")?;
+        }
+        program.push_str("'); std.out.flush(); return 1");
+        let mut bounds = tight();
+        bounds.wall = Duration::from_secs(5);
+        let flood = bounds
+            .program
+            .saturating_mul(6)
+            .saturating_add(bounds.output);
+        for (reply, after, bound) in [
+            ("x".repeat(flood), Duration::ZERO, Bound::Output),
+            (String::new(), bounds.wall, Bound::Wall),
+        ] {
+            let clock = Cell::new(Duration::ZERO);
+            let mut tools = Late {
+                reached: 0,
+                at,
+                reply,
+                after,
+                clock: &clock,
+            };
+            let run = run_code(&program, round, &bounds, &mut || clock.get(), &mut tools)?;
+            assert_eq!(
+                *run.end(),
+                CodeEnd::Bound(bound),
+                "call {at} of {batch}: {run:?}"
+            );
+            assert_eq!(
+                tools.reached,
+                at.saturating_add(1),
+                "call {at} of {batch} passed {bound:?} and a later one still reached a tool: {run:?}"
+            );
+            assert_eq!(
+                u64::try_from(refusals(&run)?.len())?,
+                tools.reached,
+                "the report lists each call that ran: {run:?}"
+            );
+        }
+    }
+    Ok(())
+}

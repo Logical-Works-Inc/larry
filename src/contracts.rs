@@ -11,8 +11,8 @@
 //! - [`event`]: recorded events with gap-free per-run sequencing and causal parents (E35).
 //! - [`command`]: command envelopes; same identity and identical content is idempotent replay,
 //!   same identity and different content is a typed conflict (E28).
-//! - [`effect`]: effect intents, stable operation IDs, reconciliation strategies (R72),
-//!   immutable terminal receipts and superseding resolutions.
+//! - [`effect`]: effect intents, stable operation IDs, reconciliation strategies (R72)
+//!   and immutable terminal receipts.
 //! - [`authority`]: grants, the attenuation equation and the effect-boundary re-validation
 //!   (Cell 04, D07; P1 remains a proof obligation).
 //! - [`replay`]: the pure authorization reducer and recorded-log replay (R71, D36, E55; P5

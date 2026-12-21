@@ -10,7 +10,7 @@
 //!
 //! - **A durable terminal receipt is immutable.** `Completed`, `Cancelled`, `Failed`,
 //!   `RolledBack` and `OutcomeUnknown` refuse every event with [`TransitionError::Terminal`].
-//!   Later evidence appends a superseding resolution record, never an in-place rewrite (Cell 04).
+//!   Later evidence never rewrites it in place (Cell 04).
 //! - **Cancellation requested is not cancellation completed.** `RequestCancellation` lands in
 //!   `Cancelling` from every live state; `Cancelled` is reachable only from `Cancelling`
 //!   through `FinishCancellation`, and no path leads from `Cancelling` to `Completed`.
@@ -66,8 +66,7 @@ pub enum RunState {
     Cancelled,
     /// Terminal: an external effect ended in an ambiguous state and its
     /// declared reconciliation strategy makes the unknown permanent
-    /// (R72, E56). Resolution, when it ever comes, is a superseding
-    /// resolution record, not a state rewrite.
+    /// (R72, E56). Later evidence never rewrites it.
     OutcomeUnknown,
 }
 
@@ -487,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_outcome_is_terminal_and_requires_a_superseding_resolution() {
+    fn unknown_outcome_is_terminal_and_never_rewritten() {
         assert_eq!(
             transition(RunState::Reconciling, Event::ObserveUnknownOutcome),
             Ok(RunState::OutcomeUnknown)
