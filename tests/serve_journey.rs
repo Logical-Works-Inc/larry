@@ -33,6 +33,8 @@ mod pki;
 mod tls;
 #[path = "support/tls_client.rs"]
 mod tls_client;
+#[path = "serve_journey/tls_material.rs"]
+mod tls_material;
 
 #[path = "serve_journey/auth_edge.rs"]
 mod auth_edge;
