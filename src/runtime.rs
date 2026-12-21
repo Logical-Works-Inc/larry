@@ -545,6 +545,31 @@ fn restored_run_tables<P: ProjectionBackend>(
     Ok((runs, counts, cancelling))
 }
 
+/// The dispatch budget an effect restores with: the recorded outcome's attempts, one more for
+/// an unresolved retry-safe effect, or the whole budget when the journal proves no lower count
+/// (larry#182, larry#332).
+fn restored_dispatches<P: ProjectionBackend>(
+    projection: &P,
+    intent: &EffectIntent,
+    phase: Option<EffectPhase>,
+    max_attempts: u8,
+) -> u8 {
+    match phase {
+        Some(EffectPhase::Observed { outcome }) => {
+            let recorded = projection.dispatches(intent.operation());
+            if intent.strategy() == ReconciliationStrategy::IdempotentRetrySafe
+                && crate::runtime::projection::resolve(intent, outcome).is_err()
+            {
+                recorded.saturating_add(1).min(max_attempts)
+            } else {
+                recorded
+            }
+        }
+        Some(EffectPhase::Reconciled { .. }) => projection.dispatches(intent.operation()),
+        Some(EffectPhase::Reserved) | None => max_attempts,
+    }
+}
+
 /// Restores a runtime from a recorded journal, consulting no live state.
 ///
 /// The projection is rebuilt by folding, and the live effect table is rebuilt from the
@@ -591,11 +616,9 @@ where
     // could not reopen (larry#212).
     let mut projection = P::with_capacity(settings.run_capacity);
     replay(&mut projection, &journal)?;
-    // Admitted commands the journal holds no acceptance for are pending again,
-    // in journal order (E28): the record says so, never the dead process.
+    // Admitted commands with no acceptance are pending again in journal order (E28).
     let pending = admission::recover(&journal)?;
-    // Questions and answers are commands, so the book is a fold over the
-    // journal in order, never the dead process's memory (E30).
+    // Questions and answers are commands: the book is a fold over the journal in order (E30).
     let questions = approval::Book::rebuild(&journal)?;
     // The fence is live state the journal does not hold, so a runtime resuming
     // recorded history counts its whole offline allowance spent until the host
@@ -641,31 +664,8 @@ where
             None => crate::runtime::gate::Proof::lapsed(),
         };
         let phase = projection.effect_phase(intent.operation());
-        // The dispatch budget is a fold over the journal (larry#182): a
-        // recorded outcome carries the attempt number it was observed at, so a
-        // restart continues the count instead of recharging it. An effect the
-        // journal leaves `Reserved` has no outcome record, and the journal
-        // cannot prove it was never dispatched, so it restores with the whole
-        // budget spent; one the journal never mentions at all also restores
-        // with the whole budget spent, because nothing proves a lower count.
-        let dispatches = match phase {
-            Some(EffectPhase::Observed { outcome }) => {
-                let recorded = projection.dispatches(intent.operation());
-                // A retry may have reached the owner after the journal's last
-                // outcome and before the crash that cut the process off. The
-                // record cannot prove it did not, so an unresolved retry-safe
-                // effect restores one attempt further along (larry#332).
-                if intent.strategy() == ReconciliationStrategy::IdempotentRetrySafe
-                    && crate::runtime::projection::resolve(intent, outcome).is_err()
-                {
-                    recorded.saturating_add(1).min(settings.max_effect_attempts)
-                } else {
-                    recorded
-                }
-            }
-            Some(EffectPhase::Reconciled { .. }) => projection.dispatches(intent.operation()),
-            Some(EffectPhase::Reserved) | None => settings.max_effect_attempts,
-        };
+        let dispatches =
+            restored_dispatches(&projection, intent, phase, settings.max_effect_attempts);
         let reconciliations = match unknowns.get(&intent.operation()) {
             Some(&spent) => spent,
             None => 0,
@@ -674,6 +674,7 @@ where
             intent.operation(),
             LiveEffect {
                 intent: *intent,
+                dedup_scope: retry::dedup_scope(intent.tenant())?,
                 proof,
                 boundary: projection.presented(intent.operation()).map(
                     |(grant, holder, request)| {

@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
-use crate::contracts::ids::OperationId;
+use crate::contracts::ids::{OperationId, TenantId};
 use crate::contracts::replay::ReplayRecord;
 use lgwks_runtime::kernel::journal::EffectEvidence;
 use lgwks_runtime::kernel::retry::{
@@ -62,6 +62,11 @@ fn span(from: SystemTime, to: SystemTime) -> Duration {
     }
 }
 
+/// The deduplication scope for `tenant`, built once for a live effect (larry#870).
+pub(super) fn dedup_scope(tenant: TenantId) -> Result<DedupScope, RuntimeError> {
+    DedupScope::new(tenant.to_string()).map_err(|cause| RuntimeError::DedupScope { cause })
+}
+
 /// Whether an open effect may be sent again now, by lgwks_runtime's RQ-009 rule.
 ///
 /// The authority lease runs from the pinned observation to the end of
@@ -84,7 +89,6 @@ pub(super) fn decide(
     authority_live: bool,
     window: Option<Duration>,
 ) -> Result<RetryDecision, RuntimeError> {
-    let operation = live.intent.operation();
     let lease = span(live.admitted_at, live.valid_until);
     let elapsed = span(live.admitted_at, at);
     let dispatched = match live.dispatched {
@@ -94,15 +98,6 @@ pub(super) fn decide(
         None => effect_key(&live.intent, live.dispatches.max(1))?,
     };
     let proposed = effect_key(&live.intent, live.dispatches.saturating_add(1))?.digest();
-    let scope = match DedupScope::new(live.intent.tenant().to_string()) {
-        Ok(scope) => scope,
-        Err(_) => {
-            return Err(RuntimeError::EffectIdentity {
-                operation,
-                field: "tenant",
-            });
-        }
-    };
     let mut facts = RetryFacts::new(
         RetryPolicy::new(u32::from(max_attempts), Duration::ZERO, lease),
         u32::from(live.dispatches),
@@ -115,7 +110,7 @@ pub(super) fn decide(
         facts = facts.with_contract(DeduplicationContract::new(
             dispatched.action(),
             dispatched.digest(),
-            scope,
+            live.dedup_scope.clone(),
             retention,
             LateArrival::Unspecified,
         ));
@@ -139,6 +134,26 @@ mod tests {
 
     use crate::admitted::admitted;
     use crate::runtime::fence::effect_key;
+
+    /// A scope refusal keeps the estate's ScopeError as its source (larry#870).
+    #[test]
+    fn a_refused_dedup_scope_keeps_its_source() -> Result<(), Box<dyn std::error::Error>> {
+        use std::error::Error as _;
+
+        let too_long = "x".repeat(lgwks_runtime::kernel::retry::MAX_SCOPE_BYTES.saturating_add(1));
+        let cause = match lgwks_runtime::kernel::retry::DedupScope::new(too_long) {
+            Ok(scope) => {
+                return Err(format!("a label past the scope ceiling built {scope}").into());
+            }
+            Err(cause) => cause,
+        };
+        let error = crate::runtime::error::RuntimeError::DedupScope { cause };
+        assert!(
+            error.source().is_some(),
+            "the refused tenant scope keeps its source: {error}"
+        );
+        Ok(())
+    }
 
     /// An intent for `operation`, `run` and `tenant` under the retry-safe strategy.
     fn intent(operation: OperationId, run: RunId, tenant: TenantId) -> EffectIntent {
@@ -318,6 +333,7 @@ mod sim {
                 proof: crate::runtime::gate::Proof::lapsed(),
                 boundary: None,
                 intent,
+                dedup_scope: super::dedup_scope(intent.tenant())?,
                 sent,
                 // The key a reach sent: attempt zero never left, so an effect
                 // with no dispatch carries the first attempt's number, as the

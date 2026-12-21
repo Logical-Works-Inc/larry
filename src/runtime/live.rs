@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use crate::contracts::effect::{EffectIntent, TerminalDisposition};
 use crate::contracts::ids::TenantId;
 use lgwks_runtime::kernel::effect::EffectKey;
+use lgwks_runtime::kernel::retry::DedupScope;
 
 /// A run the runtime is tracking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +31,8 @@ pub(super) const fn closes(disposition: TerminalDisposition) -> bool {
 pub(super) struct LiveEffect {
     /// Durable reservation associated with this live witness.
     pub(super) intent: EffectIntent,
+    /// Tenant partition of the dedup contract, built once at reservation or restore (larry#870).
+    pub(super) dedup_scope: DedupScope,
     /// The authority lease a mutating reach presents (larry#77).
     pub(super) proof: crate::runtime::gate::Proof,
     /// The grant the effect was displayed under, judged again before every
