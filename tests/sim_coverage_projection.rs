@@ -214,7 +214,7 @@ fn sim_projection_fold_names_every_corrupt_record() -> Outcome {
     let mut folded = FoldProjection::new(64);
     assert!(
         matches!(
-            lgwks_larry::runtime::replay(&mut folded, &journal),
+            lgwks_larry::runtime::projection::ProjectionBackend::rebuild(&mut folded, &journal),
             Err(RuntimeError::FoldDivergence {
                 recorded: RunState::Failed,
                 rederived: RunState::Running,
@@ -237,7 +237,7 @@ fn sim_projection_fold_names_every_corrupt_record() -> Outcome {
     let mut folded = FoldProjection::new(64);
     assert!(
         matches!(
-            lgwks_larry::runtime::replay(&mut folded, &journal),
+            lgwks_larry::runtime::projection::ProjectionBackend::rebuild(&mut folded, &journal),
             Err(RuntimeError::Codec(_))
         ),
         "a garbage transition payload is a codec refusal"
@@ -256,7 +256,7 @@ fn sim_projection_fold_names_every_corrupt_record() -> Outcome {
     let mut folded = FoldProjection::new(64);
     assert!(
         matches!(
-            lgwks_larry::runtime::replay(&mut folded, &journal),
+            lgwks_larry::runtime::projection::ProjectionBackend::rebuild(&mut folded, &journal),
             Err(RuntimeError::Codec(_))
         ),
         "a garbage acceptance payload is a codec refusal"
@@ -291,7 +291,7 @@ fn sim_projection_fold_names_every_corrupt_record() -> Outcome {
     let mut folded = FoldProjection::new(64);
     assert!(
         matches!(
-            lgwks_larry::runtime::replay(&mut folded, &journal),
+            lgwks_larry::runtime::projection::ProjectionBackend::rebuild(&mut folded, &journal),
             Err(RuntimeError::DuplicateOperation { operation: op })
             if op == operation(1)
         ),
@@ -324,7 +324,7 @@ fn sim_projection_accessors_read_back_the_fold() -> Outcome {
         ))?,
     )?;
     let mut folded = FoldProjection::new(64);
-    lgwks_larry::runtime::replay(&mut folded, &journal)?;
+    lgwks_larry::runtime::projection::ProjectionBackend::rebuild(&mut folded, &journal)?;
     assert_eq!(folded.run_state(run), Some(RunState::Draft));
     assert_eq!(folded.run_tenant(run), Some(tenant));
     assert_eq!(folded.run_count(), 1);
