@@ -13,6 +13,8 @@
 mod mutants_case;
 #[path = "support/temp_dir.rs"]
 mod temp_dir;
+#[path = "support/wide_lane.rs"]
+mod wide_lane;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -25,6 +27,7 @@ use mutants_case::{
     write_honest,
 };
 use temp_dir::TempDir;
+use wide_lane::wide;
 
 /// The artifacts one page of the download holds.
 const PAGE: usize = 100;
@@ -176,7 +179,7 @@ fn tree_listing(dir: &Path) -> Check<Vec<String>> {
 /// or broken `gh` pass a lane that nobody judged.
 #[test]
 fn a_gh_that_lies_about_what_it_fetched_never_passes_the_lane() -> Check {
-    let settings = read(".github/workflows/mutants.yml")?;
+    let settings = wide(&read(".github/workflows/mutants.yml")?);
     assert!(
         published(&settings, "MUTANTS_MAX_SHARDS")? >= 56,
         "the lane admits the 56 shards this run uploads"
