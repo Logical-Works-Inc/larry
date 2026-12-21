@@ -190,8 +190,7 @@ pub enum RuntimeError {
         operation: OperationId,
     },
     /// A terminal receipt already exists for this operation; the receipt is
-    /// immutable and later evidence is a superseding resolution, never an
-    /// in-place rewrite (Cell 04).
+    /// immutable and later evidence never rewrites it in place (Cell 04).
     #[error("operation {operation} already has an immutable terminal receipt")]
     ReceiptAlreadyPublished {
         /// The already-closed operation.

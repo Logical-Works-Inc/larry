@@ -37,6 +37,10 @@ pub(super) type Lease = ArcMutexGuard<RawMutex, Connection>;
 /// One connection on a shelf.
 type Slot = Arc<Mutex<Connection>>;
 
+/// What one look at a shelf finds: an idle connection in autocommit, the stale connections
+/// taken off it, and the idle ones a dropped ledger left in a transaction.
+type Checkout = (Option<Lease>, Vec<Slot>, Vec<(Lease, Slot)>);
+
 /// Which file a connection was opened on: the device, the inode and, where the file system
 /// keeps it, the birth time, so a store made again on a reused inode is a different file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,29 +111,33 @@ pub(crate) struct Shelves {
 }
 
 impl Shelves {
-    /// A connection to `database`, which is `file`: an idle one from its shelf, with any
-    /// transaction a dropped ledger left open rolled back, else the one `open` makes,
-    /// shelved while there is room.
+    /// A connection to `database`, which is `file`: an idle one from its shelf, else the one
+    /// `open` makes, shelved while there is room. Every idle connection a dropped ledger left
+    /// in a transaction is rolled back first, since its write lock would keep out every other
+    /// writer; one whose rollback fails is taken off the shelf.
     ///
     /// # Errors
     ///
-    /// The error of `open`, or [`ExecError::Sql`] when a left transaction cannot be rolled
-    /// back.
+    /// The error of `open`.
     pub(super) fn lease(
         &self,
         database: &Path,
         file: FileId,
         open: impl FnOnce() -> Result<Connection, ExecError>,
     ) -> Result<Lease, ExecError> {
-        let (idle, mut retired) = self.checkout(database, file);
+        let (mut idle, mut retired, left) = self.checkout(database, file);
         retired.clear();
-        if let Some((lease, slot)) = idle {
-            if !lease.is_autocommit()
-                && let Err(cause) = lease.execute_batch("ROLLBACK")
-            {
+        for (lease, slot) in left {
+            if lease.execute_batch("ROLLBACK").is_ok() {
+                if idle.is_none() {
+                    idle = Some(lease);
+                }
+            } else {
+                drop(lease);
                 self.evict(database, &slot);
-                return Err(ExecError::Sql(cause));
             }
+        }
+        if let Some(lease) = idle {
             return Ok(lease);
         }
         let fresh: Slot = Arc::new(Mutex::new(open()?));
@@ -139,23 +147,32 @@ impl Shelves {
         Ok(lease)
     }
 
-    /// One look under the shelves lock: stale connections are taken off the shelf, and the
-    /// first idle connection on `file`'s shelf is leased.
-    fn checkout(&self, database: &Path, file: FileId) -> (Option<(Lease, Slot)>, Vec<Slot>) {
+    /// One look under the shelves lock: stale connections are taken off the shelf, the first
+    /// idle connection on `file`'s shelf in autocommit is leased, and every idle one left in a
+    /// transaction is leased too, for the caller to roll back outside the lock.
+    fn checkout(&self, database: &Path, file: FileId) -> Checkout {
         let mut shelves = self.shelves.lock();
         let Some(shelf) = shelves.iter_mut().find(|shelf| shelf.database == database) else {
-            return (None, Vec::new());
+            return (None, Vec::new(), Vec::new());
         };
         let mut retired = Vec::new();
         if shelf.file != file {
             shelf.file = file;
             retired = std::mem::take(&mut shelf.slots);
         }
-        let idle = shelf
-            .slots
-            .iter()
-            .find_map(|slot| Mutex::try_lock_arc(slot).map(|lease| (lease, Arc::clone(slot))));
-        (idle, retired)
+        let mut idle = None;
+        let mut left = Vec::new();
+        for slot in &shelf.slots {
+            let Some(lease) = Mutex::try_lock_arc(slot) else {
+                continue;
+            };
+            if !lease.is_autocommit() {
+                left.push((lease, Arc::clone(slot)));
+            } else if idle.is_none() {
+                idle = Some(lease);
+            }
+        }
+        (idle, retired, left)
     }
 
     /// Takes a rollback-failed `slot` off `database`'s shelf so no later caller sees it; the

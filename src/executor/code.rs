@@ -302,12 +302,14 @@ fn trapped(error: &wasmi::Error) -> CodeEnd {
     }
 }
 
-/// Answers every call the program is waiting on, and records each.
+/// Answers the calls the program is waiting on, and records each. Ends at the first call after
+/// which a bound is passed, `late` being the wall time's, so no later one reaches a tool.
 fn answer(
     host: &mut Host,
     tools: &mut dyn CodeTools,
     calls: &mut Vec<Call>,
-) -> Result<(), CodeError> {
+    late: &mut dyn FnMut() -> bool,
+) -> Result<Option<Bound>, CodeError> {
     while let Some((name, arguments)) = host.pending.pop_front() {
         let (reply, refused) = match tools.call(&name, &arguments) {
             Ok(value) => (json!([true, value]), false),
@@ -321,8 +323,14 @@ fn answer(
             refused,
         });
         host.reply(&reply);
+        if host.stopped.is_some() {
+            return Ok(host.stopped);
+        }
+        if late() {
+            return Ok(Some(Bound::Wall));
+        }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Runs the instantiated program to its end or to a bound, answering its calls.
@@ -373,9 +381,10 @@ fn drive(
                 if store.data().stopped.is_some() || store.data().pending.is_empty() {
                     break Some(trapped(paused.host_error()));
                 }
-                answer(store.data_mut(), tools, &mut run.calls)?;
-                if elapsed().saturating_sub(started) >= bounds.wall {
-                    break Some(CodeEnd::Bound(Bound::Wall));
+                let mut late = || elapsed().saturating_sub(started) >= bounds.wall;
+                let passed = answer(store.data_mut(), tools, &mut run.calls, &mut late)?;
+                if let Some(bound) = passed {
+                    break Some(CodeEnd::Bound(bound));
                 }
                 paused.resume(&mut *store, &[Val::I32(0)])
             }

@@ -80,7 +80,7 @@ rustix = { version = "=1.1.6", default-features = false, features = ["std", "fs"
 # The stricter of the two former lint sets, applied to the whole workspace.
 # A member opts in with `[lints] workspace = true`.
 [dependencies]
-# `random` draws the contracts' identifiers (larry::contracts::ids).
+# `random` draws the journal key (larry::executor::journal_key).
 lgwks_std = { workspace = true, features = ["json", "http", "process", "hash", "sign", "pattern", "fs-raw", "trace", "random"] }
 # `fs-raw` (larry#359) is the estate's handle-relative `fs::capability::Dir`: the governance
 # reader opens each governed file with `openat`/`O_NOFOLLOW`/`O_NONBLOCK` from a held descriptor,

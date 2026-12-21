@@ -27,6 +27,10 @@ use super::Ledger;
 #[path = "sim_ledger_pool.rs"]
 mod pool;
 
+/// The shelves while stores are replaced and leases churn (larry#910, larry#965).
+#[path = "sim_ledger_pool_wedge.rs"]
+mod pool_wedge;
+
 /// A pid no live process holds: the largest positive `i32` less one.
 const DEAD_PID: i32 = 2_147_483_646;
 

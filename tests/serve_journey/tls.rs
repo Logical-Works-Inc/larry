@@ -30,9 +30,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 const PROBE: &str = "/t/acme/healthz";
 
 /// The certificate and key variables.
-const CERT_VAR: &str = "LARRY_SERVE_TLS_CERT";
+pub(crate) const CERT_VAR: &str = "LARRY_SERVE_TLS_CERT";
 /// The private key variable.
-const KEY_VAR: &str = "LARRY_SERVE_TLS_KEY";
+pub(crate) const KEY_VAR: &str = "LARRY_SERVE_TLS_KEY";
 
 /// Requests each load column sends: 10,000 on the Linux build box, 1,000 elsewhere.
 const LOAD: usize = if cfg!(target_os = "linux") {
@@ -80,17 +80,27 @@ impl Host {
     /// never read are drained first, so the bounded writer finishes and the stop reports no line
     /// it could not write (larry#930).
     fn stop(&mut self) -> Result<(), Box<dyn Error>> {
-        self.serving.signal("TERM")?;
-        while self.serving.next_raw_line().is_ok() {}
-        let (status, stderr) = self.serving.signal_and_wait("TERM")?;
-        assert!(status.success(), "SIGTERM exits 0: {status}, {stderr}");
-        assert!(stderr.is_empty(), "a clean stop prints no error: {stderr}");
-        Ok(())
+        stop_serving(&mut self.serving)
     }
 }
 
+/// Stops `serving` with SIGTERM after its event lines are read: it exits 0 and prints no error.
+pub(crate) fn stop_serving(serving: &mut Serving) -> Result<(), Box<dyn Error>> {
+    serving.signal("TERM")?;
+    while serving.next_raw_line().is_ok() {}
+    let (status, stderr) = serving.signal_and_wait("TERM")?;
+    assert!(status.success(), "SIGTERM exits 0: {status}, {stderr}");
+    assert!(stderr.is_empty(), "a clean stop prints no error: {stderr}");
+    Ok(())
+}
+
 /// A TLS host over `state` on `addr` with the files at `cert` and `key`.
-fn start_tls(addr: &str, state: &Path, cert: &Path, key: &Path) -> Result<Serving, Box<dyn Error>> {
+pub(crate) fn start_tls(
+    addr: &str,
+    state: &Path,
+    cert: &Path,
+    key: &Path,
+) -> Result<Serving, Box<dyn Error>> {
     let dir = state.display().to_string();
     let cert = cert.display().to_string();
     let key = key.display().to_string();
@@ -160,7 +170,7 @@ fn a_bearer_request_succeeds_over_tls_and_plaintext_on_that_port_fails() -> Test
 
 /// The standard error of a start with `env` over `state` that must be refused: exit 1 and one
 /// line starting `serve: `.
-fn one_refusal(state: &Path, env: &[(&str, &Path)]) -> Result<String, Box<dyn Error>> {
+pub(crate) fn one_refusal(state: &Path, env: &[(&str, &Path)]) -> Result<String, Box<dyn Error>> {
     let dir = state.display().to_string();
     let paths: Vec<(&str, String)> = env
         .iter()
