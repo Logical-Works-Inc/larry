@@ -100,7 +100,7 @@ impl<'answer> From<&Answered<'answer>> for Heard<'answer> {
     }
 }
 
-/// A route Larry answers.
+/// An inline route Larry answers itself behind the key check.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Route {
     /// The tenant's health probe.
@@ -109,6 +109,22 @@ pub(super) enum Route {
     Whoami,
     /// The tenant's own counts.
     Metrics,
+}
+
+impl Route {
+    /// The route's path below the tenant prefix.
+    pub(super) const fn path(self) -> &'static str {
+        match self {
+            Self::Health => HEALTH_PATH,
+            Self::Whoami => WHOAMI_PATH,
+            Self::Metrics => METRICS_PATH,
+        }
+    }
+}
+
+/// A route answered on the command pool, never by the inline handler.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum PoolRoute {
     /// A submitted task.
     Tasks,
     /// A list of the tenant's receipts.
@@ -121,35 +137,19 @@ pub(super) enum Route {
     Cancel,
 }
 
-impl Route {
-    /// The route's path below the tenant prefix.
-    pub(super) const fn path(self) -> &'static str {
-        match self {
-            Self::Health => HEALTH_PATH,
-            Self::Whoami => WHOAMI_PATH,
-            Self::Metrics => METRICS_PATH,
-            Self::Tasks => TASKS_PATH,
-            Self::Receipts => RECEIPTS_PATH,
-            Self::Receipt => RECEIPT_PATH,
-            Self::Workspace => WORKSPACE_PATH,
-            Self::Cancel => CANCEL_PATH,
-        }
-    }
-
-    /// The label `requests_total` names `template` by: a Larry route's own path,
-    /// else [`UNMATCHED`].
-    fn label(template: Option<&str>) -> &'static str {
-        match template {
-            Some(HEALTH_PATH) => HEALTH_PATH,
-            Some(WHOAMI_PATH) => WHOAMI_PATH,
-            Some(METRICS_PATH) => METRICS_PATH,
-            Some(TASKS_PATH) => TASKS_PATH,
-            Some(RECEIPTS_PATH) => RECEIPTS_PATH,
-            Some(RECEIPT_PATH) => RECEIPT_PATH,
-            Some(WORKSPACE_PATH) => WORKSPACE_PATH,
-            Some(CANCEL_PATH) => CANCEL_PATH,
-            Some(_) | None => UNMATCHED,
-        }
+/// The label `requests_total` names `template` by: a Larry route's own path, else
+/// [`UNMATCHED`].
+fn label(template: Option<&str>) -> &'static str {
+    match template {
+        Some(HEALTH_PATH) => HEALTH_PATH,
+        Some(WHOAMI_PATH) => WHOAMI_PATH,
+        Some(METRICS_PATH) => METRICS_PATH,
+        Some(TASKS_PATH) => TASKS_PATH,
+        Some(RECEIPTS_PATH) => RECEIPTS_PATH,
+        Some(RECEIPT_PATH) => RECEIPT_PATH,
+        Some(WORKSPACE_PATH) => WORKSPACE_PATH,
+        Some(CANCEL_PATH) => CANCEL_PATH,
+        Some(_) | None => UNMATCHED,
     }
 }
 
@@ -328,7 +328,7 @@ impl Observed {
     /// handler (an admitted 200, which the command pool's door never says) has
     /// said it.
     pub(super) fn heard(&self, answer: &Heard<'_>) {
-        let route = Route::label(answer.route);
+        let route = label(answer.route);
         let said = answer.status == 401
             || (answer.status == 200 && answer.tenant.is_some() && !ON_POOL.contains(&route));
         let line = (!said).then(|| {
@@ -404,44 +404,51 @@ impl Observed {
         );
     }
 
-    /// One request `route` answered for `tenant`: counted, and one line saying the
-    /// `200` its handler writes. A route on the command pool gets no line here: its
-    /// status is the door's or the edge's, so the observer says it. The app's own
-    /// check calls every handler with a name no tenant can hold; that is not a request.
+    /// One inline request `route` answered for `tenant`: counted, and one line saying the
+    /// `200` its handler writes. The app's own check calls every handler with a name no
+    /// tenant can hold; that is not a request.
     pub(super) fn served(&self, tenant: &str, route: Route) {
         if !is_tenant(tenant) {
             return;
         }
-        let text = (!ON_POOL.contains(&route.path())).then(|| {
-            json!({
-                "event": "served",
-                "tenant": tenant,
-                "route": route.path(),
-                "status": 200,
-            })
-            .to_string()
-        });
+        let text = json!({
+            "event": "served",
+            "tenant": tenant,
+            "route": route.path(),
+            "status": 200,
+        })
+        .to_string();
         let slot: fn(&mut Tenant) -> &mut u64 = match route {
             Route::Health => |own| &mut own.health,
             Route::Whoami => |own| &mut own.whoami,
             Route::Metrics => |own| &mut own.metrics,
-            Route::Tasks => |own| &mut own.tasks,
-            Route::Receipts => |own| &mut own.receipts,
-            Route::Receipt => |own| &mut own.receipt,
-            Route::Workspace => |own| &mut own.workspace,
-            Route::Cancel => |own| &mut own.cancel,
         };
         let mut state = self.lock();
         self.count(&mut state, tenant, slot);
-        if let Some(text) = text {
-            state.push(
-                Line {
-                    text,
-                    reload: false,
-                },
-                self.event_room,
-            );
+        state.push(
+            Line {
+                text,
+                reload: false,
+            },
+            self.event_room,
+        );
+    }
+
+    /// One command-pool request `route` answered for `tenant`: counted only, its status
+    /// line coming from the door or the edge.
+    pub(super) fn served_pool(&self, tenant: &str, route: PoolRoute) {
+        if !is_tenant(tenant) {
+            return;
         }
+        let slot: fn(&mut Tenant) -> &mut u64 = match route {
+            PoolRoute::Tasks => |own| &mut own.tasks,
+            PoolRoute::Receipts => |own| &mut own.receipts,
+            PoolRoute::Receipt => |own| &mut own.receipt,
+            PoolRoute::Workspace => |own| &mut own.workspace,
+            PoolRoute::Cancel => |own| &mut own.cancel,
+        };
+        let mut state = self.lock();
+        self.count(&mut state, tenant, slot);
     }
 
     /// One line of the host's own, the request totals. It has the reload's room, so

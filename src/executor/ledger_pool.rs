@@ -121,12 +121,14 @@ impl Shelves {
         file: FileId,
         open: impl FnOnce() -> Result<Connection, ExecError>,
     ) -> Result<Lease, ExecError> {
-        // Each statement that takes connections off a shelf discards them after its lock is
-        // released, so a connection never closes under the lock.
-        self.unshelve_stale(database, file);
-        if let Some(lease) = self.take_idle(database, file) {
-            if !lease.is_autocommit() {
-                lease.execute_batch("ROLLBACK").map_err(ExecError::Sql)?;
+        let (idle, mut retired) = self.checkout(database, file);
+        retired.clear();
+        if let Some((lease, slot)) = idle {
+            if !lease.is_autocommit()
+                && let Err(cause) = lease.execute_batch("ROLLBACK")
+            {
+                self.evict(database, &slot);
+                return Err(ExecError::Sql(cause));
             }
             return Ok(lease);
         }
@@ -137,27 +139,36 @@ impl Shelves {
         Ok(lease)
     }
 
-    /// The connections on `database`'s shelf when they were opened on a file that is no
-    /// longer `file`, taken off it; the shelf is `file`'s from now.
-    fn unshelve_stale(&self, database: &Path, file: FileId) -> Vec<Slot> {
+    /// One look under the shelves lock: stale connections are taken off the shelf, and the
+    /// first idle connection on `file`'s shelf is leased.
+    fn checkout(&self, database: &Path, file: FileId) -> (Option<(Lease, Slot)>, Vec<Slot>) {
         let mut shelves = self.shelves.lock();
-        if let Some(shelf) = shelves.iter_mut().find(|shelf| shelf.database == database)
-            && shelf.file != file
-        {
+        let Some(shelf) = shelves.iter_mut().find(|shelf| shelf.database == database) else {
+            return (None, Vec::new());
+        };
+        let mut retired = Vec::new();
+        if shelf.file != file {
             shelf.file = file;
-            return std::mem::take(&mut shelf.slots);
+            retired = std::mem::take(&mut shelf.slots);
         }
-        Vec::new()
+        let idle = shelf
+            .slots
+            .iter()
+            .find_map(|slot| Mutex::try_lock_arc(slot).map(|lease| (lease, Arc::clone(slot))));
+        (idle, retired)
     }
 
-    /// An idle connection on `database`'s shelf while the shelf is `file`'s: a slot that will
-    /// not lock is leased, and the next one is tried.
-    fn take_idle(&self, database: &Path, file: FileId) -> Option<Lease> {
-        let shelves = self.shelves.lock();
-        let shelf = shelves
-            .iter()
-            .find(|shelf| shelf.database == database && shelf.file == file)?;
-        shelf.slots.iter().find_map(Mutex::try_lock_arc)
+    /// Takes a rollback-failed `slot` off `database`'s shelf so no later caller sees it; the
+    /// returned connection is closed outside the lock.
+    fn evict(&self, database: &Path, slot: &Slot) -> Vec<Slot> {
+        let mut shelves = self.shelves.lock();
+        let Some(shelf) = shelves.iter_mut().find(|shelf| shelf.database == database) else {
+            return Vec::new();
+        };
+        let Some(at) = shelf.slots.iter().position(|held| Arc::ptr_eq(held, slot)) else {
+            return Vec::new();
+        };
+        vec![shelf.slots.swap_remove(at)]
     }
 
     /// Puts `fresh` on `database`'s shelf while it has room, making the shelf when the stores

@@ -138,6 +138,15 @@ struct Keys {
     unheld: Digest,
 }
 
+/// The authenticator's one decision: the principal, or the reason the bearer was refused.
+#[derive(Debug)]
+enum Auth {
+    /// The token named its tenant.
+    Admitted(Principal),
+    /// The request was refused, with the reason a refusal line names.
+    Refused(Refusal),
+}
+
 impl Keys {
     /// The keys over `digests`, with the fixed unheld digest.
     fn from_digests(digests: BTreeMap<Box<str>, Digest>) -> Self {
@@ -155,12 +164,30 @@ impl Keys {
         let rows = ledger
             .tenant_keys(MAX_TENANT_KEYS.saturating_add(1))
             .map_err(ServeError::Store)?;
+        let observed = match i64::try_from(rows.len()) {
+            Ok(observed) => observed,
+            Err(_) => {
+                return Err(ServeError::KeyCap {
+                    count: i64::MAX,
+                    cap: MAX_TENANT_KEYS,
+                });
+            }
+        };
+        let cap = match usize::try_from(MAX_TENANT_KEYS) {
+            Ok(cap) => cap,
+            Err(_) => {
+                return Err(ServeError::KeyCap {
+                    count: observed,
+                    cap: MAX_TENANT_KEYS,
+                });
+            }
+        };
         // The store's own count is the ceiling's unit, so the compare needs no conversion: a store
         // past the cap is refused with the count it holds, never truncated.
         let count = ledger.tenant_key_count().map_err(ServeError::Store)?;
-        if count > i64::from(MAX_TENANT_KEYS) {
+        if rows.len() > cap || count > i64::from(MAX_TENANT_KEYS) {
             return Err(ServeError::KeyCap {
-                count,
+                count: count.max(observed),
                 cap: MAX_TENANT_KEYS,
             });
         }
@@ -175,36 +202,51 @@ impl Keys {
         Ok(Self::from_digests(digests))
     }
 
-    /// The digest `tenant` is compared with: its own, or the unheld when it holds
-    /// no key. Every tenant gets one, so the compare always runs.
-    fn stored(&self, tenant: &str) -> &Digest {
+    /// Whether `tenant` holds a key and the digest it is compared with: its own, or the
+    /// fixed unheld digest, so every tenant pays one map lookup and one constant-time compare.
+    fn expected(&self, tenant: &str) -> (bool, &Digest) {
         match self.digests.get(tenant) {
-            Some(digest) => digest,
-            None => &self.unheld,
+            Some(digest) => (true, digest),
+            None => (false, &self.unheld),
         }
     }
 
-    /// The principal `token` names for `tenant`: the tenant, when the token hashes
-    /// to [`Keys::stored`] in constant time and the tenant holds a key. The compare
-    /// runs for an unknown tenant too, so the answer does not show which names hold
-    /// keys. A name that spells the nil or max UUID is no principal, whatever the
-    /// store holds for it (larry#480).
+    /// The authenticator's decision for `tenant` and `bearer`. One map lookup yields both the
+    /// expected digest and whether the tenant is keyed, so admission and refusal classification
+    /// cannot see different snapshots. A name spelling the nil or max UUID is refused whatever
+    /// the store holds for it (larry#480).
+    fn authenticate(&self, tenant: &str, bearer: Option<&str>) -> Auth {
+        let (keyed, expected) = self.expected(tenant);
+        let matched = match bearer {
+            Some(token) => lgwks_std::hash::blake3(token.as_bytes()).ct_eq(expected),
+            None => false,
+        };
+        if matched
+            && keyed
+            && admit_name(tenant).is_ok()
+            && let Some(who) = Principal::new(tenant)
+        {
+            return Auth::Admitted(who);
+        }
+        Auth::Refused(Refusal::of(keyed, bearer.is_some()))
+    }
+
+    /// Whether the token admits `tenant`, for the direct unit checks.
+    #[cfg(test)]
     fn admit(&self, tenant: &str, token: &str) -> Option<Principal> {
-        let matched = lgwks_std::hash::blake3(token.as_bytes()).ct_eq(self.stored(tenant));
-        if matched && self.digests.contains_key(tenant) && admit_name(tenant).is_ok() {
-            Principal::new(tenant)
-        } else {
-            None
+        match self.authenticate(tenant, Some(token)) {
+            Auth::Admitted(who) => Some(who),
+            Auth::Refused(_) => None,
         }
     }
 }
 
-/// The edge's judgement of one request against the snapshot. A poisoned snapshot
-/// admits no one, so a panicked writer fails closed.
-fn judge(snapshot: &RwLock<Keys>, tenant: &str, token: &str) -> Option<Principal> {
+/// The edge's one-snapshot authentication decision. A poisoned snapshot admits no
+/// one and classifies as no key held, so a panicked writer fails closed.
+fn authenticate(snapshot: &RwLock<Keys>, tenant: &str, bearer: Option<&str>) -> Auth {
     match snapshot.read() {
-        Ok(keys) => keys.admit(tenant, token),
-        Err(std::sync::PoisonError { .. }) => None,
+        Ok(keys) => keys.authenticate(tenant, bearer),
+        Err(std::sync::PoisonError { .. }) => Auth::Refused(Refusal::NoKeyHeld),
     }
 }
 
@@ -224,14 +266,6 @@ fn reload(snapshot: &RwLock<Keys>, state: &str) -> Result<usize, ServeError> {
     outcome.map(|()| count)
 }
 
-/// Whether `tenant` holds a key in the snapshot; a poisoned one holds none.
-fn keyed(snapshot: &RwLock<Keys>, tenant: &str) -> bool {
-    match snapshot.read() {
-        Ok(keys) => keys.digests.contains_key(tenant),
-        Err(std::sync::PoisonError { .. }) => false,
-    }
-}
-
 /// The routes Larry answers itself, each a transition on its tenant's cell, behind
 /// the key check. `observed` is told of each refusal by the check, of each request a
 /// route answers, and of every answer the edge wrote.
@@ -248,13 +282,6 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
                     .to_string()
                     .into_bytes(),
                 Route::Metrics => observed.metrics(who.as_str()),
-                // A submit, a cancel, a receipt ask and a workspace ask are answered on
-                // the command pool, by `submit`.
-                Route::Tasks
-                | Route::Cancel
-                | Route::Receipts
-                | Route::Receipt
-                | Route::Workspace => Vec::new(),
             };
             vec![Effect::reply(200, body)]
         }
@@ -263,12 +290,13 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
         .observe(move |answered: &Answered<'_>| edge.heard(&Heard::from(answered)))
         .authenticate(move |tenant: &str, headers: &RequestHeaders<'_>| {
             let bearer = headers.bearer();
-            let who = bearer.and_then(|token| judge(&snapshot, tenant, token));
-            if who.is_none() {
-                let why = Refusal::of(keyed(&snapshot, tenant), bearer.is_some());
-                refusals.refused(tenant, why);
+            match authenticate(&snapshot, tenant, bearer) {
+                Auth::Admitted(who) => Some(who),
+                Auth::Refused(why) => {
+                    refusals.refused(tenant, why);
+                    None
+                }
             }
-            who
         })
         .route_as(Method::GET, HEALTH_PATH, handler(Route::Health))
         .route_as(Method::GET, WHOAMI_PATH, handler(Route::Whoami))
@@ -279,7 +307,7 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
 /// written, so a stop sent as soon as it is read is never the default action.
 /// SIGHUP re-reads the key store.
 #[cfg(unix)]
-struct Signals {
+pub struct Signals {
     /// SIGTERM: the orchestrator's stop.
     terminate: lgwks_runtime::rt::signal::unix::Signal,
     /// SIGINT: an operator's Ctrl-C.
@@ -289,16 +317,21 @@ struct Signals {
 }
 
 #[cfg(unix)]
+impl std::fmt::Debug for Signals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Signals { terminate, interrupt, hangup }")
+    }
+}
+
+#[cfg(unix)]
 impl Signals {
     /// Register the three handlers on the process driver.
     fn register() -> Result<Self, ServeError> {
         use lgwks_runtime::rt::signal::unix::{SignalKind, signal};
-        lgwks_runtime::rt::runtime::block_on(async {
-            Ok(Self {
-                terminate: signal(SignalKind::terminate()).map_err(ServeError::Signal)?,
-                interrupt: signal(SignalKind::interrupt()).map_err(ServeError::Signal)?,
-                hangup: signal(SignalKind::hangup()).map_err(ServeError::Signal)?,
-            })
+        Ok(Self {
+            terminate: signal(SignalKind::terminate()).map_err(ServeError::Signal)?,
+            interrupt: signal(SignalKind::interrupt()).map_err(ServeError::Signal)?,
+            hangup: signal(SignalKind::hangup()).map_err(ServeError::Signal)?,
         })
     }
 
@@ -324,7 +357,8 @@ impl Signals {
 /// Ctrl-C, the one stop signal outside unix. A reload needs SIGHUP, so off unix a
 /// revoke takes effect at the next start.
 #[cfg(not(unix))]
-struct Signals;
+#[derive(Debug)]
+pub struct Signals;
 
 #[cfg(not(unix))]
 impl Signals {
@@ -344,13 +378,18 @@ impl Signals {
     }
 }
 
-/// `larry serve`: bind, register the stop and reload signals, `announce` the origin
-/// clients reach and how many tenants hold a key, then serve until SIGTERM or SIGINT
-/// and drain, submitted runs included; runs and receipt reads use `env`. Each SIGHUP re-reads
-/// the key store and prints one reload line, and each refused bearer, answered route and
-/// other answer of the edge, submits and receipt asks among them, prints one event line;
-/// each SIGHUP and the stop print the request totals. With a certificate the origin is
-/// `https`, and the estate's edge ends TLS (larry#930, ADR 0264).
+/// Registers the stop and reload signals; the binary calls it inside its runtime's block_on
+/// before [`run`] binds, so a stop read during startup is never the default action.
+pub fn register_signals() -> Result<Signals, ServeError> {
+    Signals::register()
+}
+
+/// `larry serve`: bind, `announce` the origin clients reach and how many tenants hold a key,
+/// then serve until SIGTERM or SIGINT and drain, submitted runs included; runs and receipt
+/// reads use `env`. Each SIGHUP re-reads the key store and prints one reload line, and each
+/// refused bearer, answered route and other answer of the edge, submits and receipt asks
+/// among them, prints one event line; each SIGHUP and the stop print the request totals. With
+/// a certificate the origin is `https`, and the estate's edge ends TLS (larry#930, ADR 0264).
 ///
 /// The signal watcher is a scoped thread the scope joins before this returns. The
 /// line writer is joined too, unless its reader has stopped reading, when the process
@@ -366,6 +405,7 @@ pub fn run(
     settings: Settings,
     env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     announce: impl FnOnce(&str, usize) -> io::Result<()>,
+    signals: Signals,
 ) -> Result<(), ServeError> {
     let bind_error = |cause| ServeError::Bind {
         addr: settings.addr,
@@ -374,7 +414,6 @@ pub fn run(
     let listener = TcpListener::bind(settings.addr).map_err(bind_error)?;
     let local = listener.local_addr().map_err(bind_error)?;
     let scheme = tls::scheme(&settings.tls);
-    let signals = Signals::register()?;
     announce(&format!("{scheme}://{local}"), settings.keys.digests.len())
         .map_err(ServeError::Announce)?;
     let state = settings.state;
@@ -423,7 +462,8 @@ mod tests {
 
     use super::keys::check_tenant;
     use super::{
-        ADDR_VAR, HEALTH_BODY, Keys, ServeError, Settings, app, default_addr, judge, keyed, observe,
+        ADDR_VAR, Auth, HEALTH_BODY, Keys, ServeError, Settings, app, authenticate, default_addr,
+        observe,
     };
 
     /// Keys for each of `names`, each holding `lk_<name>`.
@@ -525,6 +565,30 @@ mod tests {
         assert!(keys.admit("alpha", "").is_none(), "an empty key is refused");
     }
 
+    /// The authenticator returns one typed decision for admission and each refusal (larry#965).
+    #[test]
+    fn auth_returns_typed_decision_for_admit_and_each_refusal() {
+        let keys = keys_for(&["alpha"]);
+        assert!(matches!(
+            keys.authenticate("alpha", Some("lk_alpha")),
+            Auth::Admitted(ref who) if who.as_str() == "alpha"
+        ));
+        for (tenant, bearer, why) in [
+            ("alpha", None, observe::Refusal::MissingBearer),
+            ("alpha", Some("lk_wrong"), observe::Refusal::WrongKey),
+            ("beta", Some("lk_alpha"), observe::Refusal::NoKeyHeld),
+            ("beta", None, observe::Refusal::NoKeyHeld),
+        ] {
+            assert!(
+                matches!(
+                    keys.authenticate(tenant, bearer),
+                    Auth::Refused(refusal) if refusal == why
+                ),
+                "{tenant} {bearer:?} -> {why:?}"
+            );
+        }
+    }
+
     /// A key an older build stored under a name that spells the nil or max UUID
     /// admits nobody, its own key included, while its neighbour is still admitted.
     #[test]
@@ -560,8 +624,9 @@ mod tests {
                 if keys.digests.contains_key(stranger.as_str()) {
                     continue;
                 }
+                let (keyed, expected) = keys.expected(&stranger);
                 assert!(
-                    std::ptr::eq(keys.stored(&stranger), &raw const keys.unheld),
+                    !keyed && std::ptr::eq(expected, &raw const keys.unheld),
                     "seed {seed:#x}: an unknown tenant is compared with the unheld"
                 );
                 assert!(
@@ -574,8 +639,9 @@ mod tests {
                     .digests
                     .get(known)
                     .ok_or("a keyed tenant has a digest")?;
+                let (keyed, expected) = keys.expected(known);
                 assert!(
-                    std::ptr::eq(keys.stored(known), stored),
+                    keyed && std::ptr::eq(expected, stored),
                     "seed {seed:#x}: a known tenant is compared with its own digest"
                 );
                 assert!(
@@ -599,13 +665,10 @@ mod tests {
                 .join();
             assert!(crashed.is_err(), "the writer panicked holding the lock");
         });
+        let refused = authenticate(&snapshot, "alpha", Some("lk_alpha"));
         assert!(
-            judge(&snapshot, "alpha", "lk_alpha").is_none(),
-            "a poisoned snapshot admits even the right key"
-        );
-        assert!(
-            !keyed(&snapshot, "alpha"),
-            "and counts no refusal for the names it cannot read"
+            matches!(refused, Auth::Refused(observe::Refusal::NoKeyHeld)),
+            "a poisoned snapshot refuses even the right key as no key held: {refused:?}"
         );
     }
 
