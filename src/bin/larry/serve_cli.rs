@@ -17,17 +17,25 @@ use super::{Failed, Refusal, print_line, ran, write_line};
 fn serve_once() -> Result<(), Failed<ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
     let settings = lgwks_larry::serve::Settings::from_env(read).map_err(Failed::Run)?;
+    let signals =
+        lgwks_runtime::rt::runtime::block_on(async { lgwks_larry::serve::register_signals() })
+            .map_err(Failed::Run)?;
     let env = process_env().map_err(Failed::Env)?;
-    lgwks_larry::serve::run(settings, env, |origin, keyed| {
-        let path = lgwks_larry::serve::HEALTH_PATH;
-        let line = lgwks_std::json::json!({
-            "serving": origin,
-            "health": format!("{origin}{path}"),
-            "probe": format!("{origin}/t/{{tenant}}{path}"),
-            "keyed_tenants": keyed,
-        });
-        write_line(&line)
-    })
+    lgwks_larry::serve::run(
+        settings,
+        env,
+        |origin, keyed| {
+            let path = lgwks_larry::serve::HEALTH_PATH;
+            let line = lgwks_std::json::json!({
+                "serving": origin,
+                "health": format!("{origin}{path}"),
+                "probe": format!("{origin}/t/{{tenant}}{path}"),
+                "keyed_tenants": keyed,
+            });
+            write_line(&line)
+        },
+        signals,
+    )
     .map_err(Failed::Run)
 }
 

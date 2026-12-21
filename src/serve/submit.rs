@@ -38,7 +38,7 @@ use lgwks_runtime::kernel::cap::Cap;
 use lgwks_runtime::rt::edge::MAX_BODY_BYTES;
 use lgwks_std::json::{Value, json};
 
-use super::observe::{Observed, Route, report};
+use super::observe::{Observed, PoolRoute, report};
 use super::receipts;
 use super::workspace as workspace_route;
 use crate::executor::{
@@ -118,13 +118,13 @@ impl Ask {
     }
 
     /// The route its answers are counted under.
-    const fn route(self) -> Route {
+    const fn route(self) -> PoolRoute {
         match self {
-            Self::Submit => Route::Tasks,
-            Self::List => Route::Receipts,
-            Self::Read => Route::Receipt,
-            Self::Board | Self::Continue => Route::Workspace,
-            Self::Cancel => Route::Cancel,
+            Self::Submit => PoolRoute::Tasks,
+            Self::List => PoolRoute::Receipts,
+            Self::Read => PoolRoute::Receipt,
+            Self::Board | Self::Continue => PoolRoute::Workspace,
+            Self::Cancel => PoolRoute::Cancel,
         }
     }
 
@@ -648,7 +648,7 @@ impl Provider for Door {
         } else {
             Answer::refused(401, "unauthorized", "name yourself")
         };
-        self.observed.served(tenant, ask.route());
+        self.observed.served_pool(tenant, ask.route());
         Some(answer.framed())
     }
 }
