@@ -5,7 +5,8 @@ description: Which engine runs a program the model wrote, the bounds on it, and 
 resource: /docs/adr/0232-the-code-mode-engine.md
 tags: [larry, adr, executor, code-mode, sandbox]
 generated: {by: claude-code, at: 2026-11-29}
-verified: {by: claude-code, method: the sandbox sim red then green; focused tests and every number below on the Oracle build box, 2026-11-29}
+verified: none
+reviewed: {by: claude-code, method: the sandbox sim red then green; focused tests and every number below on the Oracle build box, 2026-11-29}
 status: accepted
 stale_after: 2027-05-29
 sources: [larry#828, larry#825, logicalworks-crates#1183, https://github.com/quickjs-ng/quickjs/releases/tag/v0.18.0]
@@ -39,7 +40,7 @@ Each is a hard stop with `{"event":"code_bound","bound":...,"limit":...}`. Finis
 | Bound | Default | How it is held |
 |---|---|---|
 | wall | 30 s | the given clock, read each 10,000,000 fuel and after each call |
-| fuel | 2^40 | `wasmi` fuel; the same program stops at the same place on every host |
+| fuel | 2^37 | `wasmi` fuel; the same program stops at the same place on every host |
 | memory | 64 MiB | the store limiter refuses linear memory growth and traps |
 | output | 256 KiB | every byte written, judged before the host keeps it |
 | calls | 256 | judged before the call reaches a tool |
@@ -48,7 +49,8 @@ Each is a hard stop with `{"event":"code_bound","bound":...,"limit":...}`. Finis
 
 Fuel is not an instruction count (MEASURED): `return 1+1` spends 20,739,580 units, one empty `let`
 loop pass about 171,000, and a bytecode loop spends about 83 G units a second where a long built-in
-spends about 720 M. So 2^40 ends a bytecode loop in about 13 s, and wall time ends a long built-in.
+spends about 720 M. So 2^37 ends a bytecode loop in about 1.7 s, well inside the 30 s wall, and
+wall time ends a long built-in.
 
 ## Measured
 

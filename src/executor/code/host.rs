@@ -52,6 +52,12 @@ const WASI: &str = "wasi_snapshot_preview1";
 /// The WASI error number for a descriptor that is not open.
 const EBADF: i32 = 8;
 
+/// The WASI error number for an invalid argument, such as an oversized iovec count.
+const EINVAL: i32 = 28;
+
+/// The most iovec entries one scatter or gather call may present.
+const MAX_IOVECS: usize = 1_024;
+
 /// What a host function ends the interpreter's turn with: a call to answer, or a bound. The
 /// state of the [`Host`] says which, so the error carries only these words.
 const PAUSE: &str = "the sandbox paused the program";
@@ -65,6 +71,9 @@ pub(super) struct Host {
     clock: u64,
     /// The lines the program has yet to read.
     input: VecDeque<u8>,
+    /// Most bytes [`Host::input`] may hold: the program JSON-encoded (at most six bytes per
+    /// byte), the output bound, and framing.
+    input_limit: usize,
     /// The unfinished line of standard output, then of standard error.
     lines: [Vec<u8>; 2],
     /// Bytes the program has written.
@@ -93,6 +102,11 @@ impl Host {
                 .build(),
             clock,
             input: VecDeque::new(),
+            input_limit: bounds
+                .program
+                .saturating_mul(6)
+                .saturating_add(bounds.output)
+                .saturating_add(3),
             lines: [Vec::new(), Vec::new()],
             written: 0,
             called: 0,
@@ -104,15 +118,25 @@ impl Host {
         }
     }
 
-    /// Queues one line for the program to read.
+    /// Queues one line for the program to read, within the input byte bound.
     pub(super) fn reply(&mut self, line: &str) {
+        let needed = line.len().saturating_add(1);
+        if self.input.len().saturating_add(needed) > self.input_limit {
+            self.stopped = Some(Bound::Output);
+            return;
+        }
         self.input.extend(line.bytes());
         self.input.push_back(b'\n');
     }
 
-    /// Takes one finished line: a frame of the script, or text the program printed itself.
-    fn line(&mut self, line: &[u8]) -> Result<(), Bound> {
+    /// Takes one finished line: a frame of the script on stdout, or text the program printed
+    /// itself on stdout or stderr.
+    fn line(&mut self, stream: usize, line: &[u8]) -> Result<(), Bound> {
         let text = String::from_utf8_lossy(line).into_owned();
+        if stream != 1 {
+            self.logs.push(text);
+            return Ok(());
+        }
         let Ok(frame) = json::from_str::<Vec<Value>>(&text) else {
             self.logs.push(text);
             return Ok(());
@@ -134,9 +158,15 @@ impl Host {
             (Some("log"), Some(Value::String(message)), None) => {
                 self.logs.push(message.to_string());
             }
-            (Some("done"), Some(value), None) => self.ended = Some(CodeEnd::Returned(value)),
+            (Some("done"), Some(value), None) => {
+                if self.ended.is_none() {
+                    self.ended = Some(CodeEnd::Returned(value));
+                }
+            }
             (Some("threw"), Some(Value::String(cause)), None) => {
-                self.ended = Some(CodeEnd::Threw(cause.to_string()));
+                if self.ended.is_none() {
+                    self.ended = Some(CodeEnd::Threw(cause.to_string()));
+                }
             }
             _ => self.logs.push(text),
         }
@@ -157,7 +187,7 @@ impl Host {
                 Some(end) => {
                     held.extend_from_slice(end);
                     let line = std::mem::take(held);
-                    self.line(&line)?;
+                    self.line(stream, &line)?;
                 }
                 None => held.extend_from_slice(piece),
             }
@@ -191,20 +221,29 @@ fn put_size(caller: &mut Caller<'_, Host>, at: i32, size: usize) -> Result<(), E
     put(caller, index(at)?, &size.to_le_bytes())
 }
 
+/// The buffers of a scatter or gather call, each as an address and a length; an oversized count
+/// is refused with a WASI errno instead of being allocated.
+enum Iovecs {
+    /// The table's entries.
+    Ready(Vec<(usize, usize)>),
+    /// The WASI errno the call answers.
+    Refused(i32),
+}
+
 /// The buffers of a scatter or gather call, each as an address and a length.
-fn buffers(
-    caller: &Caller<'_, Host>,
-    table: i32,
-    count: i32,
-) -> Result<Vec<(usize, usize)>, Error> {
+fn buffers(caller: &Caller<'_, Host>, table: i32, count: i32) -> Result<Iovecs, Error> {
+    let count = index(count)?;
+    if count > MAX_IOVECS {
+        return Ok(Iovecs::Refused(EINVAL));
+    }
     let memory = memory(caller)?;
     let start = index(table)?;
     let bytes = memory
         .data(caller)
-        .get(start..start.saturating_add(index(count)?.saturating_mul(8)))
+        .get(start..start.saturating_add(count.saturating_mul(8)))
         .ok_or_else(|| Error::new("a buffer table outside the memory"))?;
     let (entries, _) = bytes.as_chunks::<8>();
-    entries
+    let entries = entries
         .iter()
         .map(|entry| {
             let [a0, a1, a2, a3, l0, l1, l2, l3] = *entry;
@@ -213,7 +252,8 @@ fn buffers(
                 index(i32::from_le_bytes([l0, l1, l2, l3]))?,
             ))
         })
-        .collect()
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(Iovecs::Ready(entries))
 }
 
 /// `fd_write`: standard output and error only.
@@ -229,7 +269,11 @@ fn write(
         return Ok(EBADF);
     }
     let mut total = 0_usize;
-    for (at, length) in buffers(&caller, table, count)? {
+    let entries = match buffers(&caller, table, count)? {
+        Iovecs::Ready(entries) => entries,
+        Iovecs::Refused(errno) => return Ok(errno),
+    };
+    for (at, length) in entries {
         total = total.saturating_add(length);
         let memory = memory(&caller)?;
         let (data, host) = memory.data_and_store_mut(&mut caller);
@@ -261,12 +305,45 @@ fn read(
         return Ok(EBADF);
     }
     let mut total = 0_usize;
-    for (at, length) in buffers(&caller, table, count)? {
-        let host = caller.data_mut();
-        let taken = length.min(host.input.len());
-        let bytes: Vec<u8> = host.input.drain(..taken).collect();
-        total = total.saturating_add(bytes.len());
-        put(&mut caller, at, &bytes)?;
+    let entries = match buffers(&caller, table, count)? {
+        Iovecs::Ready(entries) => entries,
+        Iovecs::Refused(errno) => return Ok(errno),
+    };
+    let memory = memory(&caller)?;
+    for (at, length) in entries {
+        let taken = length.min(caller.data().input.len());
+        if taken == 0 {
+            continue;
+        }
+        let (data, host) = memory.data_and_store_mut(&mut caller);
+        let target = data
+            .get_mut(at..at.saturating_add(taken))
+            .ok_or_else(|| Error::new("a buffer outside the memory"))?;
+        let (first, second) = host.input.as_slices();
+        let first_taken = first.len().min(taken);
+        let Some(source) = first.get(..first_taken) else {
+            return Err(Error::new("the input queue's first slice is too short"));
+        };
+        let Some(slot) = target.get_mut(..first_taken) else {
+            return Err(Error::new("a buffer outside the memory"));
+        };
+        for (slot, byte) in slot.iter_mut().zip(source) {
+            *slot = *byte;
+        }
+        let second_taken = taken.saturating_sub(first_taken);
+        if second_taken > 0 {
+            let Some(source) = second.get(..second_taken) else {
+                return Err(Error::new("the input queue's second slice is too short"));
+            };
+            let Some(slot) = target.get_mut(first_taken..taken) else {
+                return Err(Error::new("a buffer outside the memory"));
+            };
+            for (slot, byte) in slot.iter_mut().zip(source) {
+                *slot = *byte;
+            }
+        }
+        let removed = host.input.drain(..taken).count();
+        total = total.saturating_add(removed);
     }
     put_size(&mut caller, read, total)?;
     Ok(0)
@@ -356,4 +433,37 @@ pub(super) fn link(linker: &mut Linker<Host>, module: &Module) -> Result<(), Err
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reply_stops_at_the_input_bound() {
+        let bounds = Bounds {
+            program: 0,
+            output: 0,
+            ..Bounds::default()
+        };
+        let mut host = Host::new(&bounds, 0);
+        host.reply("xx");
+        assert_eq!(host.input.len(), 3, "two bytes and a newline fit the bound");
+        assert!(host.stopped.is_none());
+        host.reply("");
+        assert_eq!(host.input.len(), 3, "one more byte does not fit");
+        assert_eq!(host.stopped, Some(Bound::Output));
+    }
+
+    #[test]
+    fn stderr_never_parses_frames_and_the_end_latches_once() {
+        let bounds = Bounds::default();
+        let mut host = Host::new(&bounds, 0);
+        assert!(host.take(2, b"[\"done\",null]\n").is_ok());
+        assert!(host.ended.is_none(), "stderr cannot end the program");
+        assert_eq!(host.logs, ["[\"done\",null]".to_owned()]);
+        assert!(host.take(1, b"[\"done\",null]\n").is_ok());
+        assert!(host.take(1, b"[\"threw\",\"later\"]\n").is_ok());
+        assert_eq!(host.ended, Some(CodeEnd::Returned(Value::Null)));
+    }
 }

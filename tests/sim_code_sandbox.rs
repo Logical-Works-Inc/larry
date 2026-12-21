@@ -215,6 +215,26 @@ fn sim_code_sandbox_stops_on_the_wall_time_of_the_given_clock() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn sim_code_sandbox_default_fuel_binds_a_tight_loop_within_the_wall_budget() -> TestResult {
+    let bounds = Bounds::default();
+    let mut reading = Duration::ZERO;
+    let mut stepping = || {
+        reading = reading.saturating_add(Duration::from_millis(1));
+        reading
+    };
+    let run = run_code("for(;;){}", 1, &bounds, &mut stepping, &mut Tenant::new(1))?;
+    assert_eq!(*run.end(), CodeEnd::Bound(Bound::Fuel), "{run:?}");
+    assert!(
+        number(&run, "/fuel")? <= bounds.fuel,
+        "the default fuel bound ends the loop before the wall budget: {run:?}"
+    );
+    let mut still = || Duration::ZERO;
+    let run = run_code("for(;;){}", 1, &bounds, &mut still, &mut Tenant::new(1))?;
+    assert_eq!(*run.end(), CodeEnd::Bound(Bound::Fuel), "{run:?}");
+    Ok(())
+}
+
 /// Tools that arm a flag when called, so a clock can move at exactly that point.
 struct Arms<'flag>(&'flag Cell<bool>);
 
