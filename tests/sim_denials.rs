@@ -449,7 +449,7 @@ fn reference(
 /// random scope subsets including the full set; the empty set is refused before the gate
 /// (larry#476). Same seed, same result.
 ///
-/// Source: the fixed check order of D36 (policy before capability) and the lgwks_bot
+/// Source: the fixed check order of D36 (policy before capability) and the lgwks_runtime
 /// `GrantSet::admit` coverage the gate now delegates to (larry#77).
 #[test]
 fn sim_denials_coverage_matches_the_reference_rule_for_every_seed() {

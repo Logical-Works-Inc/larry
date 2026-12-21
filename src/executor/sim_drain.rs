@@ -13,8 +13,8 @@ use std::io;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_macros::Error;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::{DRAIN_GRACE, Drained, capture_on_clock, drain};

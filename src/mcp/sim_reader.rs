@@ -12,7 +12,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::{self, Value, json};
 
 use super::super::super::tools::{self, Executor};

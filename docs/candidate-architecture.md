@@ -41,7 +41,7 @@ graph LR
 | Node | Part | Owner | Candidates | Chosen | Reverses when | ADR |
 |---|---|---|---|---|---|---|
 | N1 | Frontends | Larry | terminal and line protocol only; a Mac app with the overlay; both over one session API | both over one session API | 1 frontend needs a call `embed::Host` cannot carry | owed by larry#1009 |
-| N2 | Drive loop | Larry | a port of `freefall`'s planner loop onto `lgwks_bot` (about 6,000 Python lines: estimate); an outside clone through MCP (0 lines ported, a Python process beside Larry); a loop written from nothing | a port onto `lgwks_bot` | first action p50 over 2 times the same model through `freefall` on the same 20 tasks | owed by larry#991 |
+| N2 | Drive loop | Larry | a port of `freefall`'s planner loop onto `lgwks_runtime` (about 6,000 Python lines: estimate); an outside clone through MCP (0 lines ported, a Python process beside Larry); a loop written from nothing | a port onto `lgwks_runtime` | first action p50 over 2 times the same model through `freefall` on the same 20 tasks | owed by larry#991 |
 | N3 | Command grammar | Larry | one command per line, acted on as it streams; JSON tool calls, acted on after the reply ends | one command per line | over 1 malformed line in 100 on the task set | owed by larry#976 |
 | N4 | Gate | Larry | ask on every action; a session grant scoped to named apps with a pause on irreversible actions; no ask | a session grant with a pause | 1 irreversible action runs with no pause in the simulations | owed by larry#994 |
 | N5 | Safety rules | Larry | typed rules before the gate; a second model as monitor; both | typed rules, with the decider on risk | the rules miss 1 seeded hostile case a monitor catches | owed by larry#996 |

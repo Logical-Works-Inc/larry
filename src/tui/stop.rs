@@ -14,7 +14,7 @@ use std::{
     sync::atomic::Ordering,
 };
 
-use lgwks_bot::rt::sync::CancellationToken;
+use lgwks_runtime::rt::sync::CancellationToken;
 #[cfg(unix)]
 use rustix::{
     event::{PollFd, PollFlags, poll},
@@ -152,17 +152,17 @@ fn hung_up(input: &impl AsFd, wake: &impl AsFd) -> io::Result<bool> {
 #[cfg(unix)]
 struct Signals {
     /// SIGTERM from a service manager.
-    terminate: lgwks_bot::rt::signal::unix::Signal,
+    terminate: lgwks_runtime::rt::signal::unix::Signal,
     /// SIGHUP from a closed controlling terminal or supervisor.
-    hangup: lgwks_bot::rt::signal::unix::Signal,
+    hangup: lgwks_runtime::rt::signal::unix::Signal,
 }
 
 #[cfg(unix)]
 impl Signals {
     /// Registers the signals before the terminal starts.
     fn register() -> io::Result<Self> {
-        use lgwks_bot::rt::signal::unix::{SignalKind, signal};
-        lgwks_bot::rt::runtime::block_on(async {
+        use lgwks_runtime::rt::signal::unix::{SignalKind, signal};
+        lgwks_runtime::rt::runtime::block_on(async {
             Ok(Self {
                 terminate: signal(SignalKind::terminate())?,
                 hangup: signal(SignalKind::hangup())?,
@@ -173,8 +173,8 @@ impl Signals {
     /// Waits for either signal, marking `stopped` and answering `true`, or for the frame to
     /// end, answering `false`.
     fn wait(mut self, stopped: &AtomicBool, done: &CancellationToken) -> bool {
-        let signalled = lgwks_bot::rt::runtime::block_on(async {
-            lgwks_bot::rt::select! {
+        let signalled = lgwks_runtime::rt::runtime::block_on(async {
+            lgwks_runtime::rt::select! {
                 _ = self.terminate.recv() => true,
                 _ = self.hangup.recv() => true,
                 () = done.cancelled() => false,
@@ -236,7 +236,7 @@ impl Watch {
 
     /// Ends when the frame has ended; no platform signal is consumed here.
     pub(super) fn wait(self, _stopped: &AtomicBool, done: &CancellationToken) -> Watched {
-        lgwks_bot::rt::runtime::block_on(done.cancelled());
+        lgwks_runtime::rt::runtime::block_on(done.cancelled());
         Watched {
             stop: Ok(Stop::Done),
         }
@@ -254,8 +254,8 @@ mod tests {
     use std::sync::mpsc::{RecvTimeoutError, sync_channel};
     use std::time::Duration;
 
-    use lgwks_bot::rt::sync::CancellationToken;
     use lgwks_macros::Error;
+    use lgwks_runtime::rt::sync::CancellationToken;
 
     use super::{Quiet, Signals, hung_up};
 

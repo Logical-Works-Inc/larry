@@ -26,7 +26,7 @@ more continues on nested lines under its first.
 - [Shipped](/docs/product/ship/01-shipped.md)
 - [Weekend ship: Larry v0.1, the executor](/docs/product/ship/02-weekend-ship-larry-v0.md)
 - [Track 0: estate alignment](/docs/product/ship/03-track-0-estate-alignment.md)
-- [Track 1: the runtime on lgwks_bot](/docs/product/ship/04-track-1-the-runtime.md)
+- [Track 1: the runtime on lgwks_runtime](/docs/product/ship/04-track-1-the-runtime.md)
 - [Track 2: the operator agent, the Copilot answer](/docs/product/ship/05-track-2-the-operator.md)
 - [Benchmarks](/docs/product/ship/06-benchmarks.md)
 - [Track 4: learning, against Harness²](/docs/product/ship/07-track-4-learning-against.md)

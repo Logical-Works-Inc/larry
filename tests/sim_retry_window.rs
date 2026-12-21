@@ -1,5 +1,5 @@
 //! A retry-safe effect is resent only under its owner's deduplication window (larry#197,
-//! larry#182 defect 4). Source: lgwks_bot RQ-009 (`retry_admissible`): a resend of an effect
+//! larry#182 defect 4). Source: lgwks_runtime RQ-009 (`retry_admissible`): a resend of an effect
 //! that may have landed needs a contract that rules out a second application. The strategy
 //! is what the submitter declared. Only the owner knows whether its endpoint deduplicates.
 
@@ -10,8 +10,6 @@ mod support;
 
 use std::time::SystemTime;
 
-use lgwks_bot::kernel::cap::Auth;
-use lgwks_bot::kernel::cap::Cap;
 use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
 use lgwks_larry::contracts::binding::{BindingError, ResolvedEffect};
 use lgwks_larry::contracts::effect::{
@@ -23,6 +21,8 @@ use lgwks_larry::runtime::error::RuntimeError;
 use lgwks_larry::runtime::owner::EffectOwner;
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
+use lgwks_runtime::kernel::cap::Auth;
+use lgwks_runtime::kernel::cap::Cap;
 
 use seed::step;
 use sim_kit::read_work;

@@ -16,7 +16,7 @@ use crate::contracts::effect::{EffectOutcome, ReconciliationStrategy};
 use crate::contracts::error::CommandError;
 use crate::contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use crate::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 
 use crate::admitted::admitted;
 use crate::runtime::error::RuntimeError;

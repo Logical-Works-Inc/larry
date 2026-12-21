@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::seeded::Seeded;
 
 use super::{Ceilings, Deadline, Limits};

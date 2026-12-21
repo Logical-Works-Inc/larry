@@ -11,7 +11,7 @@
 use std::error::Error;
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::seeded::Seeded;
 
 use super::{Answer, Conversation, MAX_SHRINKS, Overflow, quarters};

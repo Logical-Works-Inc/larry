@@ -3,7 +3,7 @@
 //!
 //! Source: RFC 9110 sections 15.5.1, 15.5.5 and 15.5.6 (`400`, `404`, `405`),
 //! RFC 6750 section 3 (`401` for a missing or wrong bearer token), the
-//! lgwks_bot app edge's documented order (tenant name, then the authenticator,
+//! lgwks_runtime app edge's documented order (tenant name, then the authenticator,
 //! then the verb, then the body, crates#880) and refusals, and the estate's
 //! seeded-simulation rule (one seed, same seed same trace hash). Requirement
 //! proved: across every request family the seed draws, including the 1 and 64

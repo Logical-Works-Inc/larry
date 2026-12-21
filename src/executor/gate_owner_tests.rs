@@ -16,9 +16,9 @@ use crate::runtime::payload::WorkProposal;
 use crate::runtime::projection::FoldProjection;
 use crate::runtime::protocol::{ProtocolCapability, ProtocolOffer};
 use crate::runtime::{Runtime, RuntimeSettings, TickItem};
-use lgwks_bot::kernel::cap::{Auth, Cap};
-use lgwks_bot::kernel::clock::Clock;
-use lgwks_bot::kernel::gate::GrantSet;
+use lgwks_runtime::kernel::cap::{Auth, Cap};
+use lgwks_runtime::kernel::clock::Clock;
+use lgwks_runtime::kernel::gate::GrantSet;
 
 use super::super::{Report, receipt};
 use super::ExecError;

@@ -16,7 +16,7 @@ use crate::contracts::binding::{BindingError, EffectTarget, PayloadHasher, Resol
 use crate::contracts::effect::{EffectIntent, EffectOutcome};
 use crate::contracts::ids::{OperationId, TenantId};
 use crate::runtime::owner::{EffectOwner, validate_proof};
-use lgwks_bot::kernel::cap::{Auth, Cap};
+use lgwks_runtime::kernel::cap::{Auth, Cap};
 
 use super::super::{ExecError, repo_identity};
 

@@ -21,10 +21,10 @@ use crate::runtime::payload::WorkProposal;
 use crate::runtime::projection::FoldProjection;
 use crate::runtime::protocol::{ProtocolCapability, ProtocolOffer};
 use crate::runtime::{Runtime, RuntimeSettings};
-use lgwks_bot::kernel::cap::{Auth, Cap};
-use lgwks_bot::kernel::clock::Clock;
-use lgwks_bot::kernel::gate::GrantSet;
 use lgwks_macros::Error;
+use lgwks_runtime::kernel::cap::{Auth, Cap};
+use lgwks_runtime::kernel::clock::Clock;
+use lgwks_runtime::kernel::gate::GrantSet;
 use lgwks_std::seeded::Seeded;
 
 use super::super::owner::{Step, TaskOwner};

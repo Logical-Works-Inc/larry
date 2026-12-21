@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::contracts::authority::Scope;
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_deps::storefront::rusqlite::Connection;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::Value;
 use lgwks_std::seeded::Seeded;
 

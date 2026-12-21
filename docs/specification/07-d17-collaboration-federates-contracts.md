@@ -88,7 +88,7 @@ soundness trials, not familiarity. E21; owner workflow compiler.
 ### D21 — reuse named siblings through narrow, tested contracts
 
 Choose contracts first and exact revision/artifact pins after compatibility
-testing. Foundation surfaces are `std`, `lgwks_std`, `lgwks_bot`, `lgwks_deps`,
+testing. Foundation surfaces are `std`, `lgwks_std`, `lgwks_runtime`, `lgwks_deps`,
 with `lgwks_ast` as the existing parser. Third-party dependencies go through
 the estate's admission/storefront process. No copied vendor tree or dual engine.
 Moo's current SQLite implementation does not license Larry to introduce a second

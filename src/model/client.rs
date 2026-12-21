@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::http::{BodyPolicy, Error as HttpError, FailureKind, Options, RedirectPolicy};
 use lgwks_std::json::Value;
 

@@ -30,12 +30,12 @@ use crate::runtime::protocol::{
     MAX_PROTOCOL_BACKOFF_TICKS, MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, ProtocolCapability,
     ProtocolVersionRange, agreed_version,
 };
-use lgwks_bot::app::{
+use lgwks_macros::Error;
+use lgwks_runtime::app::{
     App, CommandLimits, Effect, EffectResult, Method, OnInput, Principal, Provider, ReplyTag,
 };
-use lgwks_bot::kernel::cap::Cap;
-use lgwks_bot::rt::edge::MAX_BODY_BYTES;
-use lgwks_macros::Error;
+use lgwks_runtime::kernel::cap::Cap;
+use lgwks_runtime::rt::edge::MAX_BODY_BYTES;
 use lgwks_std::json::{Value, json};
 
 use super::observe::{Observed, Route, report};

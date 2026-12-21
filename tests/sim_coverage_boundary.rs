@@ -15,7 +15,6 @@ mod atomic;
 use std::time::{Duration, SystemTime};
 
 use atomic::AtomicOwner;
-use lgwks_bot::kernel::cap::Cap;
 use lgwks_larry::contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
 use lgwks_larry::contracts::binding::{
     BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, PayloadHasher, ResolvedEffect,
@@ -33,6 +32,7 @@ use lgwks_larry::runtime::journal::JournalEntry;
 use lgwks_larry::runtime::owner::EffectOwner;
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::projection::FoldProjection;
+use lgwks_runtime::kernel::cap::Cap;
 use support::admitted::{self, admitted};
 use support::{
     Client, clock, command_id, epoch, operation, proposal, run, runtime, settings, submit, tenant,
@@ -415,7 +415,7 @@ fn sim_owner_defaults_refuse_and_report_nothing() -> Outcome {
         Err(lgwks_larry::contracts::binding::BindingError::UnsupportedOwner),
         "a bare resolve performs nothing"
     );
-    let proof = lgwks_bot::kernel::gate::GrantSet::empty().issue(&[])?;
+    let proof = lgwks_runtime::kernel::gate::GrantSet::empty().issue(&[])?;
     assert_eq!(
         bare.dispatch(&intent, &proof, &[], SystemTime::UNIX_EPOCH),
         Err(lgwks_larry::contracts::binding::BindingError::UnsupportedOwner),
@@ -440,11 +440,11 @@ fn sim_owner_defaults_refuse_and_report_nothing() -> Outcome {
         "the reach is recorded even when the answer is unknown"
     );
     // A lapsed proof is refused before any send, naming expiry.
-    let lapsed = lgwks_bot::kernel::gate::GrantSet::empty()
+    let lapsed = lgwks_runtime::kernel::gate::GrantSet::empty()
         .grant_expiring(Cap::new("larry.test"), Duration::ZERO)
         .issue_at(
             &[Cap::new("larry.test")],
-            &lgwks_bot::kernel::clock::Clock::virtual_at(Duration::ZERO),
+            &lgwks_runtime::kernel::clock::Clock::virtual_at(Duration::ZERO),
         )?;
     assert_eq!(
         scripted.dispatch(&intent, &lapsed, &[], SystemTime::UNIX_EPOCH),

@@ -11,10 +11,10 @@
 //! dispatched before revocation landed (D48's "already-dispatched treatment"); the warrant is
 //! asked for only on the mutating reach.
 //!
-//! # One owner: `lgwks_bot::broker` (larry#68 row 3, larry#76)
+//! # One owner: `lgwks_runtime::broker` (larry#68 row 3, larry#76)
 //!
 //! The fence holds no rule of its own; its state is one environment of an
-//! `lgwks_bot::kernel::broker::Broker`:
+//! `lgwks_runtime::kernel::broker::Broker`:
 //!
 //! 1. **A security epoch** ([`SecurityEpoch`]). Moving it forward withdraws every authorization
 //!    admitted below it at one total-order instant. [`RevocationFence::authenticate`] raises it
@@ -34,12 +34,12 @@ use core::num::{NonZeroU64, NonZeroU128};
 use crate::contracts::authority::SecurityEpoch;
 use crate::contracts::effect::{EffectIntent, ReconciliationStrategy};
 use crate::contracts::ids::OperationId;
-use lgwks_bot::kernel::broker::{Authority, Broker, BrokerError};
-use lgwks_bot::kernel::effect::{
+use lgwks_macros::Error;
+use lgwks_runtime::kernel::broker::{Authority, Broker, BrokerError};
+use lgwks_runtime::kernel::effect::{
     ActionDigest, ActionId, AttemptId, EffectIdentity, EffectKey, EnvironmentEpoch, EnvironmentId,
     FlowRevision, Id128, RunId as BotRunId,
 };
-use lgwks_macros::Error;
 
 use crate::runtime::error::RuntimeError;
 
@@ -55,7 +55,7 @@ const FLOW: &[u8] = b"larry.runtime.v1.flow";
 /// The domain separator of the action digest.
 const ACTION: &[u8] = b"larry.effect.v1";
 
-/// A Larry identifier as a non-zero lgwks_bot identifier, or a typed refusal
+/// A Larry identifier as a non-zero lgwks_runtime identifier, or a typed refusal
 /// naming the field that was all-zero.
 fn bot_id(
     bytes: &[u8; 16],
@@ -79,7 +79,7 @@ fn strategy_tag(strategy: ReconciliationStrategy) -> u8 {
     }
 }
 
-/// The lgwks_bot key for an attempt at a Larry effect: the one key the fence
+/// The lgwks_runtime key for an attempt at a Larry effect: the one key the fence
 /// warrants and the retry rule reads (larry#76, larry#78).
 ///
 /// The run, the operation (as the action) and the attempt map one to one, and

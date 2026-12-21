@@ -14,8 +14,8 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::{Clock, ClockError};
 use lgwks_macros::Error;
+use lgwks_runtime::kernel::clock::{Clock, ClockError};
 use lgwks_std::process::process_group_exists;
 use lgwks_std::seeded::{DrawError, Seeded};
 

@@ -27,8 +27,8 @@ GOVERNANCE.md, INVARIANTS.md and the plan before the first edit.
 
 ## One owner per capability
 
-- Logicalworks-Crates is the root of every dependency chain. `lgwks_bot` owns the durable journal, the ECS
-  world and the app SDK (`lgwks_bot::app`); Larry's own journal and fold move onto it (plan, Track 1).
+- Logicalworks-Crates is the root of every dependency chain. `lgwks_runtime` owns the durable journal, the ECS
+  world and the app SDK (`lgwks_runtime::app`); Larry's own journal and fold move onto it (plan, Track 1).
 - Secure-Authority owns capabilities and authority; Logical-DB owns state, sync and the memory store;
   Nova owns sandboxed code execution; Moo owns workspace claims and the revenue-slice journey (moo#184);
   Sentinel keeps its owner; Drishti owns the UI stack; logical_ci owns verdicts.

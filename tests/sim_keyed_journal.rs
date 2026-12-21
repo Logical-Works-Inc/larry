@@ -15,12 +15,12 @@ mod support;
 
 use std::path::Path;
 
-use lgwks_bot::kernel::journal::RecordJournal;
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
 use lgwks_larry::runtime::journal::{Journal, JournalKey};
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::restore;
+use lgwks_runtime::kernel::journal::RecordJournal;
 use lgwks_std::seeded::Seeded;
 
 use sim_kit::{JOURNAL_KEY, Offer, Sim, fresh_journal, read_work, remove, replay};

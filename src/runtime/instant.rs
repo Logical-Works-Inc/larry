@@ -1,6 +1,6 @@
 //! The tick's one observed instant, sampled from the estate's declared clock (E30, larry#74).
 //!
-//! Larry keeps no clock: the time source is `lgwks_bot::kernel::clock::Clock`. Its readings carry no
+//! Larry keeps no clock: the time source is `lgwks_runtime::kernel::clock::Clock`. Its readings carry no
 //! epoch, so the convention is fixed here, once: a reading is elapsed time since
 //! 1970-01-01T00:00Z. A virtual clock placed at a recorded reading therefore replays the same
 //! instants on any host, and a live host builds its clock with [`live_clock`], which places
@@ -9,13 +9,13 @@
 //! starts at zero, so a tick on it would pin 1970 plus uptime while an authority expiry sat in
 //! the present (larry#182).
 //!
-//! `lgwks_bot` 8.4.0 also ships `EpochClock` and `RecordedInstant` (logicalworks-crates#845,
+//! `lgwks_runtime` also ships `EpochClock` and `RecordedInstant` (logicalworks-crates#845,
 //! closed); the runtime keeps `Clock` because the tick, the gate and the fence all consume it,
 //! and the live placement here is the whole gap that needed closing (ADR 0016).
 
 use std::time::SystemTime;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 
 use crate::runtime::error::RuntimeError;
 
@@ -81,7 +81,7 @@ mod tests {
         Ok(())
     }
 
-    /// Code once (larry#68 row 1): the clock lives in lgwks_bot, so this crate declares no clock
+    /// Code once (larry#68 row 1): the clock lives in lgwks_runtime, so this crate declares no clock
     /// module and no `Clock` trait of its own, and a second copy fails here before it ships.
     #[test]
     fn larry_keeps_no_clock_of_its_own() -> Result<(), Box<dyn std::error::Error>> {
@@ -99,8 +99,8 @@ mod tests {
         );
         assert!(
             runtime.contains("clock: Clock")
-                && runtime.contains("use lgwks_bot::kernel::clock::Clock;"),
-            "the runtime's clock field is lgwks_bot's clock"
+                && runtime.contains("use lgwks_runtime::kernel::clock::Clock;"),
+            "the runtime's clock field is lgwks_runtime's clock"
         );
         Ok(())
     }

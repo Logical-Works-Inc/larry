@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_macros::Error;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::seeded::{DrawError, Seeded};
 
 use super::{

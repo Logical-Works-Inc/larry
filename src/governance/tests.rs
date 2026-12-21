@@ -405,7 +405,7 @@ fn locked_versions<'a>(lock: &'a str, name: &str) -> Vec<&'a str> {
 }
 
 /// The release of `name` Larry pins: the newest `Cargo.lock` locks. An older one
-/// beside it is locked only for a published lgwks crate Larry uses (lgwks_bot
+/// beside it is locked only for a published lgwks crate Larry uses (lgwks_runtime
 /// 10.1.0 needs lgwks_deps ^8 while Larry pins 9.0.0, larry#909). A version
 /// that is not three numbers is no release and is never chosen.
 fn estate_release<'a>(lock: &'a str, name: &str) -> Option<&'a str> {
@@ -555,8 +555,7 @@ fn governance_names_the_locked_lgwks_deps() -> Result<(), Box<dyn std::error::Er
     let governance = std::fs::read_to_string(root().join("GOVERNANCE.md"))?;
     let manifest = std::fs::read_to_string(root().join("Cargo.toml"))?;
     // The release Larry pins itself. A published lgwks_* crate Larry uses may
-    // still lock an older one beside it (lgwks_bot 10.1.0 needs ^8 while the
-    // workspace pins 9.0.0, larry#909); the gate GOVERNANCE.md names is Larry's.
+    // still lock an older one beside it; the gate GOVERNANCE.md names is Larry's.
     let pinned = manifest
         .lines()
         .find_map(|line| line.strip_prefix("lgwks_deps = { version = \"="))
@@ -646,7 +645,7 @@ fn every_product_document_link_names_a_tracked_file() -> Result<(), Box<dyn std:
 }
 
 /// The estate crates the cargo sweep names "at their newest release", in its order.
-const SWEEP_ESTATE: [&str; 4] = ["lgwks_std", "lgwks_bot", "lgwks_ast", "lgwks_deps"];
+const SWEEP_ESTATE: [&str; 4] = ["lgwks_std", "lgwks_runtime", "lgwks_ast", "lgwks_deps"];
 
 #[test]
 fn the_cargo_sweep_names_every_locked_estate_release() -> Result<(), Box<dyn std::error::Error>> {

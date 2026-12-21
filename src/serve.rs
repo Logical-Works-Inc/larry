@@ -1,4 +1,4 @@
-//! `larry serve`: the HTTP host on lgwks_bot's app edge (larry#88, ADR 0021),
+//! `larry serve`: the HTTP host on lgwks_runtime's app edge (larry#88, ADR 0021),
 //! with a bearer key per service tenant (larry#89, ADR 0022), a revoke that
 //! lands on SIGHUP and a key cap (larry#210, ADR 0040), over TLS with a
 //! certificate (larry#505, ADR 0192) and else on a loopback address only
@@ -33,9 +33,9 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::sync::{Arc, RwLock};
 
-use lgwks_bot::app::{Answered, App, Effect, Method, Principal, RequestHeaders, Tls};
-use lgwks_bot::rt::edge::EdgeStop;
-use lgwks_bot::rt::sync::CancellationToken;
+use lgwks_runtime::app::{Answered, App, Effect, Method, Principal, RequestHeaders, Tls};
+use lgwks_runtime::rt::edge::EdgeStop;
+use lgwks_runtime::rt::sync::CancellationToken;
 use lgwks_std::hash::Digest;
 
 use crate::executor::{ExecError, admit_name, state_ledger};
@@ -281,19 +281,19 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
 #[cfg(unix)]
 struct Signals {
     /// SIGTERM: the orchestrator's stop.
-    terminate: lgwks_bot::rt::signal::unix::Signal,
+    terminate: lgwks_runtime::rt::signal::unix::Signal,
     /// SIGINT: an operator's Ctrl-C.
-    interrupt: lgwks_bot::rt::signal::unix::Signal,
+    interrupt: lgwks_runtime::rt::signal::unix::Signal,
     /// SIGHUP: the operator's reload after `larry serve revoke`.
-    hangup: lgwks_bot::rt::signal::unix::Signal,
+    hangup: lgwks_runtime::rt::signal::unix::Signal,
 }
 
 #[cfg(unix)]
 impl Signals {
     /// Register the three handlers on the process driver.
     fn register() -> Result<Self, ServeError> {
-        use lgwks_bot::rt::signal::unix::{SignalKind, signal};
-        lgwks_bot::rt::runtime::block_on(async {
+        use lgwks_runtime::rt::signal::unix::{SignalKind, signal};
+        lgwks_runtime::rt::runtime::block_on(async {
             Ok(Self {
                 terminate: signal(SignalKind::terminate()).map_err(ServeError::Signal)?,
                 interrupt: signal(SignalKind::interrupt()).map_err(ServeError::Signal)?,
@@ -305,11 +305,11 @@ impl Signals {
     /// Run `on_reload` on each SIGHUP until SIGTERM, SIGINT or `done`, which the
     /// edge cancels once it stopped by itself.
     fn wait(mut self, done: &CancellationToken, mut on_reload: impl FnMut()) {
-        // lgwks_bot 9.0.0 moved both off the crate root (crates#1016).
-        lgwks_bot::rt::runtime::block_on(async move {
+        // The runtime moved both off the crate root (crates#1016).
+        lgwks_runtime::rt::runtime::block_on(async move {
             let mut serving = true;
             while serving {
-                lgwks_bot::rt::select! {
+                lgwks_runtime::rt::select! {
                     _ = self.terminate.recv() => serving = false,
                     _ = self.interrupt.recv() => serving = false,
                     // A closed SIGHUP stream yields None: the pattern then disables this arm, so no reload loops.
@@ -335,9 +335,9 @@ impl Signals {
 
     /// Wait for Ctrl-C, or for `done` once the edge stopped by itself.
     fn wait(self, done: &CancellationToken, _on_reload: impl FnMut()) {
-        lgwks_bot::rt::runtime::block_on(async move {
-            lgwks_bot::rt::select! {
-                _ = lgwks_bot::rt::signal::ctrl_c() => {}
+        lgwks_runtime::rt::runtime::block_on(async move {
+            lgwks_runtime::rt::select! {
+                _ = lgwks_runtime::rt::signal::ctrl_c() => {}
                 () = done.cancelled() => {}
             }
         });

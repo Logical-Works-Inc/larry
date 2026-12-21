@@ -49,8 +49,8 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
-use lgwks_bot::rt::sync::CancellationToken;
 use lgwks_macros::Error;
+use lgwks_runtime::rt::sync::CancellationToken;
 
 use crate::executor::{ExecError, Isolation, Settings, process_env, workspace_view};
 use app::{App, Effect, Input, Key};

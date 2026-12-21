@@ -1,6 +1,6 @@
 //! The journal's file (larry#75): every accepted command and recorded event is staged as the
 //! in-memory index takes it, and the staged records reach an
-//! `lgwks_bot::kernel::journal::RecordJournal` in one write and one sync (group commit) before
+//! `lgwks_runtime::kernel::journal::RecordJournal` in one write and one sync (group commit) before
 //! the runtime reaches an owner and before a tick returns. A kill -9 loses no fact an owner or
 //! a caller saw, and the next open replays every one.
 //!
@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::contracts::ids::WorkerId;
-use lgwks_bot::kernel::journal::{DurabilityPromise, MAX_JOURNAL_EVENTS, RecordJournal};
+use lgwks_runtime::kernel::journal::{DurabilityPromise, MAX_JOURNAL_EVENTS, RecordJournal};
 use lgwks_std::hash::Digest;
 
 mod record;
@@ -234,7 +234,7 @@ impl Backing {
         self.append_staged()?;
         if std::mem::take(&mut self.lose_ack) {
             return Err(RuntimeError::Durable(
-                lgwks_bot::kernel::journal::JournalError::OutcomeUnknown {
+                lgwks_runtime::kernel::journal::JournalError::OutcomeUnknown {
                     cause: std::io::Error::other("the append's acknowledgment was lost"),
                 },
             ));
@@ -289,7 +289,7 @@ mod tests {
     use crate::contracts::command::{Command, CommandContent, CommandKind};
     use crate::contracts::ids::{CommandId, TenantId};
 
-    use lgwks_bot::kernel::journal::{JournalError, RecordJournal};
+    use lgwks_runtime::kernel::journal::{JournalError, RecordJournal};
 
     use super::super::{Journal, JournalKey};
     use super::{Backing, Held};

@@ -8,8 +8,8 @@ mod mock_model;
 use std::error::Error;
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_larry::model::{Message, ModelClient, ModelConfig, ModelError, Role};
+use lgwks_runtime::kernel::clock::Clock;
 use mock_model::Config;
 
 type TestResult = Result<(), Box<dyn Error>>;

@@ -19,8 +19,8 @@ use crate::contracts::state::RunState;
 use crate::runtime::owner::EffectOwner;
 use crate::runtime::projection::{FoldProjection, ProjectionBackend};
 use crate::runtime::restore;
-use lgwks_bot::kernel::cap::Cap;
-use lgwks_bot::kernel::gate::GrantSet;
+use lgwks_runtime::kernel::cap::Cap;
+use lgwks_runtime::kernel::gate::GrantSet;
 use lgwks_std::seeded::Seeded;
 
 use super::super::ExecError;

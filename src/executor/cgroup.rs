@@ -14,8 +14,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_macros::Error;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::{Value, json};
 
 use super::rlimit::{CommandLimits, Which};

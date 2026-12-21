@@ -20,7 +20,6 @@ use std::time::{Duration, SystemTime};
 
 use admitted::admitted;
 use atomic::AtomicOwner;
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_larry::contracts::authority::{Budget, BudgetUnit, Grant, Scope};
 use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
@@ -34,6 +33,7 @@ use lgwks_larry::runtime::payload::WorkProposal;
 use lgwks_larry::runtime::projection::FoldProjection;
 use lgwks_larry::runtime::protocol::{PrincipalIssuer, ProtocolCapability, ProtocolOffer};
 use lgwks_larry::runtime::{Runtime, RuntimeSettings, TickReport, restore};
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::Value;
 
 /// Every journey runs each of these seeds.

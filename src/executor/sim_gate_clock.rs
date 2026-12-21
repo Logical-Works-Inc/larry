@@ -10,8 +10,8 @@ use std::num::TryFromIntError;
 use std::time::{Duration, SystemTime, SystemTimeError};
 
 use crate::runtime::error::RuntimeError;
-use lgwks_bot::kernel::clock::{Clock, ClockError};
 use lgwks_macros::Error;
+use lgwks_runtime::kernel::clock::{Clock, ClockError};
 use lgwks_std::hash::Hasher;
 use lgwks_std::seeded::{DrawError, Seeded};
 

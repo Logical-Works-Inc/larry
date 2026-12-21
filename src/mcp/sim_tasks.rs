@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::io::{self, Write};
 
-use lgwks_bot::rt::sync::CancellationToken;
+use lgwks_runtime::rt::sync::CancellationToken;
 use lgwks_std::json::{self, Value, json};
 
 use super::super::wire;

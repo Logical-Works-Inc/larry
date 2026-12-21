@@ -164,17 +164,18 @@ fn sim_the_report_body_digests_the_documents_it_judged() -> SimResult {
 
 /// The documents that name the locked estate releases (INVARIANTS: every lgwks_* pin is the
 /// newest release, and the documents name the locked ones) are each named in one failure, so a
-/// bump learns every document it still owes in one run. Source: larry#841, where the lgwks_bot
+/// bump learns every document it still owes in one run. Source: larry#841, where the lgwks_runtime
 /// 10.1.0 bump took one box run per document because the first missing pin ended the check.
 #[test]
 fn a_bump_that_misses_every_document_names_each_one_in_one_failure() {
-    let lock = "name = \"lgwks_std\"\nversion = \"5.1.0\"\n\nname = \"lgwks_bot\"\nversion = \"10.1.0\"\n\n\
+    let lock = "name = \"lgwks_std\"\nversion = \"5.1.0\"\n\nname = \"lgwks_runtime\"\nversion = \"10.1.0\"\n\n\
                 name = \"lgwks_ast\"\nversion = \"6.1.1\"\n\nname = \"lgwks_deps\"\nversion = \"8.0.0\"\n";
     let old_sweep = "all at their newest release: 5.1.0, 10.0.3, 6.1.1, 8.0.0 on 2026-11-28)";
-    let old_plan = "| Newest estate pins | lgwks_std 5.1.0, lgwks_bot 10.0.3, lgwks_ast 6.1.1 and lgwks_deps 8.0.0 |";
-    let old_manifest = "lgwks_std = { version = \"=5.1.0\" }\nlgwks_bot = { version = \"=10.0.3\" }\n\
+    let old_plan = "| Newest estate pins | lgwks_std 5.1.0, lgwks_runtime 10.0.3, lgwks_ast 6.1.1 and lgwks_deps 8.0.0 |";
+    let old_manifest = "lgwks_std = { version = \"=5.1.0\" }\nlgwks_runtime = { version = \"=10.0.3\" }\n\
                         lgwks_ast = { version = \"=6.1.1\" }\nlgwks_deps = { version = \"=8.0.0\" }\n";
-    let old_ship = "- [x] lgwks_std 5.1.0, lgwks_bot 10.0.3, lgwks_ast 6.1.1, lgwks_deps 8.0.0\n";
+    let old_ship =
+        "- [x] lgwks_std 5.1.0, lgwks_runtime 10.0.3, lgwks_ast 6.1.1, lgwks_deps 8.0.0\n";
     let missing = missing_estate_pins(lock, old_sweep, old_plan, old_manifest, old_ship);
     assert_eq!(
         missing.len(),

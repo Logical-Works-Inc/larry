@@ -18,12 +18,12 @@ use std::time::{Duration, SystemTime};
 
 use crate::contracts::authority::Scope;
 use crate::contracts::replay::{Decision, DenialReason, PinnedInputs, ReplayRecord, capability};
-// lgwks_bot 9.0.0 exports no root items (crates#1016): the gate's types come through the
-// supported `kernel` surface, and its refusal through the error module.
-use lgwks_bot::error::KernelError;
-use lgwks_bot::kernel::cap::{Auth, Cap};
-use lgwks_bot::kernel::clock::Clock;
-use lgwks_bot::kernel::gate::GrantSet;
+// The runtime exposes the gate's types through `kernel`, not the root (crates#1016), and its
+// refusal through the error module.
+use lgwks_runtime::error::KernelError;
+use lgwks_runtime::kernel::cap::{Auth, Cap};
+use lgwks_runtime::kernel::clock::Clock;
+use lgwks_runtime::kernel::gate::GrantSet;
 
 use crate::runtime::error::RuntimeError;
 
@@ -158,7 +158,7 @@ mod tests {
         BudgetSnapshot, CapabilitySnapshot, DenialReason, EffectRequest, PinnedInputs,
         PolicySnapshot, ValiditySnapshot,
     };
-    use lgwks_bot::kernel::clock::Clock;
+    use lgwks_runtime::kernel::clock::Clock;
 
     use super::Proof;
     use crate::admitted::admitted;

@@ -2,7 +2,7 @@
 //! a shell that execs the command only after it reads the release word on its standard input,
 //! and the word is written only once the command's group is in the ledger, so a kill -9 of the
 //! executor before the record closes that pipe and nothing of the command ever runs. It is the
-//! estate's own gate rule (`lgwks_bot` INV-BOT-176); the supervisor that carries it returns no
+//! estate's own gate rule (`lgwks_runtime` INV-BOT-176); the supervisor that carries it returns no
 //! output stream, so the executor holds its own child until logicalworks-crates#1172 gives the
 //! gate a door of its own. Before it becomes the command, the shell sets the tenant's rlimits
 //! on itself with `ulimit` (larry#499), which every process the command starts inherits and
@@ -11,7 +11,7 @@
 use std::io::{self, Write as _};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::Value;
 use lgwks_std::process::{ProcessIdentity, identify_process};
 

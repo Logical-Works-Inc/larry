@@ -15,7 +15,7 @@ sources: [Director conversation 2026-09-16, /specification.md, /docs/dependencie
 # Final structure
 
 **Status: proposed architecture, approval pending. The control plane runs in
-`crates/larry-runtime` on lgwks_bot, and the falsifiers /INVARIANTS.md names
+`crates/larry-runtime` on lgwks_runtime, and the falsifiers /INVARIANTS.md names
 pass in CI; sibling owners are still test doubles and every other runtime
 acceptance is NOT RUN.** The binding versions of
 every diagram, decision and target live in /specification.md (Cells 02–07);

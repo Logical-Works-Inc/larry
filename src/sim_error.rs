@@ -52,7 +52,7 @@ pub(crate) enum SimError {
     Serve(#[from] crate::serve::ServeError),
     /// A virtual clock refused to move (larry#505).
     #[error("clock: {0}")]
-    Clock(#[from] lgwks_bot::kernel::clock::ClockError),
+    Clock(#[from] lgwks_runtime::kernel::clock::ClockError),
     /// A panicked holder tore the ACP session book (larry#960).
     #[error("acp: {0}")]
     Torn(#[from] crate::acp::Torn),

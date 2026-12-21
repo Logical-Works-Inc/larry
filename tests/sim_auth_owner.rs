@@ -12,9 +12,6 @@ mod support;
 
 use std::time::{Duration, SystemTime};
 
-use lgwks_bot::kernel::cap::Auth;
-use lgwks_bot::kernel::cap::Cap;
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::binding::{BindingError, ResolvedEffect};
 use lgwks_larry::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
@@ -23,6 +20,9 @@ use lgwks_larry::contracts::replay::DenialReason;
 use lgwks_larry::runtime::Runtime;
 use lgwks_larry::runtime::owner::EffectOwner;
 use lgwks_larry::runtime::{error::RuntimeError, projection::FoldProjection};
+use lgwks_runtime::kernel::cap::Auth;
+use lgwks_runtime::kernel::cap::Cap;
+use lgwks_runtime::kernel::clock::Clock;
 
 use seed::step;
 use sim_kit::read_work;

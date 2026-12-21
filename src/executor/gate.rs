@@ -33,7 +33,7 @@ use crate::runtime::error::RuntimeError;
 use crate::runtime::projection::FoldProjection;
 use crate::runtime::protocol::PrincipalIssuer;
 use crate::runtime::{RuntimeSettings, restore};
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 
 use super::ExecError;
 use super::Ledger;

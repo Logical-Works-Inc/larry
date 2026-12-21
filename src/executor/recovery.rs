@@ -32,9 +32,9 @@ use crate::runtime::error::RuntimeError;
 use crate::runtime::owner::{EffectOwner, validate_proof};
 use crate::runtime::projection::{FoldProjection, ProjectionBackend};
 use crate::runtime::{RuntimeSettings, restore};
-use lgwks_bot::kernel::cap::{Auth, Cap};
-use lgwks_bot::kernel::clock::Clock;
-use lgwks_bot::kernel::journal::JournalError;
+use lgwks_runtime::kernel::cap::{Auth, Cap};
+use lgwks_runtime::kernel::clock::Clock;
+use lgwks_runtime::kernel::journal::JournalError;
 
 use super::ExecError;
 use super::gate::{lease_start, session_settings, with_expiry};
@@ -181,7 +181,7 @@ pub(super) fn run_held(state: &Path, task_id: &str) -> bool {
 
 /// Whether another executor still holds `task_id`'s journal, so its evidence is
 /// live and must be left alone. The journal file's lock is the estate's own proof
-/// of a live writer (`lgwks_bot::kernel::journal::JournalError::Locked`), so liveness needs
+/// of a live writer (`lgwks_runtime::kernel::journal::JournalError::Locked`), so liveness needs
 /// no process id at all: the name is one canonical UUID text that a container
 /// cannot reuse (larry#182 defect 3).
 ///

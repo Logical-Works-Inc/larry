@@ -15,8 +15,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
-use lgwks_bot::app::{EffectResult, Principal, Provider};
 use lgwks_deps::storefront::rusqlite::{self, Connection};
+use lgwks_runtime::app::{EffectResult, Principal, Provider};
 use lgwks_std::json::{self, Value, json};
 use lgwks_std::seeded::Seeded;
 

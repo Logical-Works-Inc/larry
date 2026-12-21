@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use lgwks_bot::app::Answered;
+use lgwks_runtime::app::Answered;
 use lgwks_std::json::json;
 
 use super::keys::{MAX_TENANT_KEYS, is_tenant};

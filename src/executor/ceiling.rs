@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 
 use super::task::{Task, is_base, is_shell};
 use super::{ExecError, MAX_TIMEOUT_MS};

@@ -1,7 +1,7 @@
 //! The retry decision for an open effect (larry#68 row 5, larry#78).
 //!
-//! The rule that decides whether an effect may be sent again is lgwks_bot's
-//! RQ-009, `lgwks_bot::kernel::retry::retry_admissible`: the budget, live authority,
+//! The rule that decides whether an effect may be sent again is lgwks_runtime's
+//! RQ-009, `lgwks_runtime::kernel::retry::retry_admissible`: the budget, live authority,
 //! an unchanged intent, and either proof that the effect did not happen or a
 //! deduplication contract that rules out a second application. Larry keeps
 //! only the strategy-to-action policy in `larry-contracts`. This module
@@ -12,8 +12,8 @@ use std::time::{Duration, SystemTime};
 
 use crate::contracts::ids::OperationId;
 use crate::contracts::replay::ReplayRecord;
-use lgwks_bot::kernel::journal::EffectEvidence;
-use lgwks_bot::kernel::retry::{
+use lgwks_runtime::kernel::journal::EffectEvidence;
+use lgwks_runtime::kernel::retry::{
     DedupScope, DeduplicationContract, LateArrival, RetryDecision, RetryFacts, retry_admissible,
 };
 use lgwks_std::retry::RetryPolicy;
@@ -62,7 +62,7 @@ fn span(from: SystemTime, to: SystemTime) -> Duration {
     }
 }
 
-/// Whether an open effect may be sent again now, by lgwks_bot's RQ-009 rule.
+/// Whether an open effect may be sent again now, by lgwks_runtime's RQ-009 rule.
 ///
 /// The authority lease runs from the pinned observation to the end of
 /// validity (E30) and is the retry deadline. Each input is a fact from its own
@@ -106,7 +106,7 @@ pub(super) fn decide(
     let mut facts = RetryFacts::new(
         RetryPolicy::new(u32::from(max_attempts), Duration::ZERO, lease),
         u32::from(live.dispatches),
-        lgwks_bot::error::DispatchCertainty::Unsettled.retry_class(),
+        lgwks_runtime::error::DispatchCertainty::Unsettled.retry_class(),
         dispatched,
         proposed,
     )
@@ -242,7 +242,7 @@ mod sim {
     use crate::contracts::authority::SecurityEpoch;
     use crate::contracts::effect::{EffectIntent, MAX_EFFECT_ATTEMPTS, ReconciliationStrategy};
     use crate::contracts::ids::{EffectId, OperationId, RunId, TenantId};
-    use lgwks_bot::kernel::retry::RetryRefusal;
+    use lgwks_runtime::kernel::retry::RetryRefusal;
 
     use super::{LiveEffect, decide};
     use crate::admitted::admitted;

@@ -3,7 +3,7 @@
 //! The runtime never reads state directly; it reads through [`ProjectionBackend`]. The only
 //! implementation is [`FoldProjection`], a deterministic fold over the journal using `BTreeMap`
 //! throughout, so no operation depends on hash iteration order. The journal stays the authority
-//! (D04); the lgwks_bot ECS world drives the runtime behind this trait (Director 2026-10-26,
+//! (D04); the lgwks_runtime ECS world drives the runtime behind this trait (Director 2026-10-26,
 //! larry#68), and the reducer, the journal and the effect lifecycle reference no world.
 
 use std::collections::{BTreeMap, BTreeSet};

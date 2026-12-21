@@ -7,7 +7,7 @@ use std::process::ExitStatus;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::{Clock, TimeSource};
+use lgwks_runtime::kernel::clock::{Clock, TimeSource};
 use lgwks_std::process::{kill_process_group, process_group_exists};
 
 use super::ExecError;
@@ -52,7 +52,7 @@ fn probe_pause(attempt: u32, left: Duration) -> Duration {
 
 /// Waits between two group probes on the clock itself: a wall clock waits [`probe_pause`] on
 /// `Clock::sleep`, the estate's one timed wait, through the process driver
-/// `lgwks_bot::rt::runtime::block_on` already owns, so a waiter costs a few hundred timer wakes over
+/// `lgwks_runtime::rt::runtime::block_on` already owns, so a waiter costs a few hundred timer wakes over
 /// the whole bound rather than a core (larry#427). Every caller runs on the executor's own
 /// blocking thread, never an async worker. The group has no kernel event to wait on: a pidfd
 /// or `NOTE_EXIT` watches one pid, and the ledger reaps groups that are not this process's
@@ -65,7 +65,7 @@ fn pause(clock: &Clock, started: Duration, attempt: u32) {
         return;
     }
     let left = GROUP_PROBE_DEADLINE.saturating_sub(clock.now().saturating_sub(started));
-    lgwks_bot::rt::runtime::block_on(clock.sleep(probe_pause(attempt, left)));
+    lgwks_runtime::rt::runtime::block_on(clock.sleep(probe_pause(attempt, left)));
 }
 
 /// SIGKILLs a process group; a group that is already gone is settled.

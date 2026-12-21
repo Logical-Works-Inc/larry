@@ -11,7 +11,7 @@ use crate::contracts::authority::SecurityEpoch;
 use crate::contracts::effect::{EffectIntent, ReconciliationStrategy};
 use crate::contracts::error::IdError;
 use crate::contracts::ids::{EffectId, OperationId, RunId, TenantId};
-use lgwks_bot::kernel::broker::{Authority, Broker, BrokerError};
+use lgwks_runtime::kernel::broker::{Authority, Broker, BrokerError};
 use lgwks_std::seeded::Seeded;
 
 use super::{ENVIRONMENT, FenceError, FenceRefusal, LAST_EPOCH, RevocationFence, effect_key};
