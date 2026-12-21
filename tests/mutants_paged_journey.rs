@@ -11,6 +11,8 @@ mod mutants_case;
 mod rng;
 #[path = "support/temp_dir.rs"]
 mod temp_dir;
+#[path = "support/wide_lane.rs"]
+mod wide_lane;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -22,6 +24,7 @@ use mutants_case::{
 };
 use rng::Rng;
 use temp_dir::TempDir;
+use wide_lane::wide;
 
 /// `gh run download <run> --repo <repo> --name <name> --dir <dir>`, from the run directory
 /// beside the `bin/` the script sits in.
@@ -144,7 +147,7 @@ fn drawn(count: usize, settings: &str, rng: &mut Rng) -> Check<Run> {
 
 #[test]
 fn the_verdict_fetches_the_artifacts_past_the_first_page() -> Check {
-    let settings = read(".github/workflows/mutants.yml")?;
+    let settings = wide(&read(".github/workflows/mutants.yml")?);
     let run = Run {
         mutants: (0..112).map(mutant).collect(),
         x86: vec!["CaughtMutant"; 112],
@@ -184,7 +187,7 @@ fn the_verdict_fetches_the_artifacts_past_the_first_page() -> Check {
 
 #[test]
 fn sim_a_cut_download_gets_the_verdict_of_the_whole_run() -> Check {
-    let settings = read(".github/workflows/mutants.yml")?;
+    let settings = wide(&read(".github/workflows/mutants.yml")?);
     let mut codes = BTreeSet::new();
     for seed in 0..16 {
         let mut rng = Rng(seed);
@@ -212,7 +215,7 @@ fn sim_a_cut_download_gets_the_verdict_of_the_whole_run() -> Check {
 
 #[test]
 fn a_download_under_a_full_page_asks_nothing() -> Check {
-    let settings = read(".github/workflows/mutants.yml")?;
+    let settings = wide(&read(".github/workflows/mutants.yml")?);
     let mut rng = Rng(4);
     let cut = Cut::new(&drawn(10, &settings, &mut rng)?, &settings, &mut rng)?;
     let name = "mutants-outcomes-x86_64-0";
@@ -232,7 +235,7 @@ fn a_download_under_a_full_page_asks_nothing() -> Check {
 
 #[test]
 fn what_the_page_left_out_and_cannot_be_fetched_fails_closed() -> Check {
-    let settings = read(".github/workflows/mutants.yml")?;
+    let settings = wide(&read(".github/workflows/mutants.yml")?);
     let mut rng = Rng(9);
     let run = drawn(112, &settings, &mut rng)?;
 
