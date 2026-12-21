@@ -12,8 +12,8 @@ use crate::contracts::command::{Command, CommandAcceptance, CommandContent, Comm
 use crate::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
 use crate::contracts::error::IdError;
 use crate::contracts::ids::{CommandId, OperationId, RunId, TenantId};
-use lgwks_bot::kernel::broker::Authority;
-use lgwks_bot::kernel::cap::Cap;
+use lgwks_runtime::kernel::broker::Authority;
+use lgwks_runtime::kernel::cap::Cap;
 
 use super::{
     Ack, JOURNAL_KEY, Outcome, Rt, START_SECS, clock, command, ids, memory, offer, seeded_submit,

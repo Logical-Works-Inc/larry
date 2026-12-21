@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::{self, Value, json};
 
 use super::fence_control::Slot;

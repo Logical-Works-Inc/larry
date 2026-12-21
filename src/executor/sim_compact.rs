@@ -12,8 +12,8 @@ use std::error::Error as StdError;
 use std::io::Write;
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_macros::Error;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::hash::Hasher;
 use lgwks_std::json;
 use lgwks_std::seeded::Seeded;

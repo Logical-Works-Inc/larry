@@ -13,7 +13,7 @@
 //! allowlist and a seccomp filter on Linux (own session with no controlling terminal,
 //! larry#386; reads beneath the allowlist; read and write beneath the tree and scratch
 //! directory; the `netfilter` filter). Every descendant inherits it. Source: Apple's Seatbelt
-//! profile language, the Linux Landlock documentation, seccomp(2), and `lgwks_bot::rt::process`,
+//! profile language, the Linux Landlock documentation, seccomp(2), and `lgwks_runtime::rt::process`,
 //! whose `SandboxProfile::validate` and `LandlockRules::validate` refuse what could not confine
 //! anything before a spawn. The estate has no public std-spawn wrapper, deny-default read
 //! profile or network rule (logicalworks-crates#1075), so the argv spellings are Larry's.
@@ -36,8 +36,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use lgwks_bot::rt::process::{LandlockRules, PathAccess};
 use lgwks_macros::Error;
+use lgwks_runtime::rt::process::{LandlockRules, PathAccess};
 
 use super::ExecError;
 use super::run::clip;

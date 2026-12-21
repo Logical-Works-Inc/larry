@@ -11,7 +11,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::retry::RetryPolicy;
 use lgwks_std::seeded::Seeded;
 

@@ -1256,9 +1256,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_ast"
-version = "6.3.2"
+version = "7.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0427232b0bd442f6302b20071ddb25eb5b0a0f6b1ebb7b136fbd9fe00dd7f713"
+checksum = "693371d2e2f5e32d1017eaa61748554e8d1f3d7f4e82174cbccd63a4899c0ebf"
 dependencies = [
  "ast-grep-core",
  "ast-grep-language",
@@ -1266,18 +1266,6 @@ dependencies = [
  "quote",
  "tracing",
  "tree-sitter",
-]
-
-[[package]]
-name = "lgwks_bot"
-version = "13.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b180e0bbe11ab99c41a48da8eac745a5d820ee90d7696d52bfc2d93c956b2295"
-dependencies = [
- "lgwks_ast",
- "lgwks_deps",
- "lgwks_macros",
- "lgwks_std",
 ]
 
 [[package]]
@@ -1307,10 +1295,10 @@ version = "0.0.5"
 dependencies = [
  "crossterm",
  "lgwks_ast",
- "lgwks_bot",
  "lgwks_deps",
  "lgwks_larry",
  "lgwks_macros",
+ "lgwks_runtime",
  "lgwks_std",
  "parking_lot",
  "rustix",
@@ -1321,12 +1309,24 @@ dependencies = [
 
 [[package]]
 name = "lgwks_macros"
-version = "2.2.2"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4242e7bf4b1d3d087abb3ad64d9f8c56b1b7af829740acbddfaae199326a8d60"
+checksum = "6772135e9d25b9016d69996e3c37ad4295c1d11c4ad6e2bbd711a2198ccdb2d4"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
+ "lgwks_std",
+]
+
+[[package]]
+name = "lgwks_runtime"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cd3f0e4064be3c3463f0caff6c059ceecdb4a59e2623f0dd5b260cbf09c6ce5"
+dependencies = [
+ "lgwks_ast",
+ "lgwks_deps",
+ "lgwks_macros",
  "lgwks_std",
 ]
 

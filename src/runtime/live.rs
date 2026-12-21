@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use crate::contracts::effect::{EffectIntent, TerminalDisposition};
 use crate::contracts::ids::TenantId;
-use lgwks_bot::kernel::effect::EffectKey;
+use lgwks_runtime::kernel::effect::EffectKey;
 
 /// A run the runtime is tracking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

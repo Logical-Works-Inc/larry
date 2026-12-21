@@ -240,7 +240,7 @@ pub enum RuntimeError {
     /// and the runtime has no instant to pin (E30, larry#182).
     #[error("the system clock reads before the Unix epoch: {0}")]
     ClockBeforeEpoch(#[source] std::time::SystemTimeError),
-    /// A Larry field cannot name an lgwks_bot effect key (larry#76, larry#78).
+    /// A Larry field cannot name an lgwks_runtime effect key (larry#76, larry#78).
     #[error(
         "operation {operation}'s {field} names no effect key: all-zero or past the last generation"
     )]
@@ -276,7 +276,7 @@ pub enum RuntimeError {
     /// committed bytes break the chain, a ceiling was reached, the device
     /// refused, or an append's outcome is unknown until a reopen.
     #[error("journal file refused: {0}")]
-    Durable(#[from] lgwks_bot::kernel::journal::JournalError),
+    Durable(#[from] lgwks_runtime::kernel::journal::JournalError),
     /// The journal's file holds a command identity twice, which no append
     /// this runtime made can produce (larry#75).
     #[error(
@@ -299,7 +299,7 @@ pub enum RuntimeError {
     #[error("journal file promised {promised}, short of surviving a process crash")]
     DurabilityShort {
         /// What the acknowledgment promised.
-        promised: lgwks_bot::kernel::journal::DurabilityPromise,
+        promised: lgwks_runtime::kernel::journal::DurabilityPromise,
     },
 }
 
@@ -390,7 +390,7 @@ impl RuntimeError {
     /// evidence is the one outcome a retry cannot undo, so only the listed cases refuse.
     #[must_use]
     pub const fn refuses_the_record(&self) -> bool {
-        use lgwks_bot::kernel::journal::JournalError as Store;
+        use lgwks_runtime::kernel::journal::JournalError as Store;
         matches!(
             *self,
             Self::Durable(Store::Corrupt(_) | Store::CapacityExceeded { .. } | Store::Exhausted)

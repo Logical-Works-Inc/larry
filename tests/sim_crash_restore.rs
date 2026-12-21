@@ -3,7 +3,7 @@
 //! fresh runtime, and asserts the same trace on two identical runs.
 //!
 //! The file family crashes harder (larry#75): the runtime
-//! is dropped over a journal opened on disk, so only what lgwks_bot's
+//! is dropped over a journal opened on disk, so only what lgwks_runtime's
 //! `RecordJournal` synced survives, and a kill inside an append is the prefix
 //! of a real frame left at the tail. Source: the write-ahead-log recovery
 //! rule (replay the log, truncate a torn tail at the first invalid frame, refuse
@@ -16,7 +16,6 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use lgwks_bot::kernel::journal::JournalError;
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::CommandAcceptance;
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
@@ -28,6 +27,7 @@ use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::projection::ProjectionBackend;
 use lgwks_larry::runtime::projection::replay_authorizations;
 use lgwks_larry::runtime::restore;
+use lgwks_runtime::kernel::journal::JournalError;
 use sim_kit::{
     JOURNAL_KEY, Offer, Sim, dispatch, fresh_journal, read_work, reader, remove, reopen, replay,
     trace, work,

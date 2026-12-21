@@ -1,17 +1,18 @@
 ---
 type: Checklist
-title: Larry ship checklist, Track 1: the runtime on lgwks_bot
-description: The Track 1: the runtime on lgwks_bot lines of the ship checklist; each shipping PR ticks its own line.
+title: Larry ship checklist, Track 1: the runtime on lgwks_runtime
+description: The Track 1: the runtime on lgwks_runtime lines of the ship checklist; each shipping PR ticks its own line.
 resource: /docs/product/ship/04-track-1-the-runtime.md
 tags: [larry, plan, checklist, ship]
 generated: {by: claude-code, at: 2026-12-02}
-verified: {by: claude-code, method: lines moved from docs/product/SHIP.md word for word, larry#871}
+verified: none
+reviewed: {by: claude-code, method: lines moved from docs/product/SHIP.md word for word, larry#871}
 status: live
 stale_after: 2026-12-16
 sources: [/docs/product/SHIP.md, larry#871]
 ---
-# Ship checklist: Track 1: the runtime on lgwks_bot
-## 3. Track 1: the runtime on lgwks_bot (#68, one row per PR)
+# Ship checklist: Track 1: the runtime on lgwks_runtime
+## 3. Track 1: the runtime on lgwks_runtime (#68, one row per PR)
 - [x] #74 clock: PR #159, determinism green both sides; replay p50 58.1/62.5 us, p99 154.3/108.9 us (256 seeds). #580 a past expiry is authorized only while its lag is under the skew bound (ADR 0137): PR #584, 644 contracts and runtime tests on toronto.
 - [x] #75 journal on RecordJournal, group-committed, a dead task recovered unrerun (ADR 0023): PR #172, 775 tests; `larry exec` p50 70.0/78.1 ms, p99 96.3/98.3 ms (32 runs, debug), peak RSS 12.5/13.2 MiB. #487 every journal record is tagged under a host key the state directory does not hold, and a journal from before the key is recovered once (ADR 0193):
   - PR #760, a journal that `main`'s binary left under kill -9 was recovered by the new binary and the same bytes put back were refused, `larry exec` p50 57 ms before and 58 ms after, p99 104 and 101 ms (40 alternated runs each, oracle, dev profile). #486 a restore refuses a forged from-state, outcome, receipt, command fact,

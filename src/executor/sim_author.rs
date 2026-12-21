@@ -9,7 +9,7 @@ use std::error::Error;
 use std::fs;
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::{Map, Value, json};
 use lgwks_std::seeded::Seeded;
 

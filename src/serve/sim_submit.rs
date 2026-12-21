@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
-use lgwks_bot::app::{App, Effect, EffectResult, Principal, Provider, RequestHeaders};
+use lgwks_runtime::app::{App, Effect, EffectResult, Principal, Provider, RequestHeaders};
 use lgwks_std::json::{self, Value, json};
 use lgwks_std::seeded::Seeded;
 
@@ -46,7 +46,7 @@ const AT_ONCE: usize = 1_000;
 /// Hostile bodies one seed sends.
 const HOSTILE: usize = 256;
 
-/// The edge's body ceiling, 1 MiB (the lgwks_bot app edge).
+/// The edge's body ceiling, 1 MiB (the lgwks_runtime app edge).
 const CEILING: usize = 1024 * 1024;
 
 /// A name for the `index`th tenant of a schedule.

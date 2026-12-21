@@ -1,4 +1,4 @@
-//! The fence on `lgwks_bot::broker` (larry#76): E71's rules, the handoff
+//! The fence on `lgwks_runtime::broker` (larry#76): E71's rules, the handoff
 //! re-check, the broker's bounds, and the epoch mapping Larry keeps.
 
 use super::*;

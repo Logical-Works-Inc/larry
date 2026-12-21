@@ -5,8 +5,6 @@
 use std::time::{Duration, SystemTime};
 
 use super::admitted::admitted;
-use lgwks_bot::kernel::cap::{Auth, Cap};
-use lgwks_bot::kernel::gate::GrantSet;
 use lgwks_larry::contracts::authority::SecurityEpoch;
 use lgwks_larry::contracts::binding::{
     BindingError, BindingField, EffectTarget, PayloadHasher, ResolvedEffect,
@@ -14,6 +12,8 @@ use lgwks_larry::contracts::binding::{
 use lgwks_larry::contracts::effect::{EffectIntent, EffectOutcome};
 use lgwks_larry::contracts::ids::{OperationId, TenantId, WorkerId};
 use lgwks_larry::runtime::owner::{EffectOwner, validate_proof};
+use lgwks_runtime::kernel::cap::{Auth, Cap};
+use lgwks_runtime::kernel::gate::GrantSet;
 
 /// Host-authenticated holder the display journeys share: the identity every
 /// grant names, without sharing the grants themselves across tenants.

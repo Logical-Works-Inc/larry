@@ -103,7 +103,7 @@ never claim enforcement GitHub does not apply.
 - larry#53 closed 2026-11-07: no Python is tracked or run in CI (ADR 0010 to 0015).
 - larry#68 Track 1: row 1 (clock, ADR 0016), row 2 (the journal file on `RecordJournal`, ADR 0023), row 3
   (the fence on `broker`, ADR 0024), row 4 (gate, ADR 0018) and row 5 (effect retry, ADR 0017) run on
-  lgwks_bot. Rows 6 and 7 (#79 projection, #80 tick and consumer) stay review-only until they land.
+  lgwks_runtime. Rows 6 and 7 (#79 projection, #80 tick and consumer) stay review-only until they land.
 - Step 4 wired the runtime into the run path (#164). The falsifier PRs are ported and closed: E47 as #166
   (PR #20), E28 as #174 (PR #21), E71 as #175 (PR #22), E30 as #176 (PR #25).
 - Supply chain (larry#170; re-read 2026-11-09): `cargo audit` (0.22.2) finds no vulnerability and one allowed

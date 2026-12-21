@@ -3,7 +3,7 @@
 //! refused bearer, each answer the app edge writes (by route template and status, with
 //! the time it took) and each reload, read back on the tenant's own metrics route and
 //! in the host's totals line. The edge tells the host of each answer through
-//! `App::observe` (`lgwks_bot` 10.1.0).
+//! `App::observe`.
 //!
 //! Source: the OWASP Logging Cheat Sheet (log every authentication failure, never the
 //! credential), CWE-778 (insufficient logging), CWE-532 (secrets in logs), CWE-770

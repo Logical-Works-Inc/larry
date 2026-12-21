@@ -13,7 +13,6 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
@@ -27,6 +26,7 @@ use lgwks_larry::runtime::protocol::{
     PrincipalIssuer, ProtocolCapability, ProtocolError, ProtocolOffer, ProtocolVersionRange,
 };
 use lgwks_larry::runtime::{Answer, Decision, Question, QuestionError, Runtime, Subject, restore};
+use lgwks_runtime::kernel::clock::Clock;
 
 use support::admitted::admitted;
 use support::temp_dir::TempDir;

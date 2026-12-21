@@ -1,7 +1,7 @@
 ---
 type: Plan
 title: Larry product plan, reconciled with the estate on 2026-11-03
-description: What Larry ships against Copilot, Muse, Duet, Dots and Harness², in what order, on which estate owners, and how each step is falsified.
+description: What Larry ships against Copilot, Muse, Duet, Dots and Harness², order, owners and falsifiers.
 resource: /docs/product/README.md
 tags: [larry, product, competitors, copilot, operator, executor, learning]
 generated: {by: claude-code, at: 2026-11-03}
@@ -27,21 +27,21 @@ proven; the date is the worst case. Requirement and decision IDs stay owned by /
 
 | Ruling | Effect on this plan |
 |---|---|
-| Rocco renamed to Larry; Rocco now names an embedded harness that cannot speak (2026-10-26; repository renamed 2026-11-06, ADR 0005) | Face 1, the no-model dock, is Rocco's. Larry keeps Faces 2 and 3 and takes in the dock's low-confidence sessions. |
-| Repos moved to Logical-Works-Inc (2026-11-03); public alpha (2026-11-06) | Larry is `Logical-Works-Inc/larry`, public, HL3, no contributions. |
-| Kernel deprecated by absorption; one owner per capability (logic-os-kernel#850, province#4, #7) | Larry's own journal and fold move onto `lgwks_bot`; authority comes from secure-authority. |
-| Revenue gate (province#5): nothing off the revenue slice's critical path | Face 2 is the agent gateway of the revenue slice (moo#184) and moves ahead of Face 3. |
-| Newest estate pins and `gap` issues (2026-11-03) | Every change moves to the newest release: lgwks_std 8.1.0, lgwks_bot 13.1.0, lgwks_ast 6.3.2 and lgwks_deps 9.4.0 (2026-12-15, larry#960); thiserror cites crates#842, closed (larry#339). |
-| Python banned in product repos (2026-10-13) | The governance tooling ports to Rust (larry#53) before more tooling is added. |
+| Rocco renamed to Larry; Rocco now names an embedded harness that cannot speak (2026-10-26; repo renamed 2026-11-06, ADR 0005) | Face 1, the no-model dock, is Rocco's; Larry keeps Faces 2 and 3 and takes the dock's sessions. |
+| Repos to Logical-Works-Inc 2026-11-03; alpha 2026-11-06 | `Logical-Works-Inc/larry`: public, HL3, no contributions. |
+| Kernel deprecated by absorption; one owner per capability (logic-os-kernel#850, province#4, #7) | Larry's own journal and fold move onto `lgwks_runtime`; authority comes from secure-authority. |
+| Revenue gate (province#5): nothing off the revenue slice's critical path | Face 2 (moo#184) gateway before Face 3. |
+| Newest estate pins, `gap` | lgwks_std 8.1.0, lgwks_runtime 0.1.0, lgwks_ast 7.0.0, lgwks_deps 9.4.0 (larry#1036) |
+| Python banned 2026-10-13 | The governance tooling ports to Rust (larry#53) first. |
 | Harness² published (larry#60) | Measurable learning is a track with a matched benchmark, not a README promise. |
-| HL3 ordered (2026-11-03) | LICENSE is HL3-FULL plus Part B; Part B's Safeguards are product requirements, not just terms. |
+| HL3 ordered (2026-11-03) | LICENSE is HL3-FULL plus Part B; Safeguards are product requirements, not terms. |
 | Cargo sweep, Loco where lgwks_* is insufficient (2026-11-03) | [The sweep](/docs/dependencies/cargo-sweep.md) sets each owner; Track 3 goes before Track 2 (larry#71, #70); harness benchmark larry#72. |
 
 ## Competitors (DOC: vendor and press claims, not reproduced)
 
 | | Meta Muse | Claude Duet | OpenAI Dots | Microsoft Copilot / Agent 365 |
 |---|---|---|---|---|
-| Where it runs | Meta cloud | Own VM and browser | Own cloud computer; laptop with permission | Microsoft cloud over Graph |
+| Runs | Meta cloud | Own VM and browser | Own cloud computer; laptop with permission | Microsoft cloud (Graph) |
 | Approval | "ask for some actions" | Shows the action, waits on send, pay, sign, delete | Custom Rules: allow, approve, block | Tenant admin policy; Dots plug into Agent 365 |
 | Audit | Not stated | Not stated | Auto-review | Purview logs of what the vendor chose to log |
 
@@ -60,13 +60,13 @@ pixel tool, over-size documents split) and the rename (larry#131, #178). The fal
 ported and closed: #50 merged; #20, #21, #22 and #25 ported as #166, #174, #175 and #176.
 
 **Track 1, the runtime on the estate.** Move the journal, deterministic tick and projection onto
-`lgwks_bot`'s journal and ECS world through `lgwks_bot::app`, keeping every rule in INVARIANTS.md and every
-existing falsifier green before and after. Authority checks consume secure-authority. What lgwks_bot lacks
+`lgwks_runtime`'s journal and ECS world through `lgwks_runtime::app`, keeping every rule in INVARIANTS.md and every
+existing falsifier green before and after. Authority checks consume secure-authority. What lgwks_runtime lacks
 (dispatch fence, ambiguous-crash semantics, offline exposure bound) is filed as `gap` issues on
 logicalworks-crates and ported there with its tests, never kept as a second copy here. The crate's
 2026-10-26 deprecation is lifted (Director 2026-11-03: "Larry-runtime can be edited and it should be
 decoupled"); larry#68 is the port map, one row per PR, and its first row keeps the test doubles out of
-every shipped build. Clock, journal file, fence, gate and retry run on lgwks_bot (#74 to #78); the
+every shipped build. Clock, journal file, fence, gate and retry run on lgwks_runtime (#74 to #78); the
 projection (#79) and the tick and consumer (#80) are the rows left.
 - larry#182 defect 1: the executor's live clock is anchored at the Unix epoch (`runtime::instant::live_clock`),
   so its 60 s lease expires; 3 falsifier tests, PR #193, issue #194.
@@ -103,7 +103,7 @@ lgwks-frontend `src/lib/rocco-rank.js`) hands a low-confidence session to Larry'
 
 - Track 0: the CI governance lane and the Rust gates green on main with the new pins; LICENSE Part A
   byte-identical to the canonical HL3-FULL text.
-- Track 1: every runtime falsifier passes on lgwks_bot; replay p50/p95/p99 and peak RSS printed before
+- Track 1: every runtime falsifier passes on lgwks_runtime; replay p50/p95/p99 and peak RSS printed before
   and after the move on the same seed set.
 - Track 2: no write leaves the gate without an intent, an authority record and a receipt, under kill -9
   and replay, for two tenants at once; one matched journey against Copilot Studio with p50/p95/p99, peak

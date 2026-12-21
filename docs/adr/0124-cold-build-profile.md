@@ -5,7 +5,8 @@ description: Why Larry keeps main's suite-safe profile after the Oracle comparis
 resource: /docs/adr/0124-cold-build-profile.md
 tags: [larry, adr, build, performance]
 generated: {by: opencode, at: 2026-11-26}
-verified: {by: opencode, method: lgwks-box Oracle cold builds and nextest, 2026-11-26}
+verified: none
+reviewed: {by: opencode, method: lgwks-box Oracle cold builds and nextest, 2026-11-26}
 status: accepted
 stale_after: 2027-05-26
 sources: [larry#414, ADR 0049, logicalworks-crates#1138, logicalworks-crates#1139, logicalworks-crates#1145]
@@ -68,7 +69,7 @@ target and build dir, cache off, load 2.9 to 5.1): 260.26 s wall, 251 units, 925
 `bevy_ecs_macros` (137.3 s), then `bevy_ecs` (155.5 s to 199.3 s), then `lgwks_bot` (196.4 s to
 253.4 s), then the Larry binaries (254.5 s to 260.2 s). About 160 s of the 260 s is that chain.
 
-The remaining critical path is estate-owned: `lgwks_bot` and its
+The remaining critical path is estate-owned: `lgwks_bot` (now `lgwks_runtime`) and its
 `edge` path through `bevy_ecs` (logicalworks-crates#1138),
 `lgwks_ast` and its Rust grammar (logicalworks-crates#1139), and
 bundled `libsqlite3-sys` (logicalworks-crates#1145). Larry does not

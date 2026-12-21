@@ -7,9 +7,9 @@ use std::time::SystemTime;
 use crate::contracts::effect::{EffectIntent, EffectOutcome};
 use crate::contracts::ids::RunId;
 use crate::contracts::replay::DenialReason;
-use lgwks_bot::kernel::broker::Authority;
-use lgwks_bot::kernel::cap::{Auth, Cap};
-use lgwks_bot::kernel::effect::EffectKey;
+use lgwks_runtime::kernel::broker::Authority;
+use lgwks_runtime::kernel::cap::{Auth, Cap};
+use lgwks_runtime::kernel::effect::EffectKey;
 
 use super::{OwnerReach, Runtime, TickItem, TickReport};
 use crate::runtime::error::RuntimeError;

@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::PathBuf;
 
-use lgwks_bot::rt::process::LandlockRules;
+use lgwks_runtime::rt::process::LandlockRules;
 use lgwks_std::seeded::Seeded;
 
 use super::super::{MAX_READ_ROOTS, bounded, read_roots};

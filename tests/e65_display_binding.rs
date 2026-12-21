@@ -16,8 +16,6 @@ use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
 use atomic::{AtomicOwner, holder, resolved, swapped_field};
-use lgwks_bot::kernel::cap::{Auth, Cap};
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_larry::contracts::authority::{Budget, BudgetUnit, Grant, Scope, SecurityEpoch};
 use lgwks_larry::contracts::binding::{
     BindingError, BindingField, EffectTarget, MAX_BOUND_FIELD_BYTES, PayloadHasher, ResolvedEffect,
@@ -35,6 +33,8 @@ use lgwks_larry::runtime::payload::WorkProposal;
 use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend, replay_authorizations};
 use lgwks_larry::runtime::protocol::ProtocolError;
 use lgwks_larry::runtime::{Runtime, RuntimeSettings, restore};
+use lgwks_runtime::kernel::cap::{Auth, Cap};
+use lgwks_runtime::kernel::clock::Clock;
 use support::Client;
 use support::admitted::{self, admitted};
 

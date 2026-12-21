@@ -109,7 +109,7 @@ pub use ingress::Admission;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::SystemTime;
 
-use lgwks_bot::kernel::clock::Clock;
+use lgwks_runtime::kernel::clock::Clock;
 
 use crate::contracts::effect::{
     EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalDisposition,

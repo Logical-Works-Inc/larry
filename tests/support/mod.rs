@@ -9,7 +9,6 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
 use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use lgwks_larry::contracts::effect::{EffectOutcome, ReconciliationStrategy};
@@ -26,6 +25,7 @@ use lgwks_larry::runtime::protocol::{
     ProtocolVersionRange,
 };
 use lgwks_larry::runtime::{DisplayedEffect, Runtime, RuntimeSettings};
+use lgwks_runtime::kernel::clock::Clock;
 
 #[path = "temp_dir.rs"]
 pub(crate) mod temp_dir;

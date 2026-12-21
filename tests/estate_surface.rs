@@ -1,6 +1,6 @@
-//! Larry names `lgwks_bot` only through the surface that carries its compatibility promise.
+//! Larry names `lgwks_runtime` only through the surface that carries its compatibility promise.
 //!
-//! Source: the `lgwks_bot` 10.0.2 crate docs and `src/kernel.rs` (logicalworks-crates#526, #845,
+//! Source: the `lgwks_runtime` crate docs and `src/kernel.rs` (logicalworks-crates#526, #845,
 //! #1016): `script!`, `app` and `kernel` are the supported surface, and every other module is
 //! `#[doc(hidden)]` support code with no promise, so a minor release may move it. The deps audit
 //! of 2026-11-24 found 20 sources that named the support paths of `kernel`'s own modules.
@@ -16,7 +16,7 @@ use lgwks_std::fs::{WalkOptions, walk_dir};
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// The modules `lgwks_bot::kernel` re-exports. Each support path beside it carries no promise.
+/// The modules `lgwks_runtime::kernel` re-exports. Each support path beside it carries no promise.
 const KERNEL_MODULES: [&str; 9] = [
     "broker",
     "cap",
@@ -41,7 +41,7 @@ fn root() -> &'static Path {
 fn support_paths() -> Vec<String> {
     KERNEL_MODULES
         .iter()
-        .map(|module| format!("lgwks_bot::{module}::"))
+        .map(|module| format!("lgwks_runtime::{module}::"))
         .collect()
 }
 
@@ -74,7 +74,7 @@ fn named_lines(bases: &[PathBuf], spellings: &[String]) -> Result<Vec<String>, B
 }
 
 #[test]
-fn larry_names_lgwks_bot_only_through_its_supported_paths() -> TestResult {
+fn larry_names_lgwks_runtime_only_through_its_supported_paths() -> TestResult {
     let manifest = fs::read_to_string(root().join("Cargo.toml"))?;
     assert!(
         !manifest.contains("members ="),
@@ -87,12 +87,12 @@ fn larry_names_lgwks_bot_only_through_its_supported_paths() -> TestResult {
     let found = named_lines(&bases, &support_paths())?;
     assert!(
         found.is_empty(),
-        "name these through lgwks_bot::kernel: {found:?}"
+        "name these through lgwks_runtime::kernel: {found:?}"
     );
     Ok(())
 }
 
-/// The estate's app edge ends `larry serve`'s TLS (larry#930, ADR 0259): `lgwks_bot` is taken
+/// The estate's app edge ends `larry serve`'s TLS (larry#930, ADR 0259): `lgwks_runtime` is taken
 /// with its `tls` feature, `Tls::from_pem` builds the settings, `App::serve_tls` serves them,
 /// and the manifest names no direct `rustls` edge and the tree holds no second front.
 #[test]
@@ -100,11 +100,11 @@ fn the_estate_edge_owns_serve_tls_and_no_direct_rustls_edge() -> TestResult {
     let manifest = fs::read_to_string(root().join("Cargo.toml"))?;
     let bot = manifest
         .lines()
-        .find(|line| line.starts_with("lgwks_bot = { workspace = true, features = ["))
-        .ok_or("the larry package takes lgwks_bot with its features")?;
+        .find(|line| line.starts_with("lgwks_runtime = { workspace = true, features = ["))
+        .ok_or("the larry package takes lgwks_runtime with its features")?;
     assert!(
         bot.contains("\"tls\""),
-        "lgwks_bot is taken with its tls feature: {bot}"
+        "lgwks_runtime is taken with its tls feature: {bot}"
     );
     let direct: Vec<&str> = manifest
         .lines()
@@ -134,20 +134,20 @@ fn the_estate_edge_owns_serve_tls_and_no_direct_rustls_edge() -> TestResult {
 #[test]
 fn a_support_path_is_found_and_a_kernel_or_app_path_is_not() {
     let spellings = support_paths();
-    let support = format!("use std::fmt;\nuse lgwks_bot::{}::Clock;\n", "clock");
+    let support = format!("use std::fmt;\nuse lgwks_runtime::{}::Clock;\n", "clock");
     assert_eq!(
         named_in("a.rs", &support, &spellings),
         ["a.rs:2"],
         "the support path is found on its own line"
     );
-    let supported = "use lgwks_bot::kernel::clock::Clock;\nuse lgwks_bot::app::App;\n";
+    let supported = "use lgwks_runtime::kernel::clock::Clock;\nuse lgwks_runtime::app::App;\n";
     assert!(
         named_in("b.rs", supported, &spellings).is_empty(),
         "a kernel or app path is the supported surface"
     );
     let every: String = KERNEL_MODULES
         .iter()
-        .map(|module| format!("lgwks_bot::{module}::Item\n"))
+        .map(|module| format!("lgwks_runtime::{module}::Item\n"))
         .collect();
     assert_eq!(
         named_in("c.rs", &every, &spellings).len(),

@@ -5,8 +5,8 @@ use std::io;
 use std::net::{AddrParseError, SocketAddr};
 use std::path::PathBuf;
 
-use lgwks_bot::app::{AppError, TlsRefusal};
 use lgwks_macros::Error;
+use lgwks_runtime::app::{AppError, TlsRefusal};
 use lgwks_std::hash::DigestParseError;
 
 use super::{ADDR_VAR, default_addr};

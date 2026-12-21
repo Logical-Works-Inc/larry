@@ -666,7 +666,7 @@ mod tests {
         use crate::runtime::owner::fixture::ScriptedOwner;
         use crate::runtime::projection::FoldProjection;
         use crate::runtime::{Runtime, RuntimeSettings};
-        use lgwks_bot::kernel::clock::Clock;
+        use lgwks_runtime::kernel::clock::Clock;
 
         let until = SystemTime::UNIX_EPOCH
             .checked_add(Duration::from_secs(1_700_003_600))

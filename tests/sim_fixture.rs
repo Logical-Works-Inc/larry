@@ -14,12 +14,12 @@ use std::error::Error;
 use std::time::SystemTime;
 
 use admitted::admitted;
-use lgwks_bot::kernel::gate::GrantSet;
 use lgwks_larry::contracts::authority::SecurityEpoch;
 use lgwks_larry::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
 use lgwks_larry::contracts::ids::{EffectId, OperationId, RunId, TenantId};
 use lgwks_larry::runtime::owner::EffectOwner;
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
+use lgwks_runtime::kernel::gate::GrantSet;
 use lgwks_std::seeded::{DrawError, Seeded};
 
 /// Seeds per simulation; each is driven twice.

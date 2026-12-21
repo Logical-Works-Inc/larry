@@ -15,9 +15,9 @@ use std::time::{Duration, SystemTime};
 
 use crate::contracts::binding::BindingError;
 use crate::contracts::effect::{EffectIntent, EffectOutcome};
-use lgwks_bot::error::KernelError;
-use lgwks_bot::kernel::cap::Auth;
-use lgwks_bot::kernel::cap::Cap;
+use lgwks_runtime::error::KernelError;
+use lgwks_runtime::kernel::cap::Auth;
+use lgwks_runtime::kernel::cap::Cap;
 
 /// Re-reads an owner-bound authority proof before any mutating effect.
 ///
@@ -105,7 +105,7 @@ pub trait EffectOwner {
     /// second application of it. The submitter's `IdempotentRetrySafe` is only a
     /// claim; only the owner knows what its endpoint promises, so `None`, the
     /// default, means an effect that may have reached the owner is never sent
-    /// again (lgwks_bot RQ-009, larry#197).
+    /// again (lgwks_runtime RQ-009, larry#197).
     fn deduplication_window(&self, _intent: &EffectIntent) -> Option<Duration> {
         None
     }
@@ -270,9 +270,9 @@ pub mod fixture {
         use crate::contracts::binding::BindingError;
         use crate::contracts::effect::{EffectIntent, EffectOutcome, ReconciliationStrategy};
         use crate::contracts::ids::{EffectId, OperationId, RunId, TenantId};
-        use lgwks_bot::kernel::cap::Cap;
-        use lgwks_bot::kernel::clock::Clock;
-        use lgwks_bot::kernel::gate::GrantSet;
+        use lgwks_runtime::kernel::cap::Cap;
+        use lgwks_runtime::kernel::clock::Clock;
+        use lgwks_runtime::kernel::gate::GrantSet;
 
         use super::{EffectOwner, ScriptedOwner};
         use crate::admitted::admitted;

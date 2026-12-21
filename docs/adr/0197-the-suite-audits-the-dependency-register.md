@@ -5,7 +5,8 @@ description: A test calls lgwks_deps::check_dependencies, so a manifest edge and
 resource: /docs/adr/0197-the-suite-audits-the-dependency-register.md
 tags: [larry, adr, dependencies, supply-chain]
 generated: {by: claude-code, at: 2026-11-29}
-verified: {by: claude-code, method: the test and lgwks-deps check run before and after, 2026-11-29}
+verified: none
+reviewed: {by: claude-code, method: the test and lgwks-deps check run before and after, 2026-11-29}
 status: stable
 stale_after: 2027-02-01
 sources: [tests/deps_register.rs, contract/APPROVED.toml, Cargo.toml]
@@ -27,10 +28,13 @@ two licence findings the checker raises itself. It refuses `ISC` in `Apache-2.0 
 ## Decision
 
 - `tests/deps_register.rs` calls `lgwks_deps::check_dependencies`, the library the command runs.
-  Any refusal fails the suite.
+  Any refusal fails the suite, except the one rename gap below.
 - It names two exceptions by crate and identifier: the findings of logicalworks-crates#1181. A
   register licence that differs from the declared one is never excepted.
 - It leaves out an expired review date. That verdict changes with the day, so the command judges it.
+- Until `lgwks_deps` publishes the estate list that names `lgwks_runtime` (logicalworks-crates#1390,
+  fixed on main by 241bfe36), the test excepts one `UnregisteredEdge` for the registry
+  `lgwks_runtime =0.1.0` edge; no approval row can admit an estate crate. Remove it when that ships.
 - The accepted licences stay `MIT, Apache-2.0`.
 - Each approval has a retire table. Its cost is one edge built alone against an empty crate.
 - `retire.replacement` names a `std` path as a stand-in, because the check admits no estate path

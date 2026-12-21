@@ -13,7 +13,7 @@ use crate::runtime::error::RuntimeError;
 use crate::runtime::fence::FenceRefusal;
 use crate::runtime::owner::EffectOwner;
 use crate::runtime::projection::{EffectPhase, ProjectionBackend};
-use lgwks_bot::kernel::retry::RetryRefusal;
+use lgwks_runtime::kernel::retry::RetryRefusal;
 
 /// What the estate retry rule left an open retry-safe effect to do this tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +96,7 @@ where
     ///
     /// A retry is a mutating reach and the fence gates it; a status query is
     /// an observation and the fence leaves it open. A retry is decided by the
-    /// estate rule (`retry::decide`, lgwks_bot RQ-009). A refusal for authority
+    /// estate rule (`retry::decide`, lgwks_runtime RQ-009). A refusal for authority
     /// alone is left to the fence, which reports it. Any other refusal spends
     /// the dispatch budget and records one `Unknown`, so the effect leaves
     /// reconciliation rather than being re-asked every tick. Returns `None`

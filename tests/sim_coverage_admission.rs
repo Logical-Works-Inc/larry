@@ -545,7 +545,7 @@ fn sim_garbage_payloads_are_refused_typed_and_write_nothing() -> Outcome {
 }
 
 // Source: E30 (the tick pins one instant) and the estate clock's saturation
-// contract (lgwks_bot saturates rather than wraps). A clock at the estate
+// contract (lgwks_runtime saturates rather than wraps). A clock at the estate
 // ceiling still places a valid instant: saturation keeps admission working
 // where a wrap would alias history.
 #[test]
@@ -564,8 +564,8 @@ fn sim_clock_at_its_ceiling_still_admits() -> Outcome {
     let mut runtime: TestRuntime = Runtime::new(
         settings,
         ScriptedOwner::new(),
-        lgwks_bot::kernel::clock::Clock::virtual_at(
-            lgwks_bot::kernel::clock::Clock::elapsed_ceiling(),
+        lgwks_runtime::kernel::clock::Clock::virtual_at(
+            lgwks_runtime::kernel::clock::Clock::elapsed_ceiling(),
         ),
     )?;
     let before = runtime.journal().len();

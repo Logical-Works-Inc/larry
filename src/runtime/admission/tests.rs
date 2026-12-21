@@ -12,8 +12,8 @@ use crate::contracts::event::EventKind;
 use crate::contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use crate::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
 use crate::contracts::state::RunState;
-use lgwks_bot::kernel::clock::Clock;
-use lgwks_bot::kernel::journal::JournalError;
+use lgwks_runtime::kernel::clock::Clock;
+use lgwks_runtime::kernel::journal::JournalError;
 
 use crate::admitted::admitted;
 use crate::runtime::MAX_READY_WORK;

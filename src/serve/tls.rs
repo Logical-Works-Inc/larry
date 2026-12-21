@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use lgwks_bot::app::{AppError, Tls, TlsRefusal};
+use lgwks_runtime::app::{AppError, Tls, TlsRefusal};
 
 use super::ServeError;
 

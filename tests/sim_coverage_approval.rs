@@ -382,7 +382,7 @@ fn sim_late_answer_is_refused() -> Outcome {
     let mut late: TestRuntime = restore(
         settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
         ScriptedOwner::new(),
-        lgwks_bot::kernel::clock::Clock::virtual_at(Duration::from_secs(1_700_000_000 + 3_600)),
+        lgwks_runtime::kernel::clock::Clock::virtual_at(Duration::from_secs(1_700_000_000 + 3_600)),
         journal,
     )?;
     let issuer = late.principal_issuer()?;

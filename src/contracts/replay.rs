@@ -24,11 +24,11 @@ use std::time::{Duration, SystemTime};
 
 use crate::contracts::authority::{BudgetUnit, Scope};
 use crate::contracts::error::AuthorityError;
-// lgwks_bot 9.0.0 exports no root items (crates#1016): the grant and capability types come
-// through the supported `kernel` surface, and `admit`'s error through its own module.
-use lgwks_bot::error::KernelError;
-use lgwks_bot::kernel::cap::Cap;
-use lgwks_bot::kernel::gate::GrantSet;
+// The runtime exposes the grant and capability types through `kernel`, not the root (crates#1016);
+// `admit`'s error comes through its own module.
+use lgwks_runtime::error::KernelError;
+use lgwks_runtime::kernel::cap::Cap;
+use lgwks_runtime::kernel::gate::GrantSet;
 
 use lgwks_std::json::serde::{Deserialize, Serialize};
 
@@ -337,7 +337,7 @@ fn grant_set(granted: &BTreeSet<Scope>) -> Option<&'static GrantSet> {
 }
 
 /// The first required scope (in sorted order) that `granted` does not cover, judged by
-/// lgwks_bot's `GrantSet::admit`, so coverage has one owner (larry#77). One scope is
+/// lgwks_runtime's `GrantSet::admit`, so coverage has one owner (larry#77). One scope is
 /// asked at a time, so an admitted effect allocates nothing.
 fn first_uncovered(required: &BTreeSet<Scope>, granted: &BTreeSet<Scope>) -> Option<Scope> {
     // No set for these scopes is no coverage (larry#476).
@@ -401,7 +401,7 @@ pub fn decide(
             Ok(remaining) => (remaining, Duration::ZERO),
             Err(past) => (Duration::ZERO, past.duration()),
         };
-    if !lgwks_bot::kernel::skew::lease_holds(expires_at, observer_now, validity.skew_bound) {
+    if !lgwks_runtime::kernel::skew::lease_holds(expires_at, observer_now, validity.skew_bound) {
         return denied(DenialReason::AuthorityExpired);
     }
     if let Some(scope) = first_uncovered(request.required_scopes(), policy.allowed_scopes()) {

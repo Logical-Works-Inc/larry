@@ -10,8 +10,8 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use lgwks_bot::kernel::clock::Clock;
 use lgwks_macros::Error;
+use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::{Map, Value, json};
 
 use crate::governance::read::{ReadFault, open_regular, read_open};

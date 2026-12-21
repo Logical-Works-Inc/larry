@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::contracts::ids::WorkerId;
-use lgwks_bot::kernel::journal::{JournalError, RecordJournal};
+use lgwks_runtime::kernel::journal::{JournalError, RecordJournal};
 use lgwks_std::hash::Digest;
 
 use super::{Backing, JournalEntry, Written};
@@ -172,7 +172,7 @@ mod tests {
 
     use crate::contracts::event::{Event, EventKind, EventSequence};
     use crate::contracts::ids::{RunId, TenantId};
-    use lgwks_bot::kernel::journal::{JournalError, MAX_JOURNAL_BYTES, MAX_JOURNAL_EVENTS};
+    use lgwks_runtime::kernel::journal::{JournalError, MAX_JOURNAL_BYTES, MAX_JOURNAL_EVENTS};
 
     use super::{WRITTEN_AT, unmoved};
     use crate::admitted::admitted;

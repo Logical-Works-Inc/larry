@@ -68,7 +68,7 @@ fn the_profile_adr_names_its_regression_and_measured_critical_path() -> TestResu
         "dev_profile_optimizes_workspace_hot_path_only",
         "--timings",
         "`bevy_ecs`",
-        "`lgwks_bot`",
+        "`lgwks_runtime`",
         "`libsqlite3-sys`",
         "logicalworks-crates#1138",
         "logicalworks-crates#1139",

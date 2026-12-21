@@ -18,7 +18,7 @@ use crate::runtime::payload::WorkProposal;
 use crate::runtime::projection::FoldProjection;
 use crate::runtime::protocol::{ProtocolCapability, ProtocolOffer};
 use crate::runtime::restore;
-use lgwks_bot::kernel::journal::RecordJournal;
+use lgwks_runtime::kernel::journal::RecordJournal;
 use lgwks_std::seeded::Seeded;
 
 use super::super::super::gate::{lease_start, task_settings, with_expiry};

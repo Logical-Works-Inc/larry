@@ -1,12 +1,12 @@
 //! The Seatbelt profile a confined macOS command runs behind (larry#243, ADR 0046): every read
 //! beneath the state directory denied but the session's own copy, every write denied but the
 //! tree, its scratch directory and one device, and the network denied unless the task holds a
-//! grant. Source: Apple's Seatbelt profile language and `lgwks_bot::rt::process::SandboxProfile`,
+//! grant. Source: Apple's Seatbelt profile language and `lgwks_runtime::rt::process::SandboxProfile`,
 //! whose `validate` refuses a profile that confines nothing.
 
 use std::path::PathBuf;
 
-use lgwks_bot::rt::process::SandboxProfile;
+use lgwks_runtime::rt::process::SandboxProfile;
 
 use super::{ConfineError, DEVICE_READS, DEVICE_WRITE, SANDBOX_EXEC, text};
 

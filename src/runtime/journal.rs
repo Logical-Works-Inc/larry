@@ -13,7 +13,7 @@
 //!
 //! A journal opened with [`Journal::open`] is durable (larry#75): each entry the index takes is
 //! staged, and `Journal::sync` writes every staged entry to its
-//! `lgwks_bot::kernel::journal::RecordJournal` file in one write and one sync. The runtime
+//! `lgwks_runtime::kernel::journal::RecordJournal` file in one write and one sync. The runtime
 //! syncs before every owner reach and before every tick returns; the next open replays the
 //! file through the same acceptance rules. [`Journal::new`] is memory-only, and so is a clone:
 //! the file has one writer. Every record is tagged under the host's [`JournalKey`], so a file
@@ -279,12 +279,12 @@ impl Journal {
     ///
     /// # Errors
     ///
-    /// [`RuntimeError::Durable`] with [`lgwks_bot::kernel::journal::JournalError::OutcomeUnknown`]
+    /// [`RuntimeError::Durable`] with [`lgwks_runtime::kernel::journal::JournalError::OutcomeUnknown`]
     /// while the journal is latched.
     fn refuse_if_refused(&self) -> Result<(), RuntimeError> {
         if self.refused {
             return Err(RuntimeError::Durable(
-                lgwks_bot::kernel::journal::JournalError::OutcomeUnknown {
+                lgwks_runtime::kernel::journal::JournalError::OutcomeUnknown {
                     cause: std::io::Error::other(
                         "an earlier sync was refused; reopen the journal to replay the file",
                     ),

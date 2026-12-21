@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, MutexGuard};
 
-use lgwks_bot::rt::sync::CancellationToken;
+use lgwks_runtime::rt::sync::CancellationToken;
 use lgwks_std::json::{Value, json};
 
 use super::{modern, wire};

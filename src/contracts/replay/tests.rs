@@ -337,7 +337,7 @@ fn larry_keeps_no_coverage_rule_of_its_own() {
     let source = include_str!("../replay.rs");
     assert!(
         source.contains("GrantSet"),
-        "the coverage rule is lgwks_bot's GrantSet"
+        "the coverage rule is lgwks_runtime's GrantSet"
     );
     assert!(
         !source.contains(".find(|scope| !policy.allowed_scopes().contains(*scope))"),
@@ -347,7 +347,7 @@ fn larry_keeps_no_coverage_rule_of_its_own() {
 
 /// Source: CWE-636 (failing open). A deficit naming a capability no required scope maps
 /// to still refuses (larry#476). The seed is the required set, so every non-empty set of
-/// three scopes is judged, each against refusals lgwks_bot's own gate returns.
+/// three scopes is judged, each against refusals lgwks_runtime's own gate returns.
 #[test]
 fn sim_unmapped_deficit_denies() -> Result<(), Box<dyn std::error::Error>> {
     let deficit_of = |cap: Cap| GrantSet::empty().admit(&[cap]).err();
