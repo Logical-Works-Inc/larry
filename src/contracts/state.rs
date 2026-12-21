@@ -10,7 +10,7 @@
 //!
 //! - **A durable terminal receipt is immutable.** `Completed`, `Cancelled`, `Failed`,
 //!   `RolledBack` and `OutcomeUnknown` refuse every event with [`TransitionError::Terminal`].
-//!   Later evidence appends a superseding resolution (`effect::TerminalReceipt::supersede`).
+//!   Later evidence appends a superseding resolution record, never an in-place rewrite (Cell 04).
 //! - **Cancellation requested is not cancellation completed.** `RequestCancellation` lands in
 //!   `Cancelling` from every live state; `Cancelled` is reachable only from `Cancelling`
 //!   through `FinishCancellation`, and no path leads from `Cancelling` to `Completed`.

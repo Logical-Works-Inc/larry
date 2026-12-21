@@ -1,11 +1,10 @@
 //! Strongly-typed identifiers and content digests (spec C02, Cell 04).
 //!
-//! Each identifier is a distinct newtype over [`lgwks_std::id::Uuid`]
-//! (lgwks_std feature `random`): two identifier kinds are never
-//! interchangeable at the type level, so a `RunId` can never be passed
+//! Each identifier is a distinct newtype over [`lgwks_std::id::Uuid`]: two identifier
+//! kinds are never interchangeable at the type level, so a `RunId` can never be passed
 //! where a `TenantId` is required (rust-skills `type-newtype-ids`,
-//! `api-newtype-safety`). Generation uses OS entropy through lgwks_std;
-//! rehydration accepts canonical RFC 4122 text or raw bytes.
+//! `api-newtype-safety`). Rehydration accepts canonical RFC 4122 text or raw bytes;
+//! any entropy a caller draws happens in the owner that records the identifier, never here.
 //!
 //! No identifier is the nil or the max UUID (RFC 9562 sections 5.9 and 5.10):
 //! either one is a value two callers can both name without ever being given it,
@@ -60,18 +59,6 @@ macro_rules! define_id {
         pub struct $name(Uuid);
 
         impl $name {
-            /// Generates a fresh identifier from OS entropy.
-            ///
-            /// # Errors
-            ///
-            /// Returns [`IdError::Entropy`] when the OS entropy source fails.
-            pub fn generate() -> Result<Self, IdError> {
-                Uuid::new_v4()
-                    .map_err(IdError::Entropy)
-                    .and_then(admitted)
-                    .map(Self)
-            }
-
             /// Rehydrates an identifier from its raw 16 network-order bytes.
             ///
             /// This is the path for recorded and derived values; it imposes no
@@ -411,15 +398,6 @@ mod tests {
     fn malformed_identifier_text_is_a_typed_error() {
         let parsed = TenantId::from_str("not-a-uuid");
         assert!(matches!(parsed, Err(IdError::Parse(_))));
-    }
-
-    #[test]
-    fn generate_yields_a_usable_identifier() {
-        let generated = WorkerId::generate();
-        assert!(
-            generated.is_ok(),
-            "entropy must be available: {generated:?}"
-        );
     }
 
     #[test]

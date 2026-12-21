@@ -5,7 +5,8 @@ description: The contracts part of CODEBOOK.md.
 resource: /docs/codebook/contracts.md
 tags: [larry, codebook, modules]
 generated: {by: claude-code, at: 2026-11-29}
-verified: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
+verified: none
+reviewed: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
 status: public-alpha
 stale_after: 2026-12-06
 sources: [/CODEBOOK.md, larry#763]
@@ -13,7 +14,7 @@ sources: [/CODEBOOK.md, larry#763]
 
 # Larry codebook: contracts
 
-## crates/larry-contracts (pure algebra; no state, clock or I/O)
+## crates/larry-contracts (pure algebra; no tenant state, clock, entropy or I/O; one process cache of at most 64 immutable grant sets derived from scope bits)
 
 | Module | Owns |
 |---|---|

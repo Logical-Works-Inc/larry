@@ -5,7 +5,8 @@ description: The Contracts (crates/larry-contracts) rules of INVARIANTS.md, one 
 resource: /docs/invariants/04-contracts.md
 tags: [larry, invariants]
 generated: {by: claude-code, at: 2026-12-02}
-verified: {by: claude-code, method: rules moved from INVARIANTS.md word for word, larry#871}
+verified: none
+reviewed: {by: claude-code, method: rules moved from INVARIANTS.md word for word, larry#871}
 status: public-alpha
 stale_after: 2026-12-16
 sources: [/INVARIANTS.md, larry#871]
@@ -13,7 +14,7 @@ sources: [/INVARIANTS.md, larry#871]
 
 # Larry invariants: Contracts (crates/larry-contracts)
 
-- `larry-contracts` owns no state, reads no clock and performs no I/O. Why: the algebra must stay pure to be replayable. Test: `tests/construction.rs`.
+- `larry-contracts` owns no tenant state, reads no clock, draws no entropy and performs no I/O; its only process memory is a bounded cache of at most 64 immutable grant sets derived from scope bits. Why: the algebra must stay pure to be replayable. Test: `tests/construction.rs`.
   - A record its constructor can refuse, or that holds a digest of its own content, is decoded only through that constructor (`serde(try_from)` over its one field struct), and a stored digest that is not the derived one is refused. Why: a derived decode accepted delegation depth 200 and kept any stored digest (larry#478, ADR 0177, CWE-502, CWE-345).
   - Test: `tests/decode_constructors.rs` (`a_decoded_grant_past_max_depth_is_refused`, `a_decoded_command_with_a_tampered_digest_is_refused`, `a_decoded_event_receipt_or_binding_with_a_tampered_digest_is_refused`, `sim_every_value_a_constructor_refuses_is_refused_on_decode`).
   - An effect's payload is bound by the digest `PayloadHasher` streams from its owner, at most 268,435,456 bytes, over the same domain bytes as before; the other five identity fields keep 65,536. Why: a file write, an attachment or a task document past 64 KiB could not be bound, so it could not run (larry#481, ADR 0190).
