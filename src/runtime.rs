@@ -5,7 +5,7 @@
 //! and authorization gate, the effect lifecycle and replay. Three invariants, each falsifiable:
 //!
 //! 1. **The journal is authoritative (D04).** State is a fold over recorded facts;
-//!    [`runtime::replay`] rebuilds a projection from a journal alone.
+//!    [`ProjectionBackend::rebuild`] rebuilds a projection from a journal alone.
 //! 2. **No dispatch without a durable intent and a recorded authorization.** The intent is
 //!    journaled before the owner is called, with its pinned authorization inputs, so a crash in
 //!    the dispatch window leaves the effect *reserved* ("may have happened").
@@ -464,24 +464,6 @@ where
     }
 }
 
-/// Rebuilds a projection purely from a journal (D04).
-///
-/// This is the whole recovery story in this slice: state is a fold over
-/// recorded facts, so restoring it is `rebuild` and nothing else. No live
-/// runtime state is consulted.
-///
-/// # Errors
-///
-/// Returns [`RuntimeError::Codec`] for an undecodable payload and
-/// [`RuntimeError::FoldDivergence`] when a recorded transition disagrees with
-/// the pure algebra.
-pub fn replay<P: ProjectionBackend>(
-    projection: &mut P,
-    journal: &Journal,
-) -> Result<(), RuntimeError> {
-    projection.rebuild(journal)
-}
-
 /// How many `Unknown` outcomes the journal records for each operation.
 ///
 /// An `Unknown` record is one reconciliation pass already spent, so `restore`
@@ -615,7 +597,7 @@ where
     // a host set above 1,024 runs writes a journal its own default projection
     // could not reopen (larry#212).
     let mut projection = P::with_capacity(settings.run_capacity);
-    replay(&mut projection, &journal)?;
+    projection.rebuild(&journal)?;
     // Admitted commands with no acceptance are pending again in journal order (E28).
     let pending = admission::recover(&journal)?;
     // Questions and answers are commands: the book is a fold over the journal in order (E30).
