@@ -24,13 +24,13 @@ use std::path::{Path, PathBuf};
 
 use std::process::{Command, Output, Stdio};
 
-use super::larry_guard;
+use crate::larry_guard;
 use lgwks_std::json::{self, Value};
 
-use super::larry_cli;
+use crate::larry_cli;
 use lgwks_std::seeded::Seeded;
 
-use super::journal_key;
+use crate::journal_key;
 use mock_model::{Config, Handle};
 
 use super::coverage;

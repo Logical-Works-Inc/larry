@@ -10,18 +10,9 @@
 //! The canary is a file only a planted program writes; a planted program that runs outside the
 //! confinement can write it, so its absence is the proof.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/origin.rs"]
-mod origin;
-#[path = "support/tree_digest.rs"]
-mod tree_digest;
+use crate::larry_cli;
+use crate::origin;
+use crate::tree_digest;
 
 use std::error::Error;
 use std::ffi::OsStr;

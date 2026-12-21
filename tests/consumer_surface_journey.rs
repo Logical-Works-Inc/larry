@@ -8,16 +8,10 @@
 //! person nothing, whatever their shell history, an agent's guess or an old README told them to
 //! type.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/origin.rs"]
-mod origin;
+use crate::coverage;
+use crate::larry_cli;
+use crate::larry_guard;
+use crate::origin;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -121,6 +115,7 @@ fn larry_in(
         .env_clear()
         .env("PATH", std::env::var("PATH")?)
         .envs(extra.iter().copied());
+    crate::journal_key::keyed_command(&mut command, extra)?;
     coverage::forward(&mut command);
     command
         .stdin(Stdio::null())

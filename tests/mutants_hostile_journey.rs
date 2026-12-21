@@ -9,10 +9,8 @@
 //! shape the lane does not know fails closed, and each file ends at 95% line coverage or
 //! more (ADR 0098, larry#387).
 
-#[path = "support/mutants_case.rs"]
-mod mutants_case;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::mutants_case;
+use crate::temp_dir;
 
 use std::error::Error as _;
 use std::ffi::OsString;

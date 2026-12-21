@@ -19,7 +19,7 @@ jobs:
   # workspace clippy report in parallel with the tests instead of after them
   # (larry#307).
   lint:
-    # Runner by visibility (larry#116, see sim.yml): the self-hosted Mac while
+    # Runner by visibility (larry#116): the self-hosted Mac while
     # private, GitHub-hosted ubuntu-latest once public; never self-hosted on a
     # public repository.
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","macOS","ARM64"]') || 'ubuntu-latest' }}
@@ -80,7 +80,7 @@ jobs:
           shared-key: test-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Hosted legs install nextest; the self-hosted leg keeps `cargo test` so
-      # a job never installs tools into the shared machine (see sim.yml).
+      # a job never installs tools into the shared machine.
       # The install is bounded and may fail; without nextest the same lane runs
       # under cargo test (PR #165: a hung download ate a whole job).
       - if: ${{ !github.event.repository.private }}
@@ -109,17 +109,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.100.1
-      # Pinned and from the lock: the checker decides the verdict, so its
-      # version is part of the gate (`deny.toml` holds the policy).
+      # Pinned: the checker decides the verdict, so its version is part of the
+      # gate (`deny.toml` holds the policy). The prebuilt release, never a
+      # source build: compiling it was 98 s of the job's 137 s (larry#945).
       - name: Install cargo-deny
-        run: cargo install cargo-deny --locked --version 0.22.0
+        uses: taiki-e/install-action@379230e3202a8992f107d2a2dca15562c37d67bf
+        with:
+          tool: cargo-deny@0.22.0
       - run: cargo deny check advisories
 
-  # The PTY journeys on macOS (larry#245, ADR 0048). sim.yml's e2e-journey runs
-  # them on Linux, where commands are confined by Landlock; this leg runs the
-  # Seatbelt path a Mac user lives. Hosted only: a public repository never runs
-  # on the self-hosted Mac (larry#116), and while private sim.yml's self-hosted
-  # leg is already a Mac.
+  # The PTY journeys on macOS (larry#245, ADR 0048). The test job runs them on
+  # Linux, where commands are confined by Landlock, as modules of the one `it`
+  # binary (larry#945); this leg runs the Seatbelt path a Mac user lives. Hosted
+  # only: a public repository never runs on the self-hosted Mac (larry#116).
   e2e-journey-macos:
     # mac-specific: proves the macOS confinement path, sandbox-exec (Seatbelt, ADR 0046), and the BSD `script` PTY branch of tests/support/pty.rs; neither exists on Linux, which runs Landlock instead.
     name: e2e/journey (macos-latest)
@@ -142,10 +144,10 @@ jobs:
         with:
           tool: nextest@0.9.152
       - if: ${{ steps.nextest.outcome == 'success' }}
-        run: cargo nextest run --locked -p lgwks_larry --test e2e_journey
+        run: cargo nextest run --locked -p lgwks_larry -E 'test(/^e2e_journey::/)'
       - if: ${{ steps.nextest.outcome != 'success' }}
-        run: cargo test --locked -p lgwks_larry --test e2e_journey
+        run: cargo test --locked -p lgwks_larry --test it e2e_journey::
       # The probes print p50/p95/p99 and peak RSS; a passing test's output is
       # captured, so they run again uncaptured for the log (same build).
       - name: Print the journey probes
-        run: cargo test --locked -p lgwks_larry --test e2e_journey -- --nocapture --test-threads 1 probe
+        run: cargo test --locked -p lgwks_larry --test it -- --nocapture --test-threads 1 e2e_journey::tui_journey_probe

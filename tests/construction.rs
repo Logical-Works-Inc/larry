@@ -1,7 +1,6 @@
 //! Cross-crate construction and canonical identity regression tests.
 
-#[path = "support/admitted.rs"]
-mod admitted;
+use crate::admitted;
 
 use std::collections::BTreeSet;
 use std::io::Write;

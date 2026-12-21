@@ -17,7 +17,7 @@ use std::process::{Command, Output, Stdio};
 use lgwks_std::json::{self, Value};
 
 use super::TestResult;
-use crate::acp_session::scripted;
+use super::acp_session::scripted;
 use crate::json_at::At;
 use crate::mock_model::{self, Handle};
 use crate::origin::{TempDir, fixture};

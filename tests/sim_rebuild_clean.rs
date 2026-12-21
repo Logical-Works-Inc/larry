@@ -6,8 +6,8 @@
 //! (the journal is authoritative), E55 (replay is bit-identical), larry#182 (a restart never
 //! recharges a dispatch budget) and larry#208 (spend is per tenant).
 
-mod sim_kit;
-mod support;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::effect::{MAX_EFFECT_ATTEMPTS, ReconciliationStrategy};
 use lgwks_larry::contracts::event::{Event, EventKind, EventSequence};

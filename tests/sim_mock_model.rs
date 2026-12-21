@@ -9,14 +9,10 @@
 //! must survive is reachable and visible from a plain `TcpStream`; the body and
 //! connection bounds refuse instead of growing.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/mock_model.rs"]
-mod mock_model;
+use crate::mock_model;
 
 use std::error::Error;
 use std::io::{self, Read, Write};

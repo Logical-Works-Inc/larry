@@ -12,11 +12,9 @@ use std::process::{Command, Output};
 
 use lgwks_std::seeded::Seeded;
 
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::temp_dir;
 
-#[path = "support/coverage.rs"]
-mod coverage;
+use crate::coverage;
 
 use temp_dir::TempDir;
 

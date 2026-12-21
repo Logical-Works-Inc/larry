@@ -1,15 +1,8 @@
 //! The shipped executor's repository-policy journey.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::coverage;
+use crate::larry_cli;
+use crate::temp_dir;
 
 use std::process::{Command, Output};
 

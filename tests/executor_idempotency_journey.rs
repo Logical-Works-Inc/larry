@@ -14,18 +14,10 @@
 //! answers from without running that command again. Each child runs with a
 //! cleared environment.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
-#[path = "support/exec_cli.rs"]
-mod exec_cli;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
+use crate::exec_cli;
 #[path = "executor_idempotency_journey/run_id.rs"]
 mod run_id;
 

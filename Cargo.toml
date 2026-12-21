@@ -9,6 +9,9 @@ rust-version.workspace = true
 license-file.workspace = true
 repository.workspace = true
 default-run = "larry"
+# One integration binary, `it` (tests/it.rs): 122 test targets linked one by one cost 4 min of every
+# hosted run (larry#945). `repository_gates` stays alone, so the governance job builds only it.
+autotests = false
 description = "Larry, the always-on harness organ of Logic OS: a terminal agent that asks before every step, its executor, model client and MCP server"
 keywords = ["agent", "terminal", "sandbox", "llm", "mcp"]
 categories = ["command-line-utilities", "development-tools"]
@@ -135,6 +138,14 @@ rerank = ["lgwks_deps/ml-candle", "lgwks_deps/ml-tokenizers"]
 # crate's own unit tests, so no shipped build carries a double (larry#68). The integration tests
 # turn it on through the dev-dependency below.
 fixture = []
+
+[[test]]
+name = "it"
+path = "tests/it.rs"
+
+[[test]]
+name = "repository_gates"
+path = "tests/repository_gates.rs"
 
 [dev-dependencies]
 # Test support only (tests/support/mock_model.rs, larry#82): the estate's BLAKE3

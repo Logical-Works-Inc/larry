@@ -7,12 +7,8 @@
 //! none of them picks the sample (CWE-807), a failed tool must fail the lane closed (ADR 0098), and
 //! a machine's limit must hold for the work it is given (CWE-400). The stand-in `cargo` and `git` live in `tests/support/plan_lane.rs`.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/plan_lane.rs"]
-mod plan_lane;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::plan_lane;
+use crate::temp_dir;
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;

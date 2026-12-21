@@ -7,7 +7,7 @@
 //! as a ten-line model of that contract does, so a change of the broker underneath it (a crate
 //! rename, a bump) cannot move a refusal, an epoch or a withdrawal without a test saying so.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 

@@ -11,7 +11,7 @@
 //! A journal held to exactly the bytes its entries hold admits every one of
 //! them and refuses the next, naming the quota and the bytes it needed.
 
-mod support;
+use crate::support;
 
 use std::mem::size_of;
 

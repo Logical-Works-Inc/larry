@@ -9,8 +9,8 @@
 //! consumption), CWE-367 (a check that lags the act it guards), CWE-682 (a clock read as if it
 //! only moved forwards).
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
+use crate::sim_code_sandbox::refusals;
 
 use std::cell::Cell;
 use std::error::Error;
@@ -120,23 +120,6 @@ impl CodeTools for Script<'_> {
             false => Ok(json!(1)),
         }
     }
-}
-
-/// Whether the tools refused each call the report lists, in order.
-fn refusals(run: &CodeRun) -> Result<Vec<bool>, Box<dyn Error>> {
-    let report = run.to_json();
-    let calls = report
-        .at("/calls")?
-        .as_array()
-        .ok_or_else(|| format!("no call list: {report}"))?;
-    calls
-        .iter()
-        .map(|call| {
-            call.at("/refused")?
-                .as_bool()
-                .ok_or_else(|| format!("no refusal flag: {report}").into())
-        })
-        .collect()
 }
 
 /// The `end` member of the run's report.

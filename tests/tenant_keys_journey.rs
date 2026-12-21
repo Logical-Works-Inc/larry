@@ -3,18 +3,12 @@
 //! own receipts, a rotated key verifies old receipts by key id and seals new
 //! ones under the new id, and moving the directory keeps every tenant id.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/origin.rs"]
-mod origin;
-#[path = "support/sealed_report.rs"]
-mod sealed_report;
+use crate::coverage;
+use crate::journal_key;
+use crate::larry_cli;
+use crate::larry_guard;
+use crate::origin;
+use crate::sealed_report;
 
 use std::collections::BTreeMap;
 use std::error::Error;
