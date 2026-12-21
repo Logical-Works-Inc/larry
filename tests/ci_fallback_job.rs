@@ -263,22 +263,10 @@ fn the_mutants_lane_passes_a_diff_with_no_rust_lines() -> Check {
 fn the_mutants_lane_caps_its_shards_and_bounds_each_one() -> Check {
     let text = workflow("mutants.yml")?;
     assert!(
-        text.contains("MUTANTS_MAX_SHARDS: 96") && text.contains("MUTANTS_SHARD_CAPACITY: 3"),
-        "the matrix is capped at 96 shards of at most 3 mutants each"
+        text.contains("MUTANTS_MAX_SHARDS: 1\n") && text.contains("MUTANTS_SHARD_CAPACITY: 12\n"),
+        "an architecture judges at most 12 mutants on one machine"
     );
     let plan = job(&text, "plan")?;
-    assert!(
-        plan.contains("if [ \"$count\" -gt \"$capacity\" ]; then")
-            && plan.contains("exceed the lane's capacity of $capacity")
-            && plan.contains("exit 1"),
-        "a plan past the capacity fails in the plan job by name, not at a shard's timeout"
-    );
-    // Run 44638202506: 266 mutants in 96 shards of ceil(266 / 96) left 7 shards empty.
-    assert!(
-        plan.contains("per=$(( (count + MUTANTS_MAX_SHARDS - 1) / MUTANTS_MAX_SHARDS ))")
-            && plan.contains("shards=$(( (count + per - 1) / per ))"),
-        "the shard count follows the run cargo-mutants hands each shard, so no shard is empty"
-    );
     // PR #342: eight mod.rs moves planned 358 of its 572 mutants on lines no one changed.
     assert!(
         plan.contains("git diff --no-color --no-ext-diff -M ") && !plan.contains("--no-renames"),
@@ -298,8 +286,16 @@ fn the_mutants_lane_caps_its_shards_and_bounds_each_one() -> Check {
         "a shard treats exit 0, 2 and 3 as outcomes and every other code as a shard that did not run"
     );
     assert!(
-        plan.contains("MUTANTS_FLOOR: 60") && plan.contains("MUTANTS_PER_SHARD: 2"),
+        plan.contains("MUTANTS_FLOOR: 60") && plan.contains("MUTANTS_PER_SHARD: 12\n"),
         "the lane publishes the floor and the shard size the verdict reads from main"
+    );
+    // Run 48110554624: 202 s of build a mutant with incremental off; run 48235918: 11 to 21 s on.
+    let (_, run) = shard
+        .split_once("- name: Run this shard\n")
+        .ok_or("the shard job has no run step")?;
+    assert!(
+        run.contains("CARGO_INCREMENTAL: \"1\"") && text.matches("CARGO_INCREMENTAL").count() == 1,
+        "a machine builds the package once, then only what each mutant touches (larry#944)"
     );
     Ok(())
 }
@@ -364,14 +360,17 @@ fn the_mutants_lane_pins_every_action_and_shares_one_diff() -> Check {
         "the plan uploads one diff and the shards download that one"
     );
     assert!(
-        text.contains("--in-diff pr.diff --shard \"${SHARD_K}/${SHARD_N}\"")
-            && text.contains("--in-place --baseline skip --test-tool nextest --no-shuffle"),
+        text.contains("--in-diff pr.diff --shard \"$SAMPLE\"")
+            && text.contains("SAMPLE: ${{ needs.plan.outputs.sample }}")
+            && text.contains(
+                "--sharding round-robin --in-place --baseline skip --test-tool nextest --no-shuffle"
+            ),
         "a shard runs the flags the issue names"
     );
     assert_eq!(
         text.matches("--cargo-arg=--locked").count(),
-        2,
-        "the plan and the shards both build with the lockfile as it is"
+        3,
+        "the plan's two lists and the shard all build with the lockfile as it is"
     );
     Ok(())
 }
@@ -420,18 +419,18 @@ fn the_mutants_lane_runs_hosted_and_judges_only_pull_requests() -> Check {
 #[test]
 fn the_mutants_lane_judges_every_mutant_on_both_linux_architectures() -> Check {
     let text = workflow("mutants.yml")?;
-    let plan = job(&text, "plan")?;
-    for leg in [
-        r#"{arch: "x86_64", runner: "ubuntu-24.04", host: "x86_64-unknown-linux-gnu"}"#,
-        r#"{arch: "aarch64", runner: "ubuntu-24.04-arm", host: "aarch64-unknown-linux-gnu"}"#,
-    ] {
-        assert!(plan.contains(leg), "the shard matrix holds the leg {leg}");
-    }
-    assert!(
-        plan.contains("| . as $a | range(0; $n) | $a + {k: ., n: $n}]}"),
-        "every shard of the plan runs on each architecture"
-    );
     let shard = job(&text, "shard")?;
+    for leg in [
+        "- {arch: x86_64, runner: ubuntu-24.04, host: x86_64-unknown-linux-gnu, k: 0, n: 1}\n",
+        "- {arch: aarch64, runner: ubuntu-24.04-arm, host: aarch64-unknown-linux-gnu, k: 0, n: 1}\n",
+    ] {
+        assert!(shard.contains(leg), "the shard matrix holds the leg {leg}");
+    }
+    assert_eq!(
+        shard.matches("- {arch: ").count(),
+        2,
+        "one machine an architecture, whatever the pull request's size (larry#944)"
+    );
     assert!(
         shard.contains("runs-on: ${{ matrix.runner }}")
             && shard.contains("name: shard ${{ matrix.arch }} ${{ matrix.k }}/${{ matrix.n }}"),
