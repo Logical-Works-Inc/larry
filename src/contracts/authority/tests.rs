@@ -305,18 +305,9 @@ fn e71_a_security_epoch_only_ever_moves_forward() -> Result<(), &'static str> {
         .successor()
         .ok_or("initial epoch must have a successor")?;
     assert_eq!(next.value(), 1);
-    assert!(next.is_later_than(start));
-    assert!(!start.is_later_than(next));
-    assert!(
-        !start.is_later_than(start),
-        "an epoch is not later than itself"
-    );
-    // There is no decrement and no subtraction: the only movement the
-    // type offers goes up, which is what makes a rolled-back clock or a
-    // replayed old snapshot unable to restore withdrawn authority.
-    assert_eq!(start.later_of(next), next, "the later epoch wins");
-    assert_eq!(next.later_of(start), next, "and an older one never wins");
-    assert_eq!(next.later_of(next), next);
+    assert!(next > start, "a successor is later than its source");
+    let after = next.successor().ok_or("epoch must have a successor")?;
+    assert_eq!(after.value(), 2, "successors keep moving upward");
     Ok(())
 }
 
@@ -333,20 +324,6 @@ fn e71_epoch_exhaustion_is_typed_never_wrapped() {
         None,
         "a wrapped epoch would alias history"
     );
-    assert_eq!(last.later_of(SecurityEpoch::new(0)), last);
-}
-
-#[test]
-fn e71_a_replayed_older_epoch_is_absorbed_not_obeyed() {
-    // The authority source has advanced to 9. An attacker replays the
-    // device snapshot from generation 4. The fence's own value is the
-    // later of the two, so the replay changes nothing.
-    let current = SecurityEpoch::new(9);
-    let replayed = SecurityEpoch::new(4);
-    assert_eq!(current.later_of(replayed), current);
-    // And the direction that does matter: a genuine advance revokes.
-    let advance = SecurityEpoch::new(10);
-    assert!(current.later_of(advance).is_later_than(current));
 }
 
 // Source: the fixture's own contract (fixture.rs: "the assertion below

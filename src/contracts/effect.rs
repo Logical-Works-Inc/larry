@@ -15,8 +15,8 @@
 //!   permanent (`RequiresHuman`, `AlwaysCompensate`); for the others it stays open until a
 //!   status query or a bounded, declared retry resolves it, never a blind resend (E56).
 //!   Compensation under `AlwaysCompensate` is a new authorized effect.
-//! - **Terminal receipts are immutable.** Later evidence appends a [`SupersedingResolution`]
-//!   that references the original receipt's digest (Cell 04), not an in-place rewrite.
+//! - **Terminal receipts are immutable.** Later evidence cites the original receipt's digest
+//!   as an append, never as an in-place rewrite (Cell 04).
 
 use crate::contracts::authority::SecurityEpoch;
 use crate::contracts::decode::{DecodeError, same_digest};
@@ -381,11 +381,9 @@ struct TerminalReceiptFields {
 
 /// The immutable terminal record of one effect's disposition.
 ///
-/// Once constructed the receipt has no mutation API. Later evidence
-/// produces a [`SupersedingResolution`] through [`TerminalReceipt::supersede`],
-/// which reads the original and returns a new record that references it —
-/// the original receipt's disposition is never rewritten in place
-/// (Cell 04). A decode publishes it again and refuses a stored digest that
+/// Once constructed the receipt has no mutation API. Later evidence cites the
+/// original receipt's digest as an append, never rewriting the disposition in
+/// place (Cell 04). A decode publishes it again and refuses a stored digest that
 /// differs (larry#478).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(crate = "lgwks_std::json::serde")]
@@ -480,53 +478,6 @@ impl TerminalReceipt {
     #[must_use]
     pub const fn digest(&self) -> ContentDigest {
         self.0.digest
-    }
-
-    /// Appends a superseding resolution for later evidence.
-    ///
-    /// This is an append, not a rewrite: the original receipt is only
-    /// read, and the returned record cites its digest. A success is never
-    /// rewritten into a failure (or back) in place (Cell 04).
-    #[must_use]
-    pub fn supersede(&self, disposition: TerminalDisposition) -> SupersedingResolution {
-        SupersedingResolution {
-            supersedes: self.0.digest,
-            operation: self.0.operation,
-            disposition,
-        }
-    }
-}
-
-/// A resolution record appended after a terminal receipt, citing the
-/// receipt it supersedes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(crate = "lgwks_std::json::serde")]
-pub struct SupersedingResolution {
-    /// Original receipt identity; history is never overwritten.
-    supersedes: ContentDigest,
-    /// Operation for which later evidence was received.
-    operation: OperationId,
-    /// Disposition supported by the later evidence.
-    disposition: TerminalDisposition,
-}
-
-impl SupersedingResolution {
-    /// The digest of the receipt this resolution supersedes.
-    #[must_use]
-    pub const fn supersedes(&self) -> ContentDigest {
-        self.supersedes
-    }
-
-    /// The stable operation ID of the superseded receipt.
-    #[must_use]
-    pub const fn operation(&self) -> OperationId {
-        self.operation
-    }
-
-    /// The superseding disposition.
-    #[must_use]
-    pub const fn disposition(&self) -> TerminalDisposition {
-        self.disposition
     }
 }
 
@@ -668,21 +619,17 @@ mod tests {
     }
 
     #[test]
-    fn terminal_receipts_are_immutable_and_supersede_by_append() {
+    fn terminal_receipts_are_immutable_and_keep_their_digest() {
         let receipt =
             TerminalReceipt::publish(op(1), run(), tenant(), TerminalDisposition::Succeeded);
-        let original_digest = receipt.digest();
-        let resolution = receipt.supersede(TerminalDisposition::Failed);
-        // The original receipt is untouched: no in-place rewrite.
+        let again =
+            TerminalReceipt::publish(op(1), run(), tenant(), TerminalDisposition::Succeeded);
         assert_eq!(receipt.disposition(), TerminalDisposition::Succeeded);
-        assert_eq!(receipt.digest(), original_digest);
-        // The resolution cites exactly the record it supersedes.
-        assert_eq!(resolution.supersedes(), original_digest);
-        assert_eq!(resolution.operation(), op(1));
-        assert_eq!(resolution.disposition(), TerminalDisposition::Failed);
-        // Superseding twice chains references, not mutations.
-        let second = receipt.supersede(TerminalDisposition::Compensated);
-        assert_eq!(second.supersedes(), original_digest);
-        assert_eq!(receipt.disposition(), TerminalDisposition::Succeeded);
+        assert_eq!(
+            receipt.digest(),
+            again.digest(),
+            "the same fields make the same digest"
+        );
+        assert_eq!(receipt.operation(), op(1));
     }
 }

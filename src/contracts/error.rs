@@ -13,19 +13,15 @@ use std::time::SystemTime;
 
 use lgwks_macros::Error;
 use lgwks_std::id::ParseError as UuidParseError;
-use lgwks_std::random::EntropyError;
 
 use crate::contracts::authority::{BudgetUnit, Scope};
 use crate::contracts::ids::{CommandId, ContentDigest, OperationId, TenantId, WorkerId};
 use crate::contracts::state::{RunState, TransitionEvent};
 
-/// Why an identifier could not be produced or rehydrated.
+/// Why an identifier could not be rehydrated.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum IdError {
-    /// The OS entropy source refused to serve UUID generation.
-    #[error("OS entropy source failed: {0}")]
-    Entropy(#[from] EntropyError),
     /// The text was not a canonical RFC 4122 UUID.
     #[error("malformed identifier text: {0}")]
     Parse(#[from] UuidParseError),

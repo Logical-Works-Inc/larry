@@ -590,7 +590,7 @@ where
     // a host set above 1,024 runs writes a journal its own default projection
     // could not reopen (larry#212).
     let mut projection = P::with_capacity(settings.run_capacity);
-    projection.rebuild(&journal)?;
+    replay(&mut projection, &journal)?;
     // Admitted commands the journal holds no acceptance for are pending again,
     // in journal order (E28): the record says so, never the dead process.
     let pending = admission::recover(&journal)?;
