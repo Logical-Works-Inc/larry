@@ -3,7 +3,7 @@
 //! spread over the changed lines, the shard judges the mutants the plan listed, a tool that fails
 //! is never a plan of no mutants, and the plan, the matrix and the verdict agree on the machines.
 //!
-//! Source: a head commit is chosen by its author, so the run picks the sample (CWE-807), a failed tool
+//! Source: a head commit is chosen by its author, and a run is drawn again by a reopen, so the pull request picks the sample (CWE-807), a failed tool
 //! must fail the lane closed (ADR 0098), and a machine's limit must hold for the work it is given
 //! (CWE-400). The stand-in `cargo` and `git` live in `tests/support/plan_lane.rs`.
 
@@ -19,18 +19,18 @@ use std::path::{Path, PathBuf};
 
 use plan_lane::{
     Check, Draw, Lane, Tree, assert_spread, job, legs_of, lines_of, mutant_json, mutant_name,
-    number, planned, referenced, run_of, template,
+    number, planned, pull_of, referenced, template,
 };
 use temp_dir::TempDir;
 
-/// The run that measured this lane.
-const RUN: &str = "50870529070";
+/// The pull request that made this change.
+const PULL: &str = "1049";
 
-/// GitHub numbers each run. Story: a bot pushes 40 times an hour and every push must judge one
-/// evenly spread class of at most 6 mutants, name it in the outputs the shard job reads, and
-/// judge the same class on a rerun, which keeps its run's number.
+/// A red pull request is not drawn again until it passes. Story: its author reopens it and pushes
+/// empty commits, each a new run at a new head; every run must judge the one evenly spread class
+/// of at most 6 mutants the pull request had, and name it in the outputs the shard job reads.
 #[test]
-fn sim_a_push_judges_one_evenly_spread_class_of_at_most_six() -> Check {
+fn sim_a_pull_request_judges_one_spread_class_of_at_most_six_on_every_run() -> Check {
     let lane = Lane::read()?;
     let mut draw = Draw(0x0944);
     let bounds = [1_usize, 2, 5, 6, 7, 12, 13, 36, 37, 38];
@@ -39,10 +39,10 @@ fn sim_a_push_judges_one_evenly_spread_class_of_at_most_six() -> Check {
             Some(&bound) => bound,
             None => draw.below(400).saturating_add(1),
         };
-        let run = run_of(&mut draw);
-        let (tree, ran) = planned(&lane, count, &run)?;
+        let pull = pull_of(&mut draw);
+        let (tree, ran) = planned(&lane, count, &pull)?;
         let kept = tree.listed()?;
-        assert_spread(&kept, count, &run);
+        assert_spread(&kept, count, &pull);
         let of = count.div_ceil(6).max(1);
         let first = kept.first().copied().ok_or("the sample is empty")?;
         assert_eq!(
@@ -52,11 +52,20 @@ fn sim_a_push_judges_one_evenly_spread_class_of_at_most_six() -> Check {
                 "shards=1".to_owned(),
                 format!("sample={first}/{of}"),
             ],
-            "{count} at {run}: the outputs name the class the list holds"
+            "{count} at {pull}: the outputs name the class the list holds"
         );
-        for retry in 1..3 {
-            let again = tree.plan(&lane, Some(&run), "main")?;
-            assert_eq!(again.stdout, ran.stdout, "{retry}: one run, one log");
+        for retry in ["1", "2"] {
+            let redrawn = [
+                ("RUN_ID", retry),
+                ("GITHUB_RUN_ID", retry),
+                ("HEAD_SHA", retry),
+                ("GITHUB_SHA", retry),
+            ];
+            let again = tree.plan_with(&lane, Some(&pull), "main", &redrawn)?;
+            assert_eq!(
+                again.stdout, ran.stdout,
+                "{retry}: one pull request, one log"
+            );
             assert_eq!(
                 tree.listed()?,
                 kept,
@@ -67,32 +76,31 @@ fn sim_a_push_judges_one_evenly_spread_class_of_at_most_six() -> Check {
         assert_eq!(
             lines.len(),
             9,
-            "{run}: three plans wrote three outputs each: {lines:?}"
+            "{pull}: three plans wrote three outputs each: {lines:?}"
         );
         let distinct: BTreeSet<&String> = lines.iter().collect();
         assert_eq!(
             distinct.len(),
             3,
-            "{run}: a retry wrote another value: {lines:?}"
+            "{pull}: a retry wrote another value: {lines:?}"
         );
     }
     Ok(())
 }
 
-/// Every push draws a class. Story: a week of pushes to one pull request of 33 mutants (6
-/// classes): across 120 random runs every class is drawn often and together they judge every
-/// mutant, so a mutant the first push left out is judged by a later one and no class is starved.
+/// Every class is drawn. Story: 120 pull requests of 33 mutants (6 classes): across their numbers every class is drawn often and together they judge every
+/// mutant, so no place in a diff is one the lane never looks at.
 #[test]
-fn sim_pushes_over_a_week_judge_every_mutant_and_starve_no_class() -> Check {
+fn sim_many_pull_requests_judge_every_place_and_starve_no_class() -> Check {
     let lane = Lane::read()?;
     let mut draw = Draw(0x1944);
     let count = 33_usize;
     let mut drawn = vec![0_usize; count.div_ceil(6)];
     let mut judged = BTreeSet::new();
     for _ in 0..120 {
-        let run = run_of(&mut draw);
-        let kept = planned(&lane, count, &run)?.0.listed()?;
-        assert_spread(&kept, count, &run);
+        let pull = pull_of(&mut draw);
+        let kept = planned(&lane, count, &pull)?.0.listed()?;
+        assert_spread(&kept, count, &pull);
         if let Some(slot) = kept.first().and_then(|&first| drawn.get_mut(first)) {
             *slot = slot.saturating_add(1);
         }
@@ -101,7 +109,7 @@ fn sim_pushes_over_a_week_judge_every_mutant_and_starve_no_class() -> Check {
     assert_eq!(
         judged,
         (0..count).collect::<BTreeSet<usize>>(),
-        "the runs of a week judge every mutant, tally {drawn:?}"
+        "the pull requests judge every mutant, tally {drawn:?}"
     );
     assert!(
         drawn.iter().all(|&times| times >= 8),
@@ -118,10 +126,10 @@ fn sim_a_hundred_thousand_mutants_never_add_a_machine() -> Check {
     let lane = Lane::read()?;
     let mut draw = Draw(0x2944);
     for count in [100_usize, 1_000, 10_000, 100_000] {
-        let run = run_of(&mut draw);
-        let (tree, ran) = planned(&lane, count, &run)?;
+        let pull = pull_of(&mut draw);
+        let (tree, ran) = planned(&lane, count, &pull)?;
         let kept = tree.listed()?;
-        assert_spread(&kept, count, &run);
+        assert_spread(&kept, count, &pull);
         assert_eq!(tree.output("shards")?, "1", "{count} mutants are one shard");
         let said = format!(
             "mutants on the changed lines: {count}, judged: {}",
@@ -169,7 +177,7 @@ fn a_listing_that_fails_never_becomes_a_plan_of_no_mutants() -> Check {
         for &(name, body) in files {
             tree.put(name, body)?;
         }
-        let ran = tree.plan(&lane, Some(RUN), "main")?;
+        let ran = tree.plan(&lane, Some(PULL), "main")?;
         assert!(
             ran.code.is_some_and(|code| code != 0),
             "{story}: the plan step passed with {:?}",
@@ -189,13 +197,13 @@ fn a_listing_that_fails_never_becomes_a_plan_of_no_mutants() -> Check {
     Ok(())
 }
 
-/// The run number reaches the script as text. Story: one that is missing, empty, no number, or
+/// The pull request number reaches the script as text. Story: one that is missing, empty, no number, or
 /// shaped like a command (`$(...)`, a backtick, `a[$(...)]`, `;`) must stop the plan with
 /// nothing written and run nothing, so nothing but a number chooses a class.
 #[test]
-fn sim_a_run_that_is_no_number_picks_no_sample_and_runs_nothing() -> Check {
+fn sim_a_pull_request_that_is_no_number_picks_no_sample_and_runs_nothing() -> Check {
     let lane = Lane::read()?;
-    let runs: [Option<&str>; 11] = [
+    let pulls: [Option<&str>; 11] = [
         None,
         Some(""),
         Some("zz"),
@@ -208,23 +216,23 @@ fn sim_a_run_that_is_no_number_picks_no_sample_and_runs_nothing() -> Check {
         Some("1;touch PWNED"),
         Some("1 +touch"),
     ];
-    for run in runs {
+    for pull in pulls {
         let tree = Tree::new(30, "earlier=1\n")?;
-        let ran = tree.plan(&lane, run, "main")?;
+        let ran = tree.plan(&lane, pull, "main")?;
         assert!(
             ran.code.is_some_and(|code| code != 0),
-            "{run:?}: the plan step passed: {}",
+            "{pull:?}: the plan step passed: {}",
             ran.stdout
         );
         assert_eq!(
             tree.outputs()?,
             vec!["earlier=1".to_owned()],
-            "{run:?}: the plan wrote an output"
+            "{pull:?}: the plan wrote an output"
         );
         for place in ["PWNED", "work/PWNED"] {
             assert!(
                 !tree.dir.join(place).exists(),
-                "{run:?}: a command ran and made {place}"
+                "{pull:?}: a command ran and made {place}"
             );
         }
     }
@@ -232,7 +240,7 @@ fn sim_a_run_that_is_no_number_picks_no_sample_and_runs_nothing() -> Check {
 }
 
 /// The shard job gets the plan's sample through one output. Story: the plan and the shard are two
-/// jobs on two machines; whatever the pull request's size or run, the mutants the shard runs
+/// jobs on two machines; whatever the pull request's size or number, the mutants the shard runs
 /// are exactly the mutants the plan listed for the verdict to hold it to, in order.
 #[test]
 fn sim_the_shard_judges_exactly_the_mutants_the_plan_listed() -> Check {
@@ -240,8 +248,8 @@ fn sim_the_shard_judges_exactly_the_mutants_the_plan_listed() -> Check {
     let mut draw = Draw(0x3944);
     for _ in 0..16 {
         let count = draw.below(300).saturating_add(1);
-        let run = run_of(&mut draw);
-        let tree = planned(&lane, count, &run)?.0;
+        let pull = pull_of(&mut draw);
+        let tree = planned(&lane, count, &pull)?.0;
         let listed: Vec<String> = tree.listed()?.into_iter().map(mutant_name).collect();
         let sample = tree.output("sample")?;
         let shard = tree.shard(&lane)?;
@@ -255,7 +263,7 @@ fn sim_the_shard_judges_exactly_the_mutants_the_plan_listed() -> Check {
         assert_eq!(
             tree.get("ran")?,
             lines_of(&listed),
-            "{count} mutants at {run}, sample {sample}: the shard ran other mutants than listed"
+            "{count} mutants at {pull}, sample {sample}: the shard ran other mutants than listed"
         );
         let call = tree.last_call()?;
         for flag in [
@@ -292,7 +300,7 @@ fn a_plan_that_cannot_write_its_outputs_fails() -> Check {
     let target = folder.to_string_lossy().into_owned();
     let ran = tree.plan_with(
         &lane,
-        Some(RUN),
+        Some(PULL),
         "main",
         &[("GITHUB_OUTPUT", target.as_str())],
     )?;
@@ -305,7 +313,7 @@ fn a_plan_that_cannot_write_its_outputs_fails() -> Check {
     let target = gone.to_string_lossy().into_owned();
     let ran = tree.plan_with(
         &lane,
-        Some(RUN),
+        Some(PULL),
         "main",
         &[("GITHUB_OUTPUT", target.as_str())],
     )?;
@@ -402,10 +410,14 @@ fn a_shard_whose_mutants_all_hang_ends_before_its_machine_is_cut() -> Check {
         .find_map(|value| value.parse::<usize>().ok())
         .ok_or("the shard has no --timeout")?;
     let capacity = number(&text, "MUTANTS_SHARD_CAPACITY")?;
-    let worst = capacity.saturating_mul(each);
+    // Runs 50867255685 and 50870529070: the slowest first build and the slowest later one.
+    let builds = 172_usize
+        .saturating_mul(capacity.saturating_sub(1))
+        .saturating_add(476);
+    let worst = capacity.saturating_mul(each).saturating_add(builds);
     assert!(
         minutes.saturating_mul(60) >= worst,
-        "{capacity} mutants of {each} s each take {worst} s when all hang, past the {minutes} minutes the machine has"
+        "{capacity} mutants of {each} s each take {worst} s with their builds when all hang, past the {minutes} minutes the machine has"
     );
     Ok(())
 }
@@ -471,8 +483,8 @@ fn the_plan_the_matrix_and_the_verdict_agree_on_every_sample_size() -> Check {
     let block = job(&lane.text, "shard")?;
     let mut draw = Draw(0x4944);
     for count in [0_usize, 1, 2, 7, 8, 9, 89, 300] {
-        let run = run_of(&mut draw);
-        let tree = planned(&lane, count, &run)?.0;
+        let pull = pull_of(&mut draw);
+        let tree = planned(&lane, count, &pull)?.0;
         let kept = if count == 0 {
             Vec::new()
         } else {
@@ -489,16 +501,16 @@ fn the_plan_the_matrix_and_the_verdict_agree_on_every_sample_size() -> Check {
         ];
         let mut report = Vec::new();
         let passed = lgwks_larry::mutants::run(&args, &mut report)
-            .map_err(|cause| format!("{count} mutants at {run}: {cause}"))?;
+            .map_err(|cause| format!("{count} mutants at {pull}: {cause}"))?;
         let report = String::from_utf8_lossy(&report).into_owned();
-        assert!(passed, "{count} mutants at {run}: {report}");
+        assert!(passed, "{count} mutants at {pull}: {report}");
         let said = format!(
             "planned {} mutants in {shards} shard(s) on each of 2 architectures",
             kept.len()
         );
         assert!(
             report.contains(&said),
-            "{count} mutants at {run}: the verdict counts other machines than the plan: {report}"
+            "{count} mutants at {pull}: the verdict counts other machines than the plan: {report}"
         );
     }
     Ok(())
@@ -526,7 +538,7 @@ fn every_output_a_job_reads_is_one_the_plan_step_writes() -> Check {
         })
         .collect();
     assert!(!declared.is_empty(), "the plan job declares no outputs");
-    let tree = planned(&lane, 12, RUN)?.0;
+    let tree = planned(&lane, 12, PULL)?.0;
     for &(key, step_key) in &declared {
         assert_eq!(
             key, step_key,
@@ -559,11 +571,11 @@ fn the_plan_step_leaves_exactly_what_its_readers_need() -> Check {
     let diff = "diff --git a/src/m.rs b/src/m.rs\n+changed\n";
     tree.put("git_out", diff)?;
     let base = "feat/a b$(touch PWNED1)`touch PWNED2`;touch PWNED3";
-    let ran = tree.plan(&lane, Some(RUN), base)?;
+    let ran = tree.plan(&lane, Some(PULL), base)?;
     assert_eq!(ran.code, Some(0), "the plan step: {}", ran.stderr);
     assert_eq!(ran.stderr, "", "the plan step printed to standard error");
     let kept = tree.listed()?;
-    assert_spread(&kept, 17, RUN);
+    assert_spread(&kept, 17, PULL);
     let first = kept.first().copied().ok_or("the sample is empty")?;
     assert_eq!(
         tree.outputs()?,

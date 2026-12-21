@@ -289,6 +289,12 @@ fn the_mutants_lane_caps_its_shards_and_bounds_each_one() -> Check {
         plan.contains("MUTANTS_FLOOR: 60") && plan.contains("MUTANTS_PER_SHARD: 6\n"),
         "the lane publishes the floor and the shard size the verdict reads from main"
     );
+    assert!(
+        plan.contains("PR: ${{ github.event.pull_request.number }}\n")
+            && !plan.contains("github.run_id")
+            && !plan.contains("head.sha"),
+        "the pull request picks the sample: a reopen or an empty commit never draws another (larry#944)"
+    );
     // Run 48110554624: 202 s of build a mutant with incremental off; run 48235918: 11 to 21 s on.
     let (_, run) = shard
         .split_once("- name: Run this shard\n")

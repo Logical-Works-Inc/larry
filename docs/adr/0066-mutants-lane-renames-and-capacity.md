@@ -26,11 +26,12 @@ build and 6 s of tests for each mutant, 0 missed and none judged apart.
   the package's build once, then 26 to 172 s a mutant. Measured on the same pull request: 26.5 job
   minutes on 10 mutants (run 50867255685), 28.6 on 7 on slower machines (run 50870529070).
 - A plan with more is judged on every n-th mutant, `n = ceil(count / 6)`, so each changed file is
-  sampled in proportion. The run picks the start, never
-  the head commit, which its author could choose to miss a gap. No pull request is refused for its size.
-- The cost: a gap in the tests on lines outside the sample can pass this lane. The next push
-  judges other lines.
-- Reverse this if a defect reaches main on changed lines the sample left out, or if a machine is cut
+  sampled in proportion. The pull request's number picks
+  the start, so a rerun, a reopen or an empty commit never draws an easier sample. No pull request is refused for its size.
+- The cost: a gap in the tests on lines outside the sample can pass this lane. A sample
+  with no viable mutant fails, though viable ones may lie outside it.
+- Reverse this if a defect reaches main on changed lines the sample left out, if samples with no
+  viable mutant hold up more than 1 pull request in 50, or if a machine is cut
   at its 55-minute limit, which outlasts six mutants that all hang.
 
 The `-M` diff below stands. The rest records the sizing this replaced.
@@ -68,7 +69,7 @@ about 10 s, and every shard that held 4 or more mutants was cut at the timeout.
 - A PR near the cap queues up to 96 hosted shards. The wall time grows with the org's job
   concurrency. ESTIMATE, not measured: about 25 minutes at 20 concurrent jobs.
 - `tests/ci_fallback_job.rs` holds the `-M` diff and the bounds; `tests/mutants_plan_adversary_journey.rs`
-  (`sim_a_push_judges_one_evenly_spread_class_of_at_most_six`) runs the plan step.
+  (`sim_a_pull_request_judges_one_spread_class_of_at_most_six_on_every_run`) runs the plan step.
 
 ## Rejected
 

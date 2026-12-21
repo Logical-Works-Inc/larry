@@ -120,8 +120,8 @@ impl Draw {
     }
 }
 
-/// A run's number as GitHub gives it: 1 to 18 digits.
-pub(crate) fn run_of(draw: &mut Draw) -> String {
+/// A pull request's number as GitHub gives it, of 1 to 18 digits.
+pub(crate) fn pull_of(draw: &mut Draw) -> String {
     let digits = draw.below(18).saturating_add(1);
     let text: String = (0..digits).map(|_| draw.below(10).to_string()).collect();
     text
@@ -355,16 +355,16 @@ impl Tree {
         })
     }
 
-    /// The plan step for a pull request into `base` in the run `run` (no `RUN_ID` at all when none).
-    pub(crate) fn plan(&self, lane: &Lane, run: Option<&str>, base: &str) -> Check<Ran> {
-        self.plan_with(lane, run, base, &[])
+    /// The plan step for a pull request into `base` numbered `pull` (no `PR` at all when none).
+    pub(crate) fn plan(&self, lane: &Lane, pull: Option<&str>, base: &str) -> Check<Ran> {
+        self.plan_with(lane, pull, base, &[])
     }
 
     /// [`Tree::plan`] with `extra` set last, so it replaces what the runner would set.
     pub(crate) fn plan_with(
         &self,
         lane: &Lane,
-        run: Option<&str>,
+        pull: Option<&str>,
         base: &str,
         extra: &[(&str, &str)],
     ) -> Check<Ran> {
@@ -374,8 +374,8 @@ impl Tree {
             .map(|pair| (pair.0.as_str(), pair.1.as_str()))
             .collect();
         envs.push(("BASE_REF", base));
-        if let Some(number) = run {
-            envs.push(("RUN_ID", number));
+        if let Some(number) = pull {
+            envs.push(("PR", number));
         }
         envs.extend_from_slice(extra);
         self.run(&lane.plan, &envs)
@@ -458,12 +458,12 @@ impl Tree {
     }
 }
 
-/// A tree that lists `count` mutants and the plan step of the run `run` into `main`, which must pass.
-pub(crate) fn planned(lane: &Lane, count: usize, run: &str) -> Check<(Tree, Ran)> {
+/// A tree that lists `count` mutants and the plan step of pull request `pull` into `main`, which must pass.
+pub(crate) fn planned(lane: &Lane, count: usize, pull: &str) -> Check<(Tree, Ran)> {
     let tree = Tree::new(count, "")?;
-    let ran = tree.plan(lane, Some(run), "main")?;
+    let ran = tree.plan(lane, Some(pull), "main")?;
     if ran.code != Some(0) {
-        return Err(format!("{count} mutants in {run}: {} {}", ran.stdout, ran.stderr).into());
+        return Err(format!("{count} mutants in {pull}: {} {}", ran.stdout, ran.stderr).into());
     }
     Ok((tree, ran))
 }
