@@ -23,7 +23,7 @@ fn root() -> &'static Path {
 }
 
 /// The text of `relative` under the repository root.
-fn read(relative: &str) -> Check<String> {
+pub(crate) fn read(relative: &str) -> Check<String> {
     Ok(fs::read_to_string(root().join(relative))?)
 }
 
@@ -60,7 +60,7 @@ fn selects(alternative: &str, path: &str) -> bool {
 }
 
 /// The lines of one job of a workflow: from its `  key:` header to the next job's header.
-fn job_lines(text: &str, key: &str) -> Vec<String> {
+pub(crate) fn job_lines(text: &str, key: &str) -> Vec<String> {
     let header = format!("  {key}:");
     let mut inside = false;
     let mut body = Vec::new();
@@ -481,13 +481,13 @@ pub(crate) fn only_the_known_workflows_run_tests_and_the_gate_workflows_build_on
     assert_eq!(
         running,
         ["e2e-journey-macos", "test"],
-        "ci.yml builds the suite once for Linux, in `test`, and once for the Seatbelt path on macOS"
+        "ci.yml builds the suite for Linux only in `test`, and once for the Seatbelt path on macOS"
     );
     assert!(
         job_lines(&ci, "test")
             .iter()
-            .any(|line| line.trim() == "name: test and simulation"),
-        "the one Linux build runs every sim_ simulation sim.yml ran, and its check says so"
+            .any(|line| line.trim() == "name: test and simulation (${{ matrix.part }})"),
+        "the Linux job runs every sim_ simulation sim.yml ran, and its check says so"
     );
     Ok(())
 }
