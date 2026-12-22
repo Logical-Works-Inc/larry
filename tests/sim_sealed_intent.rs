@@ -18,10 +18,21 @@ const EXAMPLE: &str = "effect::EffectIntent (line ";
 /// `--workspace` makes cargo unify features as `cargo nextest run --workspace` does, so
 /// every library the suite built is fresh. With this crate alone, cargo rebuilt 12 crates
 /// under its own feature set: 31 s on toronto, and the suite's last test on Oracle (larry#415).
+///
+/// The runner describes this package to its tests in `CARGO_PKG_*` and `CARGO_MANIFEST_*`.
+/// `ring`'s build script reruns when those change, so a cargo that inherits them rebuilds every
+/// crate from `ring` to this one: 117 to 151 s of the hosted suite (larry#1059).
 #[test]
 fn a_holder_cannot_re_tenant_an_intent() -> Outcome {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let ran = Command::new(env!("CARGO"))
+    let mut nested = Command::new(env!("CARGO"));
+    for (name, _) in std::env::vars_os() {
+        let told = name.to_string_lossy();
+        if told.starts_with("CARGO_PKG_") || told.starts_with("CARGO_MANIFEST_") {
+            nested.env_remove(&name);
+        }
+    }
+    let ran = nested
         .args([
             "test",
             "--doc",
@@ -35,6 +46,10 @@ fn a_holder_cannot_re_tenant_an_intent() -> Outcome {
     let told = String::from_utf8_lossy(&ran.stdout);
     let why = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "the examples failed:\n{told}\n{why}");
+    assert!(
+        !why.contains("Compiling "),
+        "the nested cargo rebuilt what the suite had built:\n{why}"
+    );
 
     let (refused, built): (Vec<&str>, Vec<&str>) = told
         .lines()
