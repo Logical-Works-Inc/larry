@@ -323,7 +323,7 @@ fn unaccounted(declared: &BTreeMap<String, Tally>, counts: &BTreeMap<&str, usize
     broken
 }
 
-/// The ledger refuses each way a listed copy stands in for a lost test, and passes an honest tree.
+/// The ledger refuses each way a listed copy stands in for a lost test, and passes a whole tree.
 pub(crate) fn the_ledger_refuses_a_stand_in_for_a_lost_test() {
     let tally = |ungated: &[&str], gated: &[&str]| Tally {
         ungated: ungated.iter().map(|file| (*file).to_owned()).collect(),
