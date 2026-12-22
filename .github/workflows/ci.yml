@@ -64,18 +64,27 @@ jobs:
       - run: cargo clippy --locked --features rerank --lib --tests -- -D warnings
 
   # The test half of the old `rust` lane: the workspace suite AGENTS.md
-  # declares and `cargo local-ci` runs (larry#154).
+  # declares (larry#154), its targets split across two runners. Compiling larry
+  # is most of the job, and each runner compiles only the targets it runs; one
+  # runner took 373 s on main (larry#1059).
   test:
-    name: test and simulation
+    name: test and simulation (${{ matrix.part }})
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","macOS","ARM64"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: units, targets: --lib --bins}
+          - {part: it, targets: --test it --test repository_gates}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.100.1
       # Its own key, saved only from main (larry#307), so a cold clippy build in
-      # the lint job never evicts the compiled test lane.
+      # the lint job never evicts the compiled test lane. Both runners share it:
+      # it holds the dependencies, which are the same for each half.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           shared-key: test-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
@@ -94,9 +103,9 @@ jobs:
         with:
           tool: nextest@0.9.152
       - if: ${{ !github.event.repository.private && steps.nextest.outcome == 'success' }}
-        run: cargo nextest run --workspace --locked
+        run: cargo nextest run --workspace --locked ${{ matrix.targets }}
       - if: ${{ github.event.repository.private || steps.nextest.outcome != 'success' }}
-        run: cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --workspace --locked
+        run: cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --workspace --locked ${{ matrix.targets }}
 
   # The whole lockfile is scanned on every pull request (larry#339): an
   # advisory in a crate only the lock carries (`heapless` through the estate's

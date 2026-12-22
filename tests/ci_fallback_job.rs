@@ -118,13 +118,13 @@ fn every_hosted_lane_runs_its_tests_even_when_the_nextest_install_hangs() -> Che
             "the macOS journeys run from the one binary, with or without nextest: {line}"
         );
     }
-    // The test lane hung in the same download on PR #165's second run. Its
-    // nextest line is the one every local gate run uses.
+    // The test lane hung in the same download on PR #165's second run. Its nextest line is the
+    // one every local gate run uses, narrowed to the runner's half of the targets (larry#1059).
     assert_lane(
         &ci,
         "test",
-        "cargo nextest run --workspace --locked",
-        "cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --workspace --locked",
+        "cargo nextest run --workspace --locked ${{ matrix.targets }}",
+        "cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --workspace --locked ${{ matrix.targets }}",
     )?;
     Ok(())
 }

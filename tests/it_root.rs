@@ -11,9 +11,12 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use lgwks_std::json::{self, Value};
 
 use crate::rust_files::rust_files;
-use crate::workflow_promises::listing;
+use crate::workflow_promises::{job_lines, listing, read};
 
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -128,6 +131,88 @@ fn the_manifest_builds_exactly_the_two_test_targets() -> TestResult {
             "the test target `{target}` is at tests/{target}.rs"
         );
     }
+    Ok(())
+}
+
+/// The flags that make nextest build and run one target cargo reports, `--test it` for the suite.
+fn selector(target: &Value) -> Result<String, Box<dyn Error>> {
+    let name = target
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("no name")?;
+    let kind = target
+        .get("kind")
+        .and_then(|kinds| kinds.get(0))
+        .and_then(Value::as_str)
+        .ok_or("no kind")?;
+    match kind {
+        "lib" => Ok("--lib".to_owned()),
+        "bin" => Ok("--bins".to_owned()),
+        "test" => Ok(format!("--test {name}")),
+        other => Err(format!("no runner is known for the {other} target {name}").into()),
+    }
+}
+
+/// The flags of a `targets:` value, each `--test` joined to the name after it.
+fn flags(targets: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for word in targets.split_whitespace() {
+        match found.last_mut().filter(|last| *last == "--test") {
+            Some(last) => {
+                last.push(' ');
+                last.push_str(word);
+            }
+            None => found.push(word.to_owned()),
+        }
+    }
+    found
+}
+
+/// The `test` job's two runners split the suite by target (larry#1059). A target neither names is
+/// never built and its tests never run, on a green check; one both name is paid for twice. Cargo
+/// says which targets exist, so a new one fails here until a runner takes it.
+#[test]
+fn the_two_runners_run_every_target_exactly_once() -> TestResult {
+    let output = Command::new(env!("CARGO"))
+        .args(["metadata", "--no-deps", "--locked", "--format-version", "1"])
+        .arg("--manifest-path")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+        .output()?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+    }
+    let metadata: Value = json::from_slice(&output.stdout)?;
+    let mut owed = BTreeSet::new();
+    for package in metadata
+        .get("packages")
+        .and_then(Value::as_array)
+        .ok_or("cargo lists no packages")?
+    {
+        for target in package
+            .get("targets")
+            .and_then(Value::as_array)
+            .ok_or("a package lists no targets")?
+        {
+            owed.insert(selector(target)?);
+        }
+    }
+    let job = job_lines(&read(".github/workflows/ci.yml")?, "test");
+    let mut run: Vec<String> = job
+        .iter()
+        .filter_map(|line| line.trim().strip_prefix("- {part: "))
+        .filter_map(|leg| leg.strip_suffix('}')?.split_once(", targets: "))
+        .flat_map(|(_, targets)| flags(targets))
+        .collect();
+    run.sort();
+    assert_eq!(
+        run,
+        owed.into_iter().collect::<Vec<String>>(),
+        "the runners of `test` together select each of cargo's targets once"
+    );
+    assert!(
+        job.iter().any(|line| line.trim() == "fail-fast: false"),
+        "a failure on one runner never hides what the other would have found"
+    );
     Ok(())
 }
 
