@@ -5,7 +5,8 @@ description: The index of the runtime rules; each organ's rules are one part und
 resource: /INVARIANTS.md
 tags: [larry, invariants]
 generated: {by: claude-code, at: 2026-12-02}
-verified: {by: claude-code, method: rules moved to docs/invariants/ word for word, larry#871}
+verified: none
+reviewed: {by: claude-code, method: rules moved to docs/invariants/ word for word, larry#871 and larry#1054}
 status: public-alpha
 stale_after: 2026-12-16
 sources: [/AGENTS.md, larry#871]
@@ -31,3 +32,6 @@ needs more continues on nested lines under its first. A new rule goes into its o
 - [Product, part 1 of 2](/docs/invariants/08-product-1.md)
 - [Product, part 2 of 2](/docs/invariants/09-product-2.md)
 - [Build](/docs/invariants/10-build.md)
+- [Executor, part 1 of 3](/docs/invariants/11-executor-1.md)
+- [Executor, part 2 of 3](/docs/invariants/12-executor-2.md)
+- [Executor, part 3 of 3](/docs/invariants/13-executor-3.md)

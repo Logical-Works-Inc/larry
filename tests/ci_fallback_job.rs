@@ -110,8 +110,8 @@ fn every_hosted_lane_runs_its_tests_even_when_the_nextest_install_hangs() -> Che
     let ci = workflow("ci.yml")?;
     let mac = job(&ci, "e2e-journey-macos")?;
     for line in [
-        "if: ${{ steps.nextest.outcome == 'success' }}\n        run: cargo nextest run --locked -p lgwks_larry -E 'test(/^e2e_journey::/)'",
-        "if: ${{ steps.nextest.outcome != 'success' }}\n        run: cargo test --locked -p lgwks_larry --test it e2e_journey::",
+        "if: ${{ steps.nextest.outcome == 'success' }}\n        run: cargo nextest run --locked -p lgwks_larry --test it -E 'test(/^e2e_journey::/)'",
+        "if: ${{ steps.nextest.outcome != 'success' }}\n        run: cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --locked -p lgwks_larry --test it -E 'test(/^e2e_journey::/)'",
     ] {
         assert!(
             mac.contains(line),
@@ -124,7 +124,7 @@ fn every_hosted_lane_runs_its_tests_even_when_the_nextest_install_hangs() -> Che
         &ci,
         "test",
         "cargo nextest run --workspace --locked",
-        "cargo test --workspace --all-targets --locked",
+        "cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --workspace --locked",
     )?;
     Ok(())
 }
@@ -516,6 +516,7 @@ fn every_hosted_lane_pins_the_nextest_it_installs() -> Check {
 
 #[test]
 fn the_advisory_job_checks_the_lockfile_on_every_pull_request() -> Check {
+    crate::workflow_promises::the_advisory_checker_is_a_pinned_prebuilt_release_never_a_source_build()?;
     let text = workflow("ci.yml")?;
     assert!(
         text.contains("on:\n  push:\n    branches: [main]\n  pull_request:\n"),
@@ -523,8 +524,7 @@ fn the_advisory_job_checks_the_lockfile_on_every_pull_request() -> Check {
     );
     let job = job(&text, "advisories")?;
     assert!(
-        job.contains("tool: cargo-deny@0.22.0")
-            && job.contains("cargo deny check advisories"),
+        job.contains("tool: cargo-deny@0.22.0") && job.contains("cargo deny check advisories"),
         "the job installs the pinned checker and scans every advisory (larry#339)"
     );
     let deny = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("deny.toml"))?;

@@ -79,21 +79,23 @@ jobs:
         with:
           shared-key: test-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Hosted legs install nextest; the self-hosted leg keeps `cargo test` so
-      # a job never installs tools into the shared machine.
-      # The install is bounded and may fail; without nextest the same lane runs
-      # under cargo test (PR #165: a hung download ate a whole job).
+      # Every leg runs the suite under nextest, one process per test: the suite
+      # is one binary (larry#1054), and `cargo test` would run its tests as
+      # threads of one process, which share a working directory, a resident set
+      # and every fork's open locks. The prebuilt install is bounded and may fail
+      # (PR #165: a hung download ate a whole job); then, and on the self-hosted
+      # leg, nextest builds from source into target/, never into the machine.
       - if: ${{ !github.event.repository.private }}
         id: nextest
         continue-on-error: true
         timeout-minutes: 3
-        uses: taiki-e/install-action@379230e3202a8992f107d2a2dca15562c37d67bf
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: nextest@0.9.152
       - if: ${{ !github.event.repository.private && steps.nextest.outcome == 'success' }}
         run: cargo nextest run --workspace --locked
       - if: ${{ github.event.repository.private || steps.nextest.outcome != 'success' }}
-        run: cargo test --workspace --all-targets --locked
+        run: cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --workspace --locked
 
   # The whole lockfile is scanned on every pull request (larry#339): an
   # advisory in a crate only the lock carries (`heapless` through the estate's
@@ -113,9 +115,10 @@ jobs:
       # gate (`deny.toml` holds the policy). The prebuilt release, never a
       # source build: compiling it was 98 s of the job's 137 s (larry#945).
       - name: Install cargo-deny
-        uses: taiki-e/install-action@379230e3202a8992f107d2a2dca15562c37d67bf
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-deny@0.22.0
+          fallback: none
       - run: cargo deny check advisories
 
   # The PTY journeys on macOS (larry#245, ADR 0048). The test job runs them on
@@ -140,13 +143,13 @@ jobs:
       - id: nextest
         continue-on-error: true
         timeout-minutes: 3
-        uses: taiki-e/install-action@379230e3202a8992f107d2a2dca15562c37d67bf
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: nextest@0.9.152
       - if: ${{ steps.nextest.outcome == 'success' }}
-        run: cargo nextest run --locked -p lgwks_larry -E 'test(/^e2e_journey::/)'
+        run: cargo nextest run --locked -p lgwks_larry --test it -E 'test(/^e2e_journey::/)'
       - if: ${{ steps.nextest.outcome != 'success' }}
-        run: cargo test --locked -p lgwks_larry --test it e2e_journey::
+        run: cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --locked -p lgwks_larry --test it -E 'test(/^e2e_journey::/)'
       # The probes print p50/p95/p99 and peak RSS; a passing test's output is
       # captured, so they run again uncaptured for the log (same build).
       - name: Print the journey probes

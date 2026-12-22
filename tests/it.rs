@@ -124,6 +124,7 @@ mod mutants_plan_adversary_journey;
 mod mutants_source_journey;
 mod mutants_verdict_journey;
 mod nextest_priority;
+mod one_binary_promises;
 mod open_work_cost;
 #[path = "support/plan_lane.rs"]
 mod plan_lane;
@@ -211,4 +212,5 @@ mod tenant_keys_journey;
 mod tick_refusals;
 #[path = "support/wide_lane.rs"]
 mod wide_lane;
+mod workflow_promises;
 mod workspace;
