@@ -4,14 +4,60 @@
 //! section 7.3.3 (a plain scalar may not end in a `:` indicator), nextest's filterset reference
 //! and `taiki-e/install-action`'s manifest fallback. Requirement: every workflow loads, each
 //! test lane selects the tests it names under whichever runner it gets, no second lane builds the
-//! suite again, and the advisory checker is the pinned release or the job fails. The binary-side
-//! promises are in `tests/one_binary_promises.rs`.
+//! suite again, and the advisory checker is the pinned release or the job fails. That the binary
+//! holds every test file is `tests/it_root.rs`.
 
+use std::error::Error;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use crate::one_binary_promises::{Check, listing, read, root, selects};
 use crate::rng::Rng;
+
+/// What every check returns.
+pub(crate) type Check<T = ()> = Result<T, Box<dyn Error>>;
+
+/// The repository root.
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The text of `relative` under the repository root.
+fn read(relative: &str) -> Check<String> {
+    Ok(fs::read_to_string(root().join(relative))?)
+}
+
+/// The tests this very binary lists, as libtest prints them, with `extra` flags after `--list`.
+pub(crate) fn listing(extra: &[&str]) -> Check<Vec<String>> {
+    let output = Command::new(std::env::current_exe()?)
+        .args(["--list", "--format", "terse"])
+        .args(extra)
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "the test binary refused --list: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    let text = String::from_utf8(output.stdout)?;
+    Ok(text
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Whether a literal filter alternative, anchored or not, selects `path`.
+fn selects(alternative: &str, path: &str) -> bool {
+    let literal = alternative.trim_start_matches('^').trim_end_matches('$');
+    match (alternative.starts_with('^'), alternative.ends_with('$')) {
+        (true, true) => path == literal,
+        (true, false) => path.starts_with(literal),
+        (false, true) => path.ends_with(literal),
+        (false, false) => path.contains(literal),
+    }
+}
 
 /// The lines of one job of a workflow: from its `  key:` header to the next job's header.
 fn job_lines(text: &str, key: &str) -> Vec<String> {
@@ -587,11 +633,34 @@ fn the_macos_lane_builds_and_runs_only_the_journeys_of_the_one_binary() -> Check
     Ok(())
 }
 
+/// `cargo test` runs the one binary's tests as threads of one process, which share a working
+/// directory, an environment and every fork's open `flock`: journal sims were refused
+/// `Durable(Locked)` on paths no other test owns. Every step that runs tests of `it` uses nextest;
+/// the one `cargo test` over `it` prints the journey probes, one thread, after nextest passed them.
+fn no_workflow_runs_the_one_binary_as_threads_of_one_process() -> Check {
+    let mut threaded = Vec::new();
+    for (name, text) in workflow_files()? {
+        let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        for command in cargo_commands(&lines) {
+            let gates = command.contains("--test repository_gates");
+            let probes = command.contains("--test-threads 1") && command.contains("--test it ");
+            if command.contains("cargo test") && !gates && !probes {
+                threaded.push(format!("{name}: {command}"));
+            }
+        }
+    }
+    assert!(
+        threaded.is_empty(),
+        "these run tests of the one binary as threads of one process: {threaded:#?}"
+    );
+    Ok(())
+}
+
 /// Only `ci.yml` runs the suite, under nextest, one process per test, and the gate workflows build
 /// only the gates: the checks below, each with its own story.
 #[test]
 fn the_suite_runs_once_each_test_in_its_own_process() -> Check {
     only_the_known_workflows_run_tests_and_the_gate_workflows_build_only_the_gates()?;
-    crate::one_binary_promises::no_workflow_runs_the_one_binary_as_threads_of_one_process()?;
+    no_workflow_runs_the_one_binary_as_threads_of_one_process()?;
     Ok(())
 }
