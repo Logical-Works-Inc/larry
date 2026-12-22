@@ -81,15 +81,71 @@ struct Declared {
     gated: bool,
 }
 
-/// Every `#[test]` function in `text`, with the attributes around it read for a `cfg`.
-fn declared_tests(text: &str, file: &str) -> Vec<Declared> {
-    const LEGITIMATE: [&str; 5] = [
-        "feature = ",
-        "target_os",
-        "target_family",
+/// The feature names the manifest declares under `[features]`.
+fn declared_features(manifest: &str) -> Vec<String> {
+    manifest
+        .lines()
+        .skip_while(|line| line.trim() != "[features]")
+        .skip(1)
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .filter_map(|line| line.split_once('=').map(|(key, _)| key.trim()))
+        .filter(|key| !key.is_empty() && !key.starts_with('#'))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether `predicate` names a feature the manifest declares.
+fn declared_feature(predicate: &str, features: &[String]) -> bool {
+    predicate
+        .strip_prefix("feature = \"")
+        .and_then(|rest| rest.strip_suffix('"'))
+        .is_some_and(|name| features.iter().any(|feature| feature == name))
+}
+
+/// Whether one `cfg` predicate keeps a test in a build the suite runs: a unix platform CI runs
+/// on, or a declared feature on or off. Fail closed: `any(`, `all(`, `not(` of a platform and
+/// every other spelling count as switching the test off (risk review on larry#1055).
+fn builds_somewhere(predicate: &str, features: &[String]) -> bool {
+    const PLATFORMS: [&str; 4] = [
         "unix",
-        "windows",
+        "target_family = \"unix\"",
+        "target_os = \"linux\"",
+        "target_os = \"macos\"",
     ];
+    match predicate
+        .strip_prefix("not(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        Some(negated) => declared_feature(negated, features),
+        None => PLATFORMS.contains(&predicate) || declared_feature(predicate, features),
+    }
+}
+
+/// A test is gated only when it carries a `cfg` and every attribute line that mentions `cfg`,
+/// `cfg_attr` and the lines of a split attribute included, is one whole `#[cfg(P)]` that builds.
+fn gated_by(attributes: &[&str], features: &[String]) -> bool {
+    let cfgs: Vec<&str> = attributes
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| !line.starts_with("//") && line.contains("cfg"))
+        .collect();
+    !cfgs.is_empty()
+        && cfgs.iter().all(|line| {
+            line.strip_prefix("#[cfg(")
+                .and_then(|rest| rest.strip_suffix(")]"))
+                .is_some_and(|predicate| builds_somewhere(predicate, features))
+        })
+}
+
+/// Whether `line` can sit inside the run of attributes and comments around a test: an item
+/// ends at a blank line or a code line closed by `}`, `;` or `{`.
+fn among_attributes(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("//") || !trimmed.is_empty() && !trimmed.ends_with(['}', ';', '{'])
+}
+
+/// Every `#[test]` function in `text`, with the attributes around it read for a `cfg`.
+fn declared_tests(text: &str, file: &str, features: &[String]) -> Vec<Declared> {
     let lines: Vec<&str> = text.lines().collect();
     let mut found = Vec::new();
     for (position, line) in lines.iter().enumerate() {
@@ -100,18 +156,23 @@ fn declared_tests(text: &str, file: &str) -> Vec<Declared> {
             .iter()
             .take(position)
             .rev()
-            .take_while(|before| before.trim_start().starts_with("#["))
+            .take_while(|before| among_attributes(before))
             .copied()
             .collect();
         let mut signature = None;
         for after in lines.iter().skip(position.saturating_add(1)) {
             let trimmed = after.trim_start();
-            if trimmed.starts_with("#[") {
-                attributes.push(after);
-            } else if !trimmed.starts_with("//") {
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            if !trimmed.starts_with("#[") && trimmed.contains("fn ") {
                 signature = Some(*after);
                 break;
             }
+            if !among_attributes(after) {
+                break;
+            }
+            attributes.push(after);
         }
         let name = signature
             .and_then(|text| text.split_once("fn "))
@@ -121,9 +182,7 @@ fn declared_tests(text: &str, file: &str) -> Vec<Declared> {
                     .collect::<String>()
             })
             .filter(|name| !name.is_empty());
-        let gated = attributes.iter().any(|attribute| {
-            attribute.contains("cfg(") && LEGITIMATE.iter().any(|word| attribute.contains(word))
-        });
+        let gated = gated_by(&attributes, features);
         if let Some(name) = name {
             found.push(Declared {
                 file: file.to_owned(),
@@ -169,6 +228,7 @@ pub(crate) fn no_test_function_in_the_tree_is_missing_from_the_one_binary_and_no
             .and_modify(|count| *count = count.saturating_add(1))
             .or_insert(1);
     }
+    let features = declared_features(&read("Cargo.toml")?);
     let tests = root().join("tests");
     let mut required: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for path in rust_files(&tests)? {
@@ -176,7 +236,7 @@ pub(crate) fn no_test_function_in_the_tree_is_missing_from_the_one_binary_and_no
         if relative == "repository_gates.rs" {
             continue;
         }
-        for test in declared_tests(&fs::read_to_string(&path)?, &relative) {
+        for test in declared_tests(&fs::read_to_string(&path)?, &relative, &features) {
             if !test.gated {
                 required.entry(test.name).or_default().push(test.file);
             }
@@ -203,55 +263,84 @@ pub(crate) fn no_test_function_in_the_tree_is_missing_from_the_one_binary_and_no
     Ok(())
 }
 
-/// Seeded source text built from known pieces: a plain test, a feature-gated one, one under
-/// `cfg(any())` (never gated: that is how a test is switched off), one with a doc comment
-/// between its attributes, and a `#[test]` that lives only in a comment. The scanner must find
-/// exactly the built tests, in order, with the gate each was built with.
+/// Seeded source text built from known pieces, each with the gate the scanner must read: plain
+/// tests, real feature and platform gates, every way a `cfg` switches a test off while naming a
+/// platform (`all(unix, any())`, `not(unix)`, `cfg_attr`, a split attribute, an undeclared
+/// feature or OS), a doc comment between attributes, and a `#[test]` that lives in a comment.
 pub(crate) fn sim_the_scanner_finds_each_built_test_and_reads_its_gate() -> Check {
+    const PIECES: [(&str, Option<bool>); 17] = [
+        (
+            "#[cfg(target_os = \"macos\")]\n#[test]\nfn NAME() {}",
+            Some(true),
+        ),
+        (
+            "#[cfg(target_family = \"unix\")]\n#[test]\nfn NAME() {}",
+            Some(true),
+        ),
+        (
+            "// #[cfg(any())]\n#[cfg(unix)]\n#[test]\nfn NAME() {}",
+            Some(true),
+        ),
+        ("#[test]\nfn NAME() {}", Some(false)),
+        (
+            "#[cfg(feature = \"rerank\")]\n#[test]\nfn NAME() {}",
+            Some(true),
+        ),
+        (
+            "#[cfg(not(feature = \"rerank\"))]\n#[test]\nfn NAME() {}",
+            Some(true),
+        ),
+        ("#[cfg(any())]\n#[test]\nfn NAME() {}", Some(false)),
+        (
+            "#[test]\n/// doc;\n#[cfg(unix)]\nfn NAME() -> Check {",
+            Some(true),
+        ),
+        ("// #[test]\nfn NAME_noise() {}", None),
+        (
+            "#[test]\n#[cfg(target_os = \"linux\")]\nfn NAME() {}",
+            Some(true),
+        ),
+        (
+            "#[cfg(all(unix, any()))]\n#[test]\nfn NAME() {}",
+            Some(false),
+        ),
+        ("#[cfg(not(unix))]\n#[test]\nfn NAME() {}", Some(false)),
+        (
+            "#[cfg(feature = \"ghost\")]\n#[test]\nfn NAME() {}",
+            Some(false),
+        ),
+        (
+            "#[cfg(target_os = \"plan9\")]\n#[test]\nfn NAME() {}",
+            Some(false),
+        ),
+        (
+            "#[cfg_attr(unix, cfg(any()))]\n#[cfg(unix)]\n#[test]\nfn NAME() {}",
+            Some(false),
+        ),
+        (
+            "#[cfg(all(\n    unix,\n    any()\n))]\n/// x;\n#[cfg(unix)]\n#[test]\nfn NAME() {}",
+            Some(false),
+        ),
+        (
+            "#[cfg(unix)]\n#[test]\n#[cfg(any())]\nfn NAME() {}",
+            Some(false),
+        ),
+    ];
+    let features = vec!["rerank".to_owned()];
     for seed in 0..300_u64 {
         let mut rng = Rng(seed);
         let mut text = String::new();
         let mut expected: Vec<(String, bool)> = Vec::new();
         for index in 0..rng.below(8).saturating_add(1) {
             let name = format!("t{seed}_{index}");
-            let gated = match rng.below(6) {
-                0 => {
-                    writeln!(text, "#[test]\nfn {name}() {{}}")?;
-                    false
-                }
-                1 => {
-                    writeln!(
-                        text,
-                        "#[cfg(feature = \"rerank\")]\n#[test]\nfn {name}() {{}}"
-                    )?;
-                    true
-                }
-                2 => {
-                    writeln!(text, "#[cfg(any())]\n#[test]\nfn {name}() {{}}")?;
-                    false
-                }
-                3 => {
-                    writeln!(
-                        text,
-                        "#[test]\n/// doc\n#[cfg(unix)]\nfn {name}() -> Check {{"
-                    )?;
-                    true
-                }
-                4 => {
-                    writeln!(text, "// #[test]\nfn {name}_noise() {{}}")?;
-                    continue;
-                }
-                _ => {
-                    writeln!(
-                        text,
-                        "#[test]\n#[cfg(target_os = \"linux\")]\nfn {name}() {{}}"
-                    )?;
-                    true
-                }
-            };
-            expected.push((name, gated));
+            let pick = rng.index(u32::try_from(PIECES.len())?)?;
+            let &(piece, gated) = PIECES.get(pick).ok_or("a piece index past the table")?;
+            writeln!(text, "{}", piece.replace("NAME", &name))?;
+            if let Some(gated) = gated {
+                expected.push((name, gated));
+            }
         }
-        let found: Vec<(String, bool)> = declared_tests(&text, "x.rs")
+        let found: Vec<(String, bool)> = declared_tests(&text, "x.rs", &features)
             .into_iter()
             .map(|test| (test.name, test.gated))
             .collect();
