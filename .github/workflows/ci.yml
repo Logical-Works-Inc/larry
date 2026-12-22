@@ -66,6 +66,7 @@ jobs:
   # The test half of the old `rust` lane: the workspace suite AGENTS.md
   # declares and `cargo local-ci` runs (larry#154).
   test:
+    name: test and simulation
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","macOS","ARM64"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:

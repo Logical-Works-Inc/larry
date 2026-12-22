@@ -437,6 +437,12 @@ pub(crate) fn only_the_known_workflows_run_tests_and_the_gate_workflows_build_on
         ["e2e-journey-macos", "test"],
         "ci.yml builds the suite once for Linux, in `test`, and once for the Seatbelt path on macOS"
     );
+    assert!(
+        job_lines(&ci, "test")
+            .iter()
+            .any(|line| line.trim() == "name: test and simulation"),
+        "the one Linux build runs every sim_ simulation sim.yml ran, and its check says so"
+    );
     Ok(())
 }
 
