@@ -71,12 +71,21 @@ pub(crate) fn listing(extra: &[&str]) -> Check<Vec<String>> {
         .collect())
 }
 
+/// How often one test name is written in `tests/`, by whether a `cfg` gates it.
+#[derive(Default)]
+struct Tally {
+    /// The files that write it with no gate.
+    ungated: Vec<String>,
+    /// The files that write it under a gate.
+    gated: Vec<String>,
+}
+
 /// One `#[test]` function found in the source text.
 struct Declared {
     /// The file, relative to `tests/`.
     file: String,
-    /// The function's name.
-    name: String,
+    /// The function's name; none when the scanner cannot read it.
+    name: Option<String>,
     /// Whether a feature or platform `cfg` may legitimately leave it out of this build.
     gated: bool,
 }
@@ -127,7 +136,7 @@ fn gated_by(attributes: &[&str], features: &[String]) -> bool {
     let cfgs: Vec<&str> = attributes
         .iter()
         .map(|line| line.trim())
-        .filter(|line| !line.starts_with("//") && line.contains("cfg"))
+        .filter(|line| line.contains("cfg"))
         .collect();
     !cfgs.is_empty()
         && cfgs.iter().all(|line| {
@@ -137,59 +146,72 @@ fn gated_by(attributes: &[&str], features: &[String]) -> bool {
         })
 }
 
-/// Whether `line` can sit inside the run of attributes and comments around a test: an item
-/// ends at a blank line or a code line closed by `}`, `;` or `{`.
-fn among_attributes(line: &str) -> bool {
-    let trimmed = line.trim();
-    trimmed.starts_with("//") || !trimmed.is_empty() && !trimmed.ends_with(['}', ';', '{'])
+/// `line` without its trailing `//` comment: a comment never gates, declares or ends a test.
+fn code_of(line: &str) -> &str {
+    match line.split_once("//") {
+        Some((code, _)) => code,
+        None => line,
+    }
 }
 
-/// Every `#[test]` function in `text`, with the attributes around it read for a `cfg`.
+/// Where `#[test]` stands in `code` outside a string literal.
+fn test_attribute(code: &str) -> Option<usize> {
+    code.match_indices("#[test]").map(|(at, _)| at).find(|&at| {
+        code.get(..at)
+            .is_some_and(|before| before.matches('"').count().is_multiple_of(2))
+    })
+}
+
+/// Whether `code` can sit in the run of attributes before a test: the item above ends at a
+/// line closed by `}`, `;` or `{`, never at a blank or comment line.
+fn among_attributes(code: &str) -> bool {
+    !code.trim().ends_with(['}', ';', '{'])
+}
+
+/// Every `#[test]` in `text`, the attributes around it read for a `cfg`. A `#[test]` whose
+/// function the scanner cannot read is still declared, with no name, so the guard refuses it
+/// instead of dropping it (risk review on larry#1055).
 fn declared_tests(text: &str, file: &str, features: &[String]) -> Vec<Declared> {
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = text.lines().map(code_of).collect();
     let mut found = Vec::new();
     for (position, line) in lines.iter().enumerate() {
-        if line.trim() != "#[test]" {
+        let Some(at) = test_attribute(line) else {
             continue;
-        }
+        };
+        let (before, from_test) = line.split_at(at);
         let mut attributes: Vec<&str> = lines
             .iter()
             .take(position)
             .rev()
-            .take_while(|before| among_attributes(before))
+            .take_while(|code| among_attributes(code))
             .copied()
             .collect();
-        let mut signature = None;
-        for after in lines.iter().skip(position.saturating_add(1)) {
-            let trimmed = after.trim_start();
-            if trimmed.starts_with("//") {
-                continue;
-            }
-            if !trimmed.starts_with("#[") && trimmed.contains("fn ") {
-                signature = Some(*after);
+        attributes.push(before);
+        let rest = from_test.get("#[test]".len()..);
+        let following = lines.iter().skip(position.saturating_add(1)).copied();
+        let mut name = None;
+        for chunk in rest.into_iter().chain(following) {
+            if let Some((attribute, signature)) = chunk.split_once("fn ") {
+                attributes.push(attribute);
+                name = Some(
+                    signature
+                        .chars()
+                        .take_while(|letter| letter.is_alphanumeric() || *letter == '_')
+                        .collect::<String>(),
+                )
+                .filter(|name| !name.is_empty());
                 break;
             }
-            if !among_attributes(after) {
+            if test_attribute(chunk).is_some() || !among_attributes(chunk) {
                 break;
             }
-            attributes.push(after);
+            attributes.push(chunk);
         }
-        let name = signature
-            .and_then(|text| text.split_once("fn "))
-            .map(|(_, rest)| {
-                rest.chars()
-                    .take_while(|letter| letter.is_alphanumeric() || *letter == '_')
-                    .collect::<String>()
-            })
-            .filter(|name| !name.is_empty());
-        let gated = gated_by(&attributes, features);
-        if let Some(name) = name {
-            found.push(Declared {
-                file: file.to_owned(),
-                name,
-                gated,
-            });
-        }
+        found.push(Declared {
+            file: file.to_owned(),
+            gated: name.is_some() && gated_by(&attributes, features),
+            name,
+        });
     }
     found
 }
@@ -230,30 +252,30 @@ pub(crate) fn no_test_function_in_the_tree_is_missing_from_the_one_binary_and_no
     }
     let features = declared_features(&read("Cargo.toml")?);
     let tests = root().join("tests");
-    let mut required: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut declared: BTreeMap<String, Tally> = BTreeMap::new();
+    let mut unreadable = Vec::new();
     for path in rust_files(&tests)? {
         let relative = path.strip_prefix(&tests)?.to_string_lossy().into_owned();
         if relative == "repository_gates.rs" {
             continue;
         }
         for test in declared_tests(&fs::read_to_string(&path)?, &relative, &features) {
-            if !test.gated {
-                required.entry(test.name).or_default().push(test.file);
+            match test.name {
+                Some(name) if test.gated => declared.entry(name).or_default().gated.push(test.file),
+                Some(name) => declared.entry(name).or_default().ungated.push(test.file),
+                None => unreadable.push(test.file),
             }
         }
     }
-    let lost: Vec<String> = required
-        .iter()
-        .filter(|&(name, files)| {
-            !counts
-                .get(name.as_str())
-                .is_some_and(|count| *count >= files.len())
-        })
-        .map(|(name, files)| format!("{name} ({})", files.join(", ")))
-        .collect();
     assert!(
-        lost.is_empty(),
-        "tests written in tests/ that the one binary does not list, so CI never runs them: {lost:?}"
+        unreadable.is_empty(),
+        "a #[test] whose function the guard cannot read, so nothing proves CI runs it: {unreadable:?}"
+    );
+    let broken = unaccounted(&declared, &counts);
+    assert!(
+        broken.is_empty(),
+        "every listed test is one the scanner read, every ungated one is listed, and a gated \
+         name is its own, so no copy stands in for a lost test: {broken:#?}"
     );
     assert_eq!(
         listing(&["--ignored"])?,
@@ -263,84 +285,197 @@ pub(crate) fn no_test_function_in_the_tree_is_missing_from_the_one_binary_and_no
     Ok(())
 }
 
+/// Each name whose listed copies do not account for its declarations: an ungated test listed
+/// fewer times than written, a name listed more often than the scanner read it, or a gated name
+/// written twice, whose built copy could stand in for a lost one (risk review on larry#1055).
+fn unaccounted(declared: &BTreeMap<String, Tally>, counts: &BTreeMap<&str, usize>) -> Vec<String> {
+    let mut broken = Vec::new();
+    for (name, tally) in declared {
+        let built = match counts.get(name.as_str()) {
+            Some(&count) => count,
+            None => 0,
+        };
+        let written = tally.ungated.len().saturating_add(tally.gated.len());
+        if built < tally.ungated.len() {
+            broken.push(format!(
+                "{name}: listed {built} times, written ungated in {:?}",
+                tally.ungated
+            ));
+        }
+        if !tally.gated.is_empty() && written > 1 {
+            broken.push(format!(
+                "{name}: gated in {:?} and written {written} times",
+                tally.gated
+            ));
+        }
+    }
+    for (name, built) in counts {
+        let written = match declared.get(*name) {
+            Some(tally) => tally.ungated.len().saturating_add(tally.gated.len()),
+            None => 0,
+        };
+        if *built > written {
+            broken.push(format!(
+                "{name}: listed {built} times, the scanner found it {written} times"
+            ));
+        }
+    }
+    broken
+}
+
+/// The ledger refuses each way a listed copy stands in for a lost test, and passes an honest tree.
+pub(crate) fn the_ledger_refuses_a_stand_in_for_a_lost_test() {
+    let tally = |ungated: &[&str], gated: &[&str]| Tally {
+        ungated: ungated.iter().map(|file| (*file).to_owned()).collect(),
+        gated: gated.iter().map(|file| (*file).to_owned()).collect(),
+    };
+    let cases: [(&str, Tally, usize, usize); 7] = [
+        ("an ungated test listed once", tally(&["a.rs"], &[]), 1, 0),
+        (
+            "a gated test this build leaves out",
+            tally(&[], &["a.rs"]),
+            0,
+            0,
+        ),
+        ("a gated test this build lists", tally(&[], &["a.rs"]), 1, 0),
+        (
+            "an ungated test the binary lost",
+            tally(&["b.rs"], &[]),
+            0,
+            1,
+        ),
+        (
+            "a gated decoy beside a lost test",
+            tally(&["b.rs"], &["a.rs"]),
+            1,
+            1,
+        ),
+        (
+            "a listed copy the scanner never read",
+            tally(&["a.rs"], &[]),
+            2,
+            1,
+        ),
+        (
+            "two ungated copies, one lost",
+            tally(&["a.rs", "b.rs"], &[]),
+            1,
+            1,
+        ),
+    ];
+    for (story, written, built, refusals) in cases {
+        let declared = BTreeMap::from([("x".to_owned(), written)]);
+        let counts = BTreeMap::from([("x", built)]);
+        assert_eq!(unaccounted(&declared, &counts).len(), refusals, "{story}");
+    }
+    let unknown = BTreeMap::from([("ghost", 1)]);
+    assert_eq!(
+        unaccounted(&BTreeMap::new(), &unknown).len(),
+        1,
+        "a listed name never written"
+    );
+}
+
 /// Seeded source text built from known pieces, each with the gate the scanner must read: plain
 /// tests, real feature and platform gates, every way a `cfg` switches a test off while naming a
 /// platform (`all(unix, any())`, `not(unix)`, `cfg_attr`, a split attribute, an undeclared
 /// feature or OS), a doc comment between attributes, and a `#[test]` that lives in a comment.
 pub(crate) fn sim_the_scanner_finds_each_built_test_and_reads_its_gate() -> Check {
-    const PIECES: [(&str, Option<bool>); 17] = [
+    /// What the scanner must read from one piece.
+    #[derive(Clone, Copy)]
+    enum Read {
+        /// No test: the `#[test]` sits in a comment.
+        Absent,
+        /// A `#[test]` with no function the scanner can name.
+        Unnamed,
+        /// A named test, gated or not.
+        Named(bool),
+    }
+    use Read::{Absent, Named, Unnamed};
+    const PIECES: [(&str, Read); 23] = [
+        ("#[test] // flaky on CI\nfn NAME() {}", Named(false)),
+        ("#[cfg(unix)]\n#[test] // flaky\nfn NAME() {}", Named(true)),
+        (
+            "#[test]\n#[cfg(not(unix))] // {\nfn NAME() {}",
+            Named(false),
+        ),
+        ("#[test] #[cfg(unix)] fn NAME() {}", Named(true)),
+        ("#[test]\nconst NAME: u8 = 0;", Unnamed),
+        ("#[test]\nfn\nNAME() {}", Unnamed),
         (
             "#[cfg(target_os = \"macos\")]\n#[test]\nfn NAME() {}",
-            Some(true),
+            Named(true),
         ),
         (
             "#[cfg(target_family = \"unix\")]\n#[test]\nfn NAME() {}",
-            Some(true),
+            Named(true),
         ),
         (
             "// #[cfg(any())]\n#[cfg(unix)]\n#[test]\nfn NAME() {}",
-            Some(true),
+            Named(true),
         ),
-        ("#[test]\nfn NAME() {}", Some(false)),
+        ("#[test]\nfn NAME() {}", Named(false)),
         (
             "#[cfg(feature = \"rerank\")]\n#[test]\nfn NAME() {}",
-            Some(true),
+            Named(true),
         ),
         (
             "#[cfg(not(feature = \"rerank\"))]\n#[test]\nfn NAME() {}",
-            Some(true),
+            Named(true),
         ),
-        ("#[cfg(any())]\n#[test]\nfn NAME() {}", Some(false)),
+        ("#[cfg(any())]\n#[test]\nfn NAME() {}", Named(false)),
         (
             "#[test]\n/// doc;\n#[cfg(unix)]\nfn NAME() -> Check {",
-            Some(true),
+            Named(true),
         ),
-        ("// #[test]\nfn NAME_noise() {}", None),
+        ("// #[test]\nfn NAME_noise() {}", Absent),
         (
             "#[test]\n#[cfg(target_os = \"linux\")]\nfn NAME() {}",
-            Some(true),
+            Named(true),
         ),
         (
             "#[cfg(all(unix, any()))]\n#[test]\nfn NAME() {}",
-            Some(false),
+            Named(false),
         ),
-        ("#[cfg(not(unix))]\n#[test]\nfn NAME() {}", Some(false)),
+        ("#[cfg(not(unix))]\n#[test]\nfn NAME() {}", Named(false)),
         (
             "#[cfg(feature = \"ghost\")]\n#[test]\nfn NAME() {}",
-            Some(false),
+            Named(false),
         ),
         (
             "#[cfg(target_os = \"plan9\")]\n#[test]\nfn NAME() {}",
-            Some(false),
+            Named(false),
         ),
         (
             "#[cfg_attr(unix, cfg(any()))]\n#[cfg(unix)]\n#[test]\nfn NAME() {}",
-            Some(false),
+            Named(false),
         ),
         (
             "#[cfg(all(\n    unix,\n    any()\n))]\n/// x;\n#[cfg(unix)]\n#[test]\nfn NAME() {}",
-            Some(false),
+            Named(false),
         ),
         (
             "#[cfg(unix)]\n#[test]\n#[cfg(any())]\nfn NAME() {}",
-            Some(false),
+            Named(false),
         ),
     ];
     let features = vec!["rerank".to_owned()];
     for seed in 0..300_u64 {
         let mut rng = Rng(seed);
         let mut text = String::new();
-        let mut expected: Vec<(String, bool)> = Vec::new();
+        let mut expected: Vec<(Option<String>, bool)> = Vec::new();
         for index in 0..rng.below(8).saturating_add(1) {
             let name = format!("t{seed}_{index}");
             let pick = rng.index(u32::try_from(PIECES.len())?)?;
             let &(piece, gated) = PIECES.get(pick).ok_or("a piece index past the table")?;
             writeln!(text, "{}", piece.replace("NAME", &name))?;
-            if let Some(gated) = gated {
-                expected.push((name, gated));
+            match gated {
+                Absent => {}
+                Unnamed => expected.push((None, false)),
+                Named(gated) => expected.push((Some(name), gated)),
             }
         }
-        let found: Vec<(String, bool)> = declared_tests(&text, "x.rs", &features)
+        let found: Vec<(Option<String>, bool)> = declared_tests(&text, "x.rs", &features)
             .into_iter()
             .map(|test| (test.name, test.gated))
             .collect();
@@ -543,6 +678,7 @@ pub(crate) fn no_workflow_runs_the_one_binary_as_threads_of_one_process() -> Che
 fn no_test_is_lost_hidden_or_rescheduled_by_the_one_binary() -> Check {
     no_test_function_in_the_tree_is_missing_from_the_one_binary_and_none_is_ignored()?;
     sim_the_scanner_finds_each_built_test_and_reads_its_gate()?;
+    the_ledger_refuses_a_stand_in_for_a_lost_test();
     a_module_name_never_moves_a_test_into_a_scheduling_filter_or_out_of_one()?;
     sim_the_filter_reader_sees_a_module_name_capture_exactly_when_one_was_built();
     the_settings_reader_reads_continued_regex_lines_and_bare_names();
