@@ -7,7 +7,7 @@
 //! torn tail), larry#208 (per-tenant spend), larry#371 (refused commands as
 //! facts), Cell 04 (gap-free sequencing) and CWE-20 (hostile journal bytes).
 
-mod support;
+use crate::support;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;

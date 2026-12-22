@@ -6,8 +6,8 @@
 //! could fill the queue for every other (CWE-770) and a payload of any size
 //! could reach the journal (CWE-400).
 
-mod sim_kit;
-mod support;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};

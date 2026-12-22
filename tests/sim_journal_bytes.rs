@@ -10,8 +10,8 @@
 //! that was acknowledged; a planted `.next` reaches no victim; one file has one writer under
 //! every name; a FIFO or a directory at the file's name is refused and never waited on.
 
-mod sim_kit;
-mod support;
+use crate::sim_kit;
+use crate::support;
 
 use std::fs;
 use std::os::unix::fs::symlink;

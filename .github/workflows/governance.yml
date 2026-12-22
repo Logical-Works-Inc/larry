@@ -44,7 +44,7 @@ jobs:
   docs-check:
     # A body edit changes no file, so only issue-link re-runs on it.
     if: github.event.action != 'edited'
-    # Runner by visibility (larry#116, see sim.yml).
+    # Runner by visibility (larry#116).
     runs-on: ${{ github.event.repository.private && fromJSON('["self-hosted","macOS","ARM64"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:

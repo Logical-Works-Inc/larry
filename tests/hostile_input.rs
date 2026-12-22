@@ -5,7 +5,7 @@
 //! the scripted owner exists solely to prove that refused input caused zero
 //! dispatches, reconciliations, outcomes, or terminal receipts.
 
-mod support;
+use crate::support;
 
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};

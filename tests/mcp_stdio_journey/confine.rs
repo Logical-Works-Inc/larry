@@ -6,9 +6,9 @@
 //! workspace is refused, the origin stays byte-identical and the tool result is a
 //! `task_rejected`, never a success.
 
+use super::mcp_task::{briefed, connected, operator, submit};
 use crate::json_at::At;
 use crate::mcp_support::TestResult;
-use crate::mcp_task::{briefed, connected, operator, submit};
 use crate::mock_model::{Config, Handle};
 use crate::tree_digest::tree_digest;
 use lgwks_std::json::Value;

@@ -20,18 +20,14 @@ use crate::larry_guard::Larry;
 /// What every test here returns.
 pub(crate) type TestResult = Result<(), Box<dyn Error>>;
 
-#[path = "deadline.rs"]
-pub(crate) mod deadline;
+pub(crate) use crate::deadline;
 
-#[path = "origin.rs"]
-mod origin;
+use crate::origin;
 pub(crate) use origin::{TempDir, fixture};
 
-#[path = "larry_cli.rs"]
-mod larry_cli;
+use crate::larry_cli;
+use crate::sealed_report;
 pub(crate) use larry_cli::{spawn_larry_args, stderr_of};
-#[path = "sealed_report.rs"]
-mod sealed_report;
 pub(crate) use sealed_report::{denial_lines, flag_of, report_of};
 
 /// Creates a named pipe at `path`.

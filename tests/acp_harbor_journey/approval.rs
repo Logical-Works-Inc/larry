@@ -15,9 +15,9 @@ use std::path::Path;
 use lgwks_std::json::{Value, json};
 use lgwks_std::seeded::Seeded;
 
-use crate::TestResult;
-use crate::acp_agent::{Agent, Answer, kinds, prompt, said};
-use crate::acp_session::{SESSION_POLICY, agent, operator, scripted};
+use super::TestResult;
+use super::acp_agent::{Agent, Answer, kinds, prompt, said};
+use super::acp_session::{SESSION_POLICY, agent, operator, scripted};
 use crate::json_at::At;
 use crate::mock_model::{self, Handle};
 use crate::origin::TempDir;

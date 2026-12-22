@@ -1,4 +1,4 @@
-//! The hosted test lanes of `.github/workflows/sim.yml` and `ci.yml` never pass or cancel without running their
+//! The hosted test lanes of `.github/workflows/ci.yml` never pass or cancel without running their
 //! tests. Source: PR #165, whose e2e/journey job hung 15 minutes in the nextest download and was
 //! cancelled before a test ran; GitHub Actions workflow syntax (`timeout-minutes` and
 //! `continue-on-error` on a step, `steps.<id>.outcome`). Requirement: each lane's install is
@@ -79,7 +79,7 @@ fn the_toolchain_is_the_mandated_rust() -> Check {
             .any(|line| line.trim() == format!("rust-version = \"{RUST}\"")),
         "the workspace rust-version is {RUST}"
     );
-    for name in ["ci.yml", "governance.yml", "mutants.yml", "sim.yml"] {
+    for name in ["ci.yml", "governance.yml", "mutants.yml"] {
         let text = workflow(name)?;
         let steps = text.matches("uses: dtolnay/rust-toolchain@").count();
         let pinned = text.matches(&format!("toolchain: {RUST}\n")).count();
@@ -99,35 +99,40 @@ fn the_toolchain_is_the_mandated_rust() -> Check {
 
 #[test]
 fn every_hosted_lane_runs_its_tests_even_when_the_nextest_install_hangs() -> Check {
-    let sim = workflow("sim.yml")?;
-    assert_lane(
-        &sim,
-        "simulation",
-        "cargo nextest run --locked -p lgwks_larry -E 'binary(/^sim_/)'",
-        "cargo test --locked -p lgwks_larry --test 'sim_*'",
-    )?;
-    assert_lane(
-        &sim,
-        "e2e-journey",
-        "cargo nextest run --locked -p lgwks_larry --test e2e_journey",
-        "cargo test --locked -p lgwks_larry --test e2e_journey",
-    )?;
+    // The simulations and the Linux journeys are modules of the one `it` binary that `test` builds
+    // and runs (larry#945); a second workflow running them would build the suite again.
+    assert!(
+        !Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(".github/workflows/sim.yml")
+            .exists(),
+        "no workflow but ci.yml's test job builds the Linux suite"
+    );
+    let ci = workflow("ci.yml")?;
+    let mac = job(&ci, "e2e-journey-macos")?;
+    for line in [
+        "if: ${{ steps.nextest.outcome == 'success' }}\n        run: cargo nextest run --locked -p lgwks_larry --test it -E 'test(/^e2e_journey::/)'",
+        "if: ${{ steps.nextest.outcome != 'success' }}\n        run: cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --locked -p lgwks_larry --test it -E 'test(/^e2e_journey::/)'",
+    ] {
+        assert!(
+            mac.contains(line),
+            "the macOS journeys run from the one binary, with or without nextest: {line}"
+        );
+    }
     // The test lane hung in the same download on PR #165's second run. Its
     // nextest line is the one every local gate run uses.
-    let ci = workflow("ci.yml")?;
     assert_lane(
         &ci,
         "test",
         "cargo nextest run --workspace --locked",
-        "cargo test --workspace --all-targets --locked",
+        "cargo install cargo-nextest --locked --version 0.9.152 --root target/tools && target/tools/bin/cargo-nextest nextest run --workspace --locked",
     )?;
     Ok(())
 }
 
-/// The four workflow files, in the order this test reads them.
+/// The three workflow files, in the order this test reads them.
 fn workflows() -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
     let mut all = Vec::new();
-    for name in ["ci.yml", "sim.yml", "governance.yml", "mutants.yml"] {
+    for name in ["ci.yml", "governance.yml", "mutants.yml"] {
         all.push((name.to_owned(), workflow(name)?));
     }
     Ok(all)
@@ -177,7 +182,7 @@ fn a_body_edit_never_cancels_the_code_checks() -> Check {
         1,
         "only docs-check skips an edit; issue-link runs on every pull request event"
     );
-    for name in ["ci.yml", "sim.yml", "mutants.yml"] {
+    for name in ["ci.yml", "mutants.yml"] {
         assert!(
             !workflow(name)?.contains("edited"),
             "{name} never starts on a body edit"
@@ -194,8 +199,6 @@ fn every_job_owns_its_cache_and_saves_it_only_from_main() -> Check {
         "shared-key: lint-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}",
         "shared-key: rerank-lint-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}",
         "shared-key: test-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}",
-        "shared-key: simulation-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}",
-        "shared-key: journey-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}",
         "shared-key: governance-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}",
         "shared-key: journey-macos",
     ];
@@ -216,7 +219,7 @@ fn every_job_owns_its_cache_and_saves_it_only_from_main() -> Check {
     assert_eq!(
         seen,
         own.len(),
-        "each of the seven jobs owns its own shared-key: {own:?}"
+        "each of the five jobs owns its own shared-key: {own:?}"
     );
     Ok(())
 }
@@ -481,7 +484,7 @@ fn the_mutants_lane_judges_every_mutant_on_both_linux_architectures() -> Check {
 
 #[test]
 fn every_hosted_lane_pins_the_nextest_it_installs() -> Check {
-    for name in ["ci.yml", "sim.yml", "mutants.yml"] {
+    for name in ["ci.yml", "mutants.yml"] {
         let text = workflow(name)?;
         let mut installs = 0;
         for line in text.lines().map(str::trim) {
@@ -504,17 +507,16 @@ fn every_hosted_lane_pins_the_nextest_it_installs() -> Check {
             "{name}: the lane installs nextest at least once"
         );
     }
-    for name in ["ci.yml", "sim.yml"] {
-        assert!(
-            workflow(name)?.contains("nextest@0.9.152"),
-            "{name}: the pinned nextest is the measured one"
-        );
-    }
+    assert!(
+        workflow("ci.yml")?.contains("nextest@0.9.152"),
+        "ci.yml: the pinned nextest is the measured one"
+    );
     Ok(())
 }
 
 #[test]
 fn the_advisory_job_checks_the_lockfile_on_every_pull_request() -> Check {
+    crate::workflow_promises::the_advisory_checker_is_a_pinned_prebuilt_release_never_a_source_build()?;
     let text = workflow("ci.yml")?;
     assert!(
         text.contains("on:\n  push:\n    branches: [main]\n  pull_request:\n"),
@@ -522,8 +524,7 @@ fn the_advisory_job_checks_the_lockfile_on_every_pull_request() -> Check {
     );
     let job = job(&text, "advisories")?;
     assert!(
-        job.contains("cargo install cargo-deny --locked --version 0.22.0")
-            && job.contains("cargo deny check advisories"),
+        job.contains("tool: cargo-deny@0.22.0") && job.contains("cargo deny check advisories"),
         "the job installs the pinned checker and scans every advisory (larry#339)"
     );
     let deny = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("deny.toml"))?;

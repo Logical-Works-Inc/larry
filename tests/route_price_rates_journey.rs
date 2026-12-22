@@ -7,10 +7,8 @@
 //!
 //! Source: the route price grammar (larry#204) and Unicode White_Space for the trim a paste gets.
 
-#[path = "support/route_key.rs"]
-mod route_key;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::route_key;
+use crate::temp_dir;
 
 use std::error::Error;
 use std::path::Path;

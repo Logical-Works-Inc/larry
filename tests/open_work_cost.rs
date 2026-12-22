@@ -5,7 +5,7 @@
 //! samples the named operation 64 times. Peak RSS is sampled with `ps` outside
 //! the timed operation.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -31,8 +31,7 @@ use lgwks_larry::runtime::payload::{IntentPayload, OutcomePayload, ReceiptPayloa
 use lgwks_larry::runtime::projection::ProjectionBackend;
 use lgwks_larry::runtime::{Answer, Decision, Question, RuntimeSettings, Subject, restore};
 
-#[path = "support/rss.rs"]
-mod rss;
+use crate::rss;
 
 use rss::rss_kib;
 use support::admitted::admitted;

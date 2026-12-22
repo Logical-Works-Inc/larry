@@ -12,20 +12,10 @@
 //! names the argv-array form with an example; `route add` errors carry one
 //! `route` word. The MCP door's own form is proved in `tests/mcp_stdio_journey.rs`.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/deadline.rs"]
-mod deadline;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/ps.rs"]
-mod ps;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::deadline;
+use crate::larry_cli;
+use crate::ps;
+use crate::temp_dir;
 
 use std::error::Error;
 use std::fs::File;

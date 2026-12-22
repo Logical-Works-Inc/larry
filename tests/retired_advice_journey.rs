@@ -11,24 +11,16 @@
 use std::error::Error;
 use std::fs;
 
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
+use crate::temp_dir;
 use std::path::{Path, PathBuf};
 
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
 use std::collections::BTreeSet;
 
-#[path = "support/journal_key.rs"]
-mod journal_key;
 use std::ffi::OsString;
 
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
+use crate::larry_cli;
 use larry_cli::{spawn_larry_args, stderr_of};
 
-#[path = "support/coverage.rs"]
-mod coverage;
 use temp_dir::TempDir;
 
 /// What every journey here returns.

@@ -7,7 +7,7 @@
 //! Every case drives the shipped `Runtime` through `submit_protocol`, `tick`
 //! and `question`; the owner is the scripted fixture double.
 
-mod support;
+use crate::support;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;

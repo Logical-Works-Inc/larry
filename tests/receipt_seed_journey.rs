@@ -6,16 +6,8 @@
 //! (ed25519: the 32-byte seed is the private key) and NIST SP 800-57 part 1 (a retired
 //! key still verifies). Requirement proved: the state directory alone signs nothing.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_cli.rs"]
-mod larry_cli;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-#[path = "support/origin.rs"]
-mod origin;
+use crate::larry_cli;
+use crate::origin;
 
 use std::collections::BTreeSet;
 use std::error::Error;

@@ -1,9 +1,6 @@
 //! Seeded model-budget journeys through the public model client and mock endpoint.
 
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/mock_model.rs"]
-mod mock_model;
+use crate::mock_model;
 
 use std::error::Error;
 use std::time::Duration;

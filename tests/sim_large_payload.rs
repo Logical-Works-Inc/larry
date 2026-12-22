@@ -8,11 +8,10 @@
 //! One seed draws the payload, the size of the owner's reads and the byte changed.
 
 /// The client of the runtime's one ingress and the command builders.
-mod support;
+use crate::support;
 
 /// The atomic-compare-and-dispatch owner double.
-#[path = "support/atomic.rs"]
-mod atomic;
+use crate::atomic;
 
 use std::time::Duration;
 
@@ -24,7 +23,7 @@ use lgwks_larry::contracts::effect::ReconciliationStrategy;
 use lgwks_larry::runtime::Runtime;
 use lgwks_larry::runtime::error::RuntimeError;
 use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
-use support::{Client, admitted};
+use support::Client;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

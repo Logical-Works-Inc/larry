@@ -7,10 +7,9 @@
 //! four-line model of the fence, never the fence's own broker. One seed draws every world and
 //! every world is driven twice, so a seed that diverges from itself is a failing seed.
 
-mod fence_kit;
-#[path = "support/rng.rs"]
-mod rng;
-mod support;
+use crate::fence_kit;
+use crate::rng;
+use crate::support;
 
 use std::collections::BTreeSet;
 

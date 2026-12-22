@@ -24,19 +24,8 @@
 //! the same task chooses the same route twice; a delayed or padded gateway
 //! still seals the choice; a gateway fault never reads as a selection refusal.
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/journal_key.rs"]
-mod journal_key;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
-
-#[path = "support/route_journey.rs"]
-mod route_journey;
-#[path = "support/route_tenant.rs"]
-mod route_tenant;
+use crate::route_journey;
+use crate::route_tenant;
 
 use std::error::Error;
 use std::ffi::OsStr;

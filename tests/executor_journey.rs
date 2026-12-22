@@ -24,36 +24,26 @@ mod binding;
 mod ceiling;
 #[path = "executor_journey/confine.rs"]
 mod confine;
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/exec_cli.rs"]
-mod exec_cli;
+use crate::coverage;
+use crate::exec_cli;
 #[path = "executor_journey/gate.rs"]
 mod gate;
 #[path = "support/held_group.rs"]
 mod held_group;
-#[path = "support/http_wire.rs"]
-mod http_wire;
 #[path = "executor_journey/keyed.rs"]
 mod keyed;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
 #[path = "executor_journey/limits.rs"]
 mod limits;
 #[path = "executor_journey/lock.rs"]
 mod lock;
-#[path = "support/mock_model.rs"]
-mod mock_model;
-#[path = "support/read_grant.rs"]
-mod read_grant;
+use crate::read_grant;
 #[path = "executor_journey/record_window.rs"]
 mod record_window;
 #[path = "support/executor_residency_journey.rs"]
 mod residency;
 #[path = "executor_journey/state_modes.rs"]
 mod state_modes;
-#[path = "support/tree_digest.rs"]
-mod tree_digest;
+use crate::tree_digest;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
@@ -74,9 +64,6 @@ use lgwks_deps::storefront::rusqlite::{Connection, OpenFlags, OptionalExtension}
 use lgwks_std::seeded::Seeded;
 use read_grant::path_with;
 use tree_digest::tree_digest;
-
-#[path = "support/journal_key.rs"]
-mod journal_key;
 
 /// Runs the latency case samples.
 const SAMPLES: usize = 32;

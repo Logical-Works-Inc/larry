@@ -9,8 +9,8 @@
 //! rule (replay the log, truncate a torn tail at the first invalid frame, refuse
 //! committed bytes that break the chain) and crates#875.
 
-mod sim_kit;
-mod support;
+use crate::sim_kit;
+use crate::support;
 
 use std::fs;
 use std::io::Write;

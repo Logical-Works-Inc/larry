@@ -10,19 +10,14 @@
 //! nothing it should not. Each child runs with a cleared environment, so the
 //! developer's own key can never reach a test.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 use json_at::At;
 
-#[path = "support/http_wire.rs"]
-mod http_wire;
-#[path = "support/mock_model.rs"]
-mod mock_model;
+use crate::http_wire;
+use crate::mock_model;
 
-#[path = "support/coverage.rs"]
-mod coverage;
-#[path = "support/larry_guard.rs"]
-mod larry_guard;
+use crate::coverage;
+use crate::larry_guard;
 use larry_guard::Larry;
 
 use std::error::Error;

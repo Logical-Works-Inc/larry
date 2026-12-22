@@ -14,11 +14,11 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use crate::ACME_PROBE;
-use crate::pki::Pki;
+use super::ACME_PROBE;
+use super::pki::Pki;
+use super::tls::{CERT_VAR, KEY_VAR, one_refusal, start_tls, stop_serving};
+use super::tls_client::{TlsClient, config};
 use crate::serve_cli::{Serving, fresh_state_dir, issue_key, probe_body};
-use crate::tls::{CERT_VAR, KEY_VAR, one_refusal, start_tls, stop_serving};
-use crate::tls_client::{TlsClient, config};
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;

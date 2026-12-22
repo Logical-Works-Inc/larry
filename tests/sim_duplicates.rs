@@ -2,10 +2,9 @@
 //! Every test resubmits a recorded identity and asserts the same trace plus
 //! the suppression or refusal the second sighting produces.
 
-#[path = "sim_kit/seed.rs"]
-mod seed;
-mod sim_kit;
-mod support;
+use crate::seed;
+use crate::sim_kit;
+use crate::support;
 
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};

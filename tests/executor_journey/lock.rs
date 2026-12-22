@@ -15,11 +15,11 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+use super::held_group::{ledger_rows, spawn_held_command};
 use crate::exec_cli::deadline::{await_event, await_group_exit};
 use crate::exec_cli::{
     TempDir, TestResult, fixture, make_fifo, report_of, spawn_exec, stderr_of, task_json,
 };
-use crate::held_group::{ledger_rows, spawn_held_command};
 
 /// What stands where the run lock was.
 #[derive(Debug, Clone, Copy)]
@@ -146,7 +146,7 @@ fn an_unopenable_run_lock_never_refuses_the_next_run() -> TestResult {
             "{fault:?}: the healed run's evidence is the store's row, not a file"
         );
         let (kind, _bytes) =
-            crate::evidence(state.path(), task)?.ok_or("the healed run's journal is kept")?;
+            super::evidence(state.path(), task)?.ok_or("the healed run's journal is kept")?;
         assert_eq!(
             kind, 0,
             "{fault:?}: the healed run's journal is recovered evidence"

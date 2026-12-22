@@ -3,8 +3,8 @@
 //!
 //! Every assertion inspects a real value; the owner is the scripted fixture double.
 
-mod fence_kit;
-mod support;
+use crate::fence_kit;
+use crate::support;
 
 use lgwks_larry::contracts::authority::{Scope, SecurityEpoch};
 use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};

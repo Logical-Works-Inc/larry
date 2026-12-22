@@ -9,12 +9,9 @@
 //! trust model. Requirement proved: what a developer exports in a shell never passes the
 //! lane, and what the workflow judges is the run it names.
 
-#[path = "support/mutants_case.rs"]
-mod mutants_case;
-#[path = "support/temp_dir.rs"]
-mod temp_dir;
-#[path = "support/wide_lane.rs"]
-mod wide_lane;
+use crate::mutants_case;
+use crate::temp_dir;
+use crate::wide_lane;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;

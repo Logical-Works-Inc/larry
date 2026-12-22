@@ -10,8 +10,8 @@
 //! repeatable one at most the attempt budget, a withdrawn one never again after the withdrawal,
 //! and the file always opens.
 
-mod sim_kit;
-mod support;
+use crate::sim_kit;
+use crate::support;
 
 use std::collections::BTreeMap;
 use std::fs;

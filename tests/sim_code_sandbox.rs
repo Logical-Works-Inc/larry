@@ -7,8 +7,7 @@
 //! sphere), and the sparse-array builtins that ran past an interrupt deadline in the engine
 //! measurement of ADR 0232.
 
-#[path = "support/json_at.rs"]
-mod json_at;
+use crate::json_at;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -36,7 +35,7 @@ fn number(run: &CodeRun, member: &str) -> Result<u64, Box<dyn Error>> {
 }
 
 /// Whether the tools refused each call the report lists, in order.
-fn refusals(run: &CodeRun) -> Result<Vec<bool>, Box<dyn Error>> {
+pub(crate) fn refusals(run: &CodeRun) -> Result<Vec<bool>, Box<dyn Error>> {
     let report = run.to_json();
     let calls = report
         .at("/calls")?
