@@ -50,14 +50,14 @@ rust-version = "1.100.1"
 # stated here rather than per member: cargo ignores a member's
 # `default-features` when the workspace declaration omits it, so leaving it
 # out would silently keep defaults on. Select only the capabilities used by
-# each member. 8.1.0 is the newest release (larry#960).
-lgwks_std = { version = "=8.1.0", default-features = false }
+# each member. 8.2.0 is the newest release (larry#1079).
+lgwks_std = { version = "=8.2.0", default-features = false }
 # The runtime's owner (larry#68). Defaults off; each member names its features. larry-runtime
 # takes `wire`. The larry package takes `edge` (the `lgwks_runtime::app` HTTP edge of `larry serve`,
-# ADR 0021), which pulls `script` and with it the tick, and `signal` for its drain. 0.1.0 is
+# ADR 0021), which pulls `script` and with it the tick, and `signal` for its drain. 0.2.0 is
 # the newest release: the estate renamed lgwks_bot to lgwks_runtime (crates ADR 0052).
 # `App::serve_tls`, `Tls::from_pem` and `TlsRefusal` behind `tls` serve larry#930 (ADR 0264).
-lgwks_runtime = { version = "=0.1.0", default-features = false }
+lgwks_runtime = { version = "=0.2.0", default-features = false }
 # The dependency-admission storefront. The larry package opts into `sqlite`; the
 # published storefront owns that dependency and its transitive admission. 9.4.0 is the newest
 # release; 9.2.0's `edge-tls` feature serves the runtime's TLS (larry#930), and the

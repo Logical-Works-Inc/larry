@@ -34,7 +34,7 @@ two licence findings the checker raises itself. It refuses `ISC` in `Apache-2.0 
 - It leaves out an expired review date. That verdict changes with the day, so the command judges it.
 - Until `lgwks_deps` publishes the estate list that names `lgwks_runtime` (logicalworks-crates#1390,
   fixed on main by 241bfe36), the test excepts one `UnregisteredEdge` for the registry
-  `lgwks_runtime =0.1.0` edge; no approval row can admit an estate crate. Remove it when that ships.
+  `lgwks_runtime =0.2.0` edge; no approval row can admit an estate crate. Remove it when that ships.
 - The accepted licences stay `MIT, Apache-2.0`.
 - Each approval has a retire table. Its cost is one edge built alone against an empty crate.
 - `retire.replacement` names a `std` path as a stand-in, because the check admits no estate path

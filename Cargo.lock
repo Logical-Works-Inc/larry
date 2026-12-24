@@ -1331,9 +1331,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_runtime"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cd3f0e4064be3c3463f0caff6c059ceecdb4a59e2623f0dd5b260cbf09c6ce5"
+checksum = "7e8a4721b4fb75a78f73657e312ca743738a34c112275a5837429b64a00873ee"
 dependencies = [
  "lgwks_ast",
  "lgwks_deps",
@@ -1343,9 +1343,9 @@ dependencies = [
 
 [[package]]
 name = "lgwks_std"
-version = "8.1.0"
+version = "8.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21e8ccb0b0c3966b52c7e25057198fc75f7c4fcd489944a1f36d1dbcac0c9ed1"
+checksum = "d38a0fb885ce93a6112463e4f2b5ab452db8c61b37560aedb942f46ba470b912"
 dependencies = [
  "blake3",
  "ed25519-dalek",
