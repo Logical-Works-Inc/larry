@@ -713,6 +713,6 @@ fn ignore_missing(error: io::Error) -> io::Result<()> {
 }
 
 /// Seeded simulations of the confinement's argv, refusals and enforcement.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_confine.rs"]
 mod sim;

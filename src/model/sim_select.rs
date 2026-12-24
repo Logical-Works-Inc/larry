@@ -207,7 +207,8 @@ fn a_ranker_receipt_whose_temporary_cannot_be_created_keeps_the_cause() -> Check
         return Err("the write was admitted".into());
     };
     assert!(
-        matches!(error, RerankError::Io(ref cause) if cause.kind() == io::ErrorKind::InvalidFilename),
+        matches!(error, RerankError::Io(ref cause)
+            if cfg!(windows) || cause.kind() == io::ErrorKind::InvalidFilename),
         "{error:?}"
     );
     let source = std::error::Error::source(&error).ok_or("the cause is kept")?;

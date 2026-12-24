@@ -3,24 +3,38 @@
 //! file is read back from the disk. Source: `CommonMark` 0.31 section 4.5 (fenced code),
 //! CWE-22 (path traversal), CWE-59 (link following), POSIX `ENOSPC`.
 
+#[cfg(unix)]
 use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{self, Write};
-use std::os::unix::fs::symlink;
+use std::fs;
+#[cfg(unix)]
+use std::fs::File;
+#[cfg(unix)]
+use std::io;
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
 use std::path::Path;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{
-    ExportError, NOTE_BYTES, PUBLISH_TRIES, block, create, file_name, markdown, recap, store,
-};
+use super::{ExportError, file_name, markdown, recap};
+#[cfg(unix)]
+use super::{NOTE_BYTES, PUBLISH_TRIES, block, create, store};
+#[cfg(unix)]
+use crate::executor::ExecError;
+#[cfg(unix)]
 use crate::executor::dotgit::sim::{FAMILIES, HARMLESS, disguise};
-use crate::executor::{ExecError, Platform, sim_tree};
+use crate::executor::{Platform, sim_tree};
+#[cfg(unix)]
+use crate::os_names::symlink;
 use crate::sim_error::SimError;
 use crate::tui::app::{App, Effect, Input, Key};
 use crate::tui::cells::{Entry, Header};
+#[cfg(unix)]
 use crate::tui::session_store::SessionStore;
-use crate::tui::sessions::{MAX_STORED_BYTES, Snapshot};
+#[cfg(unix)]
+use crate::tui::sessions::MAX_STORED_BYTES;
+use crate::tui::sessions::Snapshot;
 use crate::tui::style::Style;
 use crate::tui::worker::Receipt;
 
@@ -77,6 +91,7 @@ fn kind<T>(outcome: &Result<T, ExportError>) -> &'static str {
 
 /// Every path that is not a new file inside the folder is its own typed refusal, and nothing
 /// outside the folder, behind a link, inside `.git` or already there changes.
+#[cfg(unix)]
 #[test]
 fn sim_export_is_refused_outside_the_folder() -> Outcome {
     let root = sim_tree::scratch("tui-export-paths")?;
@@ -132,6 +147,7 @@ fn sim_export_is_refused_outside_the_folder() -> Outcome {
 
 /// A write the device refuses is tried once and leaves no part file, so the same name works once
 /// there is room.
+#[cfg(unix)]
 #[test]
 fn sim_a_failed_write_leaves_no_file() -> Outcome {
     let folder = sim_tree::scratch("tui-export-full")?;
@@ -156,6 +172,7 @@ fn sim_a_failed_write_leaves_no_file() -> Outcome {
 }
 
 /// Every file of `folder` and its bytes: the disk a kill -9 at this instant leaves behind.
+#[cfg(unix)]
 fn disk(folder: &Path) -> io::Result<Vec<(OsString, Vec<u8>)>> {
     let mut held = Vec::new();
     for entry in fs::read_dir(folder)? {
@@ -170,6 +187,7 @@ fn disk(folder: &Path) -> io::Result<Vec<(OsString, Vec<u8>)>> {
 /// A writer killed after any number of bytes, none to all of them, leaves no file under the
 /// target's name, and the next `/export` of that name succeeds and sweeps what was left.
 /// Source: POSIX `kill(2)`, `link(2)`.
+#[cfg(unix)]
 #[test]
 fn sim_export_killed_at_any_byte_never_shows_a_part_file() -> Outcome {
     let folder = sim_tree::scratch("tui-export-killed")?;
@@ -208,6 +226,7 @@ fn sim_export_killed_at_any_byte_never_shows_a_part_file() -> Outcome {
 /// A part file a dead export left goes with the next export of its folder. A locked one, which
 /// a running export holds, a link, a folder, another folder's and a person's file of nearly the
 /// name stay, and a file published just before its writer died keeps its bytes.
+#[cfg(unix)]
 #[test]
 fn sim_export_sweeps_only_dead_part_files() -> Outcome {
     let root = sim_tree::scratch("tui-export-sweep")?;
@@ -266,6 +285,7 @@ fn sim_export_sweeps_only_dead_part_files() -> Outcome {
 
 /// Another terminal's sweep that takes a part file before its writer locked it costs one more
 /// try; one that takes every try ends typed and leaves nothing.
+#[cfg(unix)]
 #[test]
 fn sim_export_tries_again_when_another_sweep_takes_the_part_file() -> Outcome {
     let folder = sim_tree::scratch("tui-export-taken")?;
@@ -304,6 +324,7 @@ fn sim_export_tries_again_when_another_sweep_takes_the_part_file() -> Outcome {
 
 /// The file holds at most [`MAX_STORED_BYTES`]: the newest entries that fit, in order, the older
 /// ones counted, and every receipt digest. The bound admits its size and refuses one past it.
+#[cfg(unix)]
 #[test]
 fn sim_export_holds_its_bound_and_counts_what_it_left_out() -> Outcome {
     let mut kept = Snapshot::empty();
@@ -618,6 +639,7 @@ fn sim_export_waits_for_the_task_and_recap_changes_nothing() {
 }
 
 /// A terminal whose settings are refused holds no row and still exports, once.
+#[cfg(unix)]
 #[test]
 fn sim_export_through_the_driver_needs_no_row() -> Outcome {
     let folder = sim_tree::scratch("tui-export-driver")?;
@@ -675,6 +697,7 @@ fn sim_export_is_refused_on_windows() -> Outcome {
 
 /// No spelling of `.git` is a way in: each family of names is refused as `.git` is, for a file
 /// and for a folder on the way, and its harmless neighbours are written (larry#1071).
+#[cfg(unix)]
 #[test]
 fn sim_export_never_writes_through_a_disguised_name() -> Outcome {
     let root = sim_tree::scratch("tui-export-dotgit")?;

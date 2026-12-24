@@ -6,6 +6,8 @@
 //! Source: lgwks_macros 2.1.4 `Error`, expanded by lgwks_ast 6.1.1 `error_derive` (`Display`,
 //! `core::error::Error::source` and `From` for every `#[from]` field).
 
+use crate::rust_files;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -106,7 +108,7 @@ fn hand_written() -> Result<Vec<String>, Box<dyn Error>> {
             return Err(format!("{} is past {MAX_BYTES} bytes", path.display()).into());
         }
         let text = std::fs::read_to_string(&path)?;
-        let relative = path.strip_prefix(root)?.display().to_string();
+        let relative = rust_files::below(root, &path)?;
         for (index, line) in text.lines().enumerate() {
             let manual_error = implemented(line, "Error");
             let manual_display =

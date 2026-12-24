@@ -308,11 +308,7 @@ fn one_hundred_concurrent_sessions_stay_isolated() -> TestResult<()> {
     }
     for (index, session) in sessions.into_iter().enumerate() {
         if index % 10 == 0 {
-            let status = session.kill()?;
-            assert!(
-                status.code().is_none(),
-                "session {index} was killed by signal"
-            );
+            assert!(session.kill()?, "session {index} was killed by signal");
         } else {
             assert_eq!(
                 session.finish()?.code(),

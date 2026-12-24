@@ -103,6 +103,6 @@ impl Book for Mutex<Ledger> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "ledger_budgets_tests.rs"]
 mod tests;

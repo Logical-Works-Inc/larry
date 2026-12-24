@@ -286,7 +286,7 @@ impl ModelConfig {
     }
 
     /// Whether this client judges every address it dials.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) const fn is_public_only(&self) -> bool {
         self.dialling.is_public_only()
     }

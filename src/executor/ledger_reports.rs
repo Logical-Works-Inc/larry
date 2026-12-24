@@ -395,6 +395,6 @@ impl Ledger {
 }
 
 /// Seeded simulations of the kept reports' tenants and quotas (larry#781).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_reports.rs"]
 mod sim;

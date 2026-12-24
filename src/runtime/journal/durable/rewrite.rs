@@ -111,9 +111,7 @@ fn sync_parent(path: &Path) -> Result<(), RuntimeError> {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         Some(_) | None => Path::new("."),
     };
-    std::fs::File::open(parent)
-        .and_then(|directory| directory.sync_all())
-        .map_err(device)
+    crate::sync_directory(parent).map_err(device)
 }
 
 /// The most bytes a rewrite stages before it writes them, so its buffers do not
@@ -201,14 +199,19 @@ mod tests {
     use crate::contracts::ids::{RunId, TenantId};
     use lgwks_runtime::kernel::journal::{JournalError, MAX_JOURNAL_BYTES, MAX_JOURNAL_EVENTS};
 
+    #[cfg(unix)]
     use lgwks_std::seeded::Seeded;
 
-    use super::{WRITTEN_AT, identity, locked, outwait, unmoved};
+    use super::{WRITTEN_AT, unmoved};
+    #[cfg(unix)]
+    use super::{identity, locked, outwait};
     use crate::admitted::admitted;
     use crate::runtime::error::RuntimeError;
+    #[cfg(unix)]
+    use crate::runtime::journal::Journal;
     use crate::runtime::journal::durable::temp_dir::TempDir;
     use crate::runtime::journal::durable::{Backing, STORE_BYTES};
-    use crate::runtime::journal::{Journal, JournalEntry, JournalKey, all_but};
+    use crate::runtime::journal::{JournalEntry, JournalKey, all_but};
 
     /// Fallible test outcome.
     type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -229,6 +232,7 @@ mod tests {
     }
 
     /// The file's own count of its bytes.
+    #[cfg(unix)]
     fn counted(journal: &Journal) -> Option<usize> {
         journal.durable.as_ref().map(|backing| backing.bytes)
     }
@@ -236,6 +240,7 @@ mod tests {
     /// larry#792: what the journal counts never passes what the real store can
     /// hold, so a file at its byte ceiling refuses typed, syncs what it took,
     /// is pressed from four fifths and reopens with the same count.
+    #[cfg(unix)]
     #[test]
     fn sim_a_file_at_its_stores_byte_ceiling_refuses_typed_and_is_not_latched() -> Outcome {
         let guard = TempDir::new()?;
@@ -382,6 +387,7 @@ mod tests {
 
     /// larry#1057: a close, a refusal of the bytes and a rewrite each leave the file to be waited
     /// for, and a handle that is open leaves it a writer's.
+    #[cfg(unix)]
     #[test]
     fn sim_every_way_a_file_is_let_go_opens_its_window() -> Outcome {
         for seed in 0_u64..8 {

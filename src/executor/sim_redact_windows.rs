@@ -164,6 +164,7 @@ fn a_root_hides_nothing() {
 
 /// A Unix host spells a path one way: a backslash and letter case are part of its name, as they
 /// were before Windows was a target.
+#[cfg(unix)]
 #[test]
 fn a_unix_path_keeps_its_one_spelling() {
     let mut redactor = Redactor::default();

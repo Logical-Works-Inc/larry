@@ -44,6 +44,10 @@ mod diff_lines;
 pub mod embed;
 pub mod executor;
 mod faults;
+/// Which tests the source holds, checked against this binary (larry#1068).
+#[cfg(test)]
+#[path = "../tests/support/gate_reader.rs"]
+mod gate_reader;
 pub mod governance;
 /// The one checked JSON pointer read, shared with the integration tests (larry#341).
 #[cfg(test)]
@@ -53,6 +57,10 @@ pub mod mascot;
 pub mod mcp;
 pub mod model;
 pub mod mutants;
+/// Links and names no text holds, as each platform makes them (larry#1068).
+#[cfg(test)]
+#[path = "../tests/support/os_names.rs"]
+pub(crate) mod os_names;
 pub mod rerank;
 pub mod runtime;
 pub mod serve;
@@ -124,10 +132,20 @@ pub(crate) fn replace_created(
     sync_directory(directory).map_err(|cause| (directory.to_path_buf(), cause))
 }
 
-/// Syncs `directory` itself, so the entries a rename changed in it are on the device.
-fn sync_directory(directory: &Path) -> io::Result<()> {
-    fs::File::open(directory)?.sync_all()
+/// Syncs `directory` itself, so the entries a rename changed in it are on the device. Windows
+/// opens a directory only for backup semantics and flushes only a handle that may write.
+pub(crate) fn sync_directory(directory: &Path) -> io::Result<()> {
+    let mut options = fs::File::options();
+    #[cfg(not(windows))]
+    options.read(true);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(options.write(true), BACKUP_SEMANTICS);
+    options.open(directory)?.sync_all()
 }
+
+/// `FILE_FLAG_BACKUP_SEMANTICS`, which `CreateFileW` asks for to open a directory.
+#[cfg(windows)]
+const BACKUP_SEMANTICS: u32 = 0x0200_0000;
 
 /// Writes `program: message` and a newline to standard error: the one diagnostic line a
 /// failing program prints before its exit.

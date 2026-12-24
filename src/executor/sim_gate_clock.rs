@@ -56,6 +56,14 @@ enum ExpirySimError {
     Overflow,
 }
 
+/// What an instant counts in, in nanoseconds: Windows holds steps of 100.
+const TICK_NS: u64 = if cfg!(windows) { 100 } else { 1 };
+
+/// `nanos` cut to what an instant holds exactly.
+fn whole_ticks(nanos: u64) -> u64 {
+    nanos.saturating_sub(nanos.checked_rem(TICK_NS).unwrap_or(0))
+}
+
 /// BLAKE3 of a trace, as 64 hex characters: one seed must give one trace hash.
 fn trace_hash(trace: &str) -> String {
     let mut hasher = Hasher::new();
@@ -70,9 +78,10 @@ fn expiry_trace(seed: u64) -> Result<String, ExpirySimError> {
     let mut stream = Seeded::from_seed(seed.wrapping_add(9 << 40));
     let start = Duration::new(
         stream.below(MAX_START_SECS)?,
-        u32::try_from(stream.below(1_000_000_000)?)?,
+        u32::try_from(whole_ticks(stream.below(1_000_000_000)?))?,
     );
-    let step = Duration::from_nanos(stream.below(MAX_STEP_NS)?.saturating_add(1));
+    let step = stream.below(MAX_STEP_NS)?.saturating_add(TICK_NS);
+    let step = Duration::from_nanos(whole_ticks(step));
     let clock = Clock::virtual_at(start);
     let lease = task_settings(&default_policy()).lease;
     let before = with_expiry(task_settings(&default_policy()), lease_start(&clock)?)?;

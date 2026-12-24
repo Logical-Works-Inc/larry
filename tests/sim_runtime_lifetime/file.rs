@@ -30,6 +30,7 @@ pub(super) fn over(
 }
 
 /// Where the rewrite of the journal at `path` is made before it takes its place.
+#[cfg(unix)]
 fn rewrite_of(path: &Path) -> PathBuf {
     let mut next = path.as_os_str().to_os_string();
     next.push(".next");
@@ -44,6 +45,7 @@ pub(super) fn rows_of(path: &Path) -> PathBuf {
 }
 
 /// Every sealed answer and refusal of the retired `index`th run.
+#[cfg(unix)]
 fn answers(runtime: &mut TestRuntime, seed: u64, index: u64) -> Sim {
     let owner = holder(seed, index);
     assert_eq!(
@@ -82,15 +84,31 @@ fn submit_batch(runtime: &mut TestRuntime, batch: Vec<Command>) -> Sim<Vec<Admis
 }
 
 /// What each of the sixteen tenants still has to spend.
+#[cfg(unix)]
 fn budgets(runtime: &TestRuntime) -> Vec<u64> {
     (1..=16_u8)
         .map(|byte| runtime.remaining_budget(tenant(byte)))
         .collect()
 }
 
+/// The bytes of the journal at `path` while its runtime holds it. Windows lets no other handle
+/// read them, so `write` makes the same history again beside it, and where the held file can be
+/// read the two are the same.
+#[cfg(unix)]
+pub(super) fn whole_beside(path: &Path, write: impl FnOnce(&Path) -> Sim) -> Sim<Vec<u8>> {
+    let twin = path.with_extension("twin");
+    write(&twin)?;
+    let bytes = std::fs::read(&twin)?;
+    if cfg!(unix) {
+        assert_eq!(std::fs::read(path)?, bytes, "the twin is the held file");
+    }
+    Ok(bytes)
+}
+
 /// A durable runtime runs far more work than its table and its byte quota hold,
 /// the file stays small, and a restart keeps every answer, the budget, the
 /// consumer's cursor and the next sequence.
+#[cfg(unix)]
 #[test]
 fn sim_a_durable_runtime_outlives_its_run_table_and_its_quota() -> Sim {
     for seed in 0..4_u64 {
@@ -155,6 +173,7 @@ fn sim_a_durable_runtime_outlives_its_run_table_and_its_quota() -> Sim {
 /// A process killed anywhere in the rewrite leaves either the old file with a
 /// partial copy beside it, or the new file. Both restore, and neither sends an
 /// effect again.
+#[cfg(unix)]
 #[test]
 fn sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal() -> Sim {
     for seed in 0..4_u64 {
@@ -166,7 +185,13 @@ fn sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal() -> Sim {
         for index in 1..=4_u64 {
             complete(&mut runtime, holder(seed, index), index)?;
         }
-        let old = std::fs::read(&path)?;
+        let old = whole_beside(&path, |twin| {
+            let mut runtime = over(twin, settings()?, succeeding(1..=4))?;
+            for index in 1..=4_u64 {
+                complete(&mut runtime, holder(seed, index), index)?;
+            }
+            Ok(())
+        })?;
         runtime.tick()?;
         drop(runtime);
         let new = std::fs::read(&path)?;
@@ -202,6 +227,7 @@ fn sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal() -> Sim {
 
 /// A rewrite the device refuses ends the tick typed and latches the journal; the
 /// file keeps every run, and the next process rewrites it.
+#[cfg(unix)]
 #[test]
 fn sim_a_refused_rewrite_latches_the_journal_and_loses_nothing() -> Sim {
     for seed in 0..4_u64 {
@@ -211,7 +237,11 @@ fn sim_a_refused_rewrite_latches_the_journal_and_loses_nothing() -> Sim {
         let mut runtime = over(&path, settings()?, succeeding(1..=2))?;
         complete(&mut runtime, holder(seed, 1), 1)?;
         complete(&mut runtime, holder(seed, 2), 2)?;
-        let old = std::fs::read(&path)?;
+        let old = whole_beside(&path, |twin| {
+            let mut runtime = over(twin, settings()?, succeeding(1..=2))?;
+            complete(&mut runtime, holder(seed, 1), 1)?;
+            complete(&mut runtime, holder(seed, 2), 2)
+        })?;
         // A directory where the rewrite goes: the device refuses to make it.
         std::fs::create_dir(rewrite_of(&path))?;
         let refused = runtime.tick();
@@ -224,8 +254,8 @@ fn sim_a_refused_rewrite_latches_the_journal_and_loses_nothing() -> Sim {
             matches!(after, Err(RuntimeError::Durable(_))),
             "seed {seed}: latched: {after:?}"
         );
-        assert_eq!(std::fs::read(&path)?, old, "seed {seed}: the file is whole");
         drop(runtime);
+        assert_eq!(std::fs::read(&path)?, old, "seed {seed}: the file is whole");
         std::fs::remove_dir(rewrite_of(&path))?;
 
         let mut restored = over(&path, settings()?, succeeding(3..=3))?;
@@ -284,10 +314,12 @@ fn sim_a_hundred_thousand_runs_on_one_journal_file_stay_flat() -> Sim {
             "tick {tick}: each other run is refused for the operation"
         );
         if tick % 16 == 15 {
-            peak = peak.max(resident()?);
             largest = largest.max(std::fs::metadata(&path)?.len());
-            if tick < ticks.div_euclid(10) {
-                early = peak;
+            if rss::due(tick.saturating_add(1), 160) {
+                peak = peak.max(resident()?);
+                if tick < ticks.div_euclid(10) {
+                    early = peak;
+                }
             }
         }
     }

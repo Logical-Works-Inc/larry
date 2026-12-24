@@ -68,7 +68,7 @@ fn sources() -> Result<Vec<(String, String)>, Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
     for path in rust_files::rust_files(vec![root.join("src"), root.join("tests")])? {
-        let relative = path.strip_prefix(root)?.to_string_lossy().into_owned();
+        let relative = rust_files::below(root, &path)?;
         let text = fs::read_to_string(&path)?;
         out.push((relative, text));
     }

@@ -162,23 +162,27 @@ fn only_a_plain_directory_sends_a_guard_to_the_shared_one() -> io::Result<()> {
 /// directory or the file a linked worktree holds, and whatever the mode.
 #[test]
 fn a_scratch_inside_a_checkout_is_left_for_the_shared_one() -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
+    let shared = if cfg!(windows) {
+        scratch_base::shared_base()?
+    } else {
+        PathBuf::from("/var/tmp")
+    };
     let guard = TempDir::new()?;
     for marker in ["directory", "file"] {
         let checkout = guard.path().join(marker);
         let configured = checkout.join("target").join("tmp");
         fs::create_dir_all(&configured)?;
-        fs::set_permissions(&configured, fs::Permissions::from_mode(0o1777))?;
+        #[cfg(unix)]
+        fs::set_permissions(
+            &configured,
+            std::os::unix::fs::PermissionsExt::from_mode(0o1777),
+        )?;
         if marker == "directory" {
             fs::create_dir(checkout.join(".git"))?;
         } else {
             fs::write(checkout.join(".git"), "gitdir: elsewhere\n")?;
         }
-        assert_eq!(
-            guard_base(configured)?,
-            PathBuf::from("/var/tmp"),
-            "{marker}"
-        );
+        assert_eq!(guard_base(configured)?, shared, "{marker}");
     }
     Ok(())
 }

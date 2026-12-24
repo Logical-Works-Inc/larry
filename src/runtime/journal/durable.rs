@@ -278,7 +278,7 @@ impl Backing {
     }
 
     /// Whether opening took back an append a killed writer never finished.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn torn_tail_repaired(&self) -> bool {
         self.store.torn_tail_repaired()
     }
@@ -288,7 +288,7 @@ impl Backing {
 #[path = "../../../tests/support/temp_dir.rs"]
 mod temp_dir;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use crate::contracts::command::{Command, CommandContent, CommandKind};
     use crate::contracts::ids::{CommandId, TenantId};
@@ -337,8 +337,10 @@ mod tests {
     fn repeats_are_refused(path: &std::path::Path, seed: u8) -> Outcome {
         // A record copied by a writer that does not hold the key.
         let kept_whole = std::fs::read(path)?;
+        // Read once its store has let go: Windows lets no other handle read under a lock.
+        let mut replay = RecordJournal::<Vec<u8>>::open(path)?.replay()?;
+        let first = replay.next().ok_or("the file holds a record")??;
         let mut store = RecordJournal::<Vec<u8>>::open(path)?;
-        let first = store.replay()?.next().ok_or("the file holds a record")??;
         let repeated = first.record().clone();
         let tail = store.tail();
         store.compare_and_append(tail, &repeated)?;

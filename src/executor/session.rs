@@ -450,7 +450,7 @@ fn run_session_prepared(
     Ok(Ended { stop, report })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod issue207_tests {
     use super::{Approval, Isolation, Observer, run_session};
     use crate::executor::gate;
@@ -506,6 +506,6 @@ mod issue207_tests {
 #[path = "sim_session.rs"]
 pub(super) mod sim;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_run_session.rs"]
 mod sim_run;

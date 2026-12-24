@@ -499,6 +499,6 @@ fn spliced(rows: &[&str], start: usize, span: usize, new: &str) -> Option<String
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_edit.rs"]
 mod sim;

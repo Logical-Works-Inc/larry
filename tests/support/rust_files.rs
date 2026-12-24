@@ -3,10 +3,16 @@
 
 use std::error::Error;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// More directory entries than this under the roots is a tree the walk refuses.
 const MAX_SOURCE_ENTRIES: usize = 20_000;
+
+/// `path` below `root` as the documents spell it, `/` between its parts on every system.
+pub(crate) fn below(root: &Path, path: &Path) -> Result<String, Box<dyn Error>> {
+    let below = path.strip_prefix(root)?.to_string_lossy();
+    Ok(below.replace(std::path::MAIN_SEPARATOR, "/"))
+}
 
 /// Every `.rs` file under `roots`, skipping `target` and symbolic links, sorted, refused past
 /// the bound.

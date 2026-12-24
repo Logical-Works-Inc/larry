@@ -518,6 +518,6 @@ mod owner_only {
 }
 
 /// Seeded simulations of the key marks a start leaves (larry#913).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_key_marks.rs"]
 mod sim;

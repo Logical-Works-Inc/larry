@@ -15,9 +15,11 @@ use std::process::Command;
 
 use lgwks_std::json::{self, Value};
 
+use crate::gate_reader::listing;
 use crate::rng::Rng;
 use crate::rust_files::rust_files;
-use crate::workflow_promises::{job_lines, listing, read};
+use crate::windows_gates;
+use crate::workflow_promises::{job_lines, read};
 
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -84,9 +86,14 @@ fn every_test_file_is_compiled_into_the_one_binary() -> TestResult {
         built.insert(fs::canonicalize(root.join(path))?);
     }
     let gates = tests.join("repository_gates.rs");
+    // What only a listed gate keeps from Windows is not compiled there, and is tested elsewhere.
+    let gated = windows_gates::kept_from_here()?;
     let mut lost = Vec::new();
     for path in rust_files(vec![tests.clone()])? {
-        if path != gates && !built.contains(&fs::canonicalize(&path)?) {
+        if path != gates
+            && !built.contains(&fs::canonicalize(&path)?)
+            && !gated.files.contains(&fs::canonicalize(&path)?)
+        {
             lost.push(path);
         }
     }
@@ -96,7 +103,10 @@ fn every_test_file_is_compiled_into_the_one_binary() -> TestResult {
     );
     let stems = top_level(&tests)?;
     let listed = listing(&[])?;
-    let quiet = silent(&stems, &listed);
+    let quiet: Vec<&str> = silent(&stems, &listed)
+        .into_iter()
+        .filter(|stem| !gated.holds(stem))
+        .collect();
     assert!(
         quiet.is_empty(),
         "these top-level test files list no test in the one binary: {quiet:?}"
@@ -222,7 +232,8 @@ const SLICE_CHILD: &str = "LARRY_ONE_BINARY_SLICE_CHILD";
 
 /// The files that failed as threads of one process (larry#1057): the six that restart a journal
 /// under its file lock, and the three that start `larry` children beside them.
-const SLICE: [&str; 9] = [
+const SLICE: [&str; 10] = [
+    "sim_answered_restore::",
     "sim_journal_bytes::",
     "sim_keyed_journal::",
     "sim_crash_restore::",
@@ -243,13 +254,23 @@ fn sim_the_journal_sims_and_the_server_sims_pass_as_threads_of_one_process() -> 
     if std::env::var_os(SLICE_CHILD).is_some() {
         return Ok(());
     }
+    let gated = windows_gates::kept_from_here()?;
+    let listed = listing(&[])?;
+    // A gate may keep a whole file from Windows; one that keeps a part leaves the rest to run.
+    let slice: Vec<&str> = SLICE
+        .into_iter()
+        .filter(|file| {
+            listed.iter().any(|test| test.starts_with(file))
+                || !gated.holds(file.trim_end_matches(':'))
+        })
+        .collect();
     let mut failing = Vec::new();
     for seed in 0..2_u64 {
         let threads = Rng(seed).below(5).saturating_add(4);
         let output = Command::new(std::env::current_exe()?)
             .env(SLICE_CHILD, "1")
             .arg(format!("--test-threads={threads}"))
-            .args(SLICE)
+            .args(&slice)
             .output()?;
         let text = String::from_utf8_lossy(&output.stdout);
         if !output.status.success() {
@@ -264,7 +285,7 @@ fn sim_the_journal_sims_and_the_server_sims_pass_as_threads_of_one_process() -> 
                 .any(|line| line.starts_with(&format!("test {file}")))
         };
         assert!(
-            SLICE.iter().all(ran),
+            slice.iter().all(ran),
             "a file of the slice ran no test: {text}"
         );
     }

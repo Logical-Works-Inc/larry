@@ -197,6 +197,6 @@ pub(super) fn stored(
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_mcp_servers.rs"]
 mod sim;

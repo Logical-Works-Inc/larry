@@ -2,7 +2,7 @@
 //!
 //! The benchmark drives the public runtime ingress and tick. It builds recorded
 //! runs, settled questions, or terminal receipts at each requested size, then
-//! samples the named operation 64 times. Peak RSS is sampled with `ps` outside
+//! samples the named operation 64 times. Peak RSS is read by `support/rss.rs` outside
 //! the timed operation.
 
 use crate::support;
@@ -320,11 +320,13 @@ fn measure(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut samples = Vec::with_capacity(SAMPLES);
     let mut peak_rss = 0_u64;
-    for index in 0..SAMPLES {
+    for (index, nth) in (0..SAMPLES).zip(1_u64..) {
         let started = Instant::now();
         operation(index)?;
         samples.push(started.elapsed());
-        peak_rss = peak_rss.max(rss_here()?);
+        if rss::due(nth, u64::try_from(SAMPLES)?) {
+            peak_rss = peak_rss.max(rss_here()?);
+        }
     }
     samples.sort();
     let line = format!(

@@ -10,9 +10,10 @@
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+use crate::gate_reader::listing;
 use crate::rng::Rng;
+use crate::windows_gates;
 
 /// What every check returns.
 pub(crate) type Check<T = ()> = Result<T, Box<dyn Error>>;
@@ -25,27 +26,6 @@ fn root() -> &'static Path {
 /// The text of `relative` under the repository root.
 pub(crate) fn read(relative: &str) -> Check<String> {
     Ok(fs::read_to_string(root().join(relative))?)
-}
-
-/// The tests this very binary lists, as libtest prints them, with `extra` flags after `--list`.
-pub(crate) fn listing(extra: &[&str]) -> Check<Vec<String>> {
-    let output = Command::new(std::env::current_exe()?)
-        .args(["--list", "--format", "terse"])
-        .args(extra)
-        .output()?;
-    if !output.status.success() {
-        return Err(format!(
-            "the test binary refused --list: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-        .into());
-    }
-    let text = String::from_utf8(output.stdout)?;
-    Ok(text
-        .lines()
-        .filter_map(|line| line.strip_suffix(": test"))
-        .map(str::to_owned)
-        .collect())
 }
 
 /// Whether a literal filter alternative, anchored or not, selects `path`.
@@ -181,7 +161,14 @@ fn filterset_selects(expression: &str, path: &str) -> bool {
 /// module and the probe filter selects none, which cargo reports as success with 0 tests run.
 pub(crate) fn the_macos_lane_selects_the_same_journeys_under_both_runners_and_prints_every_probe()
 -> Check {
-    let listed = listing(&[])?;
+    // Windows compiles no PTY journey, so there the source says what the macOS binary holds.
+    let listed = match cfg!(windows) {
+        true => windows_gates::integration("macos")?
+            .tests
+            .into_iter()
+            .collect(),
+        false => listing(&[])?,
+    };
     let journeys: Vec<&str> = listed
         .iter()
         .map(String::as_str)
@@ -480,8 +467,9 @@ pub(crate) fn only_the_known_workflows_run_tests_and_the_gate_workflows_build_on
     running.sort();
     assert_eq!(
         running,
-        ["e2e-journey-macos", "test"],
-        "ci.yml builds the suite for Linux only in `test`, and once for the Seatbelt path on macOS"
+        ["e2e-journey-macos", "test", "windows-build"],
+        "ci.yml builds the suite for Linux only in `test`, once for the Seatbelt path on macOS and \
+         once for Windows"
     );
     assert!(
         job_lines(&ci, "test")

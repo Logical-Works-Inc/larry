@@ -176,7 +176,7 @@ fn sim_a_hundred_thousand_sequential_runs_on_one_runtime() -> Sim {
         *runs = runs.saturating_add(1);
         longest = longest.max(runtime.journal().len());
         assert!(runtime.projection().run_count() <= 64, "run {index}");
-        if index % 1_000 == 0 {
+        if index % 1_000 == 0 && rss::due(index, 10_000) {
             peak = peak.max(resident()?);
             if index == 10_000 {
                 early = peak;
@@ -666,6 +666,7 @@ const JOURNAL_KEY: JournalKey = JournalKey::new([55; 32]);
 /// A journal file keeps its open work: the rewrite that retires the finished run
 /// beside it carries it over, a table full of open runs still refuses the next
 /// one, and a process gone at that full table restores every open run.
+#[cfg(unix)]
 #[test]
 fn sim_a_durable_journal_keeps_its_open_work() -> Sim {
     for seed in 0..4_u64 {

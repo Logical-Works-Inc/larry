@@ -286,7 +286,7 @@ impl Shelves {
     }
 
     /// The connections `database`'s shelf holds.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn shelved(&self, database: &Path) -> usize {
         match self
             .shelves
@@ -300,7 +300,7 @@ impl Shelves {
     }
 
     /// The stores that keep a shelf.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn stores(&self) -> usize {
         self.shelves.lock().len()
     }

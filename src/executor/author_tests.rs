@@ -5,24 +5,27 @@
 use std::error::Error;
 use std::fs;
 
+#[cfg(unix)]
 use super::super::{Ledger, Settings, digest_hex};
+#[cfg(unix)]
 use super::model_step;
 use super::sim::scratch;
 use super::{AuthorFault, checked_target, file_text};
 use crate::executor::ExecError;
+#[cfg(unix)]
 use crate::executor::Task;
+#[cfg(unix)]
 use crate::model::{Message, ModelError, Role};
 
 /// What every test returns.
 type TestResult = Result<(), Box<dyn Error>>;
 
-#[cfg(unix)]
 #[test]
 fn a_symlink_anywhere_on_the_path_is_never_written_through() -> TestResult {
     let tree = scratch("tree")?;
     let outside = scratch("outside")?;
-    std::os::unix::fs::symlink(&outside, tree.join("escape"))?;
-    std::os::unix::fs::symlink(outside.join("victim"), tree.join("leaf"))?;
+    crate::os_names::symlink(&outside, tree.join("escape"))?;
+    crate::os_names::symlink(outside.join("victim"), tree.join("leaf"))?;
     for path in ["escape/x.rs", "escape", "leaf"] {
         assert!(
             matches!(
@@ -62,6 +65,7 @@ fn a_fenced_reply_is_written_as_its_body_with_a_final_newline() {
 
 /// The settings over `state_dir` whose model is at `url`, with `extra` set too.
 /// The start names the key file beside its own tree (larry#913).
+#[cfg(unix)]
 fn settings_at(
     state_dir: &std::path::Path,
     url: String,
@@ -92,6 +96,7 @@ fn settings_at(
 /// its tenant's token is spent, the next completion is refused before any
 /// gateway byte. A step built on its own limiter would answer Transport from
 /// the dead gateway instead (larry#204).
+#[cfg(unix)]
 #[test]
 fn a_brief_task_is_refused_once_its_tenant_spends_its_budget() -> TestResult {
     let state = scratch("brief-budget")?;
@@ -137,6 +142,7 @@ fn a_brief_task_is_refused_once_its_tenant_spends_its_budget() -> TestResult {
 /// A file the brief names that holds a token refuses the brief by that file's
 /// name before the first request, and the file is left as it was (larry#589,
 /// CWE-200).
+#[cfg(unix)]
 #[test]
 fn a_brief_file_holding_a_token_is_refused_before_any_request() -> TestResult {
     let state = scratch("brief-secret")?;

@@ -121,10 +121,7 @@ fn sim_replay_is_identical_for_every_seed_and_its_cost_is_printed()
     }
     samples.sort();
     let pid = std::process::id().to_string();
-    let rss = std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
-        .output()?;
-    let rss_kib: u64 = String::from_utf8(rss.stdout)?.trim().parse()?;
+    let rss_kib = crate::rss::rss_kib(&pid)?;
     let line = format!(
         "replay-figures seeds={REPLAY_SEEDS} p50_us={:.1} p95_us={:.1} p99_us={:.1} sampled_rss_kib={rss_kib}\n",
         nearest_rank_us(&samples, 50)?,

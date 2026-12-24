@@ -327,14 +327,14 @@ pub(crate) fn errors(root: &Path) -> Result<Vec<String>, GovernanceError> {
 
 /// Every refusal over `root` scanned on at most `lanes` threads: the control names the lane count
 /// so it can prove one worker and many give byte-identical refusals (larry#316).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn errors_on(root: &Path, lanes: usize) -> Result<Vec<String>, GovernanceError> {
     let workspace = Workspace::read(root)?;
     rule_errors_with(root, &workspace, Some(lanes), true)
 }
 
 /// Every refusal over `root` with every pass run on every source: what the gated report equals.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn errors_ungated(root: &Path) -> Result<Vec<String>, GovernanceError> {
     rule_errors_with(root, &Workspace::read(root)?, None, false)
 }

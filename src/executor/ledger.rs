@@ -573,12 +573,12 @@ pub(crate) use pool::Shelves;
 
 /// Seeded adversarial simulations of the report rows a keyed retry answers from
 /// (larry#182 defect 3).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_ledger.rs"]
 mod sim;
 
 /// Ledger tests: a dead leader and a damaged row are both settled.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use crate::contracts::authority::Scope;
     use lgwks_deps::storefront::rusqlite;

@@ -41,6 +41,6 @@ impl Watch<'_> {
 }
 
 /// Seeded simulations of a cancel at each step boundary (larry#506).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_watch.rs"]
 mod sim;

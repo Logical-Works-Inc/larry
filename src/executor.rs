@@ -49,13 +49,13 @@ mod search;
 mod search_walk;
 mod session;
 mod session_turn;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod sim_destination;
 #[cfg(test)]
 mod sim_env;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) mod sim_gateway;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod sim_repo_identity;
 #[cfg(test)]
 mod sim_secondary;
@@ -525,7 +525,7 @@ impl Settings {
     }
 
     /// Makes `dir`, whose files are written, a one-commit repository: the test fixtures' origin.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn seed_origin(&self, dir: &std::path::Path) -> Result<(), ExecError> {
         workspace::seed_origin(&self.state_dir, &self.path, dir)
     }
@@ -726,5 +726,5 @@ fn digest_hex(bytes: &[u8]) -> String {
 }
 
 /// Which repository a door may clone, and the tenant's root bound (larry#207).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod sim_repository_authority;

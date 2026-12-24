@@ -182,7 +182,7 @@ fn epochs(store: &Connection) -> Result<Vec<Epoch>, rusqlite::Error> {
 }
 
 /// How many epochs `store` knows: one once its keys are settled.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn known(store: &Connection) -> Result<usize, ExecError> {
     epochs(store).map(|rows| rows.len()).map_err(ExecError::Sql)
 }

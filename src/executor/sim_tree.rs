@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
 use lgwks_std::seeded::Seeded;
 
+#[cfg(unix)]
 use super::Settings;
 use crate::sim_error::SimError;
 
@@ -24,6 +26,7 @@ use scratch_base::{guard_base, memory_base};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// The shape of an origin folder.
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::executor) enum Shape {
     /// A git repository with one commit.
@@ -36,6 +39,7 @@ pub(in crate::executor) enum Shape {
     Subfolder,
 }
 
+#[cfg(unix)]
 impl Shape {
     /// Every shape.
     pub(in crate::executor) const ALL: [Shape; 4] =
@@ -160,6 +164,19 @@ pub(crate) fn scratch(label: &str) -> Result<Scratch, SimError> {
     })
 }
 
+/// The root of a file system, in the one spelling that resolves to itself.
+pub(in crate::executor) const ROOT: &str = if cfg!(windows) { r"\\?\C:\" } else { "/" };
+
+/// `text`, whose `/tmp/` is made an absolute path of the system the test runs on: Windows takes
+/// a path without a drive for a relative one.
+pub(crate) fn rooted(text: &str) -> String {
+    if cfg!(windows) {
+        text.replace("/tmp/", "C:/tmp/")
+    } else {
+        text.to_owned()
+    }
+}
+
 /// The journal key file a start beside the guarded state tree `state` names
 /// (larry#913): beside the state directory, never inside it, made owner-only
 /// once and removed when the state tree's guard drops, by the name
@@ -184,15 +201,14 @@ const KEY_TEXT: &str = concat!(
 );
 
 /// Writes `text` to a new file at `path` that only its owner reads, so the
-/// executor's exposed-key refusal never fires (larry#487).
+/// executor's exposed-key refusal never fires (larry#487). Windows has no such mode, and no
+/// executor there that reads a key.
 fn write_owner_only(path: &Path, text: &str) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?
-        .write_all(text.as_bytes())
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// A directory left at the next name by a dead process with the same id is gone before the
@@ -271,6 +287,7 @@ fn a_default_temp_dir_sends_a_guard_to_memory() {
 
 /// A file that grows after a reader checked its length (CWE-367): it holds a few bytes when
 /// the reader looks and `end` once it has, past a read's 262,144-byte bound on even seeds.
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy)]
 pub(in crate::executor) struct Growth {
     /// The length the reader's length check sees.
@@ -281,6 +298,7 @@ pub(in crate::executor) struct Growth {
     pub(in crate::executor) past: bool,
 }
 
+#[cfg(unix)]
 impl Growth {
     /// The growth `seed` draws.
     pub(in crate::executor) fn seeded(seed: u64) -> Result<Growth, SimError> {
@@ -315,6 +333,7 @@ pub(in crate::executor) fn path_env() -> Result<String, SimError> {
 /// Settings over `state`, with `policy` as `LARRY_POLICY` when given. The start
 /// names the key file beside its own tree, never the operator's home
 /// (larry#913).
+#[cfg(unix)]
 pub(in crate::executor) fn settings(
     state: &Path,
     policy: Option<&str>,
@@ -333,6 +352,7 @@ pub(in crate::executor) fn settings(
 }
 
 /// What the person's file `index` holds under `seed`.
+#[cfg(unix)]
 fn content(rng: &mut Seeded, index: u64) -> Result<String, SimError> {
     let lines = rng.below(5)?.saturating_add(1);
     let mut text = String::new();
@@ -343,6 +363,7 @@ fn content(rng: &mut Seeded, index: u64) -> Result<String, SimError> {
 }
 
 /// One origin folder: where it is, and the files a snapshot must copy, relative and sorted.
+#[cfg(unix)]
 #[derive(Debug)]
 pub(in crate::executor) struct Origin {
     /// The folder the person opened.
@@ -373,6 +394,7 @@ fn git(state: &Path, dir: &Path, arguments: &[&str]) -> Result<(), SimError> {
 /// A seeded origin of `shape` under `root`. Files are `.gitignore`, top-level files and
 /// files in nested folders; a `target/` folder is ignored by git shapes and copied by the
 /// plain one, which has no ignore rules.
+#[cfg(unix)]
 pub(in crate::executor) fn origin(
     settings: &Settings,
     root: &Path,
@@ -432,6 +454,7 @@ fn sim_tree_git_never_sees_the_checkout_above_its_directory() -> Result<(), SimE
 
 /// A digest of every entry beneath `root`: its relative path, its kind and its bytes or
 /// link target. `skip_git` leaves `.git` out, for comparing two folders built apart.
+#[cfg(unix)]
 pub(in crate::executor) fn tree_digest(root: &Path, skip_git: bool) -> Result<String, SimError> {
     let mut hasher = lgwks_std::hash::Hasher::new();
     let mut pending = vec![PathBuf::new()];
@@ -464,6 +487,7 @@ pub(in crate::executor) fn tree_digest(root: &Path, skip_git: bool) -> Result<St
 }
 
 /// Every file (not folder) beneath `root`, relative, sorted, with `.git` left out.
+#[cfg(unix)]
 pub(in crate::executor) fn files_beneath(root: &Path) -> Result<Vec<String>, SimError> {
     let mut found = Vec::new();
     let mut pending = vec![PathBuf::new()];

@@ -18,6 +18,7 @@ pub(crate) use crate::temp_dir;
 pub(crate) use temp_dir::TempDir;
 
 /// A state dir for the executor and a fresh origin repository, in that order.
+#[cfg(unix)]
 pub(crate) fn fixture() -> Result<(TempDir, TempDir), Box<dyn Error>> {
     let state = TempDir::new()?;
     let origin = TempDir::new()?;
@@ -167,6 +168,7 @@ fn a_hostile_home_gitconfig_changes_nothing() -> Result<(), Box<dyn Error>> {
         &hook,
         format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
     )?;
+    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;

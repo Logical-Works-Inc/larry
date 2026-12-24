@@ -9,39 +9,55 @@
 //! needs `model.command`, and a host that proves nothing is confined.
 
 use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Write};
+#[cfg(unix)]
+use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
-use lgwks_std::json::{self, Value, json};
+use lgwks_std::json::json;
+#[cfg(unix)]
+use lgwks_std::json::{self, Value};
 
 use super::permission::{DEFAULT_WAIT, Waiting, wait};
 use super::sim::live;
 use super::updates::{Updates, title};
-use super::{Book, Host, abandon_all, locked, mark, prove, serve_bounded};
+use super::{Book, abandon_all, locked, mark, prove};
+#[cfg(unix)]
+use super::{Host, serve_bounded};
+#[cfg(unix)]
 use crate::executor::sim_gateway::{Reply, StubGateway, TestResult, remote_settings};
 use crate::executor::sim_tree::scratch;
-use crate::executor::{Approval, ExecError, Isolation, Observer, Settings};
+use crate::executor::{Approval, Isolation, Observer};
+#[cfg(unix)]
+use crate::executor::{ExecError, Settings};
 use crate::faults::Faults;
+#[cfg(unix)]
 use crate::json_at::At;
+#[cfg(unix)]
 use crate::mcp::wire;
 use crate::sim_error::SimError;
 
 /// The policy a Harbor operator sets inside a task container.
+#[cfg(unix)]
 const FULL: &str = "file.read,file.write,process.spawn,model.invoke,model.command,net.egress";
 
 /// How long the client waits for one frame: a failure deadline, never the pace. A mutant that
 /// answers nothing fails the sim inside it instead of holding the mutation shard to its
 /// 300 s bound (larry#960, PR #968).
+#[cfg(unix)]
 const HEARD_WITHIN: Duration = Duration::from_secs(30);
 
 /// The same without leave for the model to choose commands on the host.
+#[cfg(unix)]
 const NO_COMMANDS: &str = "file.read,file.write,process.spawn,model.invoke,net.egress";
 
 /// What one served session came to.
+#[cfg(unix)]
 struct Served {
     /// The permission requests the agent sent.
     asked: Vec<Value>,
@@ -52,11 +68,13 @@ struct Served {
 }
 
 /// Writes one frame to the agent.
+#[cfg(unix)]
 fn tell(to: &mut UnixStream, frame: &Value) -> io::Result<()> {
     to.write_all(&wire::encode(frame, &Faults::operator(None)))
 }
 
 /// Reads one frame from the agent.
+#[cfg(unix)]
 fn hear(from: &mut BufReader<UnixStream>) -> Result<Value, SimError> {
     let mut line = String::new();
     if from.read_line(&mut line)? == 0 {
@@ -67,6 +85,7 @@ fn hear(from: &mut BufReader<UnixStream>) -> Result<Value, SimError> {
 
 /// Opens a session in `work`, prompts it and answers every ask with `option`;
 /// returns the asks and the prompt's reply.
+#[cfg(unix)]
 fn client(mut to: UnixStream, work: &Path, option: &str) -> Result<(Vec<Value>, Value), SimError> {
     let mut from = BufReader::new(to.try_clone()?);
     from.get_ref().set_read_timeout(Some(HEARD_WITHIN))?;
@@ -108,10 +127,12 @@ fn client(mut to: UnixStream, work: &Path, option: &str) -> Result<(Vec<Value>, 
 }
 
 /// The one command most sessions here run, and the last one of a longer script.
+#[cfg(unix)]
 const MAKE: &str = r#"{"command":"touch made.txt"}"#;
 
 /// Serves one prompt whose model takes `steps` and then says done, on `host`,
 /// under `policy`, the client answering `option`. The last step is [`MAKE`].
+#[cfg(unix)]
 fn served(host: Host, policy: &str, option: &str, steps: &[&str]) -> TestResult<Served> {
     let root = scratch("acp-permission")?;
     let (state, work) = (root.join("state"), root.join("work"));
@@ -167,34 +188,46 @@ fn proven(root: &Path) -> Result<(Isolation, String), SimError> {
 }
 
 /// A root with Docker's marker opens the host, an empty one does not, and one
-/// whose marker cannot be read proves nothing and says so.
+/// whose marker cannot be read proves nothing and says so. On Windows the marker opens nothing:
+/// it is Linux's, so there anybody may have made it (larry#962).
 #[test]
 fn sim_acp_permission_only_a_proven_container_opens_the_host() -> Result<(), SimError> {
     let docker = scratch("acp-proof-docker")?;
     std::fs::write(docker.join(".dockerenv"), "")?;
-    let (isolation, line) = proven(&docker)?;
-    assert_eq!(isolation, Isolation::Host);
-    assert_eq!(
-        line,
-        "larry acp: a container is proven by /.dockerenv; an allowed command runs on this host\n"
-    );
-    let (isolation, line) = proven(&scratch("acp-proof-empty")?)?;
-    assert_eq!(isolation, Isolation::workspace());
-    assert_eq!(
-        line,
+    let unproven = (
+        Isolation::workspace(),
         "larry acp: no container is proven; an allowed command runs in a confined copy\n"
+            .to_owned(),
     );
+    let marked = if cfg!(windows) {
+        unproven.clone()
+    } else {
+        (
+            Isolation::Host,
+            "larry acp: a container is proven by /.dockerenv; an allowed command runs on this host\n"
+                .to_owned(),
+        )
+    };
+    assert_eq!(proven(&docker)?, marked);
+    assert_eq!(proven(&scratch("acp-proof-empty")?)?, unproven);
     let broken = scratch("acp-proof-broken")?;
     std::fs::write(broken.join("run"), "")?;
     let (isolation, line) = proven(&broken)?;
     assert_eq!(isolation, Isolation::workspace());
-    assert!(line.contains("could not be read"), "{line}");
+    // Below a file Unix refuses the look, and Windows finds nothing there.
+    let said = if cfg!(windows) {
+        "no container is proven"
+    } else {
+        "could not be read"
+    };
+    assert!(line.contains(said), "{line}");
     Ok(())
 }
 
 /// In a proven container an allowed command is asked once and runs in the
 /// session's directory; a rejected one never runs; and without `model.command`
 /// nothing is asked and nothing runs.
+#[cfg(unix)]
 #[test]
 fn sim_acp_permission_in_a_container_asks_then_runs_on_the_host() -> TestResult {
     let docker = scratch("acp-container")?;
@@ -230,6 +263,7 @@ fn sim_acp_permission_in_a_container_asks_then_runs_on_the_host() -> TestResult 
 
 /// `allow-once` is asked again for the next step; `allow-always` is not, for the
 /// rest of this prompt.
+#[cfg(unix)]
 #[test]
 fn sim_acp_permission_allow_always_asks_once_for_the_prompt() -> TestResult {
     let docker = scratch("acp-always")?;

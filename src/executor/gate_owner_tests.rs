@@ -24,6 +24,7 @@ use super::super::{Report, receipt};
 use super::ExecError;
 use super::owner::{Finished, Step, TaskOwner};
 use crate::admitted::admitted;
+use crate::executor::sim_tree::ROOT;
 
 /// Builds a leaseless proof that covers the first capability but not the
 /// second one: no expiry to advance, so the verdict turns on coverage alone.
@@ -64,7 +65,7 @@ fn owner_of(
     let operation = admitted(OperationId::from_bytes, [seed; 16]);
     let (step, slot) = Step::new(operation, b"larry.executor/v1", b"task".to_vec(), work);
     let owner = TaskOwner {
-        repo: Path::new("/"),
+        repo: Path::new(ROOT),
         tenant,
         epoch,
         next: Rc::new(RefCell::new(Some(step))),

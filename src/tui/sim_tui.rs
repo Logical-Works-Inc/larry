@@ -8,6 +8,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 use std::time::Duration;
 
+#[cfg(unix)]
 use crate::executor::Isolation;
 use crate::sim_lanes::sweep_on;
 
@@ -381,11 +382,13 @@ fn sim_tui_esc_answers_a_question_with_decline() {
 /// the event ends the wait, and a session that sends nothing fails by name instead of ending
 /// the loop early and reporting the wrong last event. This file reads no clock; the wait is
 /// the channel's own, and the bound only turns a session that never answers into a failure.
+#[cfg(unix)]
 const WORKER_PATIENCE: Duration = Duration::from_secs(120);
 
 /// Every event the worker sends, up to and including its `Ended`; `None` when the session sent
 /// nothing inside [`WORKER_PATIENCE`], so a caller fails the run by name instead of ending the
 /// loop early.
+#[cfg(unix)]
 fn every_event(worker: &mut super::worker::Worker) -> Option<Vec<Event>> {
     let mut seen = Vec::new();
     loop {
@@ -400,6 +403,7 @@ fn every_event(worker: &mut super::worker::Worker) -> Option<Vec<Event>> {
 
 /// A model route to the discard port, which nothing serves: a session that
 /// reaches the model fails loudly, and these sims never let it.
+#[cfg(unix)]
 const UNREACHABLE_MODEL: [(&str, &str); 3] = [
     ("LARRY_MODEL_URL", "http://127.0.0.1:9/v1"),
     ("LARRY_MODEL", "sim-model"),
@@ -410,6 +414,7 @@ const UNREACHABLE_MODEL: [(&str, &str); 3] = [
 /// policy (no `model.command`, `executor::gate`) the gate refuses before any model call, the
 /// refusal reaches the frame as events ending in `Ended::Refused`, and dropping a worker
 /// mid-flight joins its thread.
+#[cfg(unix)]
 #[test]
 fn sim_tui_worker_drives_run_session_through_observer() -> Result<(), Box<dyn std::error::Error>> {
     // The tree a dead run with this process id left at the old `larry-tui-worker-<pid>` name is
@@ -474,6 +479,7 @@ fn sim_tui_worker_drives_run_session_through_observer() -> Result<(), Box<dyn st
 
 /// A host that cannot confine reaches the frame as one typed failure: no question, no copy,
 /// and the person is told why (larry#243).
+#[cfg(unix)]
 #[test]
 fn sim_tui_worker_refused_confinement_ends_failed_with_the_reason()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -510,6 +516,7 @@ fn sim_tui_worker_refused_confinement_ends_failed_with_the_reason()
 
 /// `/status` names the reason commands are off, whatever it is, and says commands run in an
 /// isolated copy when they may run.
+#[cfg(unix)]
 #[test]
 fn sim_tui_header_status_names_why_commands_are_off() -> Result<(), Box<dyn std::error::Error>> {
     let stale = crate::executor::sim_tree::leftover("larry-tui-header", "state")?;

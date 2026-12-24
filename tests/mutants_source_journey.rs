@@ -9,24 +9,34 @@
 //! trust model. Requirement proved: what a developer exports in a shell never passes the
 //! lane, and what the workflow judges is the run it names.
 
+#[cfg(unix)]
 use crate::mutants_case;
+#[cfg(unix)]
 use crate::temp_dir;
+#[cfg(unix)]
 use crate::wide_lane;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 use lgwks_larry::mutants::Source;
 use lgwks_std::seeded::Seeded;
+#[cfg(unix)]
 use mutants_case::{
-    Check, Run, judge, judge_named, link, mutant, no_mutants, outcomes, published, read,
-    write_honest,
+    Run, judge, judge_named, link, mutant, no_mutants, outcomes, published, read, write_honest,
 };
+#[cfg(unix)]
 use temp_dir::TempDir;
+#[cfg(unix)]
 use wide_lane::wide;
 
+/// Failures propagate instead of panicking.
+type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
 /// The artifacts one page of the download holds.
+#[cfg(unix)]
 const PAGE: usize = 100;
 
 /// The repository root.
@@ -37,6 +47,7 @@ fn root() -> &'static Path {
 /// The verdict the workflow runs reads its source from the process, and a whole run judged with
 /// none named asks `gh` nothing and passes: the control for every refusal below. A malformed
 /// `REPO` or `RUN_ID` is refused by name before any judging (ADR 0098 fails closed).
+#[cfg(unix)]
 #[test]
 fn a_whole_run_with_no_source_named_passes_through_the_workflow_verdict() -> Check {
     let settings = read(".github/workflows/mutants.yml")?;
@@ -153,6 +164,7 @@ fn sim_only_a_repository_and_a_run_number_name_a_source() -> Check {
 }
 
 /// Every path under `dir`, sorted.
+#[cfg(unix)]
 fn tree_listing(dir: &Path) -> Check<Vec<String>> {
     let mut seen = Vec::new();
     let mut pending: Vec<PathBuf> = vec![dir.to_path_buf()];
@@ -174,6 +186,7 @@ fn tree_listing(dir: &Path) -> Check<Vec<String>> {
 /// a file or a link where a folder goes: every one is a refusal that fails closed on the cut run,
 /// and none is a pass. Bug caught: a fetch whose exit status is taken for its content lets a lying
 /// or broken `gh` pass a lane that nobody judged.
+#[cfg(unix)]
 #[test]
 fn a_gh_that_lies_about_what_it_fetched_never_passes_the_lane() -> Check {
     let settings = wide(&read(".github/workflows/mutants.yml")?);
@@ -226,13 +239,13 @@ fn a_gh_that_lies_about_what_it_fetched_never_passes_the_lane() -> Check {
             dir.join("replay/outcomes.json"),
             outcomes(&run, &run.x86, &[0, 1], None),
         )?;
-        link(&dir.join("replay"), &dir.join("replay-link"))?;
+        link(dir.join("replay"), dir.join("replay-link"))?;
         let gh = dir.join("bin/gh");
         let script = format!(
             "#!/bin/sh\nbase=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd)\nprintf '%s\\n' \"$*\" >> \"$base/asked.log\"\n{body}"
         );
         fs::write(&gh, script)?;
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755))?;
+        fs::set_permissions(&gh, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         let before = tree_listing(&dir.join("artifacts"))?;
         let judged = judge_named(&path, &dir, "o/r", "7", &gh);
         let said = String::from_utf8_lossy(&judged.stderr).into_owned();

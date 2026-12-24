@@ -8,28 +8,54 @@
 //! and CWE-20 (improper input validation): every malformed reply gets its exact
 //! refusal and nothing runs.
 
+#[cfg(unix)]
 use std::collections::BTreeSet;
+#[cfg(unix)]
 use std::io;
 use std::mem::discriminant;
+#[cfg(unix)]
 use std::num::TryFromIntError;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(unix)]
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::sync::atomic::Ordering;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, AtomicU64};
+#[cfg(unix)]
 use std::time::Duration;
 
+#[cfg(unix)]
 use lgwks_macros::Error;
+#[cfg(unix)]
 use lgwks_std::process::process_group_exists;
-use lgwks_std::seeded::{DrawError, Seeded};
+#[cfg(unix)]
+use lgwks_std::seeded::DrawError;
+use lgwks_std::seeded::Seeded;
 
-use super::super::command::{CommandResult, Place, clip};
+use super::super::command::clip;
+#[cfg(unix)]
+use super::super::command::{CommandResult, Place};
 use super::super::edit::Edit;
 use super::super::patch::Patch;
+#[cfg(unix)]
 use super::super::rlimit::CommandLimits;
+#[cfg(unix)]
 use super::super::run::{GROUP_PROBE_DEADLINE, RunHooks, run_command};
+#[cfg(unix)]
+use super::ExecError;
+#[cfg(unix)]
+use super::Ledger;
 use super::reply::{Reply, ReplyFault, parse_reply};
-use super::{ExecError, Ledger, MAX_INSTRUCTION_BYTES, SessionError, check};
+use super::{MAX_INSTRUCTION_BYTES, SessionError, check};
+#[cfg(unix)]
 use crate::json_at::At;
 use crate::sim_error::SimError;
-use crate::sim_lanes::{self, LaneError};
+#[cfg(unix)]
+use crate::sim_lanes;
+#[cfg(unix)]
+use crate::sim_lanes::LaneError;
 
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -280,13 +306,16 @@ fn sim_observations_keep_their_bound_on_char_boundaries_for_every_seed() -> Test
 }
 
 /// Seeds the cancel simulation sweeps.
+#[cfg(unix)]
 const CANCEL_SEEDS: u64 = 32;
 
 /// The timeout every cancel run is given: far past every cancel, so it only ends a
 /// run that failed to be cancelled, and the failure then reports itself.
+#[cfg(unix)]
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// When the person's cancel lands against the command (larry#242).
+#[cfg(unix)]
 #[derive(Debug, Clone, Copy)]
 enum When {
     /// The closure is true from its first call: the command is killed at once.
@@ -297,6 +326,7 @@ enum When {
     After,
 }
 
+#[cfg(unix)]
 impl When {
     /// Every schedule, in the order a seed runs them.
     const ALL: [When; 3] = [When::Before, When::During, When::After];
@@ -324,6 +354,7 @@ impl When {
 /// A fresh scratch directory under the system temp dir, one per run: empty when it is made and
 /// removed when its guard drops, so a process id the system reuses never lands a run in a stale
 /// tree (larry#267).
+#[cfg(unix)]
 fn scratch(tag: &str) -> Result<crate::executor::sim_tree::Scratch, SimError> {
     crate::executor::sim_tree::scratch(&format!("larry-esc-{tag}"))
 }
@@ -331,11 +362,13 @@ fn scratch(tag: &str) -> Result<crate::executor::sim_tree::Scratch, SimError> {
 /// Sets the witness's `finished` flag when it drops, so the watcher ends even when
 /// `run_command` unwinds: without it a panic leaves the watcher spinning and the scope can
 /// never join (larry#294).
+#[cfg(unix)]
 struct FinishedOnDrop<'a> {
     /// The flag the ledger witness reads.
     finished: &'a AtomicBool,
 }
 
+#[cfg(unix)]
 impl Drop for FinishedOnDrop<'_> {
     fn drop(&mut self) {
         self.finished.store(true, Ordering::Release);
@@ -347,6 +380,7 @@ impl Drop for FinishedOnDrop<'_> {
 /// [`FinishedOnDrop`] guard, or at [`GROUP_PROBE_DEADLINE`] past the first reading of the
 /// runtime's live clock, so a witness that never arrives cannot outlive the run (larry#268,
 /// larry#294).
+#[cfg(unix)]
 fn group_is_listed(state: &Path, finished: &AtomicBool) -> Result<bool, ExecError> {
     let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     let started = clock.now();
@@ -368,6 +402,7 @@ fn group_is_listed(state: &Path, finished: &AtomicBool) -> Result<bool, ExecErro
 /// Flips `cancel` once the ledger lists the command's group (a data witness) and
 /// says whether it did. The flag flips on every path out, so a witness that fails
 /// ends the command at once and the run reports the failure.
+#[cfg(unix)]
 fn flip_when_listed(
     state: &Path,
     cancel: &AtomicBool,
@@ -379,6 +414,7 @@ fn flip_when_listed(
 }
 
 /// Why one cancel run could not be driven to its assertions.
+#[cfg(unix)]
 #[derive(Debug, Error)]
 enum CancelSimError {
     /// The marker text could not be built.
@@ -413,6 +449,7 @@ enum CancelSimError {
 /// One schedule of one seed against `run_command`: asserts what the result and the
 /// ledger must say and returns the facts that do not vary by run, the trace the
 /// sweep hashes. The seed draws the marker text in the command.
+#[cfg(unix)]
 fn drive(
     when: When,
     seed: u64,
@@ -513,6 +550,7 @@ fn drive(
 
 /// One schedule of one seed in a fresh state directory and workspace, both removed
 /// afterwards whatever the outcome.
+#[cfg(unix)]
 fn run_one(when: When, seed: u64, path_env: &str) -> Result<String, CancelSimError> {
     let state = scratch("state")?;
     let work = scratch("work")?;
@@ -527,6 +565,7 @@ fn run_one(when: When, seed: u64, path_env: &str) -> Result<String, CancelSimErr
 
 /// Refuses with the first of `paths` still there, naming it: a tree the run's guards left behind
 /// says which tree leaked (larry#296).
+#[cfg(unix)]
 fn leaked_tree(paths: [PathBuf; 2]) -> Result<(), CancelSimError> {
     match paths.into_iter().find(|path| path.exists()) {
         Some(path) => Err(CancelSimError::Leaked(path)),
@@ -535,6 +574,7 @@ fn leaked_tree(paths: [PathBuf; 2]) -> Result<(), CancelSimError> {
 }
 
 /// Every seed's trace hash, in seed order.
+#[cfg(unix)]
 fn sweep(path_env: &str) -> Result<Vec<String>, CancelSimError> {
     // Each seed owns its state directory and workspace, so the seeds run on bounded lanes and
     // come back in seed order. A seed mostly waits on its command, so lanes pay here (ADR 0049:
@@ -555,14 +595,17 @@ fn sweep(path_env: &str) -> Result<Vec<String>, CancelSimError> {
 }
 
 /// The timeout the timeout run is given: short, so the deadline and not a cancel ends it.
+#[cfg(unix)]
 const SHORT_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// Seeds the timeout run draws its marker text for.
+#[cfg(unix)]
 const TIMEOUT_SEEDS: u64 = 4;
 
 /// A command left alone past its timeout ends as a timeout and never as an interrupt:
 /// the cancel closure is false throughout, the group is killed and gone, the ledger
 /// is empty and no exit code is reported (larry#242).
+#[cfg(unix)]
 #[test]
 fn sim_run_timeout_is_not_an_interrupt() -> TestResult {
     let path_env = std::env::var("PATH")?;
@@ -617,6 +660,7 @@ fn sim_run_timeout_is_not_an_interrupt() -> TestResult {
 /// during kills a group with a background member once the ledger lists it, after
 /// leaves a normal exit untouched; the group is gone and unlisted each time, and
 /// the same 32 seeds swept twice give the same trace hashes (larry#242).
+#[cfg(unix)]
 #[test]
 fn sim_esc_before_during_after_command() -> TestResult {
     let path_env = std::env::var("PATH")?;
@@ -633,12 +677,14 @@ fn sim_esc_before_during_after_command() -> TestResult {
 }
 
 /// The seed the panic simulation draws its marker and poll from.
+#[cfg(unix)]
 const PANIC_SEED: u64 = 0;
 
 /// Drives one run whose cancel closure fails inside `run_command` while the ledger witness is
 /// still waiting for its row: the watcher ends when the run unwinds, so the scope joins and the
 /// panic reaches the caller instead of hanging it (larry#294). The witness reads its own empty
 /// ledger, which is the window where the run unwinds before any row is listed.
+#[cfg(unix)]
 fn panic_inside_run(seed: u64) -> Result<(), CancelSimError> {
     let run_state = scratch("panic-run")?;
     let watch_state = scratch("panic-watch")?;
@@ -700,6 +746,7 @@ fn panic_inside_run(seed: u64) -> Result<(), CancelSimError> {
 
 /// A seeded run panics inside `run_command` while its witness is still waiting for a row: the
 /// scope joins and the test reports the panic, never a hang (larry#294).
+#[cfg(unix)]
 #[test]
 #[should_panic(expected = "the injected fault inside run_command")]
 fn sim_a_panic_inside_run_command_ends_the_witness_and_reports_the_panic() {
@@ -719,6 +766,7 @@ fn sim_a_panic_inside_run_command_ends_the_witness_and_reports_the_panic() {
 /// A tree still present after its guard dropped is refused with its own path in the message, so
 /// a leaked run says which tree to look at (larry#296). The tree is the crate's scratch guard,
 /// which removes it when the test ends.
+#[cfg(unix)]
 #[test]
 fn a_tree_still_present_after_its_guard_names_its_path_in_the_refusal() -> TestResult {
     let tree = scratch("leak")?;

@@ -707,6 +707,6 @@ fn walk_from(
 }
 
 /// The walk's rules at their bounds, cancellation and shown paths (larry#948).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_search_rules.rs"]
 mod sim;

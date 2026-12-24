@@ -22,6 +22,7 @@ Newest first. Each entry says what you will notice, then where it came from.
 - New: `larry restore <backup>` puts a copy of `executor.db` back, and a copy written over the live store is refused, so a key the backup lacks is not admitted again. The store moves to schema 25, which an older larry refuses. (#1052, ADR 0269)
 - Fixed: a write, a patch, an export, a copy and a search no longer reach `.git` by another name a file system knows it by, such as `git~1`, `.git.` or one with an invisible character. A folder that holds such a file opens, the file is left out, and you are told. (#1071, ADR 0271)
 - Proposed: on Windows, commands run in the sandbox built into Windows 11 24H2 and later, and an older Windows is told to update. Nothing runs there yet: larry still refuses every command on Windows. (#1068, ADR 0272)
+- Fixed on Windows: rewriting or retiring a journal through the embedded runtime no longer fails after the new file is in place. Opening a journal that already holds a record still fails there (logicalworks-crates#1443). The test suite runs on Windows in CI, but for what one checked list names. (#1068, ADR 0273)
 
 ## 0.0.5 (2026-12-05): one crate, a serve door three times faster, the journal key kept
 
@@ -116,5 +117,4 @@ the git tag `v0.2.0`.
 
 ## 0.2.0 (2026-11-29)
 
-Git tag only. Install with `cargo +1.100.0 install --git https://github.com/Logical-Works-Inc/larry
---tag v0.2.0 --locked`. The README install line names the pinned compiler (#858).
+Git tag only. Install with `cargo +1.100.0 install --git https://github.com/Logical-Works-Inc/larry --tag v0.2.0 --locked`. The README install line names the pinned compiler (#858).

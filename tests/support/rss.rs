@@ -26,11 +26,22 @@ pub(crate) fn rss_kib(pid: &str) -> Result<u64, Box<dyn std::error::Error>> {
         }
         Err("no VmRSS line".into())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let read = crate::ps::sample(pid).map(|(_, rss)| rss);
+        Ok(read.ok_or("no resident set")?)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let output = std::process::Command::new("ps")
             .args(["-o", "rss=", "-p", pid])
             .output()?;
         Ok(String::from_utf8(output.stdout)?.trim().parse()?)
     }
+}
+
+/// Whether the `nth` reading of a loop is taken: each where one costs nothing, and on Windows,
+/// where each starts a PowerShell, only every `every`th (larry#1068).
+pub(crate) fn due(nth: u64, every: u64) -> bool {
+    !cfg!(windows) || nth.is_multiple_of(every)
 }

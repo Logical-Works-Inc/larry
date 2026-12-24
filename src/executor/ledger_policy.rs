@@ -145,7 +145,7 @@ impl Ledger {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::Ledger;
     use crate::executor::sim_tree::scratch;

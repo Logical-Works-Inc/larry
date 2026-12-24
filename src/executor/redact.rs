@@ -327,15 +327,20 @@ mod sim;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::error::Error;
     use std::io::Write as _;
     use std::time::Instant;
 
-    use super::{Ledger, Redactor, Route, Settings};
+    use super::Redactor;
+    #[cfg(unix)]
+    use super::{Ledger, Route, Settings};
+    #[cfg(unix)]
     use crate::model::{Draft, Kind, tenant_namespace};
 
     /// A stored route's key is masked when its variable is this tenant's, and a
     /// variable of another tenant's namespace is never read (larry#589).
+    #[cfg(unix)]
     #[test]
     fn a_stored_route_key_is_masked_and_a_foreign_one_is_not_read() -> Result<(), Box<dyn Error>> {
         let directory = crate::executor::sim_tree::scratch("redact-routes")?;

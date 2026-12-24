@@ -29,37 +29,49 @@ impl Task {
 mod tests {
     use super::super::Knobs;
     use super::Task;
+    use crate::executor::sim_tree::rooted;
 
     /// larry#324: a brief, or the MCP door's flag, keeps a task confined under the operator's
     /// opt-out; only a plain `larry exec` task takes it. Only the document asks for network.
     #[test]
     fn a_brief_or_an_mcp_task_refuses_the_opt_out_and_only_a_document_asks_for_network()
     -> Result<(), Box<dyn std::error::Error>> {
-        let plain = Task::parse(br#"{"repo":"/tmp/repo","base":"HEAD","acceptance":[["true"]]}"#)?;
+        let plain = Task::parse(
+            rooted(r#"{"repo":"/tmp/repo","base":"HEAD","acceptance":[["true"]]}"#).as_bytes(),
+        )?;
         assert!(
             !plain.refuses_opt_out(),
             "a plain exec task takes the opt-out"
         );
         assert!(!plain.network(), "no network unless the document asks");
         let asking = Task::parse(
-            br#"{"repo":"/tmp/repo","base":"HEAD","network":true,"acceptance":[["true"]]}"#,
+            rooted(r#"{"repo":"/tmp/repo","base":"HEAD","network":true,"acceptance":[["true"]]}"#)
+                .as_bytes(),
         )?;
         assert!(asking.network());
         assert!(matches!(
             Task::parse(
-                br#"{"repo":"/tmp/repo","base":"HEAD","network":"yes","acceptance":[["true"]]}"#
+                rooted(
+                    r#"{"repo":"/tmp/repo","base":"HEAD","network":"yes","acceptance":[["true"]]}"#
+                )
+                .as_bytes()
             ),
             Err(super::super::TaskError::WrongType { key: "network" })
         ));
-        let briefed = Task::parse(
-            br#"{"repo":"/tmp/repo","base":"HEAD","goal":"g","files":["f"],"acceptance":[["true"]]}"#,
-        )?;
+        let briefed = Task::parse(rooted(r#"{"repo":"/tmp/repo","base":"HEAD","goal":"g","files":["f"],"acceptance":[["true"]]}"#).as_bytes())?;
         assert!(
             briefed.refuses_opt_out(),
             "a brief means the model wrote the tree"
         );
-        let mcp = Task::shell_via("/tmp/repo", "g", &["f"], &["true"], None, Knobs::default())?
-            .confining_acceptance();
+        let mcp = Task::shell_via(
+            &rooted("/tmp/repo"),
+            "g",
+            &["f"],
+            &["true"],
+            None,
+            Knobs::default(),
+        )?
+        .confining_acceptance();
         assert!(
             mcp.refuses_opt_out(),
             "larry_submit_task stays confined under the opt-out"

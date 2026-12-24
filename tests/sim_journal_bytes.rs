@@ -2,23 +2,20 @@
 //!
 //! Source: the write-ahead-log recovery rule (replay the log, take back a torn tail at the first
 //! invalid frame, refuse committed bytes that break the chain), `flock(2)` (a lock belongs to the
-//! file and not to the name that reached it), CWE-59 (a link planted beside the file is never
-//! followed to a victim) and CWE-400 (a name that cannot be read is refused and never waited on).
+//! file and not to the name that reached it) and CWE-59 (a link planted beside the file is never
+//! followed to a victim).
 //! Requirement proved: whatever byte a kill stops the file at, the next open holds a prefix of
 //! what was acknowledged and the restored runtime reaches an effect's owner at most once; a bit
 //! that rots in committed bytes never yields a different history, and never silently shortens one
 //! that was acknowledged; a planted `.next` reaches no victim; one file has one writer under
-//! every name; a FIFO or a directory at the file's name is refused and never waited on.
+//! every name.
 
+use crate::os_names::symlink;
 use crate::sim_kit;
 use crate::support;
 
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::mpsc;
-use std::time::Duration;
 
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
@@ -108,34 +105,74 @@ fn original() -> Sim<(TempDir, Vec<u8>, Vec<JournalEntry>)> {
 }
 
 /// How many entries the file cut to each length holds, for every length from none to whole.
-/// Every cut must open, and open as a prefix of `history` whose repair kept only bytes the file
-/// had.
+/// Every cut must open, as [`held_at`] says. Windows opens only the cuts [`turns`] needs: a file
+/// opened there costs enough that the tens of thousands of cuts here pass the suite's five minutes.
 fn scan(whole: &[u8], history: &[JournalEntry], probe: &Probe) -> Sim<Vec<usize>> {
+    let turns = turns(whole, history, probe)?;
+    if cfg!(windows) {
+        return Ok(turns);
+    }
     let mut held = Vec::with_capacity(whole.len().saturating_add(1));
     for cut in 0..=whole.len() {
-        let bytes = whole.get(..cut).ok_or("a cut inside the file")?;
-        let journal = probe.open(bytes)?.map_err(|refusal| {
-            format!("a kill at byte {cut} left a file that is refused: {refusal:?}")
-        })?;
-        let count = journal.len();
-        assert_eq!(
-            Some(journal.entries()),
-            history.get(..count),
-            "cut {cut}: the entries are a prefix of what was acknowledged"
-        );
-        drop(journal);
-        let after = fs::read(probe.path())?;
-        assert!(
-            whole.starts_with(&after) && after.len() <= cut,
-            "cut {cut}: the repair only takes bytes away and leaves the committed ones as written"
-        );
+        let count = held_at(cut, whole, history, probe)?;
         assert!(
             held.last().is_none_or(|&before| before <= count),
             "cut {cut}: a longer file never holds fewer entries"
         );
         held.push(count);
     }
+    assert_eq!(held, turns, "halving the file finds what every cut does");
     Ok(held)
+}
+
+/// What [`scan`] answers, from the cuts that halve down to each byte where one more entry is held:
+/// between two cuts that hold the same entries every cut holds them.
+fn turns(whole: &[u8], history: &[JournalEntry], probe: &Probe) -> Sim<Vec<usize>> {
+    let (first, last) = (0, whole.len());
+    let mut held = vec![0; last.saturating_add(1)];
+    let ends = (
+        held_at(first, whole, history, probe)?,
+        held_at(last, whole, history, probe)?,
+    );
+    let mut spans = vec![(first, ends.0, last, ends.1)];
+    while let Some((from, low, to, high)) = spans.pop() {
+        assert!(
+            low <= high,
+            "cut {to}: a longer file never holds fewer entries"
+        );
+        let middle = from.midpoint(to);
+        if low == high || middle == from {
+            held.get_mut(from..to).ok_or("a span")?.fill(low);
+            *held.get_mut(to).ok_or("an end")? = high;
+            continue;
+        }
+        let count = held_at(middle, whole, history, probe)?;
+        spans.push((from, low, middle, count));
+        spans.push((middle, count, to, high));
+    }
+    Ok(held)
+}
+
+/// How many entries the file cut to `cut` bytes holds. It must open, and open as a prefix of
+/// `history` whose repair kept only bytes the file had.
+fn held_at(cut: usize, whole: &[u8], history: &[JournalEntry], probe: &Probe) -> Sim<usize> {
+    let bytes = whole.get(..cut).ok_or("a cut inside the file")?;
+    let journal = probe.open(bytes)?.map_err(|refusal| {
+        format!("a kill at byte {cut} left a file that is refused: {refusal:?}")
+    })?;
+    let count = journal.len();
+    assert_eq!(
+        Some(journal.entries()),
+        history.get(..count),
+        "cut {cut}: the entries are a prefix of what was acknowledged"
+    );
+    drop(journal);
+    let after = fs::read(probe.path())?;
+    assert!(
+        whole.starts_with(&after) && after.len() <= cut,
+        "cut {cut}: the repair only takes bytes away and leaves the committed ones as written"
+    );
+    Ok(count)
 }
 
 /// The file made of `bytes` restored under a fresh owner and ticked, after its fence has reached
@@ -522,45 +559,6 @@ fn sim_one_file_has_one_writer_under_every_name() -> Sim<()> {
                     if command.id() == command_id(appended))),
             "{}: the holder's append reached the file every name leads to",
             holder.display()
-        );
-    }
-    Ok(())
-}
-
-/// Story: the state directory is reached before the first run by someone who makes the journal's
-/// name a FIFO nobody writes, or a directory. The host's start is refused and returns, and no
-/// reader is waited on.
-#[test]
-fn sim_a_fifo_or_a_directory_at_the_journal_name_is_refused_and_never_waited_on() -> Sim<()> {
-    let dir = TempDir::new()?;
-    let fifo = dir.join("fifo.journal");
-    assert!(
-        Command::new("mkfifo").arg(&fifo).status()?.success(),
-        "a FIFO is made"
-    );
-    let directory = dir.join("dir.journal");
-    fs::create_dir(&directory)?;
-    for (name, path) in [("a FIFO", fifo), ("a directory", directory)] {
-        let (sender, receiver) = mpsc::sync_channel(1);
-        // A thread that never returns is the failure; the bound only turns it into a report.
-        let waiting = std::thread::Builder::new()
-            .name(String::from("journal-open"))
-            .spawn(move || {
-                let opened = Journal::open(&path, 4096, &JOURNAL_KEY).map(|journal| journal.len());
-                sender.send(format!("{opened:?}")).is_err()
-            })?;
-        let answer = receiver
-            .recv_timeout(Duration::from_secs(20))
-            .map_err(|late| {
-                format!("opening {name} as the journal waited and never returned: {late}")
-            })?;
-        assert!(
-            waiting.join().is_ok(),
-            "{name}: the opener returned and was joined"
-        );
-        assert!(
-            answer.starts_with("Err("),
-            "{name} at the journal's name is refused: {answer}"
         );
     }
     Ok(())

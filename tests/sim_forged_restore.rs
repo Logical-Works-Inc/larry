@@ -10,6 +10,7 @@
 //! Sources: CWE-345 (insufficient verification of data authenticity), CWE-639.
 
 use crate::older_record;
+use crate::sim_answered_restore;
 use crate::support;
 
 #[path = "sim_forged_restore/records.rs"]
@@ -17,15 +18,13 @@ mod records;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use lgwks_larry::contracts::authority::Scope;
-use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
 use lgwks_larry::contracts::effect::{
     EffectIntent, EffectOutcome, ReconciliationStrategy, TerminalDisposition, TerminalReceipt,
 };
 use lgwks_larry::contracts::event::EventKind;
-use lgwks_larry::contracts::ids::{CommandId, ContentDigest, TenantId, WorkerId};
+use lgwks_larry::contracts::ids::WorkerId;
 use lgwks_larry::contracts::state::{RunState, TransitionEvent};
 use lgwks_larry::runtime::error::RuntimeError;
 use lgwks_larry::runtime::journal::{Journal, JournalEntry, JournalKey};
@@ -34,15 +33,17 @@ use lgwks_larry::runtime::payload::{
     CommandRefusal, OutcomePayload, ReceiptPayload, TransitionPayload,
 };
 use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
-use lgwks_larry::runtime::protocol::{PrincipalIssuer, ProtocolOffer};
-use lgwks_larry::runtime::{Answer, Decision, Question, QuestionError, Subject, restore};
+use lgwks_larry::runtime::{Answer, Decision, QuestionError, restore};
 use lgwks_std::json::Value;
 
-use support::admitted::admitted;
+use sim_answered_restore::{
+    CAPACITY, SCHEMA, TENANTS, answered, approve_read, ask_and_approve, asked, question,
+    respondent, subject, worker,
+};
 use support::temp_dir::TempDir;
 use support::{
-    Client, TestRuntime, clock, command_id, epoch, file_read as work, human_as, operation, run,
-    seeded, settings, succeeded, tenant, unknown,
+    Client, TestRuntime, clock, command_id, file_read as work, operation, run, seeded, settings,
+    succeeded, tenant, unknown,
 };
 
 /// What a test returns.
@@ -54,20 +55,11 @@ const SEEDS: u64 = 2_048;
 /// Distinct genuine journals the seeds forge from.
 const WORLDS: u64 = 8;
 
-/// The journal ceiling every open uses.
-const CAPACITY: usize = 256;
-
 /// The host key every journal here is opened under.
 const KEY: JournalKey = JournalKey::new([0x48; 32]);
 
-/// The two tenants whose effect completed and the one whose effect is still open.
-const TENANTS: [u8; 3] = [1, 2, 3];
-
 /// The tenant whose queryable effect has an unknown outcome and no receipt.
 const OPEN: u8 = 3;
-
-/// The answer schema every genuine question names.
-const SCHEMA: &[u8] = b"larry486/schema";
 
 /// One claim a forger changes.
 #[derive(Debug, Clone, Copy)]
@@ -172,90 +164,12 @@ const FORGERIES: [Forgery; 24] = [
     Forgery::RefusedRun,
 ];
 
-fn worker(byte: u8) -> WorkerId {
-    admitted(WorkerId::from_bytes, [byte; 16])
-}
-
-/// The one worker every question names.
-fn respondent() -> WorkerId {
-    worker(1)
-}
-
-/// A client with a human at it, proved to be [`respondent`] by `issuer`.
-fn human(issuer: &PrincipalIssuer, tenant_id: TenantId) -> ProtocolOffer {
-    human_as(issuer, tenant_id, respondent())
-}
-
-/// The identity of tenant `byte`'s question.
-fn asked(byte: u8) -> CommandId {
-    command_id(byte.saturating_add(10))
-}
-
-/// The identity of tenant `byte`'s answer.
-fn answered(byte: u8) -> CommandId {
-    command_id(byte.saturating_add(20))
-}
-
-/// What tenant `byte`'s question is about, under the answer schema `schema`.
-fn subject(byte: u8, schema: &[u8]) -> Outcome<Subject> {
-    Ok(Subject::new(
-        run(byte),
-        operation(byte),
-        work(byte)?.content().digest(),
-        ContentDigest::over(&[schema]),
-    ))
-}
-
-fn question(byte: u8, requester: WorkerId) -> Outcome<Question> {
-    let expires = epoch()?
-        .checked_add(Duration::from_secs(600))
-        .ok_or("fixture expiry overflow")?;
-    Ok(Question::new(
-        subject(byte, SCHEMA)?,
-        requester,
-        respondent(),
-        expires,
-        BTreeSet::from([Scope::FileRead]),
-    ))
-}
-
-fn approve_read() -> Decision {
-    Decision::Approve(BTreeSet::from([Scope::FileRead]))
-}
-
 fn restarted(journal: Journal, owner: ScriptedOwner) -> Result<TestRuntime, RuntimeError> {
     let allowed = [Scope::FileRead];
     let (Ok(config), Ok(at)) = (settings(&allowed, &allowed, 100), clock()) else {
         return Err(RuntimeError::JournalFull { capacity: 0 });
     };
     restore(config, owner, at, journal)
-}
-
-/// The tenant of `offer` sends `kind` under `id` through it.
-fn send<T: lgwks_std::json::serde::Serialize>(
-    runtime: &mut TestRuntime,
-    offer: &ProtocolOffer,
-    byte: u8,
-    id: CommandId,
-    kind: CommandKind,
-    body: &T,
-) -> Outcome {
-    let bytes = lgwks_std::json::to_vec(body)?.into_boxed_slice();
-    let content = CommandContent::new(kind, bytes);
-    let command = Command::new(id, tenant(byte), Vec::new(), content)?;
-    runtime.submit_protocol(offer, command, None)?;
-    Ok(())
-}
-
-/// Tenant `byte` asks about its read and its human, proved by `issuer`, approves it.
-fn ask_and_approve(runtime: &mut TestRuntime, issuer: &PrincipalIssuer, byte: u8) -> Outcome {
-    let offer = human(issuer, tenant(byte));
-    let ask = question(byte, worker(0xA0))?;
-    send(runtime, &offer, byte, asked(byte), CommandKind::Ask, &ask)?;
-    let seen = subject(byte, SCHEMA)?;
-    let reply = Answer::new(asked(byte), respondent(), seen, approve_read());
-    let (id, kind) = (answered(byte), CommandKind::Answer);
-    send(runtime, &offer, byte, id, kind, &reply)
 }
 
 /// The journal the shipped runtime writes at `path`: every tenant asks, is approved and
@@ -676,43 +590,6 @@ fn sim_an_honest_journal_restores_and_restores_again() -> Outcome {
                 seen,
                 "world {world}: a torn tail is not a fact"
             );
-            Ok(())
-        })?;
-    }
-    Ok(())
-}
-
-/// A runtime over `journal` whose run table holds one run.
-fn one_slot(journal: Journal, owner: ScriptedOwner) -> Outcome<TestRuntime> {
-    let allowed = [Scope::FileRead];
-    let mut config = settings(&allowed, &allowed, 100)?;
-    config.run_capacity = 1;
-    Ok(restore(config, owner, clock()?, journal)?)
-}
-
-/// larry#489 beside larry#486: a full run table retires an answered, sealed run with its
-/// question and answer, and the journal that is left restores, each answer judged again.
-#[test]
-fn sim_an_answered_run_retired_from_a_full_table_restores() -> Outcome {
-    for seed in 0..64 {
-        seeded(seed, || -> Outcome {
-            let owner = ScriptedOwner::scripted(TENANTS.map(|byte| succeeded(operation(byte))));
-            let mut runtime = one_slot(Journal::new(CAPACITY)?, owner)?;
-            let issuer = runtime.principal_issuer()?;
-            for byte in TENANTS {
-                ask_and_approve(&mut runtime, &issuer, byte)?;
-                runtime.submit(work(byte)?)?;
-                let report = runtime.tick()?;
-                assert_eq!(report.receipts().len(), 1, "seed {seed}: tenant {byte}");
-            }
-            let restored = one_slot(runtime.into_journal(), ScriptedOwner::new())?;
-            for byte in TENANTS {
-                assert_eq!(
-                    restored.status(tenant(byte), run(byte))?,
-                    Some(RunState::Completed),
-                    "seed {seed}: tenant {byte}"
-                );
-            }
             Ok(())
         })?;
     }

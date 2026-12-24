@@ -191,33 +191,47 @@ fn sim_each_state_directory_counts_its_own_stranded_trees() -> Result<(), Box<dy
 /// The operator's line names the state directory, or null when the process has none.
 #[test]
 fn an_event_names_its_state_directory() {
-    let named = Event {
-        state: Some(Path::new("/state").to_path_buf()),
-        fault: Fault::LinkKept {
-            entry: Path::new("/state/ws/run/link").to_path_buf(),
-        },
+    let entry = || Path::new("/state/ws/run/link").to_path_buf();
+    let faults = [
+        (
+            "sweep",
+            "kept",
+            Fault::SweepKept {
+                entry: entry(),
+                refused: String::from("held"),
+            },
+        ),
+        // Only a Unix host resets the mode of a tree, so only it meets a link there.
+        #[cfg(unix)]
+        ("workspace", "link", Fault::LinkKept { entry: entry() }),
+    ];
+    for (kind, named_as, fault) in faults {
+        let named = Event {
+            state: Some(Path::new("/state").to_path_buf()),
+            fault,
+        }
+        .json();
+        assert_eq!(
+            named.get("state").and_then(Value::as_str),
+            Some("/state"),
+            "{named}"
+        );
+        assert_eq!(
+            named.get(kind).and_then(Value::as_str),
+            Some(named_as),
+            "{named}"
+        );
+        assert_eq!(
+            named.get("entry").and_then(Value::as_str),
+            Some("/state/ws/run/link"),
+            "{named}"
+        );
+        let line = named.to_string();
+        assert!(
+            line.starts_with('{') && !line.contains('\n'),
+            "one event is one JSON line: {line:?}"
+        );
     }
-    .json();
-    assert_eq!(
-        named.get("state").and_then(Value::as_str),
-        Some("/state"),
-        "{named}"
-    );
-    assert_eq!(
-        named.get("workspace").and_then(Value::as_str),
-        Some("link"),
-        "{named}"
-    );
-    assert_eq!(
-        named.get("entry").and_then(Value::as_str),
-        Some("/state/ws/run/link"),
-        "{named}"
-    );
-    let line = named.to_string();
-    assert!(
-        line.starts_with('{') && !line.contains('\n'),
-        "one event is one JSON line: {line:?}"
-    );
     let unnamed = Event {
         state: None,
         fault: Fault::TreeGone,

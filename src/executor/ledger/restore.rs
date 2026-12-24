@@ -358,7 +358,7 @@ fn swap(state: &Path, staged: &Path, database: &Path) -> io::Result<()> {
     remove(&replaced)?;
     keep(database, &replaced)?;
     std::fs::rename(staged, database)?;
-    File::open(state)?.sync_all()
+    crate::sync_directory(state)
 }
 
 /// Puts `backup` in the place of the store in `read`'s state directory and returns the store's
@@ -400,6 +400,6 @@ pub fn restore_store(
 }
 
 /// Seeded simulations of the restore and of the copies it replaces.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../sim_restore.rs"]
 mod sim;

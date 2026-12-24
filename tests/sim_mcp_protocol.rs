@@ -359,10 +359,7 @@ fn seeded_kill_points_never_corrupt_a_restart() -> TestResult<()> {
                 "seed {seed}"
             );
         }
-        assert!(
-            session.kill()?.code().is_none(),
-            "seed {seed}: killed by signal"
-        );
+        assert!(session.kill()?, "seed {seed}: killed by signal");
         let mut restarted = ready()?;
         let list = ask(&mut restarted, &json!("again"), "tools/list")?;
         assert_eq!(

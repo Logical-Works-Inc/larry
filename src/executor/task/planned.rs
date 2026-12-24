@@ -92,13 +92,15 @@ impl Task {
 #[cfg(test)]
 mod tests {
     use super::{Knobs, Task};
+    use crate::executor::sim_tree::rooted;
 
     /// larry#439: a planner's task runs each command under `sh -c` at `HEAD` by default, and
     /// carries the shell, base, timeout and deadline the planner set, each read back exactly.
     #[test]
     fn a_planner_task_carries_its_knobs_or_the_defaults() -> Result<(), Box<dyn std::error::Error>>
     {
-        let plain = Task::shell("/tmp/r", "g", &["f"], &["make test"])?;
+        let repo = rooted("/tmp/r");
+        let plain = Task::shell(&repo, "g", &["f"], &["make test"])?;
         assert_eq!(plain.base(), "HEAD", "the default base");
         assert_eq!(plain.shell_program(), Some("sh"), "the default shell");
         let command = vec![String::from("make test")];
@@ -112,7 +114,7 @@ mod tests {
             deadline_ms: Some(90_000),
             proof: Some(&asked),
         };
-        let set = Task::shell_via("/tmp/r", "g", &["f"], &["make test"], Some("local"), knobs)?;
+        let set = Task::shell_via(&repo, "g", &["f"], &["make test"], Some("local"), knobs)?;
         assert_eq!(set.base(), "v1.2", "the planner's base");
         assert_eq!(set.argv_for(&command), ["bash", "-c", "make test"]);
         assert_eq!(set.timeout_ms(), Some(30_000), "the planner's timeout");

@@ -229,7 +229,7 @@ mod tests {
         acceptance: &str,
     ) -> Result<super::Task, Box<dyn std::error::Error>> {
         let mut rendered = lgwks_std::json::json!({
-            "repo": repo,
+            "repo": crate::executor::sim_tree::rooted(repo),
             "base": "HEAD",
             "acceptance": lgwks_std::json::from_str::<lgwks_std::json::Value>(acceptance)?,
         });

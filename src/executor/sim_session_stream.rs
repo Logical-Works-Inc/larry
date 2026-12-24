@@ -195,7 +195,8 @@ fn assert_one_cache_key(ran: &Ran) -> TestResult {
     assert!(key.bytes().all(|byte| byte.is_ascii_hexdigit()), "{key}");
     assert!(
         keys.iter()
-            .all(|other| other.and_then(Value::as_str) == Some(key))
+            .all(|other| other.and_then(Value::as_str) == Some(key)),
+        "every call names one key"
     );
     Ok(())
 }

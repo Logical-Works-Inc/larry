@@ -654,6 +654,6 @@ pub(super) fn settle_own(
 }
 
 /// Seeded adversarial simulations of the recovery (larry#182 defect 3).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_recovery.rs"]
 mod sim;

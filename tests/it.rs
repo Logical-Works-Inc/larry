@@ -13,8 +13,11 @@ mod deadline;
 #[path = "mcp_support/eras.rs"]
 mod eras;
 #[path = "support/exec_cli.rs"]
+#[cfg(unix)]
 mod exec_cli;
 mod fence_kit;
+#[path = "support/gate_reader.rs"]
+mod gate_reader;
 #[path = "support/governed_whole.rs"]
 mod governed_whole;
 #[path = "support/http_wire.rs"]
@@ -33,25 +36,35 @@ mod mcp_support;
 #[path = "support/mock_model.rs"]
 mod mock_model;
 #[path = "support/mutants_case.rs"]
+#[cfg(unix)]
 mod mutants_case;
+#[cfg(unix)]
 mod older_record;
 #[path = "support/origin.rs"]
 mod origin;
+#[path = "support/os_names.rs"]
+mod os_names;
 #[path = "support/ps.rs"]
 mod ps;
 #[path = "support/read_grant.rs"]
+#[cfg(unix)]
 mod read_grant;
 #[path = "support/rng.rs"]
 mod rng;
 #[path = "support/route_cli.rs"]
+#[cfg(unix)]
 mod route_cli;
 #[path = "support/route_journey.rs"]
+#[cfg(unix)]
 mod route_journey;
 #[path = "support/route_key.rs"]
+#[cfg(unix)]
 mod route_key;
 #[path = "support/route_spawn.rs"]
+#[cfg(unix)]
 mod route_spawn;
 #[path = "support/route_tenant.rs"]
+#[cfg(unix)]
 mod route_tenant;
 #[path = "support/rss.rs"]
 mod rss;
@@ -60,10 +73,12 @@ mod rust_files;
 #[path = "mcp_support/schema.rs"]
 mod schema;
 #[path = "support/sealed_report.rs"]
+#[cfg(unix)]
 mod sealed_report;
 #[path = "sim_kit/seed.rs"]
 mod seed;
 #[path = "support/serve_cli.rs"]
+#[cfg(unix)]
 mod serve_cli;
 mod sim_kit;
 #[path = "../src/sim_lanes.rs"]
@@ -72,8 +87,10 @@ mod support;
 #[path = "support/temp_dir.rs"]
 mod temp_dir;
 #[path = "support/tree_digest.rs"]
+#[cfg(unix)]
 mod tree_digest;
 
+#[cfg(unix)]
 mod acp_harbor_journey;
 mod adr_citation_journey;
 mod adr_numbers;
@@ -84,6 +101,7 @@ mod cli_help_journey;
 mod code_journey;
 mod cold_build_profile;
 mod comment_voice;
+#[cfg(unix)]
 mod confine_path_journey;
 mod construction;
 mod consumer_surface_journey;
@@ -92,6 +110,7 @@ mod decode_constructors;
 mod demo;
 mod deps_register;
 mod determinism;
+#[cfg(unix)]
 mod e2e_journey;
 mod e30_questions;
 mod e35_consumer;
@@ -101,11 +120,17 @@ mod e65_display_binding;
 mod embed_docs;
 mod errors;
 mod estate_surface;
+#[cfg(unix)]
 mod executor_fence_journey;
+#[cfg(unix)]
 mod executor_idempotency_journey;
+#[cfg(unix)]
 mod executor_journey;
+#[cfg(unix)]
 mod executor_leftovers_journey;
+#[cfg(unix)]
 mod executor_policy_journey;
+#[cfg(unix)]
 mod executor_withdraw_journey;
 mod fence;
 mod fence_recovery;
@@ -114,35 +139,54 @@ mod invariant_cites;
 mod issue_link_job;
 mod it_root;
 mod journal_key_hygiene;
+#[cfg(unix)]
 mod legacy_route_journey;
 mod lifecycle;
 mod mcp_stdio_journey;
+#[cfg(unix)]
 mod model_cli_journey;
+#[cfg(unix)]
 mod mutants_hostile_journey;
+#[cfg(unix)]
 mod mutants_paged_journey;
+#[cfg(unix)]
 mod mutants_plan_adversary_journey;
 mod mutants_source_journey;
+#[cfg(unix)]
 mod mutants_verdict_journey;
 mod nextest_priority;
 mod open_work_cost;
 #[path = "support/plan_lane.rs"]
+#[cfg(unix)]
 mod plan_lane;
+#[cfg(unix)]
 mod proof_floor_journey;
+#[cfg(unix)]
 mod provider_kinds_journey;
+#[cfg(unix)]
 mod receipt_journey;
+#[cfg(unix)]
 mod receipt_seed_journey;
 mod release_manifest;
 mod replay_expiry;
 mod replay_pinned;
 mod retired_advice_journey;
+#[cfg(unix)]
 mod route_cli_journey;
+#[cfg(unix)]
 mod route_kind_journey;
+#[cfg(unix)]
 mod route_price_journey;
+#[cfg(unix)]
 mod route_price_rates_journey;
+#[cfg(unix)]
 mod route_select_journey;
+#[cfg(unix)]
 mod secondary_fault_journey;
+#[cfg(unix)]
 mod serve_journey;
 mod ship_checklist;
+mod sim_answered_restore;
 mod sim_auth_owner;
 mod sim_authority_equation;
 mod sim_boundary_authority;
@@ -150,6 +194,7 @@ mod sim_bounds;
 mod sim_budget;
 mod sim_budget_restore;
 mod sim_cancel;
+#[cfg(unix)]
 mod sim_chaos_restart;
 mod sim_code_sandbox;
 mod sim_code_sandbox_late;
@@ -167,13 +212,17 @@ mod sim_duplicates;
 mod sim_epoch_story;
 mod sim_epochs;
 mod sim_error_derive;
+#[cfg(unix)]
 mod sim_exec_gate;
 mod sim_fence;
 mod sim_fence_model;
 mod sim_fixture;
+#[cfg(unix)]
 mod sim_forged_restore;
 mod sim_ids;
+#[cfg(unix)]
 mod sim_journal_bytes;
+#[cfg(unix)]
 mod sim_journal_fork;
 mod sim_journal_quota;
 mod sim_keyed_journal;
@@ -198,19 +247,27 @@ mod sim_renewed_lease;
 mod sim_replay;
 mod sim_rerank_faults;
 mod sim_retry_window;
+#[cfg(unix)]
 mod sim_route_price;
+#[cfg(unix)]
 mod sim_route_resolve;
+#[cfg(unix)]
 mod sim_route_table;
 mod sim_runtime_lifetime;
 mod sim_runtime_settings;
 mod sim_sealed_intent;
+#[cfg(unix)]
 mod sim_serve;
+#[cfg(unix)]
 mod sim_serve_hostile;
 mod sim_tenant_caps;
 mod sim_tick_work;
+#[cfg(unix)]
 mod tenant_keys_journey;
 mod tick_refusals;
 #[path = "support/wide_lane.rs"]
+#[cfg(unix)]
 mod wide_lane;
+mod windows_gates;
 mod workflow_promises;
 mod workspace;

@@ -18,9 +18,9 @@ use lgwks_larry::runtime::projection::ProjectionBackend;
 use lgwks_larry::runtime::projection::{FoldProjection, replay_authorizations};
 
 use seed::step;
-use sim_kit::{
-    JOURNAL_KEY, Offer, Sim, offer_runs, read_work, reader, reopen, replay, trace, work,
-};
+#[cfg(unix)]
+use sim_kit::JOURNAL_KEY;
+use sim_kit::{Offer, Sim, offer_runs, read_work, reader, reopen, replay, trace, work};
 use support::{
     Client, TestRuntime, assert_state, command_id, operation, proposal, run, succeeded, tenant,
     unknown,
@@ -478,6 +478,7 @@ fn sim_replay_seeded_shapes_match_live() -> Outcome {
 /// larry#75, D04: the same seeded workload driven over a memory journal and
 /// over a file journal traces alike, and the file reopened folds the same run
 /// states: the file is the history, not a second account of it.
+#[cfg(unix)]
 #[test]
 fn sim_replay_from_the_file_matches_the_memory_trace_for_every_seed() -> Outcome {
     use lgwks_larry::contracts::authority::Scope;

@@ -36,6 +36,7 @@ pub(crate) use config::sim_config;
 pub(crate) use limiter::{Book, Budget, Change, Limiter, MAX_KEYS as MAX_BUDGET_KEYS};
 pub use route::RouteError;
 #[cfg(test)]
+#[cfg(unix)]
 pub(crate) use route::tenant_namespace;
 pub(crate) use route::{Draft, Kind, MAX_ROUTES, Route, Table, is_route_id, resolve};
 pub(crate) use route_transport::is_proxy_variable;

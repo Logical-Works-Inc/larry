@@ -21,6 +21,7 @@ use crate::faults::{Fault, Faults};
 mod mode;
 mod snapshot;
 #[cfg(test)]
+#[cfg(unix)]
 pub(crate) use snapshot::ApplyFault;
 pub(crate) use snapshot::summary;
 
@@ -298,7 +299,7 @@ fn stranded_cause(removed: &Result<(), ExecError>) -> Option<String> {
 }
 
 /// Whether a removal left a workspace behind (larry#334).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn strands(removed: &Result<(), ExecError>) -> bool {
     stranded_cause(removed).is_some()
 }
@@ -517,7 +518,7 @@ fn diff_failed(detail: &str) -> ExecError {
 /// Makes `dir`, whose files are already written, a repository with one commit of them: the
 /// test fixtures' origin repository. Background maintenance is off before the commit, so only
 /// the fixture ever changes it (larry#138). Test-only since the eval entry point left (larry#903).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn seed_origin(state: &Path, path_env: &str, dir: &Path) -> Result<(), ExecError> {
     let git = Git { state, path_env };
     let steps: [(&'static str, &[&str]); 8] = [
@@ -625,6 +626,6 @@ fn sweep_dir(
 }
 
 /// Seeded adversarial simulations of the sweep (larry#182 defect 3).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_workspace.rs"]
 mod sim;

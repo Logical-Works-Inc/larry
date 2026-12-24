@@ -257,6 +257,6 @@ mod gate;
 pub(super) use gate::{holds_space_and_time, record, signalled};
 
 /// Seeded simulations of the limits a command runs under (larry#499).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_limits.rs"]
 mod sim;

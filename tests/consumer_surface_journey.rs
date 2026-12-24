@@ -12,20 +12,25 @@ use crate::coverage;
 use crate::larry_cli;
 use crate::larry_guard;
 use crate::origin;
+use crate::os_names;
 
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
-use larry_cli::{spawn_larry_args, stderr_of};
+#[cfg(unix)]
+use larry_cli::spawn_larry_args;
+use larry_cli::stderr_of;
+#[cfg(unix)]
 use lgwks_std::json::{self, Value};
 use lgwks_std::seeded::Seeded;
-use origin::{TempDir, fixture};
+use origin::TempDir;
+#[cfg(unix)]
+use origin::fixture;
 
 /// What every journey here returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -209,10 +214,12 @@ fn a_stranger_shape_of_command_line_never_crashes_and_the_program_name_decides_n
     let bin = TempDir::new()?;
     let names = ["larry-local-ci", "larry-rerank", "larry-demo", "eval"];
     for name in names {
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_larry"), bin.join(name))?;
+        os_names::symlink(env!("CARGO_BIN_EXE_larry"), bin.join(name))?;
     }
-    let mut not_text = b"ev".to_vec();
-    not_text.extend_from_slice(&[0xff, 0xfe, b'a', b'l']);
+    let mut not_text = os_names::not_text("ev");
+    not_text.push("al");
+    // One command line holds under 32 KiB of words on Windows.
+    let long = if cfg!(windows) { 24 } else { 100 } * 1024;
     let shapes: Vec<(&str, Vec<OsString>)> = vec![
         ("an empty word", vec![OsString::new()]),
         ("two dashes", vec![OsString::from("--")]),
@@ -220,14 +227,8 @@ fn a_stranger_shape_of_command_line_never_crashes_and_the_program_name_decides_n
         ("a short help flag", vec![OsString::from("-h")]),
         ("a long help flag", vec![OsString::from("--help")]),
         ("a version flag", vec![OsString::from("--version")]),
-        (
-            "bytes no encoding names",
-            vec![OsString::from_vec(not_text)],
-        ),
-        (
-            "a 100 KiB word",
-            vec![OsString::from("e".repeat(100 * 1024))],
-        ),
+        ("bytes no encoding names", vec![not_text]),
+        ("a word of many KiB", vec![OsString::from("e".repeat(long))]),
         (
             "two thousand retired words",
             vec![OsString::from("eval"); 2000],
@@ -328,6 +329,7 @@ fn help_lists_exactly_what_runs_and_a_retired_word_after_it_changes_nothing() ->
 /// variables, malformed or huge, gets the same `larry limits` answer as one that does not, and no
 /// door makes the directory `larry eval` used. Bug caught: a setting read by a command that is
 /// gone still refuses or reprices something that remains.
+#[cfg(unix)]
 #[test]
 fn a_retired_setting_changes_nothing_and_makes_no_eval_directory() -> TestResult {
     let (state, origin) = fixture()?;
@@ -369,6 +371,7 @@ fn a_retired_setting_changes_nothing_and_makes_no_eval_directory() -> TestResult
 /// itself or the state directory) is refused as inside the state, with one stderr line, nothing
 /// on stdout and no workspace made. Bug caught: the evaluator's narrower door left behind would
 /// let a task read the state directory through its own path.
+#[cfg(unix)]
 #[test]
 fn a_leftover_eval_origin_is_inert_and_no_task_runs_from_it() -> TestResult {
     let (state, origin) = fixture()?;
@@ -399,7 +402,7 @@ fn a_leftover_eval_origin_is_inert_and_no_task_runs_from_it() -> TestResult {
 
     let elsewhere = TempDir::new()?;
     let link = elsewhere.join("origin");
-    std::os::unix::fs::symlink(&leftover, &link)?;
+    os_names::symlink(&leftover, &link)?;
     let detour = eval.join("..").join("eval").join("origin-4242-0");
     let ways: [&Path; 5] = [&leftover, &detour, &link, &eval, &state];
     for way in ways {

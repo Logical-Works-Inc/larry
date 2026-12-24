@@ -1,0 +1,243 @@
+# Every suite Windows does not run, by the larry#1068 stage that brings it back (ADR 0273).
+# A row is `<test binary> <module or test>`, as nextest names it. `tests/windows_gates.rs` fails
+# when a `cfg` keeps a test from Windows with no row here, and when a row has no such `cfg`.
+# A row leaves with its `cfg`; a new one needs a reason the code can show.
+
+[state storage] the store refuses to open: Larry makes no owner-only directory and reads no file identity there
+it cli_help_journey::each_serve_verb_runs_only_under_its_own_word
+it cli_help_journey::exec_a_wrong_typed_acceptance_names_argv_arrays
+it cli_help_journey::route_remove_of_an_unknown_id_names_route
+it cli_help_journey::route_usage_ends_with_one_newline
+it consumer_surface_journey::a_retired_setting_changes_nothing_and_makes_no_eval_directory
+it legacy_route_journey
+it route_cli_journey
+it route_price_journey
+it route_price_rates_journey
+it sim_route_price
+it sim_route_resolve
+it sim_route_table
+it tenant_keys_journey
+lib acp::sim::faults::sim_acp_a_lost_ledger_or_refused_route_ends_the_prompt_saying_why
+lib acp::sim::faults::sim_acp_every_session_refusal_matches_the_reference_for_every_seed
+lib executor::author::tests::a_brief_file_holding_a_token_is_refused_before_any_request
+lib executor::journal_key::sim
+lib executor::keys::tests
+lib executor::ledger::budgets::tests
+lib executor::ledger::checkpoints::tests
+lib executor::ledger::floor::tests
+lib executor::ledger::policy::tests
+lib executor::ledger::receipts::sim
+lib executor::ledger::reports::sim
+lib executor::ledger::restore::sim
+lib executor::ledger::routes::tests
+lib executor::ledger::runs::sim
+lib executor::ledger::sessions::tests
+lib executor::ledger::sim
+lib executor::ledger::tenant::sim
+lib executor::ledger::tests
+lib executor::redact::tests::a_stored_route_key_is_masked_and_a_foreign_one_is_not_read
+lib executor::route_select::tests
+lib executor::routes::tests::a_saved_route_prints_its_key_variable
+lib executor::routes::tests::route_residency_store_and_clear_say_saved_and_cleared
+lib executor::run_windows::sim::a_confined_command_is_refused_by_its_own_copy
+lib executor::run_windows::sim::sim_windows_starts_nothing
+lib executor::sim_destination
+lib executor::sim_env::sim_an_unset_path_is_refused_and_a_set_one_is_kept
+lib executor::sim_gateway
+lib executor::skills::sim
+lib mcp::tasks::sim::reader::sim_a_long_task_delays_no_reply_and_replies_keep_frame_order
+lib runtime::journal::durable::rewrite::tests::sim_every_way_a_file_is_let_go_opens_its_window
+lib serve::tests::an_unset_address_binds_loopback_only
+lib tui::sessions::tests
+lib tui::sim_tui::driver::sim_driver_header_names_the_model_or_why_there_is_none
+lib tui::sim_tui::driver::sim_driver_header_sanitizes_and_bounds_a_hostile_refusal
+lib tui::sim_tui::sim_tui_header_status_names_why_commands_are_off
+lib tui::worker::tests::a_secondary_fault_reaches_the_frame_as_a_message
+
+[state storage] `lgwks_runtime` 0.1.0 opens no journal there that holds a record: it replays through a second handle, which its own lock shuts out, and cuts a torn tail through one that may only append (logicalworks-crates#1443)
+it e30_questions::sim_e30_a_question_and_its_answer_survive_a_crash
+it sim_budget_restore::sim_a_restart_spends_the_recorded_dispatch_budget
+it sim_chaos_restart
+it sim_crash_restore::sim_a_second_opener_is_refused_while_the_first_holds_the_file
+it sim_crash_restore::sim_a_torn_tail_is_taken_back_and_the_run_restores
+it sim_crash_restore::sim_crash_restore_from_the_file_after_a_drop_keeps_every_acknowledged_entry
+it sim_crash_restore::sim_two_tenants_journals_stay_separate_across_a_crash
+it sim_forged_restore
+it sim_journal_bytes
+it sim_keyed_journal::a_journal_written_before_the_key_restores_only_while_it_is_adopted
+it sim_keyed_journal::a_rewritten_journal_with_a_recomputed_chain_is_refused
+it sim_one_door::sim_a_batch_through_the_door_is_answered_in_order_and_durable_on_return
+it sim_replay::sim_replay_from_the_file_matches_the_memory_trace_for_every_seed
+it sim_runtime_lifetime::answers::sim_a_crash_between_the_rows_and_the_rename_restores
+it sim_runtime_lifetime::answers::sim_a_retired_status_answers_its_owner_only
+it sim_runtime_lifetime::answers::sim_missing_or_altered_retired_rows_are_refused
+it sim_runtime_lifetime::file::sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal
+it sim_runtime_lifetime::file::sim_a_durable_runtime_outlives_its_run_table_and_its_quota
+it sim_runtime_lifetime::file::sim_a_refused_rewrite_latches_the_journal_and_loses_nothing
+it sim_runtime_lifetime::quota::sim_a_journal_file_at_its_byte_quota_refuses_and_holds_its_size
+it sim_runtime_lifetime::sim_a_durable_journal_keeps_its_open_work
+lib runtime::admission::tests::sim_a_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once
+lib runtime::admission::tests::sim_a_sync_refusal_admits_nothing_and_a_restore_admits_once
+lib runtime::admission::tests::sim_an_acknowledged_admission_survives_a_crash_and_is_reduced_once
+lib runtime::admission::tests::sim_batch
+lib runtime::admission::tests::sim_reduce::sim_a_reduce_failure_survives_restore_and_reduces_once
+lib runtime::journal::durable::rewrite::tests::sim_a_file_at_its_stores_byte_ceiling_refuses_typed_and_is_not_latched
+lib runtime::journal::durable::tests
+
+[handle-relative directories] the estate's `Dir` opens no directory there, so governance, search, patch, export and the init scan refuse
+it mutants_hostile_journey
+it mutants_source_journey::a_whole_run_with_no_source_named_passes_through_the_workflow_verdict
+it mutants_verdict_journey
+it retired_advice_journey::a_refusal_never_tells_a_person_to_run_a_command_larry_does_not_have
+lib executor::author::sim::source
+lib executor::edit::sim
+lib executor::init::scaffold::sim::sim_init_a_read_is_bounded_and_its_refusal_names_the_file
+lib executor::init::scaffold::sim::sim_init_each_manifest_declares_exactly_these_commands
+lib executor::init::scaffold::sim::sim_init_says_what_it_left_out
+lib executor::init::sim
+lib executor::patch::latency
+lib executor::patch::sim
+lib executor::search::sim
+lib executor::search_walk::sim
+lib governance::documents::tests
+lib governance::read::tests
+lib governance::receipts::sim_receipts
+lib governance::sim_governance
+lib governance::sim_markdown
+lib governance::sim_read
+lib governance::sim_sections::sim_the_report_body_digests_the_documents_it_judged
+lib governance::sim_support::tests::sim_every_simulation_helper_refusal_is_typed
+lib governance::sim_temp_paths
+lib governance::sim_temp_workspace
+lib governance::sim_tracker
+lib governance::temp_paths::sim_manifest
+lib governance::tests::a_cached_parse_is_invalidated_when_a_source_changes
+lib governance::tests::a_document_past_the_line_law_is_refused
+lib governance::tests::a_fixture_tree_passes_the_structural_gate
+lib governance::tests::a_hundred_checks_of_the_tree_print_their_percentiles
+lib governance::tests::a_missing_document_is_refused
+lib governance::tests::a_pid_temp_path_in_test_code_is_refused_and_the_guard_passes
+lib governance::tests::a_symlinked_fixture_document_is_refused
+lib governance::tests::every_governed_document_is_titled_and_tagged_larry
+lib governance::tests::every_product_document_link_names_a_tracked_file
+lib governance::tests::reranker_receipts_are_present_and_valid
+lib governance::tests::the_docs_tree_names_every_documents_directory
+lib governance::tests::the_fixture_tracker_page_matches_its_render
+lib governance::tests::two_fixture_trees_at_once_keep_their_own_report
+lib governance::tracker::sim_pages
+lib rerank::sim::sim_ranking_and_receipt_match_the_reference_for_every_seed
+lib tui::export::tests::sim_a_failed_write_leaves_no_file
+lib tui::export::tests::sim_export_holds_its_bound_and_counts_what_it_left_out
+lib tui::export::tests::sim_export_is_refused_outside_the_folder
+lib tui::export::tests::sim_export_killed_at_any_byte_never_shows_a_part_file
+lib tui::export::tests::sim_export_never_writes_through_a_disguised_name
+lib tui::export::tests::sim_export_sweeps_only_dead_part_files
+lib tui::export::tests::sim_export_through_the_driver_needs_no_row
+lib tui::export::tests::sim_export_tries_again_when_another_sweep_takes_the_part_file
+repository_gates a_half_named_run_never_falls_back_to_the_local_fixture
+repository_gates a_seeded_violation_fails_the_governance_gate
+repository_gates a_source_the_workflow_sets_is_read_and_a_malformed_one_fails_the_gate
+repository_gates governance_once_passes_the_shipped_tree
+repository_gates the_mutants_verdict_judges_an_honest_run
+repository_gates the_tracker_page_is_current_after_a_write
+repository_gates the_workflow_judges_the_downloaded_run
+
+[own git and servers] Larry starts no git and no MCP server there
+lib executor::clones
+lib executor::dotgit::sim
+lib executor::mcp_probe::sim::sim_a_listed_server_starts_under_the_tenants_limits
+lib executor::mcp_probe::sim::sim_a_listed_servers_row_names_its_tenant
+lib executor::mcp_probe::sim::sim_a_listing_says_why_each_server_is_down
+lib executor::mcp_probe::sim::sim_a_server_starts_at_home_with_no_inherited_environment
+lib executor::mcp_probe::sim::sim_a_server_starts_in_the_one_home
+lib executor::mcp_probe::sim::sim_a_server_that_exited_is_ended_inside_the_group_bound
+lib executor::mcp_servers::sim
+lib executor::recovery::sim
+lib executor::sim_repo_identity
+lib executor::sim_repository_authority
+lib executor::sim_secondary::a_start_with_leftovers_prints_its_percentiles
+lib executor::sim_secondary::sim_a_failed_body_whose_record_is_refused_reports_the_record
+lib executor::sim_secondary::sim_a_host_recovers_leftovers_once_and_later_starts_read_none
+lib executor::sim_secondary::sim_a_keyed_retry_on_a_running_host_answers_from_a_sibling_journal
+lib executor::sim_secondary::sim_each_kept_entry_of_a_start_is_one_event
+lib executor::workspace::sim
+lib executor::workspace::snapshot::sim
+
+[kernel confinement] no confinement is built there
+it confine_path_journey
+lib executor::confine::sim
+
+[model commands] Larry starts no command and asks no model there
+it acp_harbor_journey
+it consumer_surface_journey::a_leftover_eval_origin_is_inert_and_no_task_runs_from_it
+it e2e_journey
+it executor_fence_journey
+it executor_idempotency_journey
+it executor_journey
+it executor_leftovers_journey
+it executor_policy_journey
+it executor_withdraw_journey
+it mcp_stdio_journey::cancel
+it mcp_stdio_journey::confine
+it mcp_stdio_journey::policy
+it mcp_stdio_journey::private_route
+it model_cli_journey
+it proof_floor_journey
+it provider_kinds_journey
+it receipt_journey
+it receipt_seed_journey
+it route_kind_journey
+it route_select_journey
+it secondary_fault_journey
+it sim_exec_gate
+lib acp::sim_permission::sim_acp_permission_allow_always_asks_once_for_the_prompt
+lib acp::sim_permission::sim_acp_permission_in_a_container_asks_then_runs_on_the_host
+lib executor::author::tests::a_brief_task_is_refused_once_its_tenant_spends_its_budget
+lib executor::gate::sim_steps
+lib executor::island::sim
+lib executor::run
+lib executor::session::issue207_tests
+lib executor::session::sim::sim_a_panic_inside_run_command_ends_the_witness_and_reports_the_panic
+lib executor::session::sim::sim_esc_before_during_after_command
+lib executor::session::sim::sim_run_timeout_is_not_an_interrupt
+lib executor::session::sim_run
+lib executor::session_turn::sim
+lib executor::watch::sim
+lib serve::submit::receipt_sim
+lib tui::sim_tui::sim_tui_worker_drives_run_session_through_observer
+lib tui::sim_tui::sim_tui_worker_refused_confinement_ends_failed_with_the_reason
+
+[clean stop] the host stops or reloads on a Unix signal and keeps its keys in the store
+it serve_cli
+it serve_journey
+it sim_serve
+it sim_serve_hostile
+lib serve::watch::sim
+lib tui::stop::tests
+
+[none] the subject is Unix: a cgroup, a permission bit, a process limit, the spelling of a path or `fork`
+it sim_journal_fork
+lib executor::cgroup
+lib executor::redact::windows::sim::a_unix_path_keeps_its_one_spelling
+lib executor::rlimit::sim
+lib executor::system_tool::sim
+
+[none] the confinement's own list of directories is Linux's
+it temp_dir::a_guard_never_sits_in_a_directory_the_confinement_lists
+it temp_dir::only_a_plain_directory_sends_a_guard_to_the_shared_one
+lib runtime::admission::tests::a_guard_never_sits_in_a_directory_the_confinement_lists
+lib runtime::admission::tests::only_a_plain_directory_sends_a_guard_to_the_shared_one
+lib runtime::journal::durable::temp_dir::a_guard_never_sits_in_a_directory_the_confinement_lists
+lib runtime::journal::durable::temp_dir::only_a_plain_directory_sends_a_guard_to_the_shared_one
+repository_gates temp_dir::a_guard_never_sits_in_a_directory_the_confinement_lists
+repository_gates temp_dir::only_a_plain_directory_sends_a_guard_to_the_shared_one
+
+[none] the workflow step under test runs `sh` on an Ubuntu runner
+it issue_link_job::a_pr_that_closes_no_issue_fails_with_the_fix_named
+it issue_link_job::sim_any_closed_issue_list_passes_and_is_named
+it mutants_paged_journey
+it mutants_plan_adversary_journey
+it mutants_source_journey::a_gh_that_lies_about_what_it_fetched_never_passes_the_lane
+
+[none] the test checks a helper that only the gated cancel simulations use
+lib executor::session::sim::a_tree_still_present_after_its_guard_names_its_path_in_the_refusal

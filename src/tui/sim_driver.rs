@@ -12,12 +12,19 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use lgwks_std::seeded::Seeded;
 
 use crate::executor::{ExecError, Settings};
+#[cfg(unix)]
 use crate::sim_error::SimError;
+#[cfg(unix)]
+use crate::tui::STATUS_REASON;
 use crate::tui::app::{App, Effect, Input, Key};
-use crate::tui::cells::{Entry, Header};
+use crate::tui::cells::Entry;
+#[cfg(unix)]
+use crate::tui::cells::Header;
 use crate::tui::sim_parts::{header as sim_header, shown};
-use crate::tui::style::{Style, text_width};
-use crate::tui::{BUSY_WAIT, IDLE_WAIT, STATUS_REASON, header, key, pace, start, tilde};
+use crate::tui::style::Style;
+#[cfg(unix)]
+use crate::tui::style::text_width;
+use crate::tui::{BUSY_WAIT, IDLE_WAIT, header, key, pace, start, tilde};
 
 /// The slash popup and the history walk the arrow keys share (larry#784).
 #[path = "sim_popup.rs"]
@@ -190,6 +197,7 @@ fn sim_driver_tilde_shortens_only_whole_home_components() {
         ("/u/al/work", Some("u/al"), "/u/al/work"),
     ];
     for (path, home, want) in cases {
+        let want = want.replacen("~/", &format!("~{}", std::path::MAIN_SEPARATOR), 1);
         assert_eq!(tilde(Path::new(path), home), want, "{path} under {home:?}");
     }
 }
@@ -218,6 +226,7 @@ pub(super) fn settings(state: &Path, extra: &[(&str, &str)]) -> Result<Settings,
 }
 
 /// The `/status` line that starts with `lead`.
+#[cfg(unix)]
 fn line<'lines>(status: &'lines [String], lead: &'static str) -> Result<&'lines str, SimError> {
     status
         .iter()
@@ -230,6 +239,7 @@ fn line<'lines>(status: &'lines [String], lead: &'static str) -> Result<&'lines 
 /// with the environment route they name its model and never its key; the directory is shown
 /// under `~`. Catches a first-time user shown a model that would not be called, or no reason
 /// why none will be.
+#[cfg(unix)]
 #[test]
 fn sim_driver_header_names_the_model_or_why_there_is_none() -> TestResult {
     let root = crate::executor::sim_tree::scratch("tui-driver-model")?;
@@ -267,6 +277,7 @@ fn sim_driver_header_names_the_model_or_why_there_is_none() -> TestResult {
 }
 
 /// Every painted row of a fresh frame showing `welcome`.
+#[cfg(unix)]
 fn painted(welcome: Header, status: Vec<String>) -> Vec<String> {
     let app = App::new(welcome, status, 80, 24);
     let frame = app.draw();
@@ -277,6 +288,7 @@ fn painted(welcome: Header, status: Vec<String>) -> Vec<String> {
 /// sequence, a bidi override and 4,000 columns reaches `/status` as one clean line of at most
 /// [`STATUS_REASON`] columns for the reason, the model reads `none`, and nothing painted holds
 /// a control or bidi byte. Catches a hostile variable that retitles or rewrites the terminal.
+#[cfg(unix)]
 #[test]
 fn sim_driver_header_sanitizes_and_bounds_a_hostile_refusal() -> TestResult {
     let root = crate::executor::sim_tree::scratch("tui-driver-hostile")?;

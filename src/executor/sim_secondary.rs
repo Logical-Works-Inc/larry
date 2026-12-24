@@ -13,14 +13,23 @@ use crate::runtime::error::RuntimeError;
 use lgwks_std::json::Value;
 use lgwks_std::seeded::{DrawError, Seeded};
 
-use super::gate::{self, Subject, admit_and_run, lease_end};
+use super::gate::lease_end;
+#[cfg(unix)]
+use super::gate::{self, Subject, admit_and_run};
+#[cfg(unix)]
 use super::prepared::prepare;
+#[cfg(unix)]
 use super::receipt::Seal;
+#[cfg(unix)]
 use super::recovery::{JOURNALS_DIR, journal_path};
+#[cfg(unix)]
 use super::sim_tree::{Shape, origin, scratch, settings};
+#[cfg(unix)]
 use super::{ExecError, Task, execute, identity};
+#[cfg(unix)]
 use crate::faults::tests::collected;
 use crate::faults::{Event, Fault, Faults};
+#[cfg(unix)]
 use crate::stats::percentile;
 
 /// What every simulation here returns.
@@ -53,12 +62,12 @@ type Told = (
 );
 
 /// Every fault holding `entry`, `refused` and `stranded`.
-fn every_fault(entry: &str, refused: &str, stranded: u64) -> [Told; 10] {
+fn every_fault(entry: &str, refused: &str, stranded: u64) -> Vec<Told> {
     let at = || std::path::PathBuf::from(entry);
     let why = || refused.to_owned();
     let held = || ("entry", Value::from(entry));
     let cause = || ("refused", Value::from(refused));
-    [
+    Vec::from([
         (
             Fault::LockKept { refused: why() },
             "run",
@@ -109,6 +118,7 @@ fn every_fault(entry: &str, refused: &str, stranded: u64) -> [Told; 10] {
             "kept",
             vec![held(), cause()],
         ),
+        #[cfg(unix)]
         (
             Fault::LinkKept { entry: at() },
             "workspace",
@@ -130,7 +140,7 @@ fn every_fault(entry: &str, refused: &str, stranded: u64) -> [Told; 10] {
             "reply_unencodable",
             vec![cause()],
         ),
-    ]
+    ])
 }
 
 /// larry#730: every fault, with hostile text in it, is exactly one line of the operator's
@@ -208,10 +218,12 @@ fn sim_a_channel_debugs_as_its_state_and_whether_a_host_holds_it() -> TestResult
 
 /// The journal capacities swept: one of them has room for the body to run and none for the
 /// record after it.
+#[cfg(unix)]
 const CAPACITIES: std::ops::RangeInclusive<usize> = 1..=16;
 
 /// A failed body whose record the journal then refuses keeps its own failure, and the refused
 /// record is one event.
+#[cfg(unix)]
 #[test]
 fn sim_a_failed_body_whose_record_is_refused_reports_the_record() -> TestResult {
     let (state, root) = (scratch("secondary-state")?, scratch("secondary-root")?);
@@ -314,6 +326,7 @@ fn sim_a_clock_before_the_epoch_refuses_the_lease_as_a_clock_fault() -> TestResu
 
 /// A start-up that keeps a workspace and a journal it cannot settle tells each once, on the
 /// channel of its state directory: a directory at a run's lock path refuses both, even to root.
+#[cfg(unix)]
 #[test]
 fn sim_each_kept_entry_of_a_start_is_one_event() -> TestResult {
     for seed in 0..4 {
@@ -362,6 +375,7 @@ fn sim_each_kept_entry_of_a_start_is_one_event() -> TestResult {
 /// try again, the first one that finishes tells each stuck entry, later starts read none of them
 /// again, and a journal a sibling leaves while the host lives is recovered by the next host. The
 /// count of stuck runs is drawn from the seed.
+#[cfg(unix)]
 #[test]
 fn sim_a_host_recovers_leftovers_once_and_later_starts_read_none() -> TestResult {
     for seed in 0..4 {
@@ -408,6 +422,7 @@ fn sim_a_host_recovers_leftovers_once_and_later_starts_read_none() -> TestResult
 /// A keyed retry on a host that already started still answers from the journal a dead sibling
 /// left for its run: it settles that one journal under the run's lock and runs nothing
 /// (larry#500, larry#834).
+#[cfg(unix)]
 #[test]
 fn sim_a_keyed_retry_on_a_running_host_answers_from_a_sibling_journal() -> TestResult {
     let (state, root) = (
@@ -437,6 +452,7 @@ fn sim_a_keyed_retry_on_a_running_host_answers_from_a_sibling_journal() -> TestR
 /// Prints what a task start costs on one host with no leftover and with 1,024 journals it keeps:
 /// the first start, then p50, p95 and p99 of 64 later ones, and the peak RSS where the host
 /// reports one (larry#500). No time is asserted; the count of events proves what was read.
+#[cfg(unix)]
 #[test]
 fn a_start_with_leftovers_prints_its_percentiles() -> TestResult {
     use std::io::Write as _;

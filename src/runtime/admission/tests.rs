@@ -5,7 +5,9 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use crate::contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
+#[cfg(unix)]
+use crate::contracts::authority::SecurityEpoch;
+use crate::contracts::authority::{BudgetUnit, Scope};
 use crate::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use crate::contracts::effect::{EffectOutcome, ReconciliationStrategy};
 use crate::contracts::event::EventKind;
@@ -13,6 +15,7 @@ use crate::contracts::ids::{CommandId, OperationId, RunId, TenantId};
 use crate::contracts::replay::{CapabilitySnapshot, PolicySnapshot, ValiditySnapshot};
 use crate::contracts::state::RunState;
 use lgwks_runtime::kernel::clock::Clock;
+#[cfg(unix)]
 use lgwks_runtime::kernel::journal::JournalError;
 
 use crate::admitted::admitted;
@@ -26,8 +29,11 @@ use crate::runtime::protocol::{
     MAX_PROTOCOL_VERSION, MIN_PROTOCOL_VERSION, ProtocolCapability, ProtocolOffer,
     ProtocolVersionRange,
 };
-use crate::runtime::{Runtime, RuntimeSettings, restore};
+#[cfg(unix)]
+use crate::runtime::restore;
+use crate::runtime::{Runtime, RuntimeSettings};
 
+#[cfg(unix)]
 mod sim_batch;
 mod sim_bounds;
 mod sim_contact;
@@ -75,6 +81,7 @@ fn memory(owner: ScriptedOwner) -> Result<Rt, Box<dyn std::error::Error>> {
     Ok(Runtime::new(settings()?, owner, clock())?)
 }
 
+#[cfg(unix)]
 fn durable(owner: ScriptedOwner, path: &Path) -> Result<Rt, Box<dyn std::error::Error>> {
     let settings = settings()?;
     let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
@@ -182,6 +189,7 @@ fn seeded_submit(
 /// R44/E28: for every seed, an acknowledged admission survives the runtime's
 /// death before any tick, is reduced exactly once after restore, a retry is a
 /// duplicate, and a conflicting retry is refused with nothing written.
+#[cfg(unix)]
 #[test]
 fn sim_an_acknowledged_admission_survives_a_crash_and_is_reduced_once() -> Outcome {
     for seed in 0..32_u64 {
@@ -514,6 +522,7 @@ fn a_held_correction_lets_the_next_run_pass() -> Outcome {
 /// book untouched, so the following tick runs nothing and the owner is never
 /// reached, and a restore over the same file admits the command once (larry#182
 /// defect 7, ADR 0036).
+#[cfg(unix)]
 #[test]
 fn sim_a_sync_refusal_admits_nothing_and_a_restore_admits_once() -> Outcome {
     for seed in 0..8_u64 {
@@ -575,6 +584,7 @@ fn offer(tenant: TenantId) -> ProtocolOffer {
 
 /// Whether `result` is the typed refusal a journal whose sync was refused gives
 /// every later write: the outcome of that sync is unknown.
+#[cfg(unix)]
 fn sync_refused<T>(result: &Result<T, RuntimeError>) -> bool {
     matches!(
         result,
@@ -587,6 +597,7 @@ fn sync_refused<T>(result: &Result<T, RuntimeError>) -> bool {
 /// of that journal with the typed error, so the retry runs nothing; another
 /// tenant's journal in the same process is unaffected; a restore over the same
 /// file admits the command exactly once, and a second retry admits nothing.
+#[cfg(unix)]
 #[test]
 fn sim_a_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once() -> Outcome {
     for seed in 0..64_u64 {

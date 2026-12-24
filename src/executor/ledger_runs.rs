@@ -255,6 +255,6 @@ pub(crate) fn withdraw_keyed(
 }
 
 /// Seeded simulations of many tenants withdrawing runs over one store (larry#772).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_withdraw.rs"]
 mod sim;

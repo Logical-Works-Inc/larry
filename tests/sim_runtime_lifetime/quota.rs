@@ -107,7 +107,7 @@ fn counted_lifetime(seed: u64, bytes: usize) -> Sim {
         let report = runtime.tick()?;
         assert_eq!(report.receipts().len(), 1, "seed {seed}: run {index}");
         longest = longest.max(runtime.journal().len());
-        if index % 1_000 == 0 {
+        if index % 1_000 == 0 && rss::due(index, 10_000) {
             peak = peak.max(resident()?);
             if index == 10_000 {
                 early = peak;
@@ -296,6 +296,7 @@ fn sim_a_refused_admission_retires_finished_runs_before_it_answers() -> Sim {
 /// and the file does not grow, a run with no room to start waits without failing
 /// the tick, a cancellation passes it, and a larger quota finishes the rest after
 /// a restart, each run once.
+#[cfg(unix)]
 #[test]
 fn sim_a_journal_file_at_its_byte_quota_refuses_and_holds_its_size() -> Sim {
     for seed in 0..4_u64 {
