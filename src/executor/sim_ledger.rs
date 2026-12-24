@@ -657,8 +657,16 @@ fn assert_the_floor_table_reaches(earlier: &str) -> TestResult {
     let root = std::fs::canonicalize(&*directory)?;
     let floor = crate::executor::proof::Floor::new(1, 2, 3)?;
     reopened.set_proof_floor("t", &root, floor)?;
-    assert_eq!(reopened.proof_floor("t", &root)?, Some(floor));
-    assert_eq!(reopened.report("t", "before", 4)?, Some(b"kept".to_vec()));
+    assert_eq!(
+        reopened.proof_floor("t", &root)?,
+        Some(floor),
+        "the floor is stored"
+    );
+    assert_eq!(
+        reopened.report("t", "before", 4)?,
+        Some(b"kept".to_vec()),
+        "the earlier report is kept"
+    );
     Ok(())
 }
 

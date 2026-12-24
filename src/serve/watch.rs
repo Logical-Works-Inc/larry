@@ -66,6 +66,6 @@ impl<'a> StoreWatch<'a> {
 }
 
 /// Seeded looks at a store changed by its own commands and by copies.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_watch.rs"]
 mod sim;

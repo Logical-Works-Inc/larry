@@ -756,6 +756,6 @@ pub(crate) fn summary(diff: &Diff) -> Vec<String> {
 }
 
 /// Seeded simulations of the snapshot, the apply and the summary.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_snapshot.rs"]
 mod sim;

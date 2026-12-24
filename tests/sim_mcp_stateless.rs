@@ -530,10 +530,7 @@ fn sim_kill_nine_then_restart_answers_the_same_request_identically() -> TestResu
         let frame = frame_at(&mut rng, &json!(seed), "tools/list", json!({}), MODERN)?;
         let mut first = Session::start()?;
         let (before, _) = ask(&mut first, &schema, &frame)?;
-        assert!(
-            first.kill()?.code().is_none(),
-            "seed {seed}: killed by signal"
-        );
+        assert!(first.kill()?, "seed {seed}: killed by signal");
         let mut second = Session::start()?;
         let (after, _) = ask(&mut second, &schema, &frame)?;
         assert_eq!(
@@ -617,10 +614,7 @@ fn sim_one_hundred_stateless_sessions_stay_isolated() -> TestResult<()> {
     }
     for (index, session) in sessions.into_iter().enumerate() {
         if index % 10 == 0 {
-            assert!(
-                session.kill()?.code().is_none(),
-                "session {index}: killed by signal"
-            );
+            assert!(session.kill()?, "session {index}: killed by signal");
         } else {
             assert_eq!(
                 session.finish()?.code(),

@@ -7,31 +7,43 @@
 //! `RecordJournal` synced survives, and a kill inside an append is the prefix
 //! of a real frame left at the tail. Source: the write-ahead-log recovery
 //! rule (replay the log, truncate a torn tail at the first invalid frame, refuse
-//! committed bytes that break the chain) and crates#875.
+//! committed bytes that break the chain) and crates#875. A FIFO or a directory at the file's name
+//! is refused and never waited on (larry#792, CWE-400).
 
 use crate::sim_kit;
 use crate::support;
 
 use std::fs;
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::CommandAcceptance;
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
-use lgwks_larry::contracts::ids::{ContentDigest, TenantId};
+use lgwks_larry::contracts::ids::ContentDigest;
+#[cfg(unix)]
+use lgwks_larry::contracts::ids::TenantId;
 use lgwks_larry::contracts::state::RunState;
 use lgwks_larry::runtime::error::RuntimeError;
-use lgwks_larry::runtime::journal::{Journal, JournalEntry};
+use lgwks_larry::runtime::journal::Journal;
+#[cfg(unix)]
+use lgwks_larry::runtime::journal::JournalEntry;
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::projection::ProjectionBackend;
 use lgwks_larry::runtime::projection::replay_authorizations;
 use lgwks_larry::runtime::restore;
 use lgwks_runtime::kernel::journal::JournalError;
+#[cfg(unix)]
+use sim_kit::work;
 use sim_kit::{
     JOURNAL_KEY, Offer, Sim, dispatch, fresh_journal, read_work, reader, remove, reopen, replay,
-    trace, work,
+    trace,
 };
+use support::temp_dir::TempDir;
 use support::{
     Client, TestRuntime, assert_state, cancel, clock, command_id, operation, proposal, run,
     runtime_with, settings, submit, succeeded, tenant, unknown,
@@ -464,6 +476,7 @@ fn sim_crash_unknown_permanent_stays_unknown() -> Outcome {
 
 /// The `FileRead` runtime over the durable journal at `path`, replaying what
 /// the file already holds.
+#[cfg(unix)]
 fn durable(owner: ScriptedOwner, path: &Path) -> Sim<TestRuntime> {
     let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
     let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
@@ -471,6 +484,7 @@ fn durable(owner: ScriptedOwner, path: &Path) -> Sim<TestRuntime> {
 }
 
 /// The tenant an entry is recorded under.
+#[cfg(unix)]
 fn tenant_of(entry: &JournalEntry) -> Option<TenantId> {
     match *entry {
         JournalEntry::Command(ref command) => Some(command.tenant()),
@@ -481,6 +495,7 @@ fn tenant_of(entry: &JournalEntry) -> Option<TenantId> {
 
 /// larry#75: dropping the runtime loses no acknowledged entry; the file
 /// reopens to the same trace, the run finishes, and the finish is on disk too.
+#[cfg(unix)]
 #[test]
 fn sim_crash_restore_from_the_file_after_a_drop_keeps_every_acknowledged_entry() -> Outcome {
     replay(160_u64..168, |seed| -> Sim<ContentDigest> {
@@ -516,6 +531,7 @@ fn sim_crash_restore_from_the_file_after_a_drop_keeps_every_acknowledged_entry()
 
 /// larry#75: a kill inside an append leaves part of a frame; the next open
 /// takes it back, keeps every acknowledged entry and the run restores.
+#[cfg(unix)]
 #[test]
 fn sim_a_torn_tail_is_taken_back_and_the_run_restores() -> Outcome {
     replay(168_u64..176, |seed| -> Sim<(ContentDigest, u64)> {
@@ -555,6 +571,7 @@ fn sim_a_torn_tail_is_taken_back_and_the_run_restores() -> Outcome {
 
 /// larry#75: two tenants' journals are two files; after a crash each file
 /// holds only its own tenant's entries and runs.
+#[cfg(unix)]
 #[test]
 fn sim_two_tenants_journals_stay_separate_across_a_crash() -> Outcome {
     replay(176_u64..184, |seed| -> Sim<Vec<ContentDigest>> {
@@ -597,6 +614,7 @@ fn sim_two_tenants_journals_stay_separate_across_a_crash() -> Outcome {
 
 /// larry#75: the file has one writer; a second opener is refused while the
 /// first holds it, and the refusal costs the holder nothing.
+#[cfg(unix)]
 #[test]
 fn sim_a_second_opener_is_refused_while_the_first_holds_the_file() -> Outcome {
     replay(184_u64..192, |seed| -> Sim<usize> {
@@ -667,5 +685,52 @@ fn sim_only_the_journal_bytes_refuse_the_record() -> Outcome {
         "a record this host did not write refuses the record"
     );
     remove(&path)?;
+    Ok(())
+}
+
+/// Story: the state directory is reached before the first run by someone who makes the journal's
+/// name a FIFO nobody writes, or a directory. The host's start is refused and returns, and no
+/// reader is waited on.
+#[test]
+fn sim_a_fifo_or_a_directory_at_the_journal_name_is_refused_and_never_waited_on() -> Sim<()> {
+    let dir = TempDir::new()?;
+    let directory = dir.join("dir.journal");
+    fs::create_dir(&directory)?;
+    let mut planted = vec![("a directory", directory)];
+    // Windows has no FIFO that a file system holds.
+    if cfg!(unix) {
+        let fifo = dir.join("fifo.journal");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()?
+                .success(),
+            "a FIFO is made"
+        );
+        planted.push(("a FIFO", fifo));
+    }
+    for (name, path) in planted {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        // A thread that never returns is the failure; the bound only turns it into a report.
+        let waiting = std::thread::Builder::new()
+            .name(String::from("journal-open"))
+            .spawn(move || {
+                let opened = Journal::open(&path, 4096, &JOURNAL_KEY).map(|journal| journal.len());
+                sender.send(format!("{opened:?}")).is_err()
+            })?;
+        let answer = receiver
+            .recv_timeout(Duration::from_secs(20))
+            .map_err(|late| {
+                format!("opening {name} as the journal waited and never returned: {late}")
+            })?;
+        assert!(
+            waiting.join().is_ok(),
+            "{name}: the opener returned and was joined"
+        );
+        assert!(
+            answer.starts_with("Err("),
+            "{name} at the journal's name is refused: {answer}"
+        );
+    }
     Ok(())
 }

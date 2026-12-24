@@ -78,6 +78,6 @@ fn undecodable(text: &[u8]) -> bool {
 }
 
 /// The families of names against git itself, and each guard that asks (larry#1071).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_dotgit.rs"]
 pub(crate) mod sim;

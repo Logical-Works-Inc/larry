@@ -702,6 +702,6 @@ pub(crate) fn glob_proposal(glob: &Glob) -> String {
 }
 
 /// Seeded simulations of the window, the walk and both searches (larry#948).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_search.rs"]
 mod sim;

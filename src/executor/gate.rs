@@ -708,7 +708,7 @@ mod sim_clock;
 mod owner_tests;
 
 /// Seeded simulations of the effects one run submits (larry#768).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_gate_steps.rs"]
 mod sim_steps;
 

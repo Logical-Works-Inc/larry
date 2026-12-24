@@ -9,6 +9,7 @@ use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::seeded::Seeded;
 
 use super::{Ceilings, Deadline, Limits};
+use crate::executor::sim_tree::rooted;
 use crate::executor::{ExecError, Task, TaskError};
 
 /// Seeds every simulation here sweeps.
@@ -20,7 +21,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// A task document naming `base`, with the raw JSON members `members` appended.
 fn task(base: &str, members: &str) -> Result<Task, TaskError> {
     let document = format!(r#"{{"repo":"/tmp/r","base":"{base}","acceptance":[["c"]]{members}}}"#);
-    Task::parse(document.as_bytes())
+    Task::parse(rooted(&document).as_bytes())
 }
 
 /// The ceilings an environment of `pairs` names.

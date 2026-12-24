@@ -544,7 +544,10 @@ fn nothing_left(world: &World) -> TestResult {
     let ledger = Ledger::open(&world.state)?;
     assert!(ledger.live_tasks()?.is_empty(), "a group is still recorded");
     let tenant = own(&ledger, &world.state)?;
-    assert!(ledger.live_runs(&world.state, &tenant)?.is_empty());
+    assert!(
+        ledger.live_runs(&world.state, &tenant)?.is_empty(),
+        "a run is still live"
+    );
     let left = std::fs::read_dir(world.state.join("ws"))?.count();
     assert_eq!(left, 0, "a workspace is left");
     Ok(())

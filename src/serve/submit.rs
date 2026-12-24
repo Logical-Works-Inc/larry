@@ -508,7 +508,7 @@ impl Door {
     }
 
     /// The one store pool this door leases from, so a test can prove which asks lease it.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) const fn shelves(&self) -> &Shelves {
         &self.shelves
     }
@@ -658,6 +658,6 @@ impl Provider for Door {
 mod sim;
 
 /// The receipt asks of this door, driven through it (larry#836).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_receipts.rs"]
 mod receipt_sim;

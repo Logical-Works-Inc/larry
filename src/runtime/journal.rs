@@ -200,7 +200,7 @@ impl Journal {
     }
 
     /// Whether this journal is backed by a file.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     #[must_use]
     pub(crate) const fn is_durable(&self) -> bool {
         self.durable.is_some()
@@ -312,7 +312,7 @@ impl Journal {
 
     /// Whether opening took back an append a killed writer never finished
     /// (test inspection).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     #[must_use]
     pub(crate) fn torn_tail_repaired(&self) -> bool {
         self.durable

@@ -71,11 +71,13 @@ mod tests {
     use lgwks_std::seeded::Seeded;
 
     use super::super::{Task, TaskError};
+    use crate::executor::sim_tree::rooted;
 
     /// A minimal task document with the raw JSON members `members` appended.
     fn document(members: &str) -> Vec<u8> {
-        format!(r#"{{"repo":"/tmp/r","base":"HEAD","acceptance":[["c","a"]]{members}}}"#)
-            .into_bytes()
+        let document =
+            format!(r#"{{"repo":"/tmp/r","base":"HEAD","acceptance":[["c","a"]]{members}}}"#);
+        rooted(&document).into_bytes()
     }
 
     /// larry#439: for every seed a timeout or deadline inside 1..=86400000 reads back exactly,

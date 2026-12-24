@@ -8,12 +8,15 @@
 //! as a value, so no case sets the process environment.
 
 use std::ffi::OsString;
-use std::os::unix::ffi::OsStringExt;
+#[cfg(unix)]
 use std::path::Path;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{ExecError, Platform, Settings, home_of, reader, snapshot};
+#[cfg(unix)]
+use super::Settings;
+use super::{ExecError, Platform, home_of, reader, snapshot};
+use crate::os_names::not_text;
 use crate::sim_error::SimError;
 
 /// What every test here returns.
@@ -53,6 +56,16 @@ fn drawn_bytes(stream: &mut Seeded) -> Result<Vec<u8>, SimError> {
     Ok(bytes)
 }
 
+/// `bytes` as the system hands a variable over: as they are, and on Windows, whose variables are
+/// 16-bit units, a broken name for bytes that are not text.
+fn os_text(bytes: &[u8]) -> OsString {
+    #[cfg(unix)]
+    let text = std::os::unix::ffi::OsStringExt::from_vec(bytes.to_vec());
+    #[cfg(windows)]
+    let text = std::str::from_utf8(bytes).map_or_else(|_| not_text(""), OsString::from);
+    text
+}
+
 /// One seed's snapshot over a drawn value of [`READ_NAME`] and a drawn value of [`OTHER_NAME`],
 /// checked against the standard library's own UTF-8 test. Returns what the seed did.
 fn snapshot_trace(seed: u64) -> Result<String, SimError> {
@@ -60,8 +73,8 @@ fn snapshot_trace(seed: u64) -> Result<String, SimError> {
     let value = drawn_bytes(&mut stream)?;
     let other = drawn_bytes(&mut stream)?;
     let vars = vec![
-        (OsString::from(READ_NAME), OsString::from_vec(value.clone())),
-        (OsString::from(OTHER_NAME), OsString::from_vec(other)),
+        (OsString::from(READ_NAME), os_text(&value)),
+        (OsString::from(OTHER_NAME), os_text(&other)),
     ];
     match (std::str::from_utf8(&value), snapshot(Platform::Linux, vars)) {
         (Ok(text), Ok(table)) => {
@@ -119,11 +132,9 @@ fn sim_env_setting_unset_valid_and_non_unicode_get_their_answers() -> TestResult
 /// more readable than bytes in a value.
 #[test]
 fn sim_a_non_unicode_name_is_refused_not_skipped() {
-    let mut name = b"LARRY_".to_vec();
-    name.push(0xFF);
     let outcome = snapshot(
         Platform::Linux,
-        vec![(OsString::from_vec(name), OsString::from("1"))],
+        vec![(not_text("LARRY_"), OsString::from("1"))],
     );
     assert!(
         matches!(outcome, Err(ExecError::NotUnicode { .. })),
@@ -133,6 +144,7 @@ fn sim_a_non_unicode_name_is_refused_not_skipped() {
 
 /// `PATH` has no default: over 64 seeded paths each is kept exactly, and a table without one is
 /// a typed refusal that names it, never the empty string.
+#[cfg(unix)]
 #[test]
 fn sim_an_unset_path_is_refused_and_a_set_one_is_kept() -> TestResult {
     let state = crate::executor::sim_tree::scratch("env-path")?;
@@ -164,6 +176,7 @@ fn sim_an_unset_path_is_refused_and_a_set_one_is_kept() -> TestResult {
 /// Settings over a real state directory and `path` as `PATH`, which `None` leaves unset. The
 /// start names the key file beside its own tree (larry#913), and the state is a guarded scratch,
 /// so no run of the test leaves a store behind in the checkout.
+#[cfg(unix)]
 fn settings_with(state: &Path, path: Option<String>) -> Result<Settings, ExecError> {
     let (state, key) = (
         state.display().to_string(),

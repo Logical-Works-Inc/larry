@@ -212,7 +212,7 @@ impl super::Ledger {
 }
 
 /// The ledger contract for the TUI session rows (larry#256).
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::{NewSession, SessionStoreError};
     use crate::executor::Ledger;

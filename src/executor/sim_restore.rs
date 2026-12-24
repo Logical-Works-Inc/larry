@@ -116,7 +116,8 @@ fn copied_over(clear_logs: bool) -> TestResult {
     issue(&Ledger::open_shelved(&shelves, &state)?, "mallory", 2)?;
     assert_eq!(
         tenants(&Ledger::open_shelved(&shelves, &state)?)?,
-        ["acme", "mallory"]
+        ["acme", "mallory"],
+        "both tenants are in the live store"
     );
     if clear_logs {
         super::remove_beside(&state.join("executor.db"))?;

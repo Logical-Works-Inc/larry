@@ -11,16 +11,22 @@
 use std::error::Error;
 use std::fs;
 
+#[cfg(unix)]
 use crate::temp_dir;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
 use std::collections::BTreeSet;
 
+#[cfg(unix)]
 use std::ffi::OsString;
 
+#[cfg(unix)]
 use crate::larry_cli;
+#[cfg(unix)]
 use larry_cli::{spawn_larry_args, stderr_of};
 
+#[cfg(unix)]
 use temp_dir::TempDir;
 
 /// What every journey here returns.
@@ -32,6 +38,7 @@ fn root() -> &'static Path {
 }
 
 /// The words `larry help` lists as commands, as the shipped binary prints them.
+#[cfg(unix)]
 fn listed() -> TestResult<BTreeSet<String>> {
     let output = spawn_larry_args(&["help"], &[], b"")?.wait_with_output()?;
     if !output.status.success() {
@@ -48,6 +55,7 @@ fn listed() -> TestResult<BTreeSet<String>> {
 
 /// Every word that follows "`larry " or "usage: larry " in `text`: the commands it tells a person
 /// to type.
+#[cfg(unix)]
 fn advised(text: &str) -> Vec<String> {
     let mut words = Vec::new();
     for marker in ["`larry ", "usage: larry "] {
@@ -66,6 +74,7 @@ fn advised(text: &str) -> Vec<String> {
 
 /// A copy of the shipped tree without its build output and history, links left out, so a test
 /// can break one document of it.
+#[cfg(unix)]
 fn copy_tree(from: &Path, to: &Path) -> TestResult {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
@@ -89,6 +98,7 @@ fn copy_tree(from: &Path, to: &Path) -> TestResult {
 /// that tells them what to type names a command `larry help` lists. Bug caught: the diagnostic of
 /// a gate that became a test still says "regenerate with `larry tracker`", a command the binary
 /// answers with `unknown arguments`, so the repair has no door (larry#903).
+#[cfg(unix)]
 #[test]
 fn a_refusal_never_tells_a_person_to_run_a_command_larry_does_not_have() -> TestResult {
     let commands = listed()?;

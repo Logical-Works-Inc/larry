@@ -166,14 +166,15 @@ jobs:
         run: cargo test --locked -p lgwks_larry --test it -- --nocapture --test-threads 1 e2e_journey::tui_journey_probe
 
   # Windows is a target (larry#962, ADR 0270): the library and the binary build
-  # there, and a task is refused. No test runs there yet, because no command
-  # does. Hosted only, like every lane a public repository starts (larry#116).
+  # there, a task is refused, and the suite runs but for what
+  # tests/windows_gates.txt names, each row with its reason (larry#1068, ADR
+  # 0273). Hosted only, like every lane a public repository starts (larry#116).
   windows-build:
-    # windows-specific: the only runner that compiles the cfg(windows) code with the MSVC target and starts the binary there.
-    name: build and refuse (windows-latest)
+    # windows-specific: the only runner that compiles the cfg(windows) code with the MSVC target and starts the binary and its tests there.
+    name: build, refuse and test (windows-latest)
     if: ${{ !github.event.repository.private }}
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -188,6 +189,7 @@ jobs:
           shared-key: windows-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --lib --bins -- -D warnings
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --locked --bin larry
       # Starts the binary, then asks it for a task: the refusal is the typed one,
       # and the state directory it names is never made.
@@ -203,3 +205,10 @@ jobs:
           echo "$refusal"
           [[ "$refusal" == *"exec state directory: "* ]]
           [[ ! -e "$state" ]]
+      # Bounded, so a hung download fails the job at once and never holds it.
+      - timeout-minutes: 3
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: nextest@0.9.152
+      # Every test runs, so one failure never hides what the others would find.
+      - run: cargo nextest run --workspace --locked --no-fail-fast

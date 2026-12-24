@@ -6,22 +6,33 @@
 
 use std::cell::Cell;
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(unix)]
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use lgwks_deps::storefront::rusqlite::{self, Connection};
+use lgwks_deps::storefront::rusqlite;
+#[cfg(unix)]
+use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_macros::Error;
 use lgwks_std::json::{self, Value, json};
 use lgwks_std::seeded::Seeded;
 
+#[cfg(unix)]
+use super::listing;
 use super::{
     BOUND, Bounded, Down, MAX_CURSOR_BYTES, MAX_FRAMES, MAX_NAME_CHARS, MAX_PAGES, MAX_TOOLS,
-    Tools, listing, row, tools,
+    Tools, row, tools,
 };
 use crate::executor::ExecError;
-use crate::executor::mcp_servers::{NONE_ADDED, ServerError, open, run};
+use crate::executor::mcp_servers::ServerError;
+#[cfg(unix)]
+use crate::executor::mcp_servers::{NONE_ADDED, open, run};
+#[cfg(unix)]
 use crate::executor::recovery::{JOURNALS_DIR, RunLock};
+#[cfg(unix)]
 use crate::executor::run::GROUP_PROBE_DEADLINE;
+#[cfg(unix)]
 use crate::executor::sim_tree::scratch;
 use crate::mcp::wire::MAX_FRAME_BYTES;
 
@@ -385,6 +396,7 @@ fn sim_what_is_kept_of_a_server_is_bounded() -> Result<(), SimError> {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn sim_a_listing_says_why_each_server_is_down() -> Result<(), SimError> {
     let state = scratch("larry-mcp-listing")?;
@@ -432,6 +444,7 @@ fn sim_a_listing_says_why_each_server_is_down() -> Result<(), SimError> {
 /// Stores one server, a shell running `script`, lists it, and returns what it wrote to `seen`.
 /// A relative name: the file lands wherever the server was started. Every variable the host
 /// does not name answers `other`.
+#[cfg(unix)]
 fn seen_by_a_listed_server(script: &str, other: Option<&'static str>) -> Result<String, SimError> {
     let state = scratch("larry-mcp-peek-state")?;
     let home = scratch("larry-mcp-peek-home")?;
@@ -450,6 +463,7 @@ fn seen_by_a_listed_server(script: &str, other: Option<&'static str>) -> Result<
 
 /// CWE-770 (no bound on what a child may use): a stored server starts under the tenant's one
 /// command-limits row (larry#499), as every command does.
+#[cfg(unix)]
 #[test]
 fn sim_a_listed_server_starts_under_the_tenants_limits() -> Result<(), SimError> {
     let seen = seen_by_a_listed_server("ulimit -n > seen", None)?;
@@ -460,6 +474,7 @@ fn sim_a_listed_server_starts_under_the_tenants_limits() -> Result<(), SimError>
 /// openvax/mhctools#620: Darwin refuses `killpg` on a group of zombies with `EPERM`. A server
 /// that has exited is therefore reaped before its group is signalled, or the end of its listing
 /// waits out the whole group bound (larry#685).
+#[cfg(unix)]
 #[test]
 fn sim_a_server_that_exited_is_ended_inside_the_group_bound() -> Result<(), SimError> {
     let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
@@ -477,6 +492,7 @@ fn sim_a_server_that_exited_is_ended_inside_the_group_bound() -> Result<(), SimE
 /// CWE-639 (a record keyed to no owner is anyone's): the process row a listing records for a
 /// server names the tenant that listed it, as a command's does (larry#781). The server copies
 /// the store while it is held in it.
+#[cfg(unix)]
 #[test]
 fn sim_a_listed_servers_row_names_its_tenant() -> Result<(), SimError> {
     let state = scratch("larry-mcp-row-state")?;
@@ -506,6 +522,7 @@ fn sim_a_listed_servers_row_names_its_tenant() -> Result<(), SimError> {
 
 /// CWE-526 (an environment that carries what a child was never meant to read): a stored server
 /// starts in the person's home with PATH, HOME and LANG alone, beside what its shell adds.
+#[cfg(unix)]
 #[test]
 fn sim_a_server_starts_at_home_with_no_inherited_environment() -> Result<(), SimError> {
     let seen = seen_by_a_listed_server("env > seen", Some("not-for-a-server"))?;
@@ -527,6 +544,7 @@ fn sim_a_server_starts_at_home_with_no_inherited_environment() -> Result<(), Sim
 
 /// Windows names the home `USERPROFILE` (larry#962): a stored server starts in the one home the
 /// settings and the redactor read, an empty `HOME` unset, and in the state directory without one.
+#[cfg(unix)]
 #[test]
 fn sim_a_server_starts_in_the_one_home() -> Result<(), SimError> {
     let state = scratch("larry-mcp-one-home-state")?;

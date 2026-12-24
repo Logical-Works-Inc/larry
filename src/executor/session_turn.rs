@@ -746,6 +746,6 @@ impl<'a, F: Fence<'a>> Loop<'a, '_, F> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_turn.rs"]
 mod sim;

@@ -389,19 +389,20 @@ pub enum TaskError {
 #[cfg(test)]
 mod issue207_tests {
     use super::{Task, TaskError};
+    use crate::executor::sim_tree::rooted;
 
     #[test]
     fn model_commands_requires_boolean_value() -> Result<(), Box<dyn std::error::Error>> {
         let false_value =
-            br#"{"repo":"/tmp/repo","base":"HEAD","acceptance":[["true"]],"model_commands":false}"#;
-        let task = Task::parse(false_value)?;
+            r#"{"repo":"/tmp/repo","base":"HEAD","acceptance":[["true"]],"model_commands":false}"#;
+        let task = Task::parse(rooted(false_value).as_bytes())?;
         assert!(
             !task.has_model_commands(),
             "false must not request model commands"
         );
-        let wrong_type = br#"{"repo":"/tmp/repo","base":"HEAD","acceptance":[["true"]],"model_commands":"false"}"#;
+        let wrong_type = r#"{"repo":"/tmp/repo","base":"HEAD","acceptance":[["true"]],"model_commands":"false"}"#;
         assert!(matches!(
-            Task::parse(wrong_type),
+            Task::parse(rooted(wrong_type).as_bytes()),
             Err(TaskError::WrongType {
                 key: "model_commands"
             })
@@ -413,6 +414,8 @@ mod issue207_tests {
 /// Seeded simulation tests for the task parser.
 #[cfg(test)]
 mod tests {
+    use crate::executor::sim_tree::rooted;
+
     use super::{MAX_ARG_BYTES, MAX_BASE_BYTES, MAX_REPO_BYTES, MAX_TASK_BYTES, Task, TaskError};
 
     /// SplitMix64 generator driving every simulation case from one seed.
@@ -491,7 +494,7 @@ mod tests {
 
     /// Builds one random valid task for a seed.
     fn valid_task(generator: &mut SplitMix64) -> Result<ValidTask, Box<dyn std::error::Error>> {
-        let repo = format!("/tmp/{}", generator.next_text(8)?);
+        let repo = rooted(&format!("/tmp/{}", generator.next_text(8)?));
         let base = generator.next_word(8)?;
         // A valid task names 1 to 16 commands (larry#395).
         let command_count = usize::try_from(generator.next_bound(16)?.saturating_add(1))?;
@@ -534,7 +537,7 @@ mod tests {
     fn repo_and_base(seed: u64) -> Result<(String, String), Box<dyn std::error::Error>> {
         let mut generator = SplitMix64::new(seed);
         Ok((
-            format!("/tmp/{}", generator.next_text(4)?),
+            rooted(&format!("/tmp/{}", generator.next_text(4)?)),
             generator.next_word(4)?,
         ))
     }

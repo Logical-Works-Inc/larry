@@ -179,17 +179,8 @@ pub(crate) const fn no_mutants() -> Run {
     }
 }
 
-/// A symbolic link at `at` naming `target`, on each platform's own call.
 #[cfg(unix)]
-pub(crate) fn link(target: &Path, at: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, at)
-}
-
-/// A symbolic link at `at` naming `target`, on each platform's own call.
-#[cfg(windows)]
-pub(crate) fn link(target: &Path, at: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_file(target, at)
-}
+pub(crate) use crate::os_names::symlink as link;
 
 /// The valid job list: the plan, the warm skipped matrix entry, and every shard job ending
 /// success on both architectures.

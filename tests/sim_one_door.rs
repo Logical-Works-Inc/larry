@@ -13,18 +13,23 @@ use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
 use lgwks_larry::contracts::ids::{CommandId, ContentDigest, TenantId};
+#[cfg(unix)]
+use lgwks_larry::runtime::DisplayedEffect;
 use lgwks_larry::runtime::MAX_READY_WORK;
 use lgwks_larry::runtime::error::RuntimeError;
+#[cfg(unix)]
 use lgwks_larry::runtime::journal::{Journal, JournalKey};
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::protocol::ProtocolError;
-use lgwks_larry::runtime::{DisplayedEffect, Runtime, restore};
+use lgwks_larry::runtime::{Runtime, restore};
 
 use sim_kit::{Sim, replay, trace, work};
 use support::admitted::admitted;
+#[cfg(unix)]
+use support::headless;
 use support::{
-    Client, TestRuntime, clock, command_id, headless, operation, proposal, run, settings, submit,
-    succeeded, tenant,
+    Client, TestRuntime, clock, command_id, operation, proposal, run, settings, submit, succeeded,
+    tenant,
 };
 
 /// A `Steer` of `who`'s run `target` under `id`: no effect, so it only takes a
@@ -96,6 +101,7 @@ fn an_oversized_payload_through_submit_is_refused() -> Sim<()> {
 /// place while the rest enter, the batch is durable when the call returns (a
 /// restore of the file admits each once, in order), and a batch past the
 /// pending bound is refused whole with nothing journaled.
+#[cfg(unix)]
 #[test]
 fn sim_a_batch_through_the_door_is_answered_in_order_and_durable_on_return() -> Sim<()> {
     for seed in 1..=8_u8 {

@@ -206,8 +206,7 @@ fn sim_both_eras_interleave_on_one_process() -> TestResult<()> {
         if seed & 1 == 0 {
             assert_eq!(session.finish()?.code(), Some(0), "seed {seed}: clean exit");
         } else {
-            let status = session.kill()?;
-            assert!(status.code().is_none(), "seed {seed}: kill -9 mid-session");
+            assert!(session.kill()?, "seed {seed}: kill -9 mid-session");
         }
     }
     Ok(())

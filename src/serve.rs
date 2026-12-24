@@ -515,10 +515,11 @@ mod tests {
 
     use lgwks_std::seeded::Seeded;
 
+    #[cfg(unix)]
+    use super::default_addr;
     use super::keys::check_tenant;
     use super::{
-        ADDR_VAR, Auth, HEALTH_BODY, Keys, ServeError, Settings, app, authenticate, default_addr,
-        observe,
+        ADDR_VAR, Auth, HEALTH_BODY, Keys, ServeError, Settings, app, authenticate, observe,
     };
 
     /// Keys for each of `names`, each holding `lk_<name>`.
@@ -531,6 +532,7 @@ mod tests {
         Keys::from_digests(digests)
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_unset_address_binds_loopback_only() -> Result<(), Box<dyn std::error::Error>> {
         let state = crate::executor::sim_tree::scratch("larry-serve-unit")?;

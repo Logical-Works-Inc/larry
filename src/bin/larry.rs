@@ -595,6 +595,11 @@ fn main() -> ExitCode {
     }
 }
 
+/// Which tests the source holds, checked against this binary (larry#1068).
+#[cfg(test)]
+#[path = "../../tests/support/gate_reader.rs"]
+mod gate_reader;
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;

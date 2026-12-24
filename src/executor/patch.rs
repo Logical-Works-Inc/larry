@@ -713,10 +713,10 @@ fn apply_patch_with(
     Ok(changes.iter().map(Change::receipt).collect())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "patch_latency_tests.rs"]
 mod latency;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_patch.rs"]
 mod sim;

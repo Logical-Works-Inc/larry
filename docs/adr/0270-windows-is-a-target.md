@@ -52,8 +52,8 @@ work can be written, checked or kept from rotting.
   model.
 - `larry help`, `larry code` (a sandbox with no effects) and `larry verify` with its key in the
   environment are not refused. The README does not claim Windows.
-- CI runs no test on Windows. The job proves that the crate builds, that the binary starts and that
-  a task is refused; the rest of the Windows code is compiled and not run.
+- The CI job proves that the crate builds, that the binary starts and that a task is refused. It ran
+  no test at first; ADR 0273 runs the suite there, but for one checked list.
 - `crossterm` takes its `windows` feature, two crates that only a Windows build compiles.
 - Larry's own confinement, process group and owner-only state on Windows each need their own
   decision before a refusal here is lifted (larry#1068). The confinement's is ADR 0272.

@@ -95,7 +95,13 @@ fn a_cleared_child_sees_its_profile_path() -> Check {
         Some(path) => path.to_string_lossy().into_owned(),
         None => temp_text.clone(),
     };
-    let mut forwarded = Command::new("/usr/bin/env");
+    let mut forwarded = if cfg!(windows) {
+        let mut shell = Command::new("cmd");
+        shell.args(["/c", "set"]);
+        shell
+    } else {
+        Command::new("/usr/bin/env")
+    };
     forwarded
         .env_clear()
         .env("PATH", std::env::var("PATH")?)

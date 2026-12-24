@@ -25,9 +25,10 @@ const TAG_BYTES: usize = 32;
 pub(crate) fn read(path: &Path) -> Outcome<Vec<Value>> {
     let aside = path.with_extension("aside");
     fs::copy(path, &aside)?;
-    let store = RecordJournal::<Vec<u8>>::open(&aside)?;
+    // The store and its lock go here: Windows lets no other handle read under one.
+    let replay = RecordJournal::<Vec<u8>>::open(&aside)?.replay()?;
     let mut held = Vec::new();
-    for item in store.replay()? {
+    for item in replay {
         let item = item?;
         let body = match item.record().split_first() {
             Some((&1, rest)) => rest.split_last_chunk::<TAG_BYTES>().ok_or("a tag")?.0,
@@ -51,6 +52,7 @@ pub(crate) fn write(path: &Path, records: &[Value]) -> Outcome {
     let mut store = RecordJournal::<Vec<u8>>::open(&aside)?;
     let tail = store.tail();
     store.compare_and_append_all(tail, &bytes)?;
+    drop(store);
     fs::copy(&aside, path)?;
     fs::remove_file(&aside)?;
     Ok(())

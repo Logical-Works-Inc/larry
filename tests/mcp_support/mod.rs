@@ -102,10 +102,12 @@ impl Session {
         self.stdin = None;
     }
 
-    /// Sends SIGKILL and returns the status; a killed process has no exit code.
-    pub(crate) fn kill(mut self) -> TestResult<ExitStatus> {
+    /// Sends SIGKILL and answers whether the kill is what ended the server: a killed process has
+    /// no exit code, and on Windows the 1 that `TerminateProcess` was given.
+    pub(crate) fn kill(mut self) -> TestResult<bool> {
         self.child.kill()?;
-        Ok(self.child.wait()?)
+        let code = self.child.wait()?.code();
+        Ok(code == cfg!(windows).then_some(1))
     }
 
     /// Closes stdin (end of input) and waits for the server's exit status.

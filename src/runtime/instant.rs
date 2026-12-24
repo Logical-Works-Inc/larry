@@ -139,10 +139,12 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let ceiling = Clock::elapsed_ceiling();
         let at = sample(&Clock::virtual_at(ceiling))?;
-        assert_eq!(
-            at.duration_since(SystemTime::UNIX_EPOCH)?,
-            ceiling,
-            "the ceiling is placed"
+        let placed = at.duration_since(SystemTime::UNIX_EPOCH)?;
+        // A Windows instant counts in steps of 100 ns.
+        let step = if cfg!(windows) { 100 } else { 1 };
+        assert!(
+            placed <= ceiling && ceiling.abs_diff(placed) < Duration::from_nanos(step),
+            "the ceiling is placed: {placed:?} of {ceiling:?}"
         );
         let refusal = RuntimeError::ClockOutOfRange { elapsed: ceiling };
         assert!(

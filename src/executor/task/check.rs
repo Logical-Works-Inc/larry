@@ -106,7 +106,7 @@ mod tests {
         for repo in [
             String::new(),
             too_long,
-            String::from("/tmp/a\0b"),
+            crate::executor::sim_tree::rooted("/tmp/a\0b"),
             String::from("relative"),
         ] {
             assert!(

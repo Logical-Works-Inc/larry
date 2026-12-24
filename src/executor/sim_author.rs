@@ -23,6 +23,7 @@ use crate::sim_error::SimError;
 
 /// The simulations of a brief's source read (larry#617).
 #[path = "sim_author_source.rs"]
+#[cfg(unix)]
 mod source;
 
 /// What every test returns.
@@ -257,7 +258,6 @@ fn sim_author_weird_bytes_replies_are_written_as_the_reference_model_says() -> T
 /// refuses exactly when the reference model placed a link, and the neighbour's
 /// directory stays empty. Catches a guard that checks only the leaf, follows a
 /// dangling link, or uses `metadata` (which follows links) instead of `symlink_metadata`.
-#[cfg(unix)]
 #[test]
 fn sim_author_saboteur_symlinks_at_any_depth_are_refused_exactly() -> TestResult {
     let neighbour = scratch("neighbour")?;
@@ -279,7 +279,7 @@ fn sim_author_saboteur_symlinks_at_any_depth_are_refused_exactly() -> TestResult
             } else {
                 neighbour.join("gone")
             };
-            std::os::unix::fs::symlink(target, prefix.join(part))?;
+            crate::os_names::symlink(target, prefix.join(part))?;
         }
         let outcome = checked_target(&tree, &path);
         if linked {

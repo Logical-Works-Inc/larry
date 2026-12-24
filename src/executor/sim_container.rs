@@ -122,7 +122,7 @@ fn sim_container_markers_prove_only_as_regular_files() -> TestResult {
     fs::create_dir_all(shaped.join(".dockerenv"))?;
     fs::create_dir_all(shaped.join("run"))?;
     fs::write(shaped.join("target"), "")?;
-    std::os::unix::fs::symlink(shaped.join("target"), shaped.join("run/.containerenv"))?;
+    crate::os_names::symlink(shaped.join("target"), shaped.join("run/.containerenv"))?;
     assert_eq!(
         container_proof(Platform::Linux, &shaped)?,
         None,
@@ -130,16 +130,16 @@ fn sim_container_markers_prove_only_as_regular_files() -> TestResult {
     );
     let broken = scratch("container-broken")?;
     fs::write(broken.join("run"), "")?;
-    assert!(
-        container_proof(Platform::Linux, &broken).is_err(),
+    // Below a file Unix refuses the look, and Windows finds nothing there.
+    let refused = |root: &std::path::Path| container_proof(Platform::Linux, root).is_err();
+    assert_eq!(
+        refused(&broken),
+        cfg!(unix),
         "a marker that cannot be read is reported"
     );
     let unread = scratch("container-unread")?;
     fs::write(unread.join("proc"), "")?;
-    assert!(
-        container_proof(Platform::Linux, &unread).is_err(),
-        "so is the cgroup file"
-    );
+    assert_eq!(refused(&unread), cfg!(unix), "so is the cgroup file");
     assert_eq!(
         [
             ContainerProof::DockerEnv.name(),

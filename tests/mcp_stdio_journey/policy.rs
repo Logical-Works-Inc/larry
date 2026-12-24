@@ -1,4 +1,147 @@
+use super::accepted::{check_accepted, check_model_side};
+use super::mcp_task::{self, briefed, connected, operator, submit, verify_offline};
 use super::*;
+
+/// Seeds the submitted-task journey runs, each twice.
+const TASK_SEEDS: u64 = 8;
+
+/// What one accepted run left: the model trace, the sealed diff, the wall time.
+struct Run {
+    /// The mock endpoint's trace hash.
+    trace: String,
+    /// The sealed diff.
+    diff: String,
+    /// Wall time of the `tools/call`, request to reply.
+    took: Duration,
+}
+
+/// One accepted submitted task on a fresh origin under seed `seed`, in the state
+/// directory `state`: that directory is the tenant, and the prompt names its cache
+/// partition (larry#230), so two runs that must replay one model trace share it.
+fn accepted_run(seed: u64, state: &Path) -> TestResult<Run> {
+    let (_, origin) = origin::fixture()?;
+    mcp_task::provision(state, origin.path())?;
+    mock_model::run(Config::seeded(seed), |handle: &Handle| -> TestResult<Run> {
+        let mut session = connected(&operator(state, handle.addr(), &[]))?;
+        let task = briefed(
+            origin.path(),
+            &["README", "src/new.rs"],
+            &["test -s src/new.rs", "test -s README"],
+        );
+        let started = Instant::now();
+        let result = submit(&mut session, &task)?;
+        let took = started.elapsed();
+        let diff = check_accepted(seed, &result)?;
+        check_model_side(seed, handle)?;
+        let report = result.at("/structuredContent/report")?;
+        let (code, verdict) = verify_offline(state, report)?;
+        assert_eq!(
+            code,
+            Some(0),
+            "seed {seed}: the receipt verifies offline as accepted"
+        );
+        assert_eq!(
+            *verdict.at("/task_id")?,
+            *report.at("/task_id")?,
+            "seed {seed}: the verdict names the task"
+        );
+        assert_eq!(session.finish()?.code(), Some(0), "clean exit");
+        Ok(Run {
+            trace: handle.trace_hash(),
+            diff,
+            took,
+        })
+    })
+}
+
+/// Submits `task` with `script` faults and `extra` settings on a fresh state directory;
+/// returns the failed result's code and message and the completions served.
+fn refused_with(
+    task: &Value,
+    script: Vec<Option<Fault>>,
+    extra: &[(&'static str, &str)],
+) -> TestResult<(String, String, u64)> {
+    let state = origin::TempDir::new()?;
+    let repo = task
+        .at("/repo")?
+        .as_str()
+        .ok_or("MCP task repository is text")?;
+    mcp_task::provision(state.path(), Path::new(repo))?;
+    let config = Config {
+        script,
+        ..Config::seeded(21)
+    };
+    let outcome = mock_model::run(
+        config,
+        |handle: &Handle| -> TestResult<(String, String, u64)> {
+            let mut session = connected(&operator(state.path(), handle.addr(), extra))?;
+            let result = submit(&mut session, task)?;
+            handle.release_delayed();
+            assert!(
+                result.at("/structuredContent")?.get("report").is_none(),
+                "a refusal seals nothing: {result}"
+            );
+            let (code, message) = failure_of(&result)?;
+            assert_eq!(session.finish()?.code(), Some(0), "clean exit");
+            Ok((code, message, handle.served()))
+        },
+    )?;
+    assert_eq!(
+        workspaces(state.path())?,
+        0,
+        "a refused task leaves no workspace behind"
+    );
+    Ok(outcome)
+}
+
+/// A gateway that answers 502, rate-limits, refuses with 401, never answers, or sends a reply
+/// that is cut, filtered or empty refuses `task` with the planner told why, no terminal control
+/// in the reason, nothing sealed, and one attempt made.
+fn every_model_fault_refuses_the_task(task: &Value) -> TestResult<()> {
+    let once = [("LARRY_MODEL_ATTEMPTS", "1")];
+    let faults = [
+        (Fault::ServerError { status: 502 }, "status 502"),
+        (
+            Fault::RateLimit {
+                retry_after_secs: 30,
+            },
+            "retry after 30s",
+        ),
+        (Fault::HostileRefusal { status: 401 }, "status 401"),
+        // larry#396: a reply cut at the token limit, stopped by a filter or empty.
+        (Fault::Finish { reason: "length" }, "length"),
+        (
+            Fault::Finish {
+                reason: "content_filter",
+            },
+            "content_filter",
+        ),
+        (Fault::EmptyContent, "empty"),
+        // larry#513: a reply cut with no reason is no finished file either.
+        (Fault::Finish { reason: "" }, "absent"),
+    ];
+    for (fault, needle) in faults {
+        let (code, message, served) = refused_with(task, vec![Some(fault)], &once)?;
+        assert_eq!(code, "task_refused", "{fault:?} refuses the task");
+        assert!(
+            message.contains(needle),
+            "{fault:?}: the planner sees why: {message:.160}"
+        );
+        assert!(
+            !message.chars().any(char::is_control),
+            "{fault:?}: no terminal control reaches the planner"
+        );
+        assert_eq!(served, 1, "{fault:?}: one attempt was configured");
+    }
+    let slow = [("LARRY_MODEL_TIMEOUT_MS", "200")];
+    let (code, message, _) = refused_with(task, vec![Some(Fault::Delay)], &slow)?;
+    assert_eq!(
+        (code.as_str(), message.contains("timed out")),
+        ("task_refused", true),
+        "{message}"
+    );
+    Ok(())
+}
 
 /// larry#123: one task over MCP against the mock model, its receipt verified,
 /// for 8 seeds, each replayed to the same model trace and the same diff.

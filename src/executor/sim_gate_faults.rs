@@ -31,6 +31,7 @@ use super::super::owner::{Step, TaskOwner};
 use crate::admitted::admitted;
 use crate::executor::fence_control::{FenceControl, read, report_line};
 use crate::executor::receipt::seeded_key;
+use crate::executor::sim_tree::ROOT;
 use crate::executor::{ExecError, Report};
 
 /// What every simulation here returns.
@@ -320,7 +321,7 @@ fn sim_a_task_body_never_runs_twice_and_unseen_reaches_are_unknown() -> TestResu
             body(succeeds, Rc::clone(&runs)),
         );
         let mut owner = TaskOwner {
-            repo: Path::new("/"),
+            repo: Path::new(ROOT),
             tenant,
             epoch: SecurityEpoch::INITIAL,
             next: Rc::new(RefCell::new(Some(step))),

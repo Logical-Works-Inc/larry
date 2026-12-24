@@ -138,7 +138,7 @@ fn sim_a_directory_is_renamed_inner_first_and_never_a_sibling() -> TestResult {
     let state = home.join("state");
     std::fs::create_dir_all(&state)?;
     let link = root.join("link");
-    std::os::unix::fs::symlink(&home, &link)?;
+    crate::os_names::symlink(&home, &link)?;
     let mut redactor = Redactor::default();
     redactor.hide(std::path::Path::new("/"), "<root>");
     redactor.hide(&link, "~");

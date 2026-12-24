@@ -257,7 +257,7 @@ impl Island {
 
     /// The review and the apply as one call, as the sims of the hand-off drive them; a
     /// session runs the apply as its own effect (larry#771).
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn hand_off(
         &self,
         origin: &Path,
@@ -332,6 +332,6 @@ fn applied(
 }
 
 /// Seeded simulations of an isolated session against a hostile model.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_island.rs"]
 mod sim;

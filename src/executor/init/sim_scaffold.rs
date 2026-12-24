@@ -8,10 +8,12 @@ use std::path::{Path, PathBuf};
 use lgwks_macros::Error;
 use lgwks_std::seeded::{DrawError, Seeded};
 
-use super::{
-    MAX_MANIFESTS, MAX_READ_BYTES, ScaffoldError, command_folder, has_target, headings, languages,
-    merged, plain, scaffold,
-};
+#[cfg(unix)]
+use super::scaffold;
+#[cfg(unix)]
+use super::{MAX_MANIFESTS, MAX_READ_BYTES};
+use super::{ScaffoldError, command_folder, has_target, headings, languages, merged, plain};
+#[cfg(unix)]
 use crate::executor::sim_tree::{Scratch, scratch};
 use crate::sim_error::SimError;
 
@@ -244,6 +246,7 @@ fn sim_init_a_make_target_is_a_rule_and_not_a_variable() {
 }
 
 /// A folder holding `files`, each with its text.
+#[cfg(unix)]
 fn folder(label: &str, files: &[(&str, &str)]) -> Result<Scratch, Fault> {
     let root = scratch(label)?;
     for &(name, text) in files {
@@ -256,6 +259,7 @@ fn folder(label: &str, files: &[(&str, &str)]) -> Result<Scratch, Fault> {
 }
 
 /// The proposal and notes for a folder whose every file is listed.
+#[cfg(unix)]
 fn read_all(root: &Path, names: &[&str]) -> Result<(String, Vec<String>), Fault> {
     let listed: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
     let found = scaffold(root, root, &listed, &listed)?;
@@ -264,6 +268,7 @@ fn read_all(root: &Path, names: &[&str]) -> Result<(String, Vec<String>), Fault>
 }
 
 /// The two command sections of a proposal.
+#[cfg(unix)]
 fn commands(proposal: &str) -> Result<&str, Fault> {
     let (_, after) = proposal
         .split_once("## Build\n\n")
@@ -272,6 +277,7 @@ fn commands(proposal: &str) -> Result<&str, Fault> {
 }
 
 /// The commands of one folder per package manager and per manifest rule.
+#[cfg(unix)]
 #[test]
 fn sim_init_each_manifest_declares_exactly_these_commands() -> Result<(), Fault> {
     let scripts = r#"{"scripts":{"build":"b","test":"t"}}"#;
@@ -358,6 +364,7 @@ fn sim_init_each_manifest_declares_exactly_these_commands() -> Result<(), Fault>
 
 /// What cannot be used is named in a note and kept out of the file; the manifests past the
 /// bound are counted.
+#[cfg(unix)]
 #[test]
 fn sim_init_says_what_it_left_out() -> Result<(), Fault> {
     let hostile = [
@@ -405,6 +412,7 @@ fn sim_init_says_what_it_left_out() -> Result<(), Fault> {
 }
 
 /// The refusal for the folder `root` listing `names`, as the person reads it.
+#[cfg(unix)]
 fn refusal(root: &Path, names: &[&str]) -> Result<String, Fault> {
     let listed: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
     match scaffold(root, root, &listed, &listed) {
@@ -419,6 +427,7 @@ fn refusal(root: &Path, names: &[&str]) -> Result<String, Fault> {
 
 /// An `AGENTS.md` or a manifest past the read bound, a directory in the file's place and bytes
 /// that are not text each refuse by name; the bound itself reads.
+#[cfg(unix)]
 #[test]
 fn sim_init_a_read_is_bounded_and_its_refusal_names_the_file() -> Result<(), Fault> {
     let bound = usize::try_from(MAX_READ_BYTES)?;

@@ -6,14 +6,17 @@
 
 use std::collections::BTreeSet;
 
+#[cfg(unix)]
 use lgwks_std::hash;
 
 use super::inventory::inspect_inventories;
-use super::sim_support::{SimResult, loaded, whole_of, with_patterns};
+#[cfg(unix)]
+use super::report_body;
+use super::sim_support::{SimResult, with_patterns};
+#[cfg(unix)]
+use super::sim_support::{loaded, whole_of};
 use super::tests::missing_estate_pins;
-use super::{
-    crash_cases, crash_errors, execution_allocated, execution_section, find_heading, report_body,
-};
+use super::{crash_cases, crash_errors, execution_allocated, execution_section, find_heading};
 
 /// The IDs named, as the owned set `execution_allocated` returns.
 fn ids(names: &[&str]) -> BTreeSet<String> {
@@ -126,6 +129,7 @@ fn sim_a_doctored_crash_plan_is_refused_by_each_rule() -> SimResult {
 
 /// The report body names its scope, every count, the crash plan and the BLAKE3 digest of each
 /// document's exact bytes.
+#[cfg(unix)]
 #[test]
 fn sim_the_report_body_digests_the_documents_it_judged() -> SimResult {
     let documents = loaded()?;

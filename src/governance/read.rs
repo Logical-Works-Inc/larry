@@ -219,7 +219,7 @@ fn missing_or_unreadable(cause: io::Error) -> ReadFault {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::super::sim_support::{Scratch, SimResult};
     use super::*;

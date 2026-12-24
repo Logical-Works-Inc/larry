@@ -228,7 +228,9 @@ fn every_job_owns_its_cache_and_saves_it_only_from_main() -> Check {
 /// Windows is a target (larry#962, ADR 0270). Requirement: every pull request compiles the library
 /// and the binary there with every lint an error, starts the binary, and fails unless a task is
 /// refused by the typed state directory refusal with nothing made. A build alone, a refusal of any
-/// other kind and a task that ran would each read as green otherwise.
+/// other kind and a task that ran would each read as green otherwise. Then the whole suite runs,
+/// its tests linted too, with no filter: what does not run there is only what a `cfg` keeps out and
+/// `tests/windows_gates.txt` names (larry#1068, ADR 0273).
 #[test]
 fn the_windows_job_builds_the_binary_and_asks_it_to_refuse() -> Check {
     let ci = workflow("ci.yml")?;
@@ -240,18 +242,30 @@ fn the_windows_job_builds_the_binary_and_asks_it_to_refuse() -> Check {
         "    defaults:\n      run:\n        shell: bash\n",
         "          components: clippy\n",
         "      - run: cargo clippy --locked --lib --bins -- -D warnings\n",
+        "      - run: cargo clippy --locked --all-targets -- -D warnings\n",
         "      - run: cargo build --locked --bin larry\n",
         "          \"$larry\" help\n",
         "          if refusal=\"$(LARRY_STATE_DIR=\"$state\" \"$larry\" exec </dev/null 2>&1)\"; then\n",
         "            exit 1\n          fi\n",
         "          [[ \"$refusal\" == *\"exec state directory: \"* ]]\n",
         "          [[ ! -e \"$state\" ]]\n",
+        "        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6\n",
+        "          tool: nextest@0.9.152\n",
+        "      - run: cargo nextest run --workspace --locked --no-fail-fast\n",
     ] {
         assert!(windows.contains(line), "windows-build keeps {line:?}");
     }
     assert!(
         !windows.contains("continue-on-error"),
         "no step of it may fail quietly"
+    );
+    // A filter there would skip a test with no row in `windows_gates.txt` and a green job.
+    let nextest = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(".config/nextest.toml"),
+    )?;
+    assert!(
+        !nextest.contains("default-filter"),
+        "nextest runs every test it finds"
     );
     Ok(())
 }

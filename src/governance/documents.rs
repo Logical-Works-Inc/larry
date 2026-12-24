@@ -93,7 +93,7 @@ impl Documents {
 
     /// The physical document of `name` (its index or a part) whose text holds `needle`, first in
     /// load order: where a control's edit of the whole document lands.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn holder(&self, name: &str, needle: &str) -> Option<String> {
         let directory = parts_directory(name);
         self.iter()
@@ -105,7 +105,7 @@ impl Documents {
     }
 
     /// The last physical document of `name`: where text appended to the whole document lands.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn last_of(&self, name: &str) -> String {
         let directory = parts_directory(name);
         let last = self
@@ -128,7 +128,7 @@ impl Documents {
 
     /// Replaces a document's text, or appends it in load order when new: the in-memory mutation
     /// the controls make, never a write to the tree.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn set(&mut self, name: &str, text: String) {
         if !self.texts.contains_key(name) {
             self.order.push(String::from(name));
@@ -137,7 +137,7 @@ impl Documents {
     }
 
     /// Drops a document, as `docs.pop(name)` did.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn remove(&mut self, name: &str) {
         self.order.retain(|kept| kept != name);
         self.texts.remove(name);
@@ -317,7 +317,7 @@ fn read_one(root: &Path, relative: &str, room: u64) -> Result<Admission, Governa
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::super::sim_support::{Scratch, SimResult};
     use super::*;

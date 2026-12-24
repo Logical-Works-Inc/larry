@@ -187,7 +187,7 @@ mod tests {
         tree.write("tests/uses.rs", b"#[path = \"x.rs\"]\nmod x;\n")?;
         outside.write("payload.rs", b"pub fn payload() {}\n")?;
         let (path, canonical) = canonical_root_of(&tree)?;
-        std::os::unix::fs::symlink(outside.path(), canonical.join("tests/link"))?;
+        crate::os_names::symlink(outside.path(), canonical.join("tests/link"))?;
         let names = vec![
             (String::from("link/payload.rs"), Vec::new()),
             (String::from("missing.rs"), Vec::new()),

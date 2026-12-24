@@ -8,13 +8,16 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io;
+#[cfg(unix)]
 use std::path::Path;
 
+#[cfg(unix)]
 use lgwks_std::hash;
 use lgwks_std::json::{self, Value};
 use lgwks_std::seeded::Seeded;
 
 use super::{Candidate, Deadline, Request, RerankError, Scorer, candidates, model_pin, run};
+#[cfg(unix)]
 use crate::governance::receipts::receipt_errors;
 use crate::governance::sim_support::Scratch;
 
@@ -241,6 +244,7 @@ fn sim_each_malformed_candidate_input_gets_its_exact_error() -> Check {
 }
 
 /// The reference ranking: highest score first, ties in input order, `top_k` kept.
+#[cfg(unix)]
 fn reference(rows: &[(String, String)], scores: &[f64], top_k: usize) -> Vec<(String, f64)> {
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by(|&left, &right| {
@@ -261,6 +265,7 @@ fn reference(rows: &[(String, String)], scores: &[f64], top_k: usize) -> Vec<(St
 
 /// Every legal request ranks like the reference, writes a receipt the governance checker admits,
 /// and refuses to overwrite it.
+#[cfg(unix)]
 #[test]
 fn sim_ranking_and_receipt_match_the_reference_for_every_seed() -> Check {
     for seed in 0..SEEDS {
@@ -345,6 +350,7 @@ fn sim_ranking_and_receipt_match_the_reference_for_every_seed() -> Check {
             format!("{line}\n"),
             "seed {seed}: the first receipt is intact"
         );
+        #[cfg(unix)]
         mode_is_private(&root.path().join("tools/receipts").join(name), seed)?;
         let mut leftovers = Vec::new();
         for entry in fs::read_dir(root.path().join("tools/receipts"))? {
@@ -359,17 +365,11 @@ fn sim_ranking_and_receipt_match_the_reference_for_every_seed() -> Check {
 }
 
 /// The receipt is readable and writable by its owner only.
+#[cfg(unix)]
 fn mode_is_private(path: &Path, seed: u64) -> Check {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(path)?.permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "seed {seed}: the receipt is owner-only");
-    }
-    #[cfg(not(unix))]
-    {
-        drop((path, seed));
-    }
+    use std::os::unix::fs::PermissionsExt as _;
+    let mode = fs::metadata(path)?.permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "seed {seed}: the receipt is owner-only");
     Ok(())
 }
 

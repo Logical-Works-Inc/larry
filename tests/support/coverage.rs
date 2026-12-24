@@ -47,11 +47,10 @@ fn a_profile_path_forwards_byte_for_byte_and_an_absent_one_sets_nothing() {
     let odd = "a hostile\0path with spaces/and/\u{2026}/unicode";
     let mut odded = Command::new("larry");
     odded.env("LLVM_PROFILE_FILE", odd);
-    let shown = format!("{odded:?}");
-    assert!(
-        shown.contains("LLVM_PROFILE_FILE"),
-        "the hostile path stays set: {shown:?}"
-    );
+    let kept = odded
+        .get_envs()
+        .any(|(key, value)| key == "LLVM_PROFILE_FILE" && value == Some(odd.as_ref()));
+    assert!(kept, "the hostile path stays set, byte for byte: {odded:?}");
     assert_eq!(
         expected(),
         std::env::var_os("LLVM_PROFILE_FILE"),

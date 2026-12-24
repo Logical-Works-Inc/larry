@@ -15,6 +15,7 @@ use lgwks_macros::Error;
 use lgwks_std::json::{self, Value};
 use lgwks_std::seeded::Seeded;
 
+use super::super::sim_tree::rooted;
 use super::super::{ExecError, Task};
 use super::{TenantId, fresh_id, named_tenant};
 
@@ -58,7 +59,7 @@ const MAX_KEY_BYTES: usize = 256;
 /// it is given.
 fn document(repo: &str, key: Option<&Value>) -> Result<Task, super::super::TaskError> {
     let mut rendered = json::json!({
-        "repo": repo,
+        "repo": rooted(repo),
         "base": "HEAD",
         "acceptance": [["true"]],
     });
@@ -338,7 +339,7 @@ fn sim_a_keyed_run_id_moves_with_any_part_for_every_seed() -> TestResult {
 
         // The acceptance command is the document's content too.
         let mut recontented = json::json!({
-            "repo": "/tmp/a",
+            "repo": rooted("/tmp/a"),
             "base": "HEAD",
             "acceptance": [["false"]],
             "idempotency_key": key.as_str(),

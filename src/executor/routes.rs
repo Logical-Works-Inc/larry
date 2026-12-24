@@ -673,6 +673,7 @@ mod tests {
 
     /// A successful add prints the route id, that it was saved, whether it is the
     /// default, and the exact key variable to export (larry#328).
+    #[cfg(unix)]
     #[test]
     fn a_saved_route_prints_its_key_variable() -> Result<(), Box<dyn std::error::Error>> {
         let state = crate::executor::sim_tree::scratch("larry-route-add")?;
@@ -736,6 +737,7 @@ mod tests {
     /// Storing the tenant policy says `saved` and clearing it says `cleared`:
     /// the exact words the operator scripts on. A flipped literal would print
     /// `false` and break them.
+    #[cfg(unix)]
     #[test]
     fn route_residency_store_and_clear_say_saved_and_cleared()
     -> Result<(), Box<dyn std::error::Error>> {

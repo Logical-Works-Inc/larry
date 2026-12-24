@@ -197,6 +197,6 @@ pub(crate) fn run_init(
 }
 
 /// Seeded simulations of the run over real folders.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "sim_init.rs"]
 mod sim;

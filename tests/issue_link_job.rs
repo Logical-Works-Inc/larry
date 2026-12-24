@@ -8,20 +8,26 @@
 
 use std::fs;
 use std::path::Path;
+#[cfg(unix)]
 use std::process::{Command, Output};
 
+#[cfg(unix)]
 use lgwks_std::seeded::Seeded;
 
+#[cfg(unix)]
 use crate::temp_dir;
 
+#[cfg(unix)]
 use crate::coverage;
 
+#[cfg(unix)]
 use temp_dir::TempDir;
 
 /// Failures propagate instead of panicking.
 type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 /// Seeds the simulation draws issue lists for.
+#[cfg(unix)]
 const SEEDS: u64 = 64;
 
 /// The workflow text.
@@ -31,6 +37,7 @@ fn workflow() -> Check<String> {
 }
 
 /// The `run: |` block of the `issue-link` job, dedented, as the runner hands it to the shell.
+#[cfg(unix)]
 fn issue_link_script(text: &str) -> Check<String> {
     let job = text
         .split_once("\n  issue-link:\n")
@@ -56,13 +63,16 @@ fn issue_link_script(text: &str) -> Check<String> {
 
 /// A scratch directory holding the script and a stand-in `gh` that prints `answer` and records
 /// its arguments, removed when dropped.
+#[cfg(unix)]
 struct Runner {
     /// The directory and the guard that removes it (larry#267).
     dir: TempDir,
 }
 
+#[cfg(unix)]
 impl Runner {
     /// Writes the job's script and a `gh` answering `answer`.
+    #[cfg(unix)]
     fn new(script: &str, answer: &str) -> Check<Self> {
         let runner = Self {
             dir: TempDir::new()?,
@@ -86,6 +96,7 @@ impl Runner {
     }
 
     /// Runs the step as the runner does, for PR `number` of `repo`.
+    #[cfg(unix)]
     fn run(&self, number: u64, repo: &str) -> Check<Output> {
         let path = format!("{}:/usr/bin:/bin", self.dir.display());
         let mut step = Command::new("sh");
@@ -101,11 +112,13 @@ impl Runner {
     }
 
     /// The arguments the stand-in `gh` was called with.
+    #[cfg(unix)]
     fn args(&self) -> Check<String> {
         Ok(fs::read_to_string(self.dir.join("args"))?)
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_pr_that_closes_no_issue_fails_with_the_fix_named() -> Check {
     let script = issue_link_script(&workflow()?)?;
@@ -163,6 +176,7 @@ fn governance_pushes_check_main_only() -> Check {
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn sim_any_closed_issue_list_passes_and_is_named() -> Check {
     let script = issue_link_script(&workflow()?)?;

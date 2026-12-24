@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::io::{self, BufRead, BufReader, Cursor, ErrorKind, Read, Write};
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
@@ -18,12 +18,18 @@ use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use lgwks_std::json::{self, Map, Value, json};
 use lgwks_std::seeded::Seeded;
 
+#[cfg(windows)]
+use std::net::TcpStream as Wire;
+#[cfg(unix)]
+use std::os::unix::net::UnixStream as Wire;
+
 use super::super::permission::{DEFAULT_WAIT, Waiting};
 use super::super::updates::Updates;
 use super::super::{
     Agent, Book, MAX_SESSIONS, Torn as TornBook, clear_finished, locked, mark, prove, serve_bounded,
 };
 use super::{host, live, request_line, tmp};
+#[cfg(unix)]
 use crate::executor::sim_gateway::remote_settings;
 use crate::executor::sim_tree::scratch;
 use crate::executor::{Approval, ExecError, Observer, Settings};
@@ -36,19 +42,24 @@ use crate::sim_error::SimError;
 type TestResult<Outcome = ()> = Result<Outcome, SimError>;
 
 /// Seeds of the refusal sweep, each run twice.
+#[cfg(unix)]
 const SEEDS: u64 = 24;
 /// Refused requests per seed.
+#[cfg(unix)]
 const STEPS: u64 = 24;
 /// Seeds of the stream and log fault sweeps.
 const FAULT_SEEDS: u64 = 128;
 /// The tenant policy of every session here: a prompt is refused for its input, never for it.
+#[cfg(unix)]
 const POLICY: &str = "file.read,file.write,process.spawn,model.invoke,net.egress";
 /// A model no case may dial.
+#[cfg(unix)]
 const NOWHERE: &str = "http://127.0.0.1:1/v1";
 /// What the dead log says.
 const GONE: &str = "the log is gone";
 
 /// A remote door's settings under `root`, whose `work` directory is the one allowed root.
+#[cfg(unix)]
 fn settings(root: &Path, url: &str) -> TestResult<Result<Settings, ExecError>> {
     let state = root.join("state");
     let state = state
@@ -83,6 +94,7 @@ fn ask(agent: &mut Agent<'_>, method: &str, params: &Value) -> TestResult<Vec<Va
 }
 
 /// Opens a session on `cwd` and returns its id.
+#[cfg(unix)]
 fn open(agent: &mut Agent<'_>, cwd: &Path) -> TestResult<String> {
     let params = json!({"cwd": cwd.to_string_lossy(), "mcpServers": []});
     let lines = ask(agent, "session/new", &params)?;
@@ -94,11 +106,13 @@ fn open(agent: &mut Agent<'_>, cwd: &Path) -> TestResult<String> {
 }
 
 /// A prompt of one text block.
+#[cfg(unix)]
 fn text_prompt(session: &str, text: &str) -> Value {
     json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]})
 }
 
 /// The places and sessions a refused request is drawn over.
+#[cfg(unix)]
 struct Ground {
     /// A session inside the tenant's root.
     inside: String,
@@ -113,9 +127,11 @@ struct Ground {
 }
 
 /// A refused request: method, params, error code, message (`None`: the owner words it).
+#[cfg(unix)]
 type Draw = (&'static str, Value, i64, Option<String>);
 
 /// One refused request with the answer the protocol owes it.
+#[cfg(unix)]
 fn draw(rng: &mut Seeded, ground: &Ground) -> TestResult<Draw> {
     let invalid = wire::INVALID_PARAMS;
     let new = |params: Value, message: &str| {
@@ -196,6 +212,7 @@ fn draw(rng: &mut Seeded, ground: &Ground) -> TestResult<Draw> {
 }
 
 /// One seed's refused requests on one agent; every line it wrote.
+#[cfg(unix)]
 fn refusals(
     seed: u64,
     root: &Path,
@@ -252,6 +269,7 @@ fn refusals(
     Ok(written)
 }
 
+#[cfg(unix)]
 #[test]
 fn sim_acp_every_session_refusal_matches_the_reference_for_every_seed() -> TestResult {
     let root = scratch("acp-refusals")?;
@@ -270,6 +288,7 @@ fn sim_acp_every_session_refusal_matches_the_reference_for_every_seed() -> TestR
 
 /// A prompt answered with one message to the person and then the reply, on an agent that
 /// still serves afterwards.
+#[cfg(unix)]
 fn told(settings: &Result<Settings, ExecError>, work: &Path) -> TestResult<(String, Value)> {
     let book: Book = Mutex::new(BTreeMap::new());
     let mut agent = agent(settings, &book);
@@ -300,6 +319,7 @@ fn told(settings: &Result<Settings, ExecError>, work: &Path) -> TestResult<(Stri
 
 /// Requirement: a prompt whose tenant policy cannot be read, or whose route is refused, ends
 /// saying why and never reaches a model.
+#[cfg(unix)]
 #[test]
 fn sim_acp_a_lost_ledger_or_refused_route_ends_the_prompt_saying_why() -> TestResult {
     for damage in ["a directory", "not a database"] {
@@ -346,6 +366,7 @@ fn sim_acp_a_lost_ledger_or_refused_route_ends_the_prompt_saying_why() -> TestRe
 }
 
 /// A provisioned tenant under `root` whose environment names no model: no route resolves.
+#[cfg(unix)]
 fn unrouted(root: &Path) -> TestResult<Result<Settings, ExecError>> {
     // Provisions the state directory and its allowed root.
     let routed = settings(root, NOWHERE)?;
@@ -498,8 +519,22 @@ fn sim_acp_a_log_that_cannot_be_written_is_returned_never_dropped() -> TestResul
     cancel_with_a_dead_log()
 }
 
+/// Two ends of one connection, one for the client and one for the agent.
+#[cfg(unix)]
+fn wire_pair() -> io::Result<(Wire, Wire)> {
+    Wire::pair()
+}
+
+/// Two ends of one loopback connection, one for the client and one for the agent.
+#[cfg(windows)]
+fn wire_pair() -> io::Result<(Wire, Wire)> {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    let near = Wire::connect(listener.local_addr()?)?;
+    Ok((near, listener.accept()?.0))
+}
+
 /// One reply line from the agent.
-fn reply_from(client: &mut BufReader<UnixStream>) -> TestResult<Value> {
+fn reply_from(client: &mut BufReader<Wire>) -> TestResult<Value> {
     let mut line = String::new();
     client.read_line(&mut line)?;
     Ok(json::from_str(&line)?)
@@ -508,7 +543,7 @@ fn reply_from(client: &mut BufReader<UnixStream>) -> TestResult<Value> {
 /// A whole agent whose log is dead: the cancel is read, and its lost acknowledgement is what
 /// serving returns once the client leaves (larry#343).
 fn cancel_with_a_dead_log() -> TestResult {
-    let (near, far) = UnixStream::pair()?;
+    let (near, far) = wire_pair()?;
     let cwd = tmp()?;
     let settings = Err(ExecError::StateDirUnset);
     std::thread::scope(|scope| {

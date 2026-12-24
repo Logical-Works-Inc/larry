@@ -186,7 +186,7 @@ pub(crate) fn task_select(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::select_for;
     use crate::executor::routes::tenant_text;
