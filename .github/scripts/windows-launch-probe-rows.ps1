@@ -254,7 +254,7 @@ function Remove-StandardAccount([string]$Name, [string]$Sid) {
         try { $userProfile | Remove-CimInstance; break } catch { Write-Host "the profile is still in use: $(Get-Reason $_)"; Start-Sleep -Seconds 1 }
     }
     try { Remove-LocalUser -Name $Name } catch { ([ADSI]"WinNT://$env:COMPUTERNAME").Delete('User', $Name) }
-    if (Find-Account $Name) { Write-Host "::error::the account $Name is still there" }
+    if (Find-Account $Name) { Write-Host "::error::the account $Name is still there"; $script:AccountLeft = $true }
 }
 
 # Runs this script again as the account, in the account's own profile and with its own environment.

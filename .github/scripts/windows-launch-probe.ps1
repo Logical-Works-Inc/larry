@@ -113,6 +113,7 @@ if ($Standard) {
     foreach ($id in $Repeated) { $Questions["std_$id"] = "Standard account. $($Questions[$id])" }
 }
 $Rows = [ordered]@{}
+$script:AccountLeft = $false
 $Token = [guid]::NewGuid().ToString('N').Substring(0, 12)
 $Mark = "MARK-$Token"
 $Refusal = ''
@@ -689,5 +690,5 @@ try {
     foreach ($made in $folders) { if ($made) { Remove-Item -LiteralPath $made -Recurse -Force -ErrorAction SilentlyContinue } }
     foreach ($made in $folders) { if ($made -and (Test-Path -LiteralPath $made)) { Write-Host "::warning::not removed: $made" } }
 }
-if (@($Rows.Values | Where-Object Status -EQ 'NOT RUN').Count) { exit 1 }
+if ($script:AccountLeft -or @($Rows.Values | Where-Object Status -EQ 'NOT RUN').Count) { exit 1 }
 exit 0
