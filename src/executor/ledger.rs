@@ -124,25 +124,19 @@ impl Ledger {
     /// The errors of [`Ledger::open`]. A connection that refuses to roll back what a dropped
     /// ledger left open is never served: it is reported on standard error and another is.
     pub(crate) fn open_shelved(shelves: &Shelves, state_dir: &Path) -> Result<Ledger, ExecError> {
-        Self::open_reported(shelves, state_dir, &Faults::operator(Some(state_dir)))
+        Self::open_on(
+            Some((shelves, &Faults::operator(Some(state_dir)))),
+            state_dir,
+        )
     }
 
-    /// [`Ledger::open_shelved`] with a refused rollback reported on `faults`, the channel the
-    /// state directory's host claimed (larry#1053).
+    /// [`Ledger::open`], from `shelves` when there are any. A refused rollback is reported on
+    /// the channel beside them, which the state directory's host claimed (larry#1053).
     ///
     /// # Errors
     ///
     /// The errors of [`Ledger::open`].
-    pub(crate) fn open_reported(
-        shelves: &Shelves,
-        state_dir: &Path,
-        faults: &Faults,
-    ) -> Result<Ledger, ExecError> {
-        Self::open_on(Some((shelves, faults)), state_dir)
-    }
-
-    /// [`Ledger::open`], from `shelves` when there are any.
-    fn open_on(
+    pub(crate) fn open_on(
         shelves: Option<(&Shelves, &Faults)>,
         state_dir: &Path,
     ) -> Result<Ledger, ExecError> {
@@ -157,9 +151,13 @@ impl Ledger {
             .map_err(ExecError::KeyStore)?;
         let fresh = || lgwks_deps::sqlite::open(&database).map_err(ExecError::Ledger);
         let conn = match shelves {
-            Some((shelves, faults)) => {
-                shelves.lease(&database, pool::FileId::of(&store)?, faults, fresh)?
-            }
+            Some((shelves, faults)) => shelves.lease(
+                &database,
+                pool::FileId::of(&store)?,
+                faults,
+                fresh,
+                |connection| connection.execute_batch("ROLLBACK"),
+            )?,
             None => pool::alone(fresh()?),
         };
         // The steps are positional: the migrator runs the statements past the

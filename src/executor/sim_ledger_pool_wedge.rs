@@ -43,6 +43,11 @@ fn replace(dir: &Scratch, generation: u64) -> Result<(), SimError> {
     Ok(())
 }
 
+/// The rollback a ledger's door asks of a connection.
+fn roll_back(connection: &Connection) -> Result<(), rusqlite::Error> {
+    connection.execute_batch("ROLLBACK")
+}
+
 /// A store and the shelves that serve it.
 struct Store {
     /// The scratch directory holding the store.
@@ -87,14 +92,20 @@ impl Store {
     /// A lease on the store: an idle connection, or one opened and named.
     fn lease(&self) -> Result<Lease, ExecError> {
         let file = FileId::of(&File::open(&self.database).map_err(ExecError::KeyStore)?)?;
-        self.shelves.lease(&self.database, file, &self.faults, || {
-            let connection = Connection::open(&self.database).map_err(ExecError::Sql)?;
-            let name = CONNECTION.fetch_add(1, Ordering::SeqCst);
-            connection
-                .execute_batch(&format!("CREATE TEMP TABLE conn_{name}(x)"))
-                .map_err(ExecError::Sql)?;
-            Ok(connection)
-        })
+        self.shelves.lease(
+            &self.database,
+            file,
+            &self.faults,
+            || {
+                let connection = Connection::open(&self.database).map_err(ExecError::Sql)?;
+                let name = CONNECTION.fetch_add(1, Ordering::SeqCst);
+                connection
+                    .execute_batch(&format!("CREATE TEMP TABLE conn_{name}(x)"))
+                    .map_err(ExecError::Sql)?;
+                Ok(connection)
+            },
+            roll_back,
+        )
     }
 
     /// Connections the shelf holds.
@@ -271,11 +282,13 @@ fn sim_ledger_pool_a_failed_open_leaves_no_shelf_and_the_next_lease_serves() -> 
     let store = Store::new("pool-failed-open")?;
     let file = FileId::of(&File::open(&store.database)?)?;
     for _ in 0..3 {
-        let refused = store
-            .shelves
-            .lease(&store.database, file, &store.faults, || {
-                Err(ExecError::KeyStore(std::io::Error::other("no open")))
-            });
+        let refused = store.shelves.lease(
+            &store.database,
+            file,
+            &store.faults,
+            || Err(ExecError::KeyStore(std::io::Error::other("no open"))),
+            roll_back,
+        );
         assert!(
             matches!(refused, Err(ExecError::KeyStore(_))),
             "the open's own error comes back: {:?}",
@@ -303,9 +316,13 @@ fn sim_ledger_pool_a_store_past_the_bound_is_served_unshelved_while_all_are_held
     let shelves = Shelves::default();
     let lease_on = |store: &Store| -> Result<Lease, ExecError> {
         let file = FileId::of(&File::open(&store.database).map_err(ExecError::KeyStore)?)?;
-        shelves.lease(&store.database, file, &store.faults, || {
-            Connection::open(&store.database).map_err(ExecError::Sql)
-        })
+        shelves.lease(
+            &store.database,
+            file,
+            &store.faults,
+            || Connection::open(&store.database).map_err(ExecError::Sql),
+            roll_back,
+        )
     };
     let mut held = Vec::new();
     for store in stores.iter().take(STORES) {
@@ -368,7 +385,7 @@ fn sim_ledger_pool_a_refused_rollback_is_reported_once_and_the_next_lease_serves
         }
         drop(held);
         let file = FileId::of(&File::open(&store.database)?)?;
-        let served = store.shelves.lease_with(
+        let served = store.shelves.lease(
             &store.database,
             file,
             &store.faults,

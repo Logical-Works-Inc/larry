@@ -412,9 +412,9 @@ impl Settings {
     ///
     /// # Errors
     ///
-    /// The errors of [`Ledger::open_reported`].
+    /// The errors of [`Ledger::open_on`].
     pub(crate) fn ledger(&self) -> Result<Ledger, ExecError> {
-        Ledger::open_reported(&self.shelves, &self.state_dir, &self.faults)
+        Ledger::open_on(Some((&self.shelves, &self.faults)), &self.state_dir)
     }
 
     /// Whether this door is local: remote doors deny a tenant with no root row.

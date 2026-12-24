@@ -102,6 +102,16 @@ struct Shelf {
     slots: Vec<Slot>,
 }
 
+/// Sends one event on `faults` for each rollback of a connection to `database` refused.
+fn report_refused(faults: &Faults, database: &Path, refusals: Vec<String>) {
+    for refused in refusals {
+        faults.emit(Fault::RollbackRefused {
+            store: database.to_path_buf(),
+            refused,
+        });
+    }
+}
+
 /// The shelves of one owner, at most [`STORES`], each of at most [`PER_STORE`]
 /// connections. A clone is the same shelves. Only quick work runs under the lock; no
 /// connection opens or closes there.
@@ -114,7 +124,7 @@ pub(crate) struct Shelves {
 impl Shelves {
     /// A connection to `database`, which is `file`: an idle one from its shelf, else the one
     /// `open` makes, shelved while there is room. Every idle connection a dropped ledger left
-    /// in a transaction is rolled back first, since its write lock would keep out every other
+    /// in a transaction is rolled back first with `roll_back`, since its write lock would keep out every other
     /// writer; one whose rollback fails is taken off the shelf and reported on `faults`
     /// (larry#1053).
     ///
@@ -122,20 +132,6 @@ impl Shelves {
     ///
     /// The error of `open`.
     pub(super) fn lease(
-        &self,
-        database: &Path,
-        file: FileId,
-        faults: &Faults,
-        open: impl FnOnce() -> Result<Connection, ExecError>,
-    ) -> Result<Lease, ExecError> {
-        self.lease_with(database, file, faults, open, |connection| {
-            connection.execute_batch("ROLLBACK")
-        })
-    }
-
-    /// [`Shelves::lease`] over a rollback the caller supplies, so a store that refuses one can
-    /// be driven.
-    pub(super) fn lease_with(
         &self,
         database: &Path,
         file: FileId,
@@ -163,12 +159,7 @@ impl Shelves {
                 }
             }
         }
-        for refused in refusals {
-            faults.emit(Fault::RollbackRefused {
-                store: database.to_path_buf(),
-                refused,
-            });
-        }
+        report_refused(faults, database, refusals);
         if let Some(lease) = idle {
             return Ok(lease);
         }
