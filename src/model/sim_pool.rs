@@ -6,6 +6,7 @@
 //! times are `pool_latency`'s). Nothing here panics while the gateway is up: a failed check
 //! returns, so the gateway always ends.
 
+use std::error::Error;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
@@ -270,10 +271,34 @@ fn sim_a_judged_route_keeps_one_connection_and_is_judged_on_every_call() -> Sim 
     Ok(())
 }
 
-/// A server may close a kept connection without saying so. The client sees it before it reuses the
-/// socket and opens another, so the next call succeeds and nothing is sent twice.
+/// [`call`] as the first one after a close; true when it had to be made again. The notice says that
+/// the gateway closed, not that this side has seen it: Windows can deliver the close later, and a
+/// call in between writes to a closed socket and fails (larry#1081). Such a call is made again here
+/// once. Larry itself never repeats it: a cut connection may have spent tokens. No Unix run has shown
+/// the race, so there a failure is a failure.
+fn call_after_close(client: &ModelClient, seeded: &mut Seeded) -> Result<bool, Box<dyn Error>> {
+    match call(client, seeded) {
+        Ok(()) => Ok(false),
+        Err(cut)
+            if cfg!(windows)
+                && matches!(
+                    cut.downcast_ref::<ModelError>(),
+                    Some(ModelError::Transport(_))
+                ) =>
+        {
+            call(client, seeded).map(|()| true)
+        }
+        Err(failed) => Err(failed),
+    }
+}
+
+/// A server may close a kept connection without saying so. The client looks before it reuses the
+/// socket and opens another, so nothing is sent twice and the next call succeeds, unless the close
+/// is still on its way ([`call_after_close`]). A client that never saw a close would lose every
+/// such call, so not all of them may need a second one.
 #[test]
 fn sim_a_connection_the_gateway_closed_is_replaced() -> Sim {
+    let (mut after_close, mut remade) = (0_usize, 0_usize);
     for seed in 0..16_u64 {
         let mut seeded = Seeded::from_seed(seed);
         let most = usize::try_from(seeded.below(4)?)?.saturating_add(1);
@@ -282,7 +307,14 @@ fn sim_a_connection_the_gateway_closed_is_replaced() -> Sim {
         gateway(most, &seen, |base, closed| {
             let client = client(base)?;
             for made in 1..=calls {
-                call(&client, &mut seeded)?;
+                if made > 1 && (made - 1).is_multiple_of(most) {
+                    after_close = after_close.saturating_add(1);
+                    if call_after_close(&client, &mut seeded)? {
+                        remade = remade.saturating_add(1);
+                    }
+                } else {
+                    call(&client, &mut seeded)?;
+                }
                 if made.is_multiple_of(most) {
                     // Checked before the wait: a client that opens a connection per call
                     // never fills one, so its close would never come.
@@ -309,5 +341,9 @@ fn sim_a_connection_the_gateway_closed_is_replaced() -> Sim {
             "seed {seed}: a new connection only after a close ({most} answers each)"
         );
     }
+    assert!(
+        remade < after_close,
+        "the client saw none of {after_close} closes before it reused the connection"
+    );
     Ok(())
 }
