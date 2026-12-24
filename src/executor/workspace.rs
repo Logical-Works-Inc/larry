@@ -13,6 +13,7 @@ use std::process::{Child, Command, Output, Stdio};
 
 use super::ExecError;
 use super::private_tree;
+use super::run::{Stop, status_until};
 use crate::faults::{Fault, Faults};
 
 #[cfg(unix)]
@@ -115,13 +116,15 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     /// Clones `repo` locally and checks out `base` detached, in a new workspace named `task_id`.
-    /// Never a `git worktree`: a worktree shares the origin's `.git`.
+    /// Never a `git worktree`: a worktree shares the origin's `.git`. `stop` is asked while
+    /// git runs, and its refusal ends git with its whole group and is the answer (larry#963).
     pub(crate) fn create(
         state: &Path,
         repo: &Path,
         base: &str,
         task_id: &str,
         path_env: &str,
+        stop: Stop<'_>,
     ) -> Result<Workspace, ExecError> {
         let root = private_tree(state, &["ws", task_id]).map_err(ExecError::Workspace)?;
         // Built before any git call: a failed clone or checkout still leaves a directory to remove.
@@ -133,14 +136,19 @@ impl Workspace {
             path_env: path_env.to_owned(),
             faults: Faults::operator(Some(state)),
         };
-        workspace.populate(repo, base)?;
+        workspace.populate(repo, base, stop)?;
         Ok(workspace)
     }
 
-    /// Clones `repo` into the work tree and checks out `base` detached.
-    fn populate(&self, repo: &Path, base: &str) -> Result<(), ExecError> {
+    /// Clones `repo` into the work tree and checks out `base` detached, until `stop` refuses.
+    fn populate(&self, repo: &Path, base: &str, stop: Stop<'_>) -> Result<(), ExecError> {
+        // Only the status is read, and a stream nobody drains could hold git.
+        let ended = |mut command: Command| {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+            status_until(&mut command, "git", stop)
+        };
         let separate = flag("separate-git-dir", &self.git_dir);
-        let clone = self.git().output(
+        let clone = ended(self.git().command(
             None,
             &[
                 OsStr::new("clone"),
@@ -152,19 +160,19 @@ impl Workspace {
                 repo.as_os_str(),
                 self.tree.as_os_str(),
             ],
-        )?;
-        if !clone.status.success() {
+        ))?;
+        if !clone.success() {
             return Err(ExecError::NotARepo {
                 repo: repo.to_path_buf(),
             });
         }
-        let checkout = self.bound(&[
+        let checkout = ended(self.bound_command(&[
             OsStr::new("checkout"),
             OsStr::new("--detach"),
             OsStr::new("--quiet"),
             OsStr::new(base),
-        ])?;
-        if !checkout.status.success() {
+        ]))?;
+        if !checkout.success() {
             return Err(ExecError::BadBase {
                 base: base.to_owned(),
             });

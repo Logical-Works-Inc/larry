@@ -21,7 +21,7 @@ use crate::executor::prepared::prepare;
 use crate::executor::receipt::Seal;
 use crate::executor::recovery::journal_path;
 use crate::executor::rlimit::CommandLimits;
-use crate::executor::run::{CommandResult, RunHooks, run_command};
+use crate::executor::run::{CommandResult, RunHooks, UNBOUNDED, run_command};
 use crate::executor::session::run_session;
 use crate::executor::sim_tree::{
     Origin, Scratch, Shape, files_beneath, origin, scratch, settings, tree_digest,
@@ -92,6 +92,7 @@ fn sim_a_copy_is_confined_with_its_scratch_beside_the_tree() -> TestResult {
             "HEAD",
             &format!("confine-over-{seed}"),
             &rig.settings.path,
+            UNBOUNDED,
         )?;
         let confine = confine_over(Platform::host(), &rig.settings, &workspace, false)?;
         assert!(confine.scratch().is_dir(), "seed {seed}: made before a run");

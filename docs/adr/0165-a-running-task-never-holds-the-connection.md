@@ -45,7 +45,7 @@ What a cancel is owed follows the era of the request:
   sealed. That revision says MUST NOT.
 
 A queued run that is cancelled never starts. A cancel that arrives after the
-last command seals the report as usual. A clone in progress finishes first.
+last command seals the report as usual. A clone in progress is ended too, with its group (larry#963).
 
 `notifications/progress` is sent once per finished command, only to a request
 that named a `progressToken`, and never after its cancel.

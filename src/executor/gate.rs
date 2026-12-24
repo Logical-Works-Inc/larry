@@ -41,7 +41,7 @@ use super::Report;
 use super::Settings;
 use super::Task;
 use super::identity;
-use super::ledger::runs::Withdrawal;
+use super::ledger::runs::{WITHDRAWN, Withdrawal};
 use super::private_tree;
 use super::recovery::{JOURNALS_DIR, RunLock, journal_path, recovered_evidence, settle_own};
 use crate::faults::{Fault, Faults};
@@ -312,6 +312,20 @@ fn denied_report(task_id: &str, task_digest: &str, reason: &str, seal: super::Se
         seal.key,
         seal.id,
     )
+}
+
+/// The sealed report of a run withdrawn before its first command: its row ends as at any seal
+/// (larry#772), and the report names the withdrawal (larry#963).
+fn withdrawn_early(
+    withdrawal: Option<Withdrawal<'_>>,
+    task_id: &str,
+    task_digest: &str,
+    seal: super::Seal<'_>,
+) -> Result<Report, ExecError> {
+    if let Some(row) = withdrawal {
+        row.end()?;
+    }
+    Ok(denied_report(task_id, task_digest, WITHDRAWN, seal))
 }
 
 /// The instant `clock` reads, placed after the Unix epoch the way the runtime places its tick
@@ -605,6 +619,10 @@ fn under_lock<'env, T: 'env>(
             })
         }
         Err(error) => Err(ExecError::Gate(error)),
+    };
+    let outcome = match outcome {
+        Err(ExecError::Withdrawn) => withdrawn_early(withdrawal, task_id, task_digest, seal),
+        other => other,
     };
     // A keyed run's report is durable before the journal that proves the run is removed, so a
     // kill or a full disk between the two never leaves a retry that may run again (larry#834).

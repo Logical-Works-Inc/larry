@@ -23,7 +23,7 @@ const SEEDS: u64 = 24;
 enum At {
     /// Before the run is prepared.
     Start,
-    /// After the clone, before the first command.
+    /// At the clone, before git starts and before the first command.
     Cloned,
     /// Once this many commands have finished.
     Ran(usize),
@@ -110,8 +110,8 @@ fn replay(seed: u64) -> Result<Ran, SimError> {
     let task = Task::parse(document.to_string().as_bytes()).map_err(ExecError::Task)?;
     let heard = Cell::new(0_usize);
     let asked = Cell::new(0_usize);
-    // The owner is asked once as the run starts and once after the clone, before
-    // any command; from there the count of finished commands decides.
+    // The owner is asked once as the run starts and once before git starts; from
+    // there the count of finished commands decides.
     let cancelled = || {
         asked.set(asked.get().saturating_add(1));
         match at {

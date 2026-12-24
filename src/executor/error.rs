@@ -307,6 +307,10 @@ pub enum ExecError {
     /// nothing is sealed (larry#506).
     #[error("exec: the task was cancelled, so nothing was sealed")]
     Cancelled,
+    /// The run was withdrawn from outside while its clone was made. The gate seals it as the
+    /// rejected report every withdrawal gets, so no caller of the executor sees it (larry#963).
+    #[error("exec: the task was withdrawn while its clone was made")]
+    Withdrawn,
     /// A retry of an idempotency key whose first run is still running: nothing ran a
     /// second time, and the same retry later reads that run's report (larry#834).
     #[error(

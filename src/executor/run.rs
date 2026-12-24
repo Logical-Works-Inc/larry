@@ -1,7 +1,7 @@
 //! One acceptance command in its own process group and, where the host has `setsid`, its own
 //! session, under a timeout (larry#85, larry#323).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 #[cfg(unix)]
@@ -82,6 +82,10 @@ use group::{await_group_gone, settle_group, status_after_kill};
 /// the whole path (`esc_to_interrupted_ms`) against this 25 ms slice; the figure is MEASURED,
 /// never a pass condition, because a loaded host moves it (larry#268).
 const CANCEL_POLL: Duration = Duration::from_millis(25);
+
+/// Most [`CANCEL_POLL`] slices between two asks of the store whether a running command's task was
+/// withdrawn (larry#963): 500 ms, so 32 runs at once make 64 reads a second, not 1,280.
+const WITHDRAWN_SLICES: u32 = 20;
 
 /// How long a reader may keep draining once the group is settled: past it, a stream still
 /// receiving bytes, or silent, belongs to a child that left the group, and the run ends typed
@@ -369,23 +373,53 @@ pub(crate) fn run_command(
 }
 
 /// What a running command polls: the owner's cancel, or a withdrawal of the run from outside
-/// it (larry#772). A store that cannot answer ends the command too, and leaves its fault in
-/// `unread`.
+/// it (larry#772). The owner is asked every slice. The store is asked at the first slice, then
+/// at gaps that double up to [`WITHDRAWN_SLICES`] (larry#963): a short command hears a withdrawal
+/// as fast as before, a long one within 500 ms. A store that cannot answer ends the command too,
+/// and leaves its fault in `unread`.
 fn stops<'run>(
     hooks: &'run RunHooks<'_>,
     ledger: &'run Ledger,
     task_id: &'run str,
     unread: &'run RefCell<Option<ExecError>>,
 ) -> impl Fn() -> bool + 'run {
+    let asks = Backoff::default();
     move || {
         (hooks.cancelled)()
-            || match ledger.run_withdrawn(hooks.tenant, task_id) {
-                Ok(withdrawn) => withdrawn,
-                Err(fault) => {
-                    unread.replace(Some(fault));
-                    true
+            || asks.due()
+                && match ledger.run_withdrawn(hooks.tenant, task_id) {
+                    Ok(withdrawn) => withdrawn,
+                    Err(fault) => {
+                        unread.replace(Some(fault));
+                        true
+                    }
                 }
+    }
+}
+
+/// Which slices of a wait ask the store: the first, then at gaps of 1, 2, 4 and so on slices, at
+/// most [`WITHDRAWN_SLICES`].
+#[derive(Default)]
+pub(super) struct Backoff {
+    /// Slices to pass before the next ask.
+    left: Cell<u32>,
+    /// The gap the last ask set.
+    gap: Cell<u32>,
+}
+
+impl Backoff {
+    /// Whether this slice asks.
+    pub(super) fn due(&self) -> bool {
+        if let Some(left) = self.left.get().checked_sub(1) {
+            self.left.set(left);
+            if left > 0 {
+                return false;
             }
+        }
+        let gap = self.gap.get().saturating_mul(2).clamp(1, WITHDRAWN_SLICES);
+        self.gap.set(gap);
+        self.left.set(gap);
+        true
     }
 }
 
@@ -751,6 +785,13 @@ use hold::track;
 #[path = "server_process.rs"]
 mod server_process;
 pub(super) use server_process::with_server;
+
+/// Running one of the executor's own children until it exits or is stopped (larry#963).
+#[path = "until.rs"]
+mod until;
+#[cfg(test)]
+pub(super) use until::UNBOUNDED;
+pub(super) use until::{Stop, status_until};
 
 /// Looking a command's program up before it is wrapped (larry#598).
 #[path = "program.rs"]
