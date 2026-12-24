@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 use super::ExecError;
+use super::clones::Owner;
 use super::private_tree;
 use super::run::{Stop, status_until};
 use crate::faults::{Fault, Faults};
@@ -136,17 +137,30 @@ impl Workspace {
             path_env: path_env.to_owned(),
             faults: Faults::operator(Some(state)),
         };
-        workspace.populate(repo, base, stop)?;
+        // A nested clone, the "before" one, is its run's: the run holds the lock, not the name.
+        let run = task_id.split_once('/').map_or(task_id, |(run, _)| run);
+        workspace.populate(
+            repo,
+            base,
+            Owner {
+                state,
+                task_id: run,
+            },
+            stop,
+        )?;
         Ok(workspace)
     }
 
     /// Clones `repo` into the work tree and checks out `base` detached, until `stop` refuses.
-    fn populate(&self, repo: &Path, base: &str, stop: Stop<'_>) -> Result<(), ExecError> {
-        // Only the status is read, and a stream nobody drains could hold git.
-        let ended = |mut command: Command| {
-            command.stdout(Stdio::null()).stderr(Stdio::null());
-            status_until(&mut command, "git", stop)
-        };
+    /// Git's group is on record under `owner` while it runs.
+    fn populate(
+        &self,
+        repo: &Path,
+        base: &str,
+        owner: Owner<'_>,
+        stop: Stop<'_>,
+    ) -> Result<(), ExecError> {
+        let ended = |command: Command| status_until(&command, "git", owner, stop);
         let separate = flag("separate-git-dir", &self.git_dir);
         let clone = ended(self.git().command(
             None,

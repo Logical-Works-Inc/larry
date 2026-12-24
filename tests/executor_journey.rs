@@ -22,6 +22,8 @@
 mod binding;
 #[path = "executor_journey/ceiling.rs"]
 mod ceiling;
+#[path = "executor_journey/clone_orphan.rs"]
+mod clone_orphan;
 #[path = "executor_journey/confine.rs"]
 mod confine;
 use crate::coverage;

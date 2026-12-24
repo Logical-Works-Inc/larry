@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 
 use lgwks_std::seeded::Seeded;
 
-use super::release;
+use super::{held_child, release};
 use crate::executor::rlimit::{CommandLimits, Which};
 use crate::executor::run::{Place, command_for};
 use crate::executor::sim_tree::{path_env, scratch};
@@ -173,5 +173,44 @@ fn a_gate_that_is_gone_refuses_the_release() -> TestResult {
         release(&mut child).is_err(),
         "a command is released at most once"
     );
+    Ok(())
+}
+
+/// A child of the executor's own is held the same way (larry#1065): it runs only once released,
+/// with the environment it names alone, and a program the host lacks is refused before the gate.
+#[test]
+fn sim_a_held_child_runs_only_once_released_with_its_own_environment() -> TestResult {
+    let directory = scratch("larry-hold-child")?;
+    for seed in 0..32_u64 {
+        let mut rng = Seeded::from_seed(seed);
+        let ran = directory.join(format!("ran-{seed}"));
+        let mut child = Command::new("sh");
+        child
+            .args(["-c", "env > \"$0\"; pwd >> \"$0\""])
+            .arg(&ran)
+            .env("PATH", path_env()?)
+            .env("SEED", seed.to_string())
+            .current_dir(&*directory);
+        let mut held = held_child(&child)?.spawn()?;
+        if rng.below(2)? == 0 {
+            drop(held.stdin.take());
+            assert_eq!(held.wait()?.code(), Some(99), "seed {seed}");
+            assert!(!ran.exists(), "seed {seed}: ran unreleased");
+            continue;
+        }
+        release(&mut held)?;
+        assert_eq!(held.wait()?.code(), Some(0), "seed {seed}");
+        let said = std::fs::read_to_string(&ran)?;
+        assert!(said.contains(&format!("SEED={seed}\n")), "{said}");
+        assert!(!said.contains("CARGO"), "the executor's own: {said}");
+        assert!(
+            said.ends_with(&format!("{}\n", directory.display())),
+            "{said}"
+        );
+    }
+    let mut absent = Command::new("no-such-git");
+    absent.env("PATH", path_env()?);
+    let refused = held_child(&absent).err().ok_or("a missing program")?;
+    assert_eq!(refused.kind(), io::ErrorKind::NotFound);
     Ok(())
 }

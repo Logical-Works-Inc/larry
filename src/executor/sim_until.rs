@@ -7,16 +7,18 @@
 
 use std::cell::Cell;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use lgwks_std::process::process_group_exists;
 use lgwks_std::seeded::Seeded;
 
 use super::super::{Backoff, WITHDRAWN_SLICES};
-use super::{UNBOUNDED, status_until};
+use super::{UNBOUNDED, recorded, status_until};
 use crate::executor::ExecError;
+use crate::executor::clones::{Owner, reap};
 use crate::executor::sim_tree::{Shape, origin, path_env, scratch, settings};
 use crate::executor::workspace::Workspace;
+use crate::sim_error::SimError;
 
 /// What every simulation returns.
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -25,15 +27,28 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 /// writes it fails the test and holds nothing.
 const MOST_ASKS: usize = 2_400;
 
-/// A shell running `script` with no stream of its caller's.
-fn shell(script: &str) -> Command {
+/// A shell running `script`.
+fn shell(script: &str) -> Result<Command, SimError> {
     let mut command = Command::new("sh");
-    command
-        .args(["-c", script])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    command
+    command.args(["-c", script]).env("PATH", path_env()?);
+    Ok(command)
+}
+
+/// The run every child here belongs to.
+fn owner(state: &Path) -> Owner<'_> {
+    Owner {
+        state,
+        task_id: "run",
+    }
+}
+
+/// How many clones are on record under `state`.
+fn on_record(state: &Path) -> std::io::Result<usize> {
+    match std::fs::read_dir(state.join("clones")) {
+        Ok(entries) => Ok(entries.count()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error),
+    }
 }
 
 /// The process id a child wrote whole to `path`, once it has.
@@ -54,8 +69,9 @@ fn sim_a_refusal_ends_the_child_and_its_whole_group() -> TestResult {
         let asks = Cell::new(0_usize);
         let waited = Cell::new(0_usize);
         let ended = status_until(
-            &mut shell(&format!("sleep 300 & echo $$ > '{}'; wait", pid.display())),
+            &shell(&format!("sleep 300 & echo $$ > '{}'; wait", pid.display()))?,
             "sh",
+            owner(&dir),
             &|| {
                 if written(&pid).is_none() {
                     waited.set(waited.get().saturating_add(1));
@@ -78,6 +94,7 @@ fn sim_a_refusal_ends_the_child_and_its_whole_group() -> TestResult {
         assert_eq!(asks.get(), later.saturating_add(1), "seed {seed:#x}");
         let group = written(&pid).ok_or("the child wrote its id")?;
         assert!(!process_group_exists(group)?, "seed {seed:#x}: it survived");
+        assert_eq!(on_record(&dir)?, 0, "seed {seed:#x}: a gone group's record");
     }
     Ok(())
 }
@@ -88,13 +105,19 @@ fn sim_a_refusal_ends_the_child_and_its_whole_group() -> TestResult {
 fn sim_a_child_left_alone_gives_its_status_and_a_refused_one_never_starts() -> TestResult {
     let dir = scratch("until-status")?;
     for code in [0, 1, 7, 128] {
-        let status = status_until(&mut shell(&format!("exit {code}")), "sh", UNBOUNDED)?;
+        let status = status_until(
+            &shell(&format!("exit {code}"))?,
+            "sh",
+            owner(&dir),
+            UNBOUNDED,
+        )?;
         assert_eq!(status.code(), Some(code));
     }
     let marker = dir.join("ran");
     let refused = status_until(
-        &mut shell(&format!("echo > '{}'", marker.display())),
+        &shell(&format!("echo > '{}'", marker.display()))?,
         "sh",
+        owner(&dir),
         &|| Err(ExecError::DeadlinePassed { deadline_ms: 5 }),
     );
     assert!(matches!(
@@ -102,7 +125,12 @@ fn sim_a_child_left_alone_gives_its_status_and_a_refused_one_never_starts() -> T
         Err(ExecError::DeadlinePassed { deadline_ms: 5 })
     ));
     assert!(!marker.try_exists()?, "a refused child ran");
-    let absent = status_until(&mut Command::new(dir.join("no-git")), "git", UNBOUNDED);
+    let absent = status_until(
+        &Command::new(dir.join("no-git")),
+        "git",
+        owner(&dir),
+        UNBOUNDED,
+    );
     assert!(
         matches!(absent, Err(ExecError::Spawn { ref argv0, .. }) if argv0 == "git"),
         "{absent:?}"
@@ -176,5 +204,69 @@ fn sim_the_store_is_asked_at_gaps_that_double_to_the_bound() -> TestResult {
         assert!(after.saturating_sub(before) <= WITHDRAWN_SLICES, "{pair:?}");
     }
     assert!(asked.len() <= 210, "{} asks in 100 s", asked.len());
+    Ok(())
+}
+
+/// A child runs only once its group is on record: it reads its own record the moment it starts,
+/// and a store that cannot take the record runs nothing (larry#1065).
+#[test]
+fn sim_a_child_runs_only_once_it_is_on_record() -> TestResult {
+    let dir = scratch("until-record")?;
+    let seen = shell(&format!(
+        "test -e \"$(echo '{}'/clones/run@$$@*)\"",
+        dir.display()
+    ))?;
+    for _ in 0..16 {
+        let status = status_until(&seen, "sh", owner(&dir), UNBOUNDED)?;
+        assert!(status.success(), "it ran before it was on record");
+        assert_eq!(on_record(&dir)?, 0, "a child that ended left its record");
+    }
+    let shut = scratch("until-shut")?;
+    std::fs::write(shut.join("clones"), b"a file where the records go")?;
+    let ran = shut.join("ran");
+    let refused = status_until(
+        &shell(&format!("echo > '{}'", ran.display()))?,
+        "sh",
+        owner(&shut),
+        UNBOUNDED,
+    );
+    assert!(matches!(refused, Err(ExecError::Reap(_))), "{refused:?}");
+    assert!(!ran.try_exists()?, "a child off the record ran");
+    Ok(())
+}
+
+/// A member that outlives the child, which its record could not reach once the child is gone, is
+/// ended before the record goes, and the child's own status is still the answer (CWE-404).
+#[test]
+fn sim_a_member_that_outlives_its_child_is_ended_with_it() -> TestResult {
+    let dir = scratch("until-member")?;
+    let pid = dir.join("pid");
+    for code in [0, 3] {
+        let script = format!("sleep 300 & echo $$ > '{}'; exit {code}", pid.display());
+        let status = status_until(&shell(&script)?, "sh", owner(&dir), UNBOUNDED)?;
+        assert_eq!(status.code(), Some(code));
+        let group = written(&pid).ok_or("the child wrote its id")?;
+        assert!(!process_group_exists(group)?, "a member survived");
+    }
+    Ok(())
+}
+
+/// A child that cannot be released, here one started with no gate, is killed and reaped, and the
+/// record it leaves is dropped by the next start.
+#[test]
+fn sim_a_child_that_cannot_be_released_is_killed_and_its_record_dropped() -> TestResult {
+    let dir = scratch("until-ungated")?;
+    let clock = crate::runtime::live_clock()?;
+    let mut child = Command::new("sleep").arg("300").spawn()?;
+    let pid = i32::try_from(child.id())?;
+    let refused = recorded(&clock, &mut child, pid, "sleep", owner(&dir));
+    assert!(
+        matches!(refused, Err(ExecError::Spawn { .. })),
+        "a child with no gate was released"
+    );
+    assert!(child.try_wait()?.is_some(), "the child was not reaped");
+    assert_eq!(on_record(&dir)?, 1);
+    reap(&clock, &dir, |_| false)?;
+    assert_eq!(on_record(&dir)?, 0, "the next start drops it");
     Ok(())
 }
