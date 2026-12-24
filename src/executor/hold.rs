@@ -9,13 +9,16 @@
 //! none may raise; and while it is held, it joins its cgroup (`cgroup`).
 
 use std::io::{self, Write as _};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt as _;
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::Value;
 use lgwks_std::process::{ProcessIdentity, identify_process};
 
-use super::{ExecError, Ledger, abandon, spawn_failure};
+use super::{ExecError, Ledger, abandon, program, spawn_failure};
 use crate::executor::cgroup::{self, Admitted};
 use crate::executor::rlimit::{CommandLimits, holds_space_and_time};
 use crate::executor::system_tool::installed;
@@ -26,20 +29,22 @@ const DASH: &str = "dash";
 /// The shell that is the gate on a host without dash.
 const SH: &str = "sh";
 
-/// Reads the release word, sets the six limit words of `CommandLimits::gate_words` and only
-/// then becomes what it was held to run. End of file, a torn word or any other word runs
-/// nothing (exit 99), and a limit the shell could not set runs nothing either (exit 98): `cap`
-/// accepts a refused `ulimit` only when the host's hard limit is already at or under the value.
-/// Processes are set last, after the last fork. The names a stand-in shell would add to the
-/// environment are dropped.
-const GATE: &str = "IFS= read -r word && [ \"$word\" = go ] || exit 99; \
-    cap() { ulimit \"$1\" \"$2\" 2>/dev/null && return 0; \
+/// Reads the release word. End of file, a torn word or any other word runs nothing (exit 99).
+const WAIT: &str = "IFS= read -r word && [ \"$word\" = go ] || exit 99; ";
+
+/// Sets the six limit words of `CommandLimits::gate_words`. A limit the shell could not set runs
+/// nothing (exit 98): `cap` accepts a refused `ulimit` only when the host's hard limit is already
+/// at or under the value. Processes are set last, after the last fork.
+const LIMITS: &str = "cap() { ulimit \"$1\" \"$2\" 2>/dev/null && return 0; \
     h=$(ulimit -H \"$1\" 2>/dev/null) && [ \"$h\" != unlimited ] && [ \"$h\" -le \"$2\" ]; }; \
     { [ \"$1\" = - ] || { ulimit -S -t \"$1\" && ulimit -H -t \"$2\"; } 2>/dev/null || cap -t \"$1\"; } && \
     cap -f \"$3\" && cap -n \"$4\" && { [ \"$5\" = - ] || cap -v \"$5\"; } && \
     { cap -u \"$6\" || cap -p \"$6\"; } || \
     { echo 'larry: a command limit could not be set' >&2; exit 98; }; \
-    shift 6; unset PWD OLDPWD SHLVL h word; exec \"$@\"";
+    shift 6; ";
+
+/// Becomes what was held. The names a stand-in shell would add to the environment are dropped.
+const BECOME: &str = "unset PWD OLDPWD SHLVL h word; exec \"$@\"";
 
 /// What follows the gate of a command: its own standard input is empty. A server has none, and
 /// reads on from the gate's pipe (larry#685).
@@ -59,30 +64,85 @@ pub(super) fn held(
     keeps_input: bool,
     limits: CommandLimits,
 ) -> io::Result<Command> {
-    let Some(shell) = installed(DASH).or_else(|| installed(SH)) else {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "no system dash or sh to gate the command",
-        ));
-    };
     let rest = if keeps_input { "" } else { NO_INPUT };
-    let mut command = Command::new(shell);
+    let mut command = Command::new(gate_shell()?);
     command
-        .args(["-c", &format!("{GATE}{rest}"), NAME])
+        .args(["-c", &format!("{WAIT}{LIMITS}{BECOME}{rest}"), NAME])
         .args(limits.gate_words(holds_space_and_time()))
         .args(launch)
         .stdin(Stdio::piped());
     Ok(command)
 }
 
+/// The gate shell, dash else sh, as [`installed`].
+fn gate_shell() -> io::Result<String> {
+    installed(DASH).or_else(|| installed(SH)).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "no system dash or sh to gate the command",
+        )
+    })
+}
+
+/// `child`, one of the executor's own, held behind the gate in a process group of its own
+/// (larry#1065). It gets the environment `child` names and nothing of the executor's, and no
+/// stream. A program the host lacks is refused here, since the gate would answer with an exit code.
+pub(super) fn held_child(child: &Command) -> io::Result<Command> {
+    let named = |name: &str| child.get_envs().find(|entry| entry.0 == name);
+    let path = named("PATH")
+        .and_then(|(_, value)| value)
+        .unwrap_or_default();
+    let directory = child.get_current_dir();
+    program::startable(
+        &child.get_program().to_string_lossy(),
+        None,
+        directory.unwrap_or(Path::new(".")),
+        &path.to_string_lossy(),
+    )?;
+    let mut command = Command::new(gate_shell()?);
+    command
+        .args(["-c", &format!("{WAIT}{BECOME}{NO_INPUT}"), NAME])
+        .arg(child.get_program())
+        .args(child.get_args())
+        .env_clear()
+        .envs(
+            child
+                .get_envs()
+                .filter_map(|(name, value)| Some((name, value?))),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
+    Ok(command)
+}
+
 /// Lets the held `child` run and returns the gate's pipe, which closes when dropped.
-fn release(child: &mut Child) -> io::Result<ChildStdin> {
+pub(super) fn release(child: &mut Child) -> io::Result<ChildStdin> {
     let mut gate = child
         .stdin
         .take()
         .ok_or_else(|| io::Error::other("the command has no start gate left"))?;
     gate.write_all(RELEASE)?;
     Ok(gate)
+}
+
+/// The identity of the held leader of `pgid`, which is killed with its group when it has none.
+pub(super) fn identified(
+    clock: &Clock,
+    child: &mut Child,
+    pgid: i32,
+    program: &str,
+) -> Result<ProcessIdentity, ExecError> {
+    let refused = match identify_process(pgid) {
+        Ok(Some(identity)) => return Ok(identity),
+        Ok(None) => io::Error::other("the child vanished before it was identified"),
+        Err(source) => source,
+    };
+    Err(abandon(clock, child, pgid, spawn_failure(program, refused)))
 }
 
 /// Identifies the held leader of `pgid`, records it in the ledger under `tenant` and `task_id`,
@@ -97,21 +157,7 @@ pub(super) fn track(
     program: &str,
     (ledger, tenant, task_id, limits): (&Ledger, &str, &str, CommandLimits),
 ) -> Result<(ProcessIdentity, ChildStdin, Admitted), ExecError> {
-    let identity = match identify_process(pgid) {
-        Ok(Some(identity)) => identity,
-        Ok(None) => {
-            let vanished = io::Error::other("the child vanished before it was identified");
-            return Err(abandon(
-                clock,
-                child,
-                pgid,
-                spawn_failure(program, vanished),
-            ));
-        }
-        Err(source) => {
-            return Err(abandon(clock, child, pgid, spawn_failure(program, source)));
-        }
-    };
+    let identity = identified(clock, child, pgid, program)?;
     if let Err(error) = ledger.insert(tenant, task_id, &identity) {
         return Err(abandon(clock, child, pgid, error));
     }

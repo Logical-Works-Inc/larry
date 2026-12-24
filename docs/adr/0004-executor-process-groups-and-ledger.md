@@ -40,6 +40,10 @@ processkit (a second owner of process lifetime, and a destructor never runs unde
 - Before the wait, the leader's `ProcessIdentity` is written to `<LARRY_STATE_DIR>/executor.db`
   (`live_groups`); the row goes once the group is confirmed gone. Every start reaps each row with
   `reap_orphaned_group` and removes workspaces no live row names.
+- A clone's git is held and recorded the same way, as an empty file `<LARRY_STATE_DIR>/clones/<task>@<pid>@<start>`
+  and not a row (larry#1065): every row is a command, and a delete would wait on the store's one writer between
+  the clone and the first command. A start reaps the files whose run holds no lock. No schema step is needed, and
+  an older binary leaves the files alone.
 - Model-emitted commands are refused with `IsolationUnavailable` until Nova isolation lands
   (logicalworks-crates#846); there is no host fallback.
 - Bounds: a 64 KiB task, 16 commands, 64 argv items of 4 KiB, a base of 256 bytes that cannot start with

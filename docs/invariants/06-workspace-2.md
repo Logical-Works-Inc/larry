@@ -107,4 +107,6 @@ sources: [/INVARIANTS.md, larry#871]
   - Test: review-only, owner Director, 2026-11-03, until larry#70 lands its two-tenant kill -9 falsifier.
 - A clone git makes for a task is ended with its whole process group by the owner's cancel, the task's deadline or a withdrawal, whichever comes first: the first two are the typed answer, a withdrawal seals the rejected report; no workspace is left (larry#963).
   - Why: a huge repository or a smudge filter that hangs held a `larry serve` or `larry mcp` worker for good (CWE-400). Test: `executor::run::until::sim`, `executor::ledger::runs::sim` `sim_a_hung_clone_ends_at_a_withdrawal_a_deadline_and_a_cancel`.
-  - Not covered: a clone's process group is not in the ledger, so an executor that dies during a clone, by Ctrl-C too, leaves git and its filter running, and no later start ends them.
+  - Git is held behind the start gate until its group is a file under `<state>/clones`, never a command's row in the ledger. An executor that dies during a clone, by `kill -9` or Ctrl-C, leaves both to the next start, which ends each clone whose run holds no lock (larry#1065).
+  - Why: an executor killed beside a hung filter left git running for good. Test: `executor::clones::sim`, `tests/executor_journey/clone_orphan.rs` `an_executor_that_dies_during_a_clone_leaves_no_git_and_no_filter`.
+  - Not covered: Ctrl-C ends the clone at the next start, not at once; a filter that outlives both git and the executor cannot be told from a stranger, so it is never signalled and its record stays while its group does.

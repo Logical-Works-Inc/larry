@@ -39,10 +39,10 @@ impl Prepared {
 }
 
 /// What every run does first: opens the ledger and the tenant's receipt key, reaps the process
-/// groups a killed executor left and undoes the patches it left half written. The host's first
-/// start also sweeps dead workspaces and settles every journal left before anything new runs
-/// (larry#75); its later starts read neither, so a task's start does not grow with leftover
-/// state (larry#500). A run is live while a process holds its journal's lock, so no sweep and
+/// groups of the commands and clones a killed executor left and undoes the patches it left half
+/// written. The host's first start also sweeps dead workspaces and settles every journal left
+/// before anything new runs (larry#75); its later starts read neither, so a task's start does not
+/// grow with leftover state (larry#500). A run is live while a process holds its journal's lock, so no sweep and
 /// no recovery reaps a concurrent run's evidence, and neither asks for a process id
 /// (larry#182 defect 3).
 ///
@@ -63,6 +63,7 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     let state = settings.state_dir.as_path();
     ledger.reap(&clock, |task| Ok(recovery::run_held(state, task)))?;
+    super::clones::reap(&clock, state, |task| recovery::run_held(state, task))?;
     // A patch a dead run left half written is given back before anything new
     // reads or runs in its folder (larry#640).
     super::patch::undo::recover(&ledger, state)?;
