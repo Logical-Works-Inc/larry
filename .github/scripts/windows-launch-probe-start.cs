@@ -86,6 +86,8 @@ namespace LarryProbe
         public static extern bool GetExitCodeProcess(IntPtr process, out uint code);
         [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
         public static extern bool TerminateProcess(IntPtr process, uint code);
+        [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+        public static extern IntPtr OpenProcess(uint access, bool inherit, uint id);
         [DllImport("kernel32.dll", ExactSpelling = true)]
         public static extern IntPtr GetCurrentProcess();
         [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
@@ -169,6 +171,8 @@ namespace LarryProbe
 
         public uint Id;
         public bool InJob;
+        // Whether any job at all holds it, asked before it is assigned to ours.
+        public bool InSomeJob;
         // TokenIsAppContainer: 1, 0, or -1 when the query failed.
         public int AppContainer = -1;
         public string Token = "";
@@ -188,12 +192,13 @@ namespace LarryProbe
         Task<string> output, error;
         readonly List<IntPtr> open = new List<IntPtr>();
 
-        public static IntPtr NewJob()
+        public static IntPtr NewJob(bool allowBreakaway)
         {
             IntPtr made = Native.CreateJobObjectW(IntPtr.Zero, null);
             Native.Check(made != IntPtr.Zero, "CreateJobObjectW");
             Native.JobLimits limits = new Native.JobLimits();
-            limits.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_BREAKAWAY_OK
+            limits.LimitFlags = 0x2000u | (allowBreakaway ? 0x800u : 0u);
             Native.Check(Native.SetInformationJobObject(made, 9, ref limits, Marshal.SizeOf(typeof(Native.JobLimits))), "SetInformationJobObject");
             return made;
         }
@@ -246,7 +251,7 @@ namespace LarryProbe
                 Native.Check(stray != IntPtr.Zero, "CreateEventW");
                 open.Add(stray);
             }
-            if (spec.Job != JobMode.None) { job = NewJob(); }
+            if (spec.Job != JobMode.None) { job = NewJob(spec.AllowBreakaway); }
             using (Attributes attributes = new Attributes(3))
             {
                 if (spec.ListHandles) { attributes.Add("HANDLE_LIST", 0x20002, childIn, childOut, childErr); }
@@ -254,11 +259,12 @@ namespace LarryProbe
                 if (spec.Environment != null) { attributes.Add("SECURITY_ENVIRONMENT", 0x20023, spec.Environment.Handle); }
                 Launch(spec, attributes, childIn, childOut, childErr);
             }
-            bool suspended = spec.Suspended || spec.Job == JobMode.Assigned;
+            if (spec.Created != null) { spec.Created(Id); }
+            Native.Check(Native.IsProcessInJob(process, IntPtr.Zero, out InSomeJob), "IsProcessInJob");
             if (spec.Job == JobMode.Assigned) { Native.Check(Native.AssignProcessToJobObject(job, process), "AssignProcessToJobObject"); }
             Look(stray);
             CloseOpen();
-            if (suspended && !spec.Suspended) { Resume(); }
+            if (spec.Job == JobMode.Assigned && !spec.Suspended) { Resume(); }
         }
 
         void Launch(Spec spec, Attributes attributes, IntPtr childIn, IntPtr childOut, IntPtr childErr)
@@ -340,6 +346,26 @@ namespace LarryProbe
             finally { Marshal.FreeHGlobal(buffer); }
         }
 
+        // Whether a job holds another process: 1, 0, or -1 when it cannot be opened.
+        static int Member(IntPtr job, IntPtr process)
+        {
+            bool member;
+            if (process == IntPtr.Zero || !Native.IsProcessInJob(process, job, out member)) { return -1; }
+            return member ? 1 : 0;
+        }
+
+        // Whether this child's job holds a process given by its id.
+        public int Holds(uint id)
+        {
+            // PROCESS_QUERY_INFORMATION, or PROCESS_QUERY_LIMITED_INFORMATION where only that is given
+            IntPtr other = Native.OpenProcess(0x400, false, id);
+            if (other == IntPtr.Zero) { other = Native.OpenProcess(0x1000, false, id); }
+            try { return Member(job, other); }
+            finally { if (other != IntPtr.Zero) { Native.CloseHandle(other); } }
+        }
+
+        public int HeldBy(IntPtr otherJob) { return Member(otherJob, process); }
+
         public void Resume()
         {
             Native.Check(Native.ResumeThread(thread) != uint.MaxValue, "ResumeThread");
@@ -415,15 +441,18 @@ namespace LarryProbe
         }
     }
 
-    // One launcher that is killed: by itself right after the creation call, or from outside.
+    // One launcher that dies: by its own hand at a chosen point, or killed from outside.
     public sealed class Race
     {
-        // The launcher's own line about its child, or "" when it died before it could say so.
-        public string Made = "";
+        // The creation call returned and the launcher still lived to say so.
+        public bool Made;
+        // The launcher's line about its child after every check, or "" when it died before.
+        public string Checked = "";
         public string Error = "";
-        public double ReadyToMadeMs;
+        // From "ready", just before the creation call, to its return.
+        public double MadeMs;
 
-        // `after` is how long after "ready" to kill it, in milliseconds; below 0 it kills itself.
+        // `after` is how long after "ready" to kill it, in milliseconds; below 0 it ends itself.
         public static Race Run(string exe, string arguments, double after)
         {
             Race race = new Race();
@@ -446,16 +475,25 @@ namespace LarryProbe
                     catch (Win32Exception) { }
                 }
                 Task<string> rest = first.IsCompleted ? launcher.StandardOutput.ReadToEndAsync() : null;
-                if (rest != null && rest.Wait(20000)) { race.Made = rest.Result.Trim(); }
+                if (rest != null && rest.Wait(20000)) { race.Read(rest.Result); }
                 if (!launcher.WaitForExit(20000)) { launcher.Kill(); race.Error = "the launcher did not end; "; }
                 if (!ready) { race.Error += "the launcher was not ready; "; }
                 if (error.Wait(5000)) { race.Error += error.Result.Trim(); }
-                foreach (string word in race.Made.Split(' '))
-                {
-                    if (word.StartsWith("us=", StringComparison.Ordinal)) { race.ReadyToMadeMs = double.Parse(word.Substring(3)) / 1000; }
-                }
             }
             return race;
+        }
+
+        void Read(string said)
+        {
+            foreach (string line in said.Split('\n'))
+            {
+                if (line.StartsWith("made ", StringComparison.Ordinal))
+                {
+                    Made = true;
+                    MadeMs = double.Parse(line.Trim().Substring(5)) / 1000;
+                }
+                if (line.StartsWith("checked ", StringComparison.Ordinal)) { Checked = line.Trim(); }
+            }
         }
     }
 
@@ -474,7 +512,10 @@ namespace LarryProbe
             {
                 switch (arguments[0])
                 {
-                    case "hold": return Hold(arguments[1], arguments[2] == "suspended", arguments[3], arguments[4] == "self");
+                    case "hold": return Hold(arguments[1], arguments[2], arguments[3]);
+                    // Waits with a name on its command line, to be found and counted.
+                    case "sleep": Thread.Sleep(120000); return 0;
+                    case "breakaway": Say("break-ran " + Break(arguments[1])); return 0;
                     case "dial": Say("net-ran " + Dial(arguments[1], arguments[2], int.Parse(arguments[3]))); return 0;
                     case "resolve": Say("net-ran " + Resolve(arguments[1])); return 0;
                     case "pipe": Say("pipe-ran " + Pipe(arguments[1])); return 0;
@@ -490,24 +531,63 @@ namespace LarryProbe
             }
         }
 
-        // Starts a child and dies: "job" is confined and in a job only this process holds, "nojob" only
-        // confined, "plain" neither.
-        static int Hold(string file, bool suspended, string kind, bool self)
+        static void Die() { Native.TerminateProcess(Native.GetCurrentProcess(), 9); }
+
+        // Starts a child, tied to this process in the way `tie` names, and dies.
+        //   plain: no environment. env: confined and tied by nothing. flag: the environment ends its
+        //   processes when its handle closes. assign: suspended, assigned to a job, checked, resumed.
+        //   both: flag and assign. guard: this process enters a job first, and nothing is done to the child.
+        // It ends itself right after the creation call returned ("created") or once the child, still
+        // suspended, passed every check ("checked"); with "wait" it goes on until it is killed.
+        static int Hold(string file, string tie, string moment)
         {
             Policy policy = new Policy();
             Spec spec = Spec.Load(file, policy);
-            spec.Suspended = suspended;
-            spec.Job = kind == "job" ? JobMode.Listed : JobMode.None;
-            if (kind != "plain") { spec.Environment = Environment.Create(policy); }
+            spec.Suspended = moment == "checked";
+            spec.Job = tie == "assign" || tie == "both" ? JobMode.Assigned : JobMode.None;
+            IntPtr guard = IntPtr.Zero;
+            if (tie == "guard")
+            {
+                guard = Child.NewJob(false);
+                Native.Check(Native.AssignProcessToJobObject(guard, Native.GetCurrentProcess()), "AssignProcessToJobObject(self)");
+            }
+            if (tie != "plain") { spec.Environment = Environment.Create(policy, tie == "flag" || tie == "both"); }
+            Stopwatch clock = new Stopwatch();
+            spec.Created = delegate
+            {
+                Say("made " + (long)(clock.Elapsed.TotalMilliseconds * 1000));
+                if (moment == "created") { Die(); }
+            };
             Say("ready");
-            Stopwatch clock = Stopwatch.StartNew();
+            clock.Start();
             Child child = Child.Start(spec);
-            Say(string.Format("pid={0} job={1} appcontainer={2} us={3}", child.Id, child.InJob ? 1 : 0, child.AppContainer,
-                (long)(clock.Elapsed.TotalMilliseconds * 1000)));
-            if (self) { Native.TerminateProcess(Native.GetCurrentProcess(), 9); }
+            bool held = guard == IntPtr.Zero ? child.InJob : child.HeldBy(guard) == 1;
+            Say(string.Format("checked job={0} appcontainer={1}", held ? 1 : 0, child.AppContainer));
+            if (moment == "checked") { Die(); }
             Thread.Sleep(30000);
             GC.KeepAlive(child);
+            GC.KeepAlive(spec);
             return 3;
+        }
+
+        // Starts a process that asks to leave the job, and leaves it running.
+        static string Break(string name)
+        {
+            Native.StartupInfoEx startup = new Native.StartupInfoEx();
+            startup.Size = Marshal.SizeOf(typeof(Native.StartupInfoEx)) - IntPtr.Size;
+            // STARTF_USESTDHANDLES with none given: the new process must not keep this one's output open.
+            startup.Flags = 0x100;
+            Native.ProcessInformation made;
+            string self = Process.GetCurrentProcess().MainModule.FileName;
+            // CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW
+            if (!Native.CreateProcessW(self, new StringBuilder("\"" + self + "\" sleep " + name), IntPtr.Zero, IntPtr.Zero, false,
+                0x01000000u | 0x08000000u, IntPtr.Zero, null, ref startup, out made))
+            {
+                return "refused: error " + Marshal.GetLastWin32Error();
+            }
+            Native.CloseHandle(made.Process);
+            Native.CloseHandle(made.Thread);
+            return "started a process";
         }
 
         static string Dial(string kind, string address, int port)
@@ -531,8 +611,8 @@ namespace LarryProbe
                     socket.Send(question);
                     socket.ReceiveTimeout = 2000;
                     byte[] answer = new byte[1500];
-                    try { return "udp sent, reply of " + socket.Receive(answer) + " bytes"; }
-                    catch (SocketException error) { return "udp sent, no reply: error " + error.ErrorCode; }
+                    try { return "udp send accepted, reply of " + socket.Receive(answer) + " bytes"; }
+                    catch (SocketException error) { return "udp send accepted, no answer: error " + error.ErrorCode; }
                 }
             }
             catch (SocketException error) { return kind + " refused: error " + error.ErrorCode; }

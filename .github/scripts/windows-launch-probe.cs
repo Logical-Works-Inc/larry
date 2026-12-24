@@ -239,7 +239,7 @@ namespace LarryProbe
         }
     }
 
-    // One process security environment. The flag is 0: the job, not the environment, ends the tree.
+    // One process security environment.
     public sealed class Environment : IDisposable
     {
         const string Library = "processmodel.dll";
@@ -288,7 +288,9 @@ namespace LarryProbe
             return flags;
         }
 
-        public static Environment Create(Policy policy)
+        // With `endOnClose` Windows ends what runs inside when the last handle closes
+        // (PROCESS_SECURITY_ENVIRONMENT_FLAG_TERMINATE_ON_CLOSE).
+        public static Environment Create(Policy policy, bool endOnClose)
         {
             byte[] bytes = Psec.Encode(policy);
             Psec.Verify(bytes, policy);
@@ -299,7 +301,7 @@ namespace LarryProbe
             {
                 Marshal.Copy(bytes, 0, copy, bytes.Length);
                 Stopwatch clock = Stopwatch.StartNew();
-                int result = create(copy, (uint)bytes.Length, 0, out made.Handle);
+                int result = create(copy, (uint)bytes.Length, endOnClose ? 1u : 0u, out made.Handle);
                 made.CreateMs = clock.Elapsed.TotalMilliseconds;
                 if (result < 0) { made.Dispose(); throw new CallFailed("CreateProcessSecurityEnvironment", result); }
             }
@@ -330,8 +332,8 @@ namespace LarryProbe
         None = 0,
         // Named in the creation call: PROC_THREAD_ATTRIBUTE_JOB_LIST.
         Listed = 1,
-        // Assigned afterwards to a suspended child, as MXC does. Only a fallback, so that the other rows
-        // still get an answer when the first way does not start.
+        // Assigned to the suspended child, checked, and only then resumed. Until the assignment the job
+        // does not hold it.
         Assigned = 2,
     }
 
@@ -348,6 +350,10 @@ namespace LarryProbe
         public bool ListHandles = true;
         // Makes one more inheritable handle, left off the list, and looks for it in the child.
         public bool Stray;
+        // Lets members leave the job, for the control of the break-away row.
+        public bool AllowBreakaway;
+        // Called with the process id as soon as the creation call returns, before any job assignment.
+        public Action<uint> Created;
 
         // The launcher that gets killed reads its whole order from a file.
         public void Save(string path, Policy policy)

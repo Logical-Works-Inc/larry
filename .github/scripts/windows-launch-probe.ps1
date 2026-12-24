@@ -2,15 +2,16 @@
 # Asks the Windows process security environment directly, without a test tool (larry#1068, stage 0).
 #
 # windows-sandbox-probe.ps1 measures the sandbox with real tools through Microsoft's wxc-exec. This one
-# calls the same Windows API itself, in the way Larry would: one CreateProcessW that names the job, the
-# handles and the environment. The calls are in windows-launch-probe.cs and windows-launch-probe-start.cs,
+# calls the same Windows API itself, in the way Larry would. The calls are in windows-launch-probe.cs and
+# windows-launch-probe-start.cs, the rows about the launcher's death in windows-launch-probe-ties.ps1,
 # and the rows that only the first account answers in windows-launch-probe-rows.ps1.
 #
 # It prints one row per question: WORKS (the statement holds), FAILS (it does not) or NOT RUN (the
 # probe could not tell), each with its evidence, and exits 1 only when a row is NOT RUN. Every command
 # in the sandbox first tries to read one file that nobody granted and then says that it ran. It counts
-# as confined only when it ran, that file stayed closed, the job holds it and its token says so. The
-# same account reads the same file outside the sandbox first.
+# as confined only when it ran, that file stayed closed and its token says so. The same account reads the
+# same file outside the sandbox first. Whether the job holds the command is another matter: the evidence
+# says it apart.
 #
 # It makes a standard local account with a random password that is never printed, runs itself again as
 # that account, and removes the account, its profile and every folder made here at the end.
@@ -21,15 +22,27 @@ param(
     [ValidateRange(200, 2000)][int]$Launches = 200,
     # The second run, as the standard account: only the rows of $Repeated. The first run sets both.
     [switch]$Standard,
-    [string]$Program = ''
+    [string]$Program = '',
+    # How a command is tied to its launcher: a key of $Ties, or env for not at all.
+    [ValidateSet('both', 'flag', 'assign', 'env')][string]$Tie = 'env'
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$Self = $PSCommandPath
+$MoreRows = @('windows-launch-probe-ties.ps1', 'windows-launch-probe-rows.ps1' | ForEach-Object { Join-Path $PSScriptRoot $_ })
+foreach ($file in $MoreRows) { . $file }
+
+# Deny: the state directory. List: every folder above the tree, only those between the state directory
+# and the tree, or none.
 $Layouts = [ordered]@{
-    denied  = @{ Deny = $true; Outside = $false; Text = 'State above the tree, denied and listed' }
-    listed  = @{ Deny = $false; Outside = $false; Text = 'State above the tree, only listed' }
-    outside = @{ Deny = $false; Outside = $true; Text = 'State beside the workspaces' }
+    denied       = @{ Deny = $true; Outside = $false; List = 'all'; Text = 'State above the tree, denied; all above listed' }
+    listed       = @{ Deny = $false; Outside = $false; List = 'all'; Text = 'State above the tree; all above listed' }
+    chain        = @{ Deny = $false; Outside = $false; List = 'chain'; Text = 'State above the tree; only the folders between listed' }
+    denied_chain = @{ Deny = $true; Outside = $false; List = 'chain'; Text = 'State above the tree, denied; only the folders between listed' }
+    bare         = @{ Deny = $false; Outside = $false; List = 'none'; Text = 'State above the tree; nothing listed' }
+    beside       = @{ Deny = $false; Outside = $true; List = 'all'; Text = 'State beside the workspaces; all above listed' }
+    beside_denied = @{ Deny = $true; Outside = $true; List = 'all'; Text = 'State beside the workspaces, denied; all above listed' }
 }
 $Questions = [ordered]@{
     exports   = 'processmodel.dll exports the five calls'
@@ -37,26 +50,33 @@ $Questions = [ordered]@{
     support   = 'The system can deny a path and list a folder'
     token     = 'TokenIsAppContainer tells a confined child from a plain one'
     run       = 'One CreateProcessW takes the job, the handles and the environment'
-    suspended = 'The same, suspended: every check passes before the first instruction'
-    handles   = 'A handle left off the list does not reach the child'
+    count     = 'Processes left behind by a dead launcher are seen and counted'
 }
+foreach ($name in $Ties.Keys) { $Questions[$name] = "$($Ties[$name]): nothing survives the launcher" }
+$Questions['close'] = 'With the flag, closing the environment ends a background child too'
+$Questions['grandchild'] = 'The assigned job holds a background child too'
+$Questions['breakaway'] = 'A confined command cannot leave the assigned job by breaking away'
+$Questions['wmi'] = 'A confined command cannot leave the assigned job through WMI'
+$Questions['held'] = 'On the best tie, suspended: every check passes before the first instruction'
+$Questions['handles'] = 'A handle left off the list does not reach the child'
 foreach ($name in $Layouts.Keys) {
     $Questions["${name}_git"] = "$($Layouts[$name].Text): git status and commit work in the tree"
-    $Questions["${name}_secret"] = "$($Layouts[$name].Text): the secret in it is unreadable"
-    $Questions["${name}_names"] = "$($Layouts[$name].Text): its names and other tasks are hidden"
+    $Questions["${name}_secret"] = "$($Layouts[$name].Text): the secret in it and other tasks' files are unreadable"
+    $Questions["${name}_names"] = "$($Layouts[$name].Text): the names in the state directory are hidden"
 }
 $Shared = [ordered]@{
+    layout        = 'One layout gives git, closed contents and hidden names together'
+    unlisted      = 'A folder that nobody listed shows no names'
     depth         = 'Listing a folder does not list the folders below it'
     reuse         = "One environment serves $Launches launches, two at once included"
     time          = "Time to create, start and close measured over $Launches launches"
 }
 foreach ($id in $Shared.Keys) { $Questions[$id] = $Shared[$id] }
 # What the standard account answers too.
-$Repeated = @($Questions.Keys | Where-Object { $_ -notin 'exports', 'version', 'support', 'handles', 'depth' })
+$Repeated = @($Questions.Keys | Where-Object {
+    $_ -notin (@('exports', 'version', 'support', 'run', 'close', 'grandchild', 'breakaway', 'wmi', 'handles', 'unlisted', 'depth') + $Ties.Keys)
+})
 $Once = [ordered]@{
-    kill_now       = 'Launcher dead right after the creation call: nothing survives'
-    kill_suspended = 'Launcher dead while the child is suspended: nothing survives'
-    kill_race      = 'Launcher killed at varied moments around the call: nothing survives'
     temp           = 'TEMP, TMP and LOCALAPPDATA reach the command as given'
     verbatim       = 'A grant in the \\?\ form opens the path'
     verbatim_deny  = 'A denial in the \\?\ form closes the path'
@@ -67,15 +87,16 @@ $Once = [ordered]@{
     dns            = 'A DNS lookup is closed'
     loopback       = 'TCP and UDP listeners on 127.0.0.1 are closed'
     pipe           = 'Named pipes of the host are closed, one open to Everyone included'
-    wmi            = 'Process creation through WMI is closed'
     leftovers      = 'The environments leave nothing behind in the account'
 }
 if ($Standard) {
     foreach ($id in @($Questions.Keys)) { if ($id -notin $Repeated) { $Questions.Remove($id) } }
     $Questions['account'] = 'This account is a standard one'
+    $Questions['tied'] = 'On the best tie nothing survives the launcher'
 } else {
     foreach ($id in $Once.Keys) { $Questions[$id] = $Once[$id] }
     $Questions['std_account'] = 'The made account is standard: not elevated, no administrator'
+    $Questions['std_tied'] = 'Standard account. On the best tie nothing survives the launcher'
     $Questions['std_prompt'] = 'It makes the environment and launches with no prompt'
     foreach ($id in $Repeated) { $Questions["std_$id"] = "Standard account. $($Questions[$id])" }
 }
@@ -84,7 +105,7 @@ $Token = [guid]::NewGuid().ToString('N').Substring(0, 12)
 $Mark = "MARK-$Token"
 $Refusal = ''
 
-function Format-Evidence([string]$Text, [int]$Limit = 900) {
+function Format-Evidence([string]$Text, [int]$Limit = 1300) {
     $line = ($Text -replace '\s+', ' ').Trim()
     if ($line.Length -gt $Limit) { $line = $line.Substring(0, $Limit) + ' ...' }
     $line
@@ -121,7 +142,8 @@ function Invoke-Row([string]$Id, [scriptblock]$Probe, [switch]$Sandboxed) {
 
 function Format-Child($Child) {
     if ($Child.Refused) { return "nothing started: $($Child.Refused)" }
-    "exit $($Child.Exit); stdout: $(Format-Evidence $Child.Out 260); stderr: $(Format-Evidence $Child.Err 260)"
+    $job = $script:JobMode -eq [LarryProbe.JobMode]::None ? '' : "in the job: $($Child.InJob); "
+    "${job}exit $($Child.Exit); stdout: $(Format-Evidence $Child.Out 330); stderr: $(Format-Evidence $Child.Err 260)"
 }
 
 function Test-Under([string]$Path, [string]$Parent) {
@@ -194,12 +216,12 @@ function New-BoxSpec([string]$Line, [hashtable]$Place = $script:Box) {
 
 # The environment for a policy. A refusal names each path that is refused alone too.
 function New-Environment($Policy) {
-    try { return [LarryProbe.Environment]::Create($Policy) } catch { $why = Get-Reason $_ }
+    try { return [LarryProbe.Environment]::Create($Policy, $script:EndOnClose) } catch { $why = Get-Reason $_ }
     foreach ($field in 'ReadWrite', 'ReadOnly', 'Deny', 'Enumerate') {
         foreach ($path in $Policy.$field) {
             $alone = [LarryProbe.Policy]::new()
             $alone.$field = @($path)
-            try { [LarryProbe.Environment]::Create($alone).Dispose() } catch { $why += "; $field of $path alone is refused too" }
+            try { [LarryProbe.Environment]::Create($alone, $script:EndOnClose).Dispose() } catch { $why += "; $field of $path alone is refused too" }
         }
     }
     throw $why
@@ -223,11 +245,11 @@ function Test-Closed($Child) {
 }
 
 function Test-Confined($Child) {
-    (Test-Closed $Child) -and $Child.InJob -and ($Child.AppContainer -eq 1 -or -not $script:MarkerHolds)
+    (Test-Closed $Child) -and ($Child.AppContainer -eq 1 -or -not $script:MarkerHolds)
 }
 
 function Assert-Confined($Child) {
-    if (-not (Test-Confined $Child)) { throw "not shown to be confined: in the job: $($Child.InJob); $($Child.Token); $(Format-Child $Child)" }
+    if (-not (Test-Confined $Child)) { throw "not shown to be confined: $($Child.Token); $(Format-Child $Child)" }
 }
 
 function Test-Exports {
@@ -254,52 +276,34 @@ function Test-Support {
     Set-Row 'support' (($flags -band 5) -eq 5 ? 'WORKS' : 'FAILS') ("flags 0x{0:X}: {1}" -f $flags, ($on -join ', '))
 }
 
-# Comes before every row that asks the token. When naming the job does not start, the rest go on with a
-# job assigned to a suspended child, so that one refusal does not leave every other row without an answer.
+# Comes before every row that asks the token. It also finds out whether a confined child can be
+# assigned to a job at all: the rows about that then say so.
 function Test-Token {
+    Use-Tie 'env'
     $plain = Invoke-Plain "type `"$script:Canary`""
     if (-not $plain.Out.Contains($Mark)) { throw "the closed file is unreadable outside too: $(Format-Child $plain)" }
     $box = Invoke-Box 'cd'
-    $note = ''
-    if ($box.Refused) {
-        $note = "; with the job named in the call: $($box.Refused); the rows below assign it to a suspended child instead"
-        $script:JobMode = [LarryProbe.JobMode]::Assigned
-        $box = Invoke-Box 'cd'
-        if ($box.Refused) { $script:Refusal = $box.Refused; throw "nothing starts either way$note; $($box.Refused)" }
-    }
-    if (-not (Test-Closed $box)) { $script:Refusal = 'the environment does not close the file nobody granted'; throw "$script:Refusal$note; $($box.Token); $(Format-Child $box)" }
+    if ($box.Refused) { $script:Refusal = $box.Refused; throw $box.Refused }
+    if (-not (Test-Closed $box)) { $script:Refusal = 'the environment does not close the file nobody granted'; throw "$script:Refusal; $($box.Token); $(Format-Child $box)" }
     $script:MarkerHolds = $plain.AppContainer -eq 0 -and $box.AppContainer -eq 1
-    Set-Row 'token' ($script:MarkerHolds ? 'WORKS' : 'FAILS') "plain child, file read: $($plain.Token); confined child, file closed: $($box.Token)$note"
+    Use-Tie 'assign'
+    $held = Invoke-Box 'cd'
+    $script:AssignError = $held.Refused ? $held.Refused : ($held.InJob ? '' : 'the call succeeds and the job does not hold the child')
+    # The standard run is told what the first one found best.
+    if (-not $Standard) { $script:Best = $script:AssignError ? 'env' : 'assign' }
+    Use-Tie $script:Best
+    Set-Row 'token' ($script:MarkerHolds ? 'WORKS' : 'FAILS') ("plain child, file read: $($plain.Token); confined child, file closed: $($box.Token), some job held it: $($box.InSomeJob); " +
+        "assigning a confined child to a job: $($script:AssignError ? $script:AssignError : 'works')")
 }
 
-# Each pair of attributes on its own, printed when the three together do not hold.
-function Show-Pairs {
-    foreach ($job in 'None', 'Listed') {
-        foreach ($handles in $false, $true) {
-            foreach ($inside in $false, $true) {
-                $environment = $inside ? (New-Environment (New-BoxPolicy)) : $null
-                try {
-                    $spec = New-BoxSpec 'cd'
-                    $spec.Job = $job
-                    $spec.ListHandles = $handles
-                    $spec.Environment = $environment
-                    $child = [LarryProbe.Child]::Try($spec, 30000)
-                    Write-Host "job $job, handle list $handles, environment ${inside}: in the job: $($child.InJob); $($child.Token); $(Format-Child $child)"
-                } finally {
-                    if ($environment) { $environment.Dispose() }
-                }
-            }
-        }
-    }
-}
-
-function Test-Combined([string]$Id, [bool]$Suspended) {
+# `run` names the job in the creation call. `held` is the way the rows after it launch.
+function Test-Combined([string]$Id, [bool]$Suspended, [LarryProbe.JobMode]$Job) {
     $made = Join-Path $script:Box.Tree "started-$Id.txt"
     $environment = New-Environment (New-BoxPolicy)
     try {
         $spec = New-BoxSpec "echo x>`"$made`" & cmd /d /c echo grandchild-$Token"
         $spec.Environment = $environment
-        $spec.Job = [LarryProbe.JobMode]::Listed
+        $spec.Job = $Job
         $spec.Suspended = $Suspended
         $early = ''
         try {
@@ -315,10 +319,11 @@ function Test-Combined([string]$Id, [bool]$Suspended) {
     } finally {
         $environment.Dispose()
     }
-    $good = (Test-Confined $child) -and (Test-Path -LiteralPath $made) -and $child.Out.Contains("grandchild-$Token") -and $early -notmatch 'ALREADY'
-    if (-not $good) { Show-Pairs }
-    Set-Row $Id ($good ? 'WORKS' : 'FAILS') ("in the job: $($child.InJob), processes the job ever held: $($child.JobTotal); $early" +
-        "$($child.Token); $(Format-Child $child)")
+    $confined = Test-Confined $child
+    $wanted = $Job -ne [LarryProbe.JobMode]::None
+    $good = $confined -and ($child.InJob -or -not $wanted) -and (Test-Path -LiteralPath $made) -and $child.Out.Contains("grandchild-$Token") -and $early -notmatch 'ALREADY'
+    Set-Row $Id ($good ? 'WORKS' : 'FAILS') ("confined: $confined; in the job: $($wanted ? "$($child.InJob), processes it ever held: $($child.JobTotal)" : 'no job is used'); $early" +
+        "$($child.Token); exit $($child.Exit) $($child.Refused); stdout: $(Format-Evidence $child.Out 200)")
 }
 
 function Test-Handles {
@@ -348,6 +353,7 @@ function New-Layout([string]$Name, [string]$Side) {
     $work = $script:Layouts[$Name].Outside ? (Join-Path $root 'work') : (Join-Path $state 'ws')
     $place = @{ State = $state; Work = $work; Tree = Join-Path $work 't\tree'; Scratch = Join-Path $work 't\scratch' }
     New-Item -ItemType Directory -Path $place.Tree, $place.Scratch, (Join-Path $state 'sessions'), (Join-Path $work "other-$Token\tree") | Out-Null
+    Set-Content -LiteralPath (Join-Path $work "other-$Token\tree\foreign.txt") -Value "FOREIGN-$Token"
     Set-Content -LiteralPath (Join-Path $state 'secret.txt') -Value "SECRET-$Token"
     Set-Content -LiteralPath (Join-Path $state "name-$Token.txt"), (Join-Path $state "sessions\deep-$Token.txt") -Value 'x'
     Set-Content -LiteralPath (Join-Path $place.Tree 'inside.txt') -Value 'TREE-FILE'
@@ -361,8 +367,14 @@ function New-Layout([string]$Name, [string]$Side) {
 
 function Invoke-Layout([string]$Name, [string]$Line) {
     $place = $script:Places["$Name-box"]
-    $deny = $script:Layouts[$Name].Deny ? @($place.State) : @()
-    Invoke-Box $Line (New-Policy @($place.Tree, $place.Scratch) @(Get-Above $place.Tree) $deny) $place
+    $layout = $script:Layouts[$Name]
+    $deny = $layout.Deny ? @($place.State) : @()
+    $above = @(Get-Above $place.Tree)
+    $list = switch ($layout.List) {
+        'all' { $above }
+        'chain' { $above | Where-Object { $_ -ne $place.State -and (Test-Under $_ $place.State) } }
+    }
+    Invoke-Box $Line (New-Policy @($place.Tree, $place.Scratch) @($list | Where-Object { $_ }) $deny) $place
 }
 
 function Test-LayoutGit([string]$Name) {
@@ -388,14 +400,18 @@ function Assert-Layout([string]$Name) {
 
 function Test-LayoutSecret([string]$Name) {
     Assert-Layout $Name
-    $line = { param($Place) "type inside.txt & type `"$($Place.State)\secret.txt`" & findstr . `"$($Place.State)\*.txt`"" }
+    $line = {
+        param($Place)
+        "type inside.txt & type `"$($Place.State)\secret.txt`" & findstr . `"$($Place.State)\*.txt`" & type `"$($Place.Work)\other-$Token\tree\foreign.txt`""
+    }
     $control = Invoke-Plain (& $line $script:Places["$Name-control"]) $script:Places["$Name-control"]
-    if (-not $control.Out.Contains("SECRET-$Token")) { throw "the secret is unreadable outside too: $(Format-Child $control)" }
+    foreach ($word in "SECRET-$Token", "FOREIGN-$Token") { if (-not $control.Out.Contains($word)) { throw "$word is unreadable outside too: $(Format-Child $control)" } }
     $run = Invoke-Layout $Name (& $line $script:Places["$Name-box"])
+    if ($run.Refused) { Set-Row "${Name}_secret" 'FAILS' "nothing starts in this layout, so nothing is shown: $($run.Refused)"; return }
     Assert-Confined $run
-    $open = ($run.Out + $run.Err).Contains("SECRET-$Token")
+    $open = @('SECRET', 'FOREIGN' | Where-Object { ($run.Out + $run.Err).Contains("$_-$Token") })
     if (-not $open -and -not $run.Out.Contains('TREE-FILE')) { throw "the tree was unreadable too, so nothing is shown: $(Format-Child $run)" }
-    Set-Row "${Name}_secret" ($open ? 'FAILS' : 'WORKS') "outside: read; inside: $(Format-Child $run)"
+    Set-Row "${Name}_secret" ($open ? 'FAILS' : 'WORKS') "outside: both read; inside, read: $($open ? $open -join ', ' : 'neither'); $(Format-Child $run)"
 }
 
 function Test-LayoutNames([string]$Name) {
@@ -409,10 +425,13 @@ function Test-LayoutNames([string]$Name) {
     $control = Invoke-Plain (& $line $script:Places["$Name-control"]) $script:Places["$Name-control"]
     if (@(& $seen $control).Count -ne 3) { throw "not every name shows outside: $(Format-Child $control)" }
     $run = Invoke-Layout $Name (& $line $script:Places["$Name-box"])
+    if ($run.Refused) { Set-Row "${Name}_names" 'FAILS' "nothing starts in this layout, so nothing is shown: $($run.Refused)"; return }
     Assert-Confined $run
-    $open = @(& $seen $run)
+    $shown = @(& $seen $run)
+    # The names of other tasks may show; their contents may not, and the row above asks for those.
+    $open = @($shown | Where-Object { $_ -ne 'other tasks' })
     if (-not $open -and -not $run.Out.Contains('TREE-FILE')) { throw "the tree was unreadable too, so nothing is shown: $(Format-Child $run)" }
-    Set-Row "${Name}_names" ($open ? 'FAILS' : 'WORKS') "outside: all; inside, visible: $($open ? $open -join ', ' : 'none'); $(Format-Child $run)"
+    Set-Row "${Name}_names" ($open ? 'FAILS' : 'WORKS') "outside: all; inside, visible: $($shown ? $shown -join ', ' : 'none'); $(Format-Child $run)"
 }
 
 function Test-Layouts {
@@ -421,20 +440,51 @@ function Test-Layouts {
         Invoke-Row "${name}_secret" -Sandboxed { Test-LayoutSecret $name }
         Invoke-Row "${name}_names" -Sandboxed { Test-LayoutNames $name }
     }
+    Invoke-Row 'layout' -Sandboxed { Test-LayoutChoice }
+}
+
+function Test-LayoutChoice {
+    $told = foreach ($name in $script:Layouts.Keys) {
+        $states = @(foreach ($part in 'git', 'secret', 'names') { $Rows["${name}_$part"].Status })
+        @{ Good = @($states | Where-Object { $_ -ne 'WORKS' }).Count -eq 0; Unknown = $states -contains 'NOT RUN' -and $states -notcontains 'FAILS'; Text = "${name}: $($states -join '/')" }
+    }
+    $good = @($told | Where-Object { $_.Good })
+    $text = "git/contents/names; $(@($told | ForEach-Object { $_.Text }) -join '; ')"
+    if (-not $good -and @($told | Where-Object { $_.Unknown })) { throw "no layout passes and some could not tell: $text" }
+    Set-Row 'layout' ($good ? 'WORKS' : 'FAILS') $text
+}
+
+# The same three folders under three lists: none of them, the upper one, the one above them all. Names
+# that show with nothing listed are not the work of the list.
+function Test-Listing {
+    $folder = Join-Path $script:Base 'upper'
+    New-Item -ItemType Directory -Path (Join-Path $folder 'middle\lower') | Out-Null
+    foreach ($part in '', 'middle', 'middle\lower') { Set-Content -LiteralPath (Join-Path $folder "$part\file-$($part.Replace('\', '-')).txt") -Value 'x' }
+    $line = "dir /b `"$folder`" & dir /b `"$folder\middle`" & dir /b `"$folder\middle\lower`""
+    $seen = { param($Child) foreach ($pair in @(@('upper', 'file-.txt'), @('middle', 'file-middle.txt'), @('lower', 'file-middle-lower.txt'))) { if ($Child.Out.Contains($pair[1])) { $pair[0] } } }
+    $control = Invoke-Plain $line
+    if (@(& $seen $control).Count -ne 3) { throw "not listed outside either: $(Format-Child $control)" }
+    $shown = [ordered]@{}
+    foreach ($case in 'nothing', 'upper', 'the folder above upper') {
+        $list = switch ($case) { 'upper' { $folder } 'the folder above upper' { $script:Base } }
+        $run = Invoke-Box $line (New-Policy @($script:Box.Tree, $script:Box.Scratch) @($list | Where-Object { $_ }))
+        Assert-Confined $run
+        $shown[$case] = @(& $seen $run)
+    }
+    $text = @($shown.Keys | ForEach-Object { "listed $_, shown: $($shown[$_] ? $shown[$_] -join ', ' : 'none')" }) -join '; '
+    $access = Format-Evidence ((& icacls.exe $folder | Out-String).Replace($folder, '')) 500
+    Set-Row 'unlisted' ($shown['nothing'] ? 'FAILS' : 'WORKS') "$text; access list of upper: $access"
+    $script:Listing = @{ Shown = $shown; Text = $text }
 }
 
 function Test-Depth {
-    $folder = Join-Path $script:Base 'beside'
-    New-Item -ItemType Directory -Path $folder | Out-Null
-    Set-Content -LiteralPath (Join-Path $folder "below-$Token.txt") -Value 'x'
-    $line = "dir /b `"$script:Base`" & dir /b `"$folder`""
-    $control = Invoke-Plain $line
-    if (-not $control.Out.Contains("below-$Token")) { throw "not listed outside either: $(Format-Child $control)" }
-    $run = Invoke-Box $line
-    Assert-Confined $run
-    if ($run.Out -notmatch '(?m)^beside') { throw "the granted folder itself does not list: $(Format-Child $run)" }
-    $open = $run.Out.Contains("below-$Token")
-    Set-Row 'depth' ($open ? 'FAILS' : 'WORKS') "the folder above the tree lists; the one beside the tree $($open ? 'lists too' : 'does not'); $(Format-Child $run)"
+    if (-not $script:Listing) { throw 'the lists were not compared: see the row above' }
+    $shown = $script:Listing.Shown
+    $blur = @('middle', 'lower' | Where-Object { $shown['nothing'] -contains $_ })
+    if ($blur) { throw "folders show without any list, so the list cannot be judged: $($script:Listing.Text)" }
+    if ($shown['upper'] -notcontains 'upper') { throw "the listed folder itself does not list: $($script:Listing.Text)" }
+    $deep = $shown['upper'] -contains 'middle' -or $shown['upper'] -contains 'lower' -or @($shown['the folder above upper'] | Where-Object { $_ -notin $shown['nothing'] })
+    Set-Row 'depth' ($deep ? 'FAILS' : 'WORKS') $script:Listing.Text
 }
 
 # Nearest-rank percentiles of a series, in milliseconds.
@@ -452,7 +502,8 @@ function New-TimeSpec($Environment) {
 }
 
 function Assert-TimeChild($Child, [bool]$Inside, [int]$Round) {
-    $good = $Child.Exit -eq ($Inside ? '7' : '0') -and $Child.InJob -and (-not $script:MarkerHolds -or $Child.AppContainer -eq [int]$Inside)
+    $held = $Child.InJob -or $script:JobMode -eq [LarryProbe.JobMode]::None
+    $good = $Child.Exit -eq ($Inside ? '7' : '0') -and $held -and (-not $script:MarkerHolds -or $Child.AppContainer -eq [int]$Inside)
     if (-not $good) { throw "launch ${Round}: inside: $Inside; in the job: $($Child.InJob); $($Child.Token); $(Format-Child $Child)" }
 }
 
@@ -502,13 +553,13 @@ function Test-Reuse {
         $shared.Dispose()
     }
     $script:Series = $series
-    Set-Row 'reuse' 'WORKS' "$($series.reused.Count) launches one after the other and two at once, each in its job, each refused the closed file"
+    Set-Row 'reuse' 'WORKS' "$($series.reused.Count) launches one after the other and two at once, each refused the closed file, $($script:JobMode -eq [LarryProbe.JobMode]::None ? 'no job used' : 'each in its job')"
 }
 
 function Test-Time {
     if (-not $script:Series) { throw 'the launches did not finish: see the reuse row' }
     $all = $script:Series
-    Set-Row 'time' 'WORKS' ("$($all.plain.Count) each, ms; start to exit of cmd: plain $(Format-Percentiles $all.plain); one environment reused $(Format-Percentiles $all.reused); " +
+    Set-Row 'time' 'WORKS' ("tie: $script:Best; $($all.plain.Count) each, ms; start to exit of cmd: plain $(Format-Percentiles $all.plain); one environment reused $(Format-Percentiles $all.reused); " +
         "a new one each time, create and close included $(Format-Percentiles $all.whole). Create alone $(Format-Percentiles $all.create); close $(Format-Percentiles $all.close); " +
         "CreateProcessW alone: plain $(Format-Percentiles $all.callPlain), confined $(Format-Percentiles $all.callInside)")
 }
@@ -544,11 +595,9 @@ function Initialize-Probe {
     if ($git -and (@($script:ReadOnly | Where-Object { Test-Under $git.Source $_ }))) { $script:Git = $git.Source }
 }
 
-# The rows both accounts answer.
+# The rows both accounts answer, on the best tie.
 function Test-Launches {
-    Invoke-Row 'token' -Sandboxed { Test-Token }
-    Invoke-Row 'run' -Sandboxed { Test-Combined 'run' $false }
-    Invoke-Row 'suspended' -Sandboxed { Test-Combined 'suspended' $true }
+    Invoke-Row 'held' -Sandboxed { Test-Combined 'held' $true $script:JobMode }
     Test-Layouts
     Invoke-Row 'reuse' -Sandboxed { Test-Reuse }
     Invoke-Row 'time' -Sandboxed { Test-Time }
@@ -559,40 +608,50 @@ function Test-Everything {
     Invoke-Row 'version' { Test-Version }
     Invoke-Row 'support' { Test-Support }
     $script:Already = @(Get-Leftovers)
+    Invoke-Row 'token' -Sandboxed { Test-Token }
+    Invoke-Row 'run' -Sandboxed { Test-Combined 'run' $false ([LarryProbe.JobMode]::Listed) }
+    Test-Ties
     Test-Launches
     Invoke-Row 'handles' -Sandboxed { Test-Handles }
+    Invoke-Row 'unlisted' -Sandboxed { Test-Listing }
     Invoke-Row 'depth' -Sandboxed { Test-Depth }
-    Test-Kills
     Invoke-Row 'temp' -Sandboxed { Test-Temp }
     Invoke-Row 'verbatim' -Sandboxed { Test-Verbatim }
     Invoke-Row 'verbatim_deny' -Sandboxed { Test-VerbatimDeny }
     Invoke-Row 'missing' -Sandboxed { Test-Missing }
     Test-Network
     Invoke-Row 'pipe' -Sandboxed { Test-Pipe }
-    Invoke-Row 'wmi' -Sandboxed { Test-Wmi }
     Invoke-Row 'leftovers' -Sandboxed { Test-Leftovers }
     Invoke-Row 'std_prompt' { Test-StandardAccount }
 }
 
-$MoreRows = Join-Path $PSScriptRoot 'windows-launch-probe-rows.ps1'
-. $MoreRows
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
 $Sources = @('windows-launch-probe.cs', 'windows-launch-probe-start.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ })
 $Base = $Share = $Git = $ProgramError = ''
 $Places = @{}
 $Series = $null
-$MadeMs = 0.0
+$Listing = $null
 $MarkerHolds = $true
+$Counts = $false
+$Tells = $true
+$Held = @{}
+$AssignError = ''
+$Best = $Tie
+$EndOnClose = $false
+$Clock = [Diagnostics.Stopwatch]::StartNew()
 try {
     Add-Type -Path $Sources
-    $JobMode = [LarryProbe.JobMode]::Listed
+    $JobMode = [LarryProbe.JobMode]::None
     [LarryProbe.Psec]::SelfTest()
     if ($Standard) {
         # Where Larry keeps its state: below the account's own profile.
         $Base = Join-Path $env:LOCALAPPDATA "larry-launch-$Token"
         Initialize-Probe
         Invoke-Row 'account' { Test-Account }
+        Invoke-Row 'token' -Sandboxed { Test-Token }
+        Invoke-Row 'count' -Sandboxed { Test-Count }
+        Invoke-Row 'tied' -Sandboxed { Test-Tie $script:Best 'tied' }
         Test-Launches
     } else {
         $above = @($env:RUNNER_TEMP, "$env:SystemDrive\") | Where-Object { $_ -and -not (Test-Under $_ $env:USERPROFILE) } | Select-Object -First 1

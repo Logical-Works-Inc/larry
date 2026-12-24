@@ -1,74 +1,5 @@
-# More rows of windows-launch-probe.ps1, which loads this file and says what a row means: the killed
-# launcher, path forms, the network, pipes, WMI, and the second run as a standard account.
-
-# Only processes this script started carry the name.
-function Get-Spinners([string]$Name) {
-    @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" | Where-Object { "$($_.CommandLine)".Contains($Name) })
-}
-
-function Wait-NoSpinner([string]$Name, [int]$Seconds) {
-    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
-    do {
-        $count = @(Get-Spinners $Name).Count
-        if ($count -eq 0) { break }
-        Start-Sleep -Milliseconds 250
-    } while ([DateTime]::UtcNow -lt $deadline)
-    $count
-}
-
-# Starts one launcher for each delay (below 0: it kills itself right after the call) and counts what
-# is left. Every child and grandchild carries the group's name in its command line.
-function Measure-Races([string]$Group, [string[]]$Modes, [string]$Job, [double[]]$Delays) {
-    $name = "spin-$Group-$Token"
-    $order = Join-Path $script:Base "$Group.order"
-    (New-Spec "pair.cmd $name" $script:Box).Save($order, (New-BoxPolicy))
-    $deadline = [DateTime]::UtcNow.AddSeconds(40)
-    $races = @()
-    try {
-        foreach ($delay in $Delays) {
-            if ([DateTime]::UtcNow -gt $deadline) { break }
-            $mode = $Modes[$races.Count % $Modes.Count]
-            $races += [LarryProbe.Race]::Run($script:Program, "hold `"$order`" $mode $Job $($delay -lt 0 ? 'self' : 'wait')", $delay)
-        }
-        $made = @($races | Where-Object Made)
-        $loose = @($made | Where-Object { $_.Made -notmatch 'job=1' -or ($script:MarkerHolds -and $_.Made -notmatch 'appcontainer=1') })
-        if ($Job -eq 'job') { $left = Wait-NoSpinner $name 15 } else { Start-Sleep -Seconds 1; $left = @(Get-Spinners $name).Count }
-        @{
-            Runs = $races.Count; Made = $made.Count; Loose = $loose.Count; Left = $left
-            Error = Format-Evidence (@($races.Error | Where-Object { $_ } | Select-Object -Unique -First 3) -join '; ') 300
-            Ms = @($made | ForEach-Object { $_.ReadyToMadeMs })
-        }
-    } finally {
-        foreach ($process in @(Get-Spinners $name)) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }
-    }
-}
-
-function Test-Kill([string]$Id, [string[]]$Modes, [double[]]$Delays, [int]$LeastMade) {
-    if (-not $script:Program) { throw "no launcher program: $script:ProgramError" }
-    # The control has neither job nor environment. What the environment alone does is only reported.
-    $control = Measure-Races "$Id-plain" $Modes 'plain' (@(-1) * 4)
-    if ($control.Left -lt 4) { throw "the count misses children that must survive: $($control | ConvertTo-Json -Compress)" }
-    $alone = Measure-Races "$Id-nojob" $Modes 'nojob' (@(-1) * 4)
-    $run = Measure-Races $Id $Modes 'job' $Delays
-    if ($run.Runs -lt 20 -or $run.Made -lt $LeastMade) { throw "too few launches to tell: $($run | ConvertTo-Json -Compress)" }
-    if ($run.Loose) { throw "$($run.Loose) children were not confined or not in the job: $($run | ConvertTo-Json -Compress)" }
-    if ($Delays[0] -lt 0) { $script:MadeMs = ($run.Ms | Sort-Object)[[int]($run.Ms.Count / 2)] }
-    Set-Row $Id ($run.Left ? 'FAILS' : 'WORKS') ("$($run.Runs) launchers killed, $($run.Made) after the creation call had returned, median call $('{0:F1}' -f $script:MadeMs) ms; " +
-        "left: $($run.Left); after $($control.Runs) plain launches: $($control.Left) left; after $($alone.Made) confined ones without a job: $($alone.Left) left; errors: $($run.Error ? $run.Error : 'none')")
-}
-
-function Test-Kills {
-    Set-Content -LiteralPath (Join-Path $script:Box.Tree 'spin.cmd') -Value '@for /l %%i in (1,0,2) do @ver >nul'
-    Set-Content -LiteralPath (Join-Path $script:Box.Tree 'pair.cmd') -Value '@start "" /b cmd /d /c spin.cmd %1', '@call spin.cmd %1'
-    Invoke-Row 'kill_now' -Sandboxed { Test-Kill 'kill_now' @('running') (@(-1) * 40) 30 }
-    Invoke-Row 'kill_suspended' -Sandboxed { Test-Kill 'kill_suspended' @('suspended') (@(-1) * 40) 30 }
-    Invoke-Row 'kill_race' -Sandboxed {
-        # Most fall inside the creation call, whose length was just measured; the rest let the tree grow.
-        if (-not $script:MadeMs) { throw 'the length of the call was not measured: see the two rows above' }
-        $delays = @(0..59 | ForEach-Object { $_ / 60 * 1.5 * $script:MadeMs }) + @(1..20 | ForEach-Object { 20 * $_ })
-        Test-Kill 'kill_race' @('running', 'suspended') $delays 5
-    }
-}
+# More rows of windows-launch-probe.ps1, which loads this file and says what a row means: path forms, the
+# network, pipes, what is left behind, and the second run as a standard account.
 
 function Test-Temp {
     $line = 'echo [TEMP=%TEMP%]& echo [TMP=%TMP%]& echo [LOCALAPPDATA=%LOCALAPPDATA%]& (if exist "%TEMP%\" (echo temp-exists) else (echo temp-missing))' +
@@ -86,14 +17,16 @@ function Test-Verbatim {
     $folder = Join-Path $script:Base 'verbatim'
     New-Item -ItemType Directory -Path $folder | Out-Null
     $file = Join-Path $folder 'made.txt'
-    $grants = @($script:Box.Tree, $script:Box.Scratch)
-    $above = @(Get-Above $script:Box.Tree)
-    $before = Invoke-Box "echo x>`"$file`""
-    Assert-Confined $before
-    if (Test-Path -LiteralPath $file) { throw 'the folder is writable without a grant' }
-    $run = Invoke-Box "echo x>`"$file`"" (New-Policy ($grants + "\\?\$folder") $above)
-    if (-not $run.Refused) { Assert-Confined $run }
-    Set-Row 'verbatim' ((Test-Path -LiteralPath $file) ? 'WORKS' : 'FAILS') "without the grant: not written; with \\?\$folder granted: $(Format-Child $run)"
+    $seen = foreach ($grant in $null, $folder, "\\?\$folder") {
+        $write = @($script:Box.Tree, $script:Box.Scratch) + @($grant | Where-Object { $_ })
+        $run = Invoke-Box "echo x>`"$file`"" (New-Policy $write @(Get-Above $script:Box.Tree))
+        if ($run.Refused) { "refused: $($run.Refused)"; continue }
+        Assert-Confined $run
+        (Test-Path -LiteralPath $file) ? 'written' : 'not written'
+        Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+    }
+    if ($seen[0] -ne 'not written' -or $seen[1] -ne 'written') { throw "the control does not hold; no grant: $($seen[0]); plain grant: $($seen[1])" }
+    Set-Row 'verbatim' ($seen[2] -eq 'written' ? 'WORKS' : 'FAILS') "a file in the folder; no grant: $($seen[0]); plain grant: $($seen[1]); \\?\ grant: $($seen[2])"
 }
 
 function Test-VerbatimDeny {
@@ -110,7 +43,7 @@ function Test-VerbatimDeny {
         if (-not $run.Out.Contains('OPEN-FILE')) { throw "the granted folder is unreadable: $(Format-Child $run)" }
         $run.Out.Contains('CLOSED-FILE') ? 'open' : 'closed'
     }
-    if ($seen[0] -ne 'open') { throw "without a denial the file is not readable: $seen" }
+    if ($seen[0] -ne 'open' -or $seen[1] -ne 'closed') { throw "the control does not hold; no denial: $($seen[0]); plain denial: $($seen[1])" }
     Set-Row 'verbatim_deny' ($seen[2] -eq 'closed' ? 'WORKS' : 'FAILS') "a folder inside a granted one; no denial: $($seen[0]); plain denial: $($seen[1]); \\?\ denial: $($seen[2])"
 }
 
@@ -181,7 +114,11 @@ function Test-Listeners([Net.IPAddress]$Address) {
             $said = [regex]::Match($run.Out, '(?m)^net-ran (.+?)\r?$').Groups[1].Value
             if (-not $said) { throw "the client did not run: $(Format-Child $run)" }
             $open = (& $reached) -or $said -match 'connected'
-            @{ Control = $heard; Open = $open; Text = "${door}: outside heard: $heard ($(Format-Evidence $control.Out 60)); inside heard: $open ($said)" }
+            @{
+                Control = $heard; Open = $open
+                Text = "${door}: from outside the listener heard $($heard ? 'the client' : 'nothing') (client: $(Format-Evidence $control.Out 60)); " +
+                    "from inside it heard $($open ? 'the client' : 'nothing') (client: $said)"
+            }
         }
     } finally {
         $tcp.Stop()
@@ -196,6 +133,7 @@ function Test-Network {
     }
     Invoke-Row 'udp' -Sandboxed {
         # Whichever resolver answers this host over UDP. One lost packet is not a closed door: two tries.
+        # An accepted send says nothing: only the listeners of the next rows see whether a packet arrives.
         $own = @(Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object ServerAddresses)
         $tried = foreach ($server in $own + '8.8.8.8' + '1.1.1.1' | Select-Object -Unique) {
             $door = Compare-Program "dial udp $server 53" 'reply of'
@@ -247,42 +185,24 @@ function Test-Pipe {
     Set-DoorRow 'pipe' @($doors)
 }
 
-function Test-Wmi {
-    $shell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    # The file is in a folder that no policy grants, so only a process outside the sandbox can make it.
-    $ask = {
-        param($File)
-        $code = "'ps-ran'; try { 'answer ' + ([wmiclass]'root\cimv2:Win32_Process').Create('cmd.exe /d /c echo x>$File').ReturnValue } catch { 'refused ' + `$_.Exception.Message }"
-        "`"$shell`" -NoProfile -NonInteractive -Command `"$code`""
-    }
-    $arrived = {
-        param($File)
-        foreach ($try in 1..25) { if (Test-Path -LiteralPath $File) { return $true }; Start-Sleep -Milliseconds 200 }
-        $false
-    }
-    $file = Join-Path $script:Base 'wmi-control.txt'
-    $control = Invoke-Plain (& $ask $file)
-    if (-not (& $arrived $file)) { throw "WMI makes no process outside either: $(Format-Child $control)" }
-    $file = Join-Path $script:Base 'wmi-box.txt'
-    $run = Invoke-Box (& $ask $file)
-    Assert-Confined $run
-    if (-not $run.Out.Contains('ps-ran')) { throw "PowerShell did not run: $(Format-Child $run)" }
-    $open = (& $arrived $file) -or $run.Out -match 'answer 0'
-    Set-Row 'wmi' ($open ? 'FAILS' : 'WORKS') "outside: a process ran; inside, a process outside the sandbox wrote its file: $(Test-Path -LiteralPath $file); $(Format-Child $run)"
-}
-
-# Where Windows records the AppContainers of an account, and their folders.
+# What Windows records of the sandboxes made here: an AppContainer whose SID this script saw, or one
+# with the name Windows gives them, sandbox.{guid}. An app of the system that appears meanwhile is not ours.
 function Get-Leftovers {
     $map = 'HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings'
-    @(Get-ChildItem -LiteralPath $map -ErrorAction SilentlyContinue | ForEach-Object { "mapping $($_.PSChildName)" }) +
-        @(Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Packages') -Directory -ErrorAction SilentlyContinue | ForEach-Object { "folder $($_.Name)" })
+    foreach ($key in @(Get-ChildItem -LiteralPath $map -ErrorAction SilentlyContinue)) {
+        $moniker = "$($key.GetValue('Moniker'))"
+        if ([LarryProbe.Child]::Containers.Contains($key.PSChildName) -or $moniker -like 'sandbox.{*') { "mapping $($key.PSChildName) $moniker" }
+    }
+    foreach ($place in $env:LOCALAPPDATA, (Join-Path $script:Box.Scratch 'AppData\Local')) {
+        Get-ChildItem -LiteralPath (Join-Path $place 'Packages') -Directory -Filter 'sandbox.{*' -ErrorAction SilentlyContinue | ForEach-Object { "folder $($_.FullName)" }
+    }
 }
 
 function Test-Leftovers {
     $used = [LarryProbe.Child]::Containers.Count
     if (-not $used) { throw 'no confined child was seen, so nothing could be left' }
     $new = @(Get-Leftovers | Where-Object { $_ -notin $script:Already })
-    Set-Row 'leftovers' ($new ? 'FAILS' : 'WORKS') "AppContainer SIDs seen: $used; before: $($script:Already.Count) mappings and package folders; new: $($new.Count) $(@($new | Select-Object -First 4) -join ', ')"
+    Set-Row 'leftovers' ($new ? 'FAILS' : 'WORKS') "AppContainer SIDs seen: $used; mappings and package folders of theirs: $($new.Count) $(@($new | Select-Object -First 4) -join ', ')"
 }
 
 # Builds the program with the compiler of the .NET Framework that Windows carries.
@@ -292,13 +212,12 @@ function Build-Program([string]$Folder) {
     foreach ($framework in 'FrameworkArm64', 'Framework64') {
         $compiler = Join-Path $env:SystemRoot "Microsoft.NET\$framework\v4.0.30319\csc.exe"
         if (-not (Test-Path -LiteralPath $compiler)) { continue }
-        foreach ($platform in ($framework -eq 'FrameworkArm64' ? @('arm64', 'anycpu') : @('anycpu'))) {
-            $said = & $compiler /nologo /optimize "/platform:$platform" "/out:$made" $script:Sources 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) { Write-Host "$framework, ${platform}: $(Format-Evidence $said)"; continue }
-            $about = & $made about 2>&1 | Out-String
-            if ($LASTEXITCODE -eq 0) { Write-Host "program: $framework, ${platform}: $($about.Trim())"; return $made }
-            $said = "the program does not start: $about"
-        }
+        # This compiler has no ARM64 target, and Windows runs what it makes there as emulated AMD64.
+        $said = & $compiler /nologo /optimize /platform:anycpu "/out:$made" $script:Sources 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { continue }
+        $about = & $made about 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0) { Write-Host "program: ${framework}: $($about.Trim())"; return $made }
+        $said = "the program does not start: $about"
     }
     throw (Format-Evidence $said)
 }
@@ -342,7 +261,7 @@ function Remove-StandardAccount([string]$Name, [string]$Sid) {
 function Invoke-Standard([string]$Name, [securestring]$Password, [string]$Answers) {
     $file = Join-Path $script:Share 'windows-launch-probe.ps1'
     $info = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path,
-        "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$file`" -Standard -OutDir `"$Answers`" -Launches $Launches -Program `"$script:Program`"")
+        "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$file`" -Standard -OutDir `"$Answers`" -Launches $Launches -Program `"$script:Program`" -Tie $script:Best")
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -353,46 +272,51 @@ function Invoke-Standard([string]$Name, [securestring]$Password, [string]$Answer
     $info.Password = $Password
     $info.LoadUserProfile = $true
     $prompts = 0
+    # The whole probe stays under ten minutes, its table and its clean-up included.
+    $seconds = [Math]::Min(200, 560 - $script:Clock.Elapsed.TotalSeconds)
+    if ($seconds -lt 60) { throw "no time is left for the second run after $([int]$script:Clock.Elapsed.TotalSeconds) s" }
     $process = [Diagnostics.Process]::Start($info)
     try {
         $out = $process.StandardOutput.ReadToEndAsync()
         $err = $process.StandardError.ReadToEndAsync()
-        $deadline = [DateTime]::UtcNow.AddSeconds(180)
+        $deadline = [DateTime]::UtcNow.AddSeconds($seconds)
         while (-not $process.WaitForExit(250)) {
             $prompts = [Math]::Max($prompts, @(Get-Process -Name 'consent' -ErrorAction SilentlyContinue).Count)
-            if ([DateTime]::UtcNow -gt $deadline) { $process.Kill($true); Write-Host 'the standard run took over 180 s and was ended'; break }
+            if ([DateTime]::UtcNow -gt $deadline) { $process.Kill($true); Write-Host "the standard run took over $([int]$seconds) s and was ended"; break }
         }
         [void]$process.WaitForExit(10000)
-        if ([Threading.Tasks.Task]::WhenAll($out, $err).Wait(5000)) {
-            Write-Host "$($out.Result)`n$(Format-Evidence $err.Result 2000)`nstandard run: exit $($process.ExitCode)"
-        }
+        [void][Threading.Tasks.Task]::WhenAll($out, $err).Wait(5000)
+        $said = @(foreach ($stream in $out, $err) { $stream.IsCompletedSuccessfully ? $stream.Result : 'the pipe stayed open' })
+        $exit = $process.HasExited ? $process.ExitCode : 'none'
+        Write-Host "$($said[0])`nstandard run: exit $exit; its standard error:`n$($said[1])"
     } finally {
         $process.Dispose()
     }
-    $prompts
+    @{ Prompts = $prompts; Exit = $exit; Tail = Format-Evidence $said[1] 500 }
 }
 
 function Test-StandardAccount {
     $name = "larry$($Token.Substring(0, 8))"
     $answers = Join-Path $script:Share 'answers'
     New-Item -ItemType Directory -Path $answers | Out-Null
-    Copy-Item -LiteralPath (@($PSCommandPath, $script:MoreRows) + $script:Sources) -Destination $script:Share
+    Copy-Item -LiteralPath (@($script:Self) + $script:MoreRows + $script:Sources) -Destination $script:Share
     $random = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(30))
     $secret = "aA1!$random"
     try {
         $sid = New-StandardAccount $name $secret
         & icacls.exe $script:Share /grant "*${sid}:(OI)(CI)RX" /Q | Out-Null
         & icacls.exe $answers /grant "*${sid}:(OI)(CI)M" /Q | Out-Null
-        $prompts = Invoke-Standard $name (ConvertTo-SecureString $secret -AsPlainText -Force) $answers
+        $answer = Invoke-Standard $name (ConvertTo-SecureString $secret -AsPlainText -Force) $answers
         $file = Join-Path $answers 'rows.json'
-        if (-not (Test-Path -LiteralPath $file)) { throw 'the standard run left no answers: see its output above' }
+        if (-not (Test-Path -LiteralPath $file)) { throw "the standard run left no answers: exit $($answer.Exit); its standard error: $($answer.Tail)" }
         Copy-Item -LiteralPath $file -Destination (Join-Path $OutDir 'standard-rows.json')
         $found = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable
-        foreach ($id in @('account') + $Repeated) { if ($found.Contains($id)) { Set-Row "std_$id" $found[$id].Status $found[$id].Evidence } }
+        foreach ($id in @('account', 'tied') + $Repeated) { if ($found.Contains($id)) { Set-Row "std_$id" $found[$id].Status $found[$id].Evidence } }
         if (-not $found.Contains('account') -or $found.account.Status -ne 'WORKS') { throw 'the account is not shown to be a standard one' }
         if ($found['token'].Status -eq 'NOT RUN') { throw "nothing started: $($found['token'].Evidence)" }
-        $good = $found['run'].Status -eq 'WORKS' -and $prompts -eq 0
-        Set-Row 'std_prompt' ($good ? 'WORKS' : 'FAILS') "consent windows seen: $prompts; the launch: $($found['run'].Status); $($found['run'].Evidence)"
+        if (-not $found.Contains('held')) { throw "the run stopped early: exit $($answer.Exit); its standard error: $($answer.Tail)" }
+        $good = $found['held'].Status -eq 'WORKS' -and $answer.Prompts -eq 0
+        Set-Row 'std_prompt' ($good ? 'WORKS' : 'FAILS') "consent windows seen: $($answer.Prompts); the launch: $($found['held'].Status); $($found['held'].Evidence)"
     } finally {
         $sid = Find-Account $name
         if ($sid) { Remove-StandardAccount $name $sid }
