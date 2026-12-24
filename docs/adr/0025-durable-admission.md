@@ -29,8 +29,8 @@ rule said when a correction may take effect while one of its run's effects is st
   write. A retry under the same identity and content is `DuplicateReplay`. Other content under that
   identity is `ConflictingRetry`, and nothing is written.
 - Admitted is not accepted. `CommandAccepted` records the reduction, and the pending set is the journal's
-  commands without it, kept in journal order and bounded by `MAX_READY_WORK`. `restore` rebuilds the set
-  from the journal alone, so a restored runtime reduces each acknowledged command exactly once. A journaled
+  commands without it, and each run's first submission cut after it and before its intent (larry#1050), kept
+  in journal order and bounded by `MAX_READY_WORK`. `restore` rebuilds the set from the journal alone, so a restored runtime reduces each acknowledged command exactly once. A journaled
   command whose payload is not a proposal was never acknowledged here (both paths decode first), so it
   is not pending, and the consumer's digests expose the altered file (E35).
 - A command for a run another tenant owns is refused. The owner is taken from the run table or from a command

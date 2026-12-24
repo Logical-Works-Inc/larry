@@ -167,7 +167,9 @@ where
             }
             .into());
         }
-        if self.admitted.len() >= MAX_READY_WORK && self.needs_room(command.id())? {
+        if self.pending_beside(command.content().kind(), None) >= MAX_READY_WORK
+            && self.needs_room(command.id())?
+        {
             return Err(overloaded().into());
         }
         Ok(())

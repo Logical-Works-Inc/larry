@@ -9,6 +9,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::iter;
 use std::path::Path;
 
+use crate::contracts::authority::SecurityEpoch;
 use crate::contracts::command::{Command, CommandAcceptance, CommandKind};
 use crate::contracts::effect::{EffectOutcome, ReconciliationStrategy};
 use crate::contracts::event::EventKind;
@@ -156,6 +157,7 @@ fn sim_a_closed_effect_keeps_no_live_entry() -> Outcome {
 
         let journal = runtime.into_journal();
         let mut restored: Rt = restore(settings()?, ScriptedOwner::new(), clock(), journal)?;
+        restored.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
         assert_eq!(live_of(&restored), mixed.open, "seed {seed}: restored");
         reuse_is_refused(&mut restored, seed, 0xB0, &mixed.closed)?;
         assert!(restored.owner().dispatched().is_empty(), "seed {seed}");
@@ -237,6 +239,7 @@ fn durable_with(path: &Path, capacity: usize) -> Result<Rt, Box<dyn std::error::
 /// A restored runtime holds A's command pending, reduces it in the next tick
 /// and never again, and the journal accepted B's commands and A's once each.
 fn reduces_a_once(seed: u64, restored: &mut Rt, a_id: CommandId, b_ids: Vec<CommandId>) -> Outcome {
+    restored.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
     assert_eq!(
         pending(restored),
         [a_id],
@@ -270,10 +273,11 @@ fn sim_a_reduce_failure_then_retry_is_never_a_silent_duplicate() -> Outcome {
         let mut case = drive_to_failure(seed, runtime)?;
         let (a_id, tenant_a) = (case.first.id(), case.first.tenant());
 
-        let unreduced: Vec<CommandId> = super::super::recover(case.runtime.journal())?
-            .iter()
-            .map(|held| held.command.id())
-            .collect();
+        let unreduced: Vec<CommandId> =
+            super::super::recover(case.runtime.journal(), case.runtime.projection())?
+                .iter()
+                .map(|held| held.command.id())
+                .collect();
         assert_eq!(
             unreduced,
             [a_id],
@@ -506,7 +510,7 @@ fn interleaved(seed: u64) -> Result<u64, Box<dyn std::error::Error>> {
         matches!(failed, Err(RuntimeError::JournalFull { capacity: held }) if held == capacity),
         "seed {seed}: A's acceptance has no room: {failed:?}"
     );
-    let unreduced: Vec<CommandId> = super::super::recover(runtime.journal())?
+    let unreduced: Vec<CommandId> = super::super::recover(runtime.journal(), runtime.projection())?
         .iter()
         .map(|held| held.command.id())
         .collect();
@@ -591,6 +595,7 @@ fn restored_reduces_once(
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let order = line.in_order();
     let mut restored: Rt = restore(settings()?, ScriptedOwner::new(), clock(), journal)?;
+    restored.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
     assert_eq!(pending(&restored), want_pending, "seed {seed}: restored");
     assert_eq!(
         restored.tick()?.admitted(),

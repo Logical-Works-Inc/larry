@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use crate::contracts::authority::{BudgetUnit, Scope};
+use crate::contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
 use crate::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use crate::contracts::effect::{EffectOutcome, ReconciliationStrategy};
 use crate::contracts::event::EventKind;
@@ -30,6 +30,7 @@ use crate::runtime::{Runtime, RuntimeSettings, restore};
 
 mod sim_batch;
 mod sim_bounds;
+mod sim_contact;
 mod sim_reduce;
 
 // The shared temp guard of the repository's tests (larry#311), included as source so this crate
@@ -196,6 +197,7 @@ fn sim_an_acknowledged_admission_survives_a_crash_and_is_reduced_once() -> Outco
         drop(runtime);
 
         let mut restored = durable(ScriptedOwner::new(), &path)?;
+        restored.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
         assert_eq!(
             restored.journal().len(),
             len,
@@ -544,6 +546,7 @@ fn sim_a_sync_refusal_admits_nothing_and_a_restore_admits_once() -> Outcome {
         // The entry the refused sync left on disk is admitted by a restore, in
         // journal order, and reduced exactly once.
         let mut restored = durable(ScriptedOwner::new(), &path)?;
+        restored.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
         assert_eq!(
             restored.tick()?.admitted(),
             &[id],
@@ -631,6 +634,7 @@ fn sim_a_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once() -> Ou
 
         // A restore over the same file admits the command once.
         let mut restored = durable(ScriptedOwner::new(), &path)?;
+        restored.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
         assert_eq!(
             restored.tick()?.admitted(),
             &[id],

@@ -34,7 +34,9 @@ use super::{DisplayedEffect, Runtime, TickItem, TickReport};
 use crate::runtime::error::RuntimeError;
 use crate::runtime::journal::{Journal, JournalEntry};
 use crate::runtime::owner::EffectOwner;
-use crate::runtime::payload::{CommandAcceptedPayload, CommandRefusal, WorkProposal};
+use crate::runtime::payload::{
+    CommandAcceptedPayload, CommandRefusal, CommandRefusedPayload, WorkProposal,
+};
 use crate::runtime::projection::ProjectionBackend;
 use crate::runtime::{MAX_EFFECTS_PER_RUN, MAX_READY_WORK};
 
@@ -51,6 +53,9 @@ pub(super) struct Admitted {
     /// The display it was queued with, kept in memory only: a restore admits
     /// the command without one, and its reach then refuses a bound owner.
     display: Option<DisplayedEffect>,
+    /// Whether the journal already holds its acceptance: a restore found the
+    /// submission cut short before its intent, and it is reduced from there.
+    accepted: bool,
 }
 
 #[cfg(test)]
@@ -71,7 +76,13 @@ mod restore_tests {
             ),
         )?;
         journal.accept_command(command)?;
-        assert!(matches!(recover(&journal), Err(RuntimeError::Codec(_))));
+        assert!(matches!(
+            recover(
+                &journal,
+                &crate::runtime::projection::FoldProjection::default()
+            ),
+            Err(RuntimeError::Codec(_))
+        ));
         Ok(())
     }
 }
@@ -114,26 +125,52 @@ const fn passes_answer_hold(kind: CommandKind) -> bool {
     )
 }
 
-/// The admitted commands `journal` holds no `CommandAccepted` fact for, in
-/// journal order.
+/// The admitted commands `journal` leaves unreduced, in journal order: each one
+/// with no `CommandAccepted` fact, and each submission cut short after it.
+///
+/// A submission is cut short when its run, as `projection` folds it, is still
+/// on its way to a first effect and the journal holds neither the intent nor a
+/// recorded refusal: a crash, or a full journal, stopped its reduction halfway.
+/// The intent is synced before the owner is reached, so no owner ever saw it
+/// (larry#1050). A run takes one submission, so only its first counts: a later
+/// one was refused by the run's state and is never run by a restart.
 ///
 /// # Errors
 ///
 /// [`RuntimeError::Codec`] for an acceptance payload that does not decode.
-pub(super) fn recover(journal: &Journal) -> Result<VecDeque<Admitted>, RuntimeError> {
+pub(super) fn recover<P: ProjectionBackend>(
+    journal: &Journal,
+    projection: &P,
+) -> Result<VecDeque<Admitted>, RuntimeError> {
     let mut accepted = BTreeSet::new();
+    let mut submitted = Vec::new();
+    let mut refused = BTreeSet::new();
     for entry in journal.entries() {
-        if let JournalEntry::Event(ref event) = *entry
-            && event.kind() == EventKind::CommandAccepted
-        {
+        let JournalEntry::Event(ref event) = *entry else {
+            continue;
+        };
+        if event.kind() == EventKind::CommandAccepted {
             let payload: CommandAcceptedPayload = lgwks_std::json::from_slice(event.payload())?;
             accepted.insert(payload.command);
+            if payload.kind == CommandKind::Submit {
+                submitted.push((payload.run, payload.command));
+            }
+        } else if event.kind() == EventKind::CommandRefused {
+            let payload: CommandRefusedPayload = lgwks_std::json::from_slice(event.payload())?;
+            refused.insert(payload.command);
         }
     }
+    let mut first = BTreeMap::new();
+    for (run, command) in submitted {
+        if !refused.contains(&command) && unreserved(projection, run) {
+            first.entry(run).or_insert(command);
+        }
+    }
+    let cut: BTreeSet<CommandId> = first.into_values().collect();
     let mut pending = VecDeque::new();
     for entry in journal.entries() {
         if let JournalEntry::Command(ref command) = *entry
-            && !accepted.contains(&command.id())
+            && (cut.contains(&command.id()) || !accepted.contains(&command.id()))
         {
             // Admission and the tick both decode the proposal before the
             // journal takes a command. An accepted command whose payload no
@@ -144,10 +181,21 @@ pub(super) fn recover(journal: &Journal) -> Result<VecDeque<Admitted>, RuntimeEr
                 run,
                 command: command.clone(),
                 display: None,
+                accepted: cut.contains(&command.id()),
             });
         }
     }
     Ok(pending)
+}
+
+/// Whether `run` is folded to a state on the way to its first reservation, and
+/// holds no effect.
+fn unreserved<P: ProjectionBackend>(projection: &P, run: RunId) -> bool {
+    projection.effect_count(run) == 0
+        && matches!(
+            projection.run_state(run),
+            Some(RunState::Draft | RunState::Admitted | RunState::Running | RunState::Reconciling)
+        )
 }
 
 impl<P, O> Runtime<P, O>
@@ -258,15 +306,15 @@ where
             // tenant past its share is refused while another still admits
             // (larry#333).
             let share = self.settings.tenant_share(MAX_READY_WORK);
-            if self.tenant_pending(command.tenant()) >= share {
+            let kind = command.content().kind();
+            if self.pending_beside(kind, Some(command.tenant())) >= share {
                 return Err(RuntimeError::ReadyWorkFull { capacity: share });
             }
-            if self.admitted.len() >= MAX_READY_WORK {
+            if self.pending_beside(kind, None) >= MAX_READY_WORK {
                 return Err(RuntimeError::ReadyWorkFull {
                     capacity: MAX_READY_WORK,
                 });
             }
-            let kind = command.content().kind();
             if kind == CommandKind::Submit {
                 let proposal: WorkProposal =
                     lgwks_std::json::from_slice(command.content().payload())?;
@@ -316,6 +364,7 @@ where
                 run,
                 command: held,
                 display,
+                accepted: false,
             });
         }
         Ok(acceptance)
@@ -359,11 +408,20 @@ where
         self.admitted.iter().map(|admitted| admitted.run).collect()
     }
 
-    /// How many pending commands one tenant holds in the pending set.
-    fn tenant_pending(&self, tenant: TenantId) -> usize {
+    /// How many pending commands, `tenant`'s own when one is named, a new command of `kind`
+    /// is bounded by. Until a restored host reaches its authority source its submissions wait
+    /// and nothing drains them, so a cancel or an answer, which every tick takes, is bounded
+    /// beside them: the stop control stays real, and the set stays under twice its bound
+    /// (larry#1050).
+    pub(super) fn pending_beside(&self, kind: CommandKind, tenant: Option<TenantId>) -> usize {
+        let passes = matches!(kind, CommandKind::Cancel | CommandKind::Answer)
+            && self.fence.awaiting_contact().is_some();
         self.admitted
             .iter()
-            .filter(|admitted| admitted.command.tenant() == tenant)
+            .filter(|admitted| tenant.is_none_or(|own| admitted.command.tenant() == own))
+            .filter(|admitted| {
+                !(passes && admitted.command.content().kind() == CommandKind::Submit)
+            })
             .count()
     }
 
@@ -467,11 +525,38 @@ where
                 index = index.saturating_add(1);
                 continue;
             }
+            // Until a restored host reaches its authority source no reach is
+            // made, and a reservation made now would never be sent: a fenced
+            // effect reads as possibly sent and is only asked about. The
+            // submission waits unreserved, with its run's later work, for the
+            // first contact; a cancel still passes (larry#1050).
+            if next.command.content().kind() == CommandKind::Submit
+                && let Some(refusal) = self.fence.awaiting_contact()
+            {
+                let proposal: WorkProposal =
+                    lgwks_std::json::from_slice(next.command.content().payload())?;
+                report.fenced.push((proposal.operation(), refusal));
+                blocked.entry(run).or_insert(Hold::Answer);
+                index = index.saturating_add(1);
+                continue;
+            }
             // A run starts only while its facts have room. It waits, with its
             // run's later work, for the retirement that makes some; a cancel
             // still passes (larry#764).
             // A full journal is not held: its refused record ends the tick, as
             // the host must hear (larry#219).
+            // A submission a restore found cut short has no acceptance left to
+            // refuse, so it is refused here and stays pending: once its run has
+            // moved, nothing would hold it (larry#1050).
+            if next.accepted
+                && self.journal.is_full()
+                && let Err(error) = self.journal.start_room()
+            {
+                self.refuse(report, TickItem::Command(next.command.id()), error)?;
+                blocked.entry(run).or_insert(Hold::Answer);
+                index = index.saturating_add(1);
+                continue;
+            }
             if next.command.content().kind() == CommandKind::Submit
                 && !self.journal.is_full()
                 && let Err(error) = self.journal.start_room()
@@ -537,6 +622,7 @@ where
             run,
             command,
             display,
+            accepted,
         } = held;
         let (id, tenant, kind) = (command.id(), command.tenant(), command.content().kind());
         // A command that would open a run takes its table and view room before
@@ -550,8 +636,16 @@ where
         } else {
             Ok(())
         };
-        if let Err(error) = room.and_then(|()| self.record_command_accepted(id, tenant, kind, run))
-        {
+        // A submission a restore found cut short has its acceptance already
+        // (larry#1050): one command has one.
+        let recorded = room.and_then(|()| {
+            if accepted {
+                Ok(())
+            } else {
+                self.record_command_accepted(id, tenant, kind, run)
+            }
+        });
+        if let Err(error) = recorded {
             let place = place.min(self.admitted.len());
             self.admitted.insert(
                 place,
@@ -559,6 +653,7 @@ where
                     run,
                     command,
                     display,
+                    accepted,
                 },
             );
             return Err(error);
@@ -568,19 +663,51 @@ where
         // (larry#371).
         report.admitted.push(id);
         match kind {
-            CommandKind::Submit => self.submit_work(&command, display.as_ref(), at, report),
+            CommandKind::Submit => {
+                self.submit_work(&command, display.as_ref(), accepted, at, report)
+            }
             CommandKind::Cancel => self.request_cancellation(tenant, run),
             CommandKind::Ask => self.track_run(run, tenant),
             CommandKind::Steer | CommandKind::Answer => Ok(()),
         }
     }
 
-    /// Gates and durably reserves a proposal before reaching its owner.
+    /// Tracks `run` for `tenant` and walks it to the state its effect is gated
+    /// in, skipping what a `resumed` submission's run already recorded.
+    fn open(&mut self, run: RunId, tenant: TenantId, resumed: bool) -> Result<(), RuntimeError> {
+        // Admissibility is decided from the runtime's own run table, never
+        // inferred from the projection alone: recording the command already
+        // created a run view, so a projection-based check would read `Draft`
+        // and skip the admission step. A tracked run still in `Draft` was
+        // tracked by a question asked before its work (E30) and was never
+        // admitted.
+        let is_new = !self.runs.contains_key(&run)
+            || matches!(self.projection.run_state(run), None | Some(RunState::Draft));
+        self.track_run(run, tenant)?;
+
+        if is_new {
+            self.advance(run, TransitionEvent::Admit)?;
+        }
+        let reached = self.projection.run_state(run);
+        let started = matches!(reached, Some(RunState::Running | RunState::Reconciling));
+        if !(resumed && started) {
+            self.advance(run, TransitionEvent::Start)?;
+        }
+        if !(resumed && reached == Some(RunState::Reconciling)) {
+            self.advance(run, TransitionEvent::EnterReconciling)?;
+        }
+        Ok(())
+    }
+
+    /// Gates and durably reserves a proposal before reaching its owner. A
+    /// `resumed` one was cut short by a crash, and takes only the steps its
+    /// run has not recorded (larry#1050).
     pub(super) fn admit_work(
         &mut self,
         command: &Command,
         proposal: &WorkProposal,
         display: Option<&DisplayedEffect>,
+        resumed: bool,
         at: SystemTime,
         report: &mut TickReport,
     ) -> Result<(), RuntimeError> {
@@ -636,14 +763,6 @@ where
             self.record_command_refused(command_id, tenant, run, CommandRefusal::NoScope)?;
             return Err(error.into());
         }
-        // Admissibility is decided from the runtime's own run table, never
-        // inferred from the projection alone: recording the command already
-        // created a run view, so a projection-based check would read `Draft`
-        // and skip the admission step. A tracked run still in `Draft` was
-        // tracked by a question asked before its work (E30) and was never
-        // admitted.
-        let is_new = !self.runs.contains_key(&run)
-            || matches!(self.projection.run_state(run), None | Some(RunState::Draft));
         // The per-run ceiling is checked before the run advances and before its
         // last transition is journalled, so effect N+1 on a run already at the
         // ceiling is refused `EffectLimitReached` with nothing written (larry#863).
@@ -653,13 +772,7 @@ where
                 capacity: MAX_EFFECTS_PER_RUN,
             });
         }
-        self.track_run(run, tenant)?;
-
-        if is_new {
-            self.advance(run, TransitionEvent::Admit)?;
-        }
-        self.advance(run, TransitionEvent::Start)?;
-        self.advance(run, TransitionEvent::EnterReconciling)?;
+        self.open(run, tenant, resumed)?;
         // A question bound to this effect is the only way past it: an
         // approval covering its exact content and scopes, never a timeout
         // (D25, E30).

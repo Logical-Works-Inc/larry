@@ -414,6 +414,20 @@ impl RevocationFence {
         }
     }
 
+    /// The refusal every mutating reach meets on a restored fence until its first
+    /// contact with the authority source, so work the reach would strand waits
+    /// unreserved instead (larry#1050). `None` once the source has been reached. A fence
+    /// closed before then names that, and its work waits for a restart to reach a good source.
+    pub(crate) fn awaiting_contact(&self) -> Option<FenceRefusal> {
+        self.unconfirmed.map(|bound| {
+            if self.broker.is_open(ENVIRONMENT) {
+                FenceRefusal::OfflineExposureExhausted { bound }
+            } else {
+                FenceRefusal::Closed
+            }
+        })
+    }
+
     /// Whether `operation` has been withdrawn by name.
     #[must_use]
     pub fn is_revoked(&self, operation: OperationId) -> bool {
