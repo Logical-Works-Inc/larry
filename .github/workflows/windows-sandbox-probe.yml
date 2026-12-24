@@ -2,11 +2,12 @@ name: Windows sandbox probe
 # Measures the process security environment built into Windows 11 with real tools
 # (larry#1068, ADR 0272). It gates nothing and starts only by hand, from the Actions page: no push,
 # pull request or schedule runs it. The questions, their evidence and what each status means are in
-# .github/scripts/windows-sandbox-probe.ps1.
+# .github/scripts/windows-sandbox-probe.ps1 and, for the same API called directly in the way Larry
+# would call it, .github/scripts/windows-launch-probe.ps1.
 #
-# microsoft/mxc's wxc-exec.exe is a test tool here and ships in nothing. Its release build sends
-# Microsoft up to four types of Required event for each launch (start, end, error, process exit),
-# over 200 launches a run, through Windows' own diagnostic data. No setting turns them off (mxc
+# microsoft/mxc's wxc-exec.exe is a test tool of the first job and ships in nothing. Its release build
+# sends Microsoft up to four types of Required event for each launch (start, end, error, process
+# exit), over 200 launches a run, through Windows' own diagnostic data. No setting turns them off (mxc
 # docs/telemetry.md), so it runs only here.
 on:
   workflow_dispatch:
@@ -81,6 +82,44 @@ jobs:
       # A FAILS row is an answer; a row that could not tell is not, so the job is then red.
       - name: Say whether every question was answered
         if: ${{ !cancelled() && (steps.tool.outcome != 'success' || steps.probe.outcome != 'success') }}
+        run: |
+          Write-Host '::error::at least one row is NOT RUN: its evidence in the table says why'
+          exit 1
+
+  launch:
+    # windows-specific: the same Windows API, asked without the test tool. Its calls are C# that the
+    # script compiles on the runner, so nothing is downloaded. It makes a standard local account with a
+    # random password, runs its launch rows again as that account, and removes it.
+    name: launch (windows-11-arm)
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Measure and print the table
+        id: probe
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          & ./.github/scripts/windows-launch-probe.ps1 -OutDir (Join-Path $env:RUNNER_TEMP 'launch-probe')
+          exit $LASTEXITCODE
+      - name: Keep the table and the standard account's answers
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: launch-probe-arm64
+          path: ${{ runner.temp }}/launch-probe
+          overwrite: true
+          retention-days: 7
+      # A FAILS row is an answer; a row that could not tell is not, so the job is then red.
+      - name: Say whether every question was answered
+        if: ${{ !cancelled() && steps.probe.outcome != 'success' }}
         run: |
           Write-Host '::error::at least one row is NOT RUN: its evidence in the table says why'
           exit 1
