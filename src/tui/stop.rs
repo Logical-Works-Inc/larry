@@ -25,8 +25,10 @@ use rustix::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stop {
     /// SIGTERM from a service manager, or SIGHUP from a closed terminal or supervisor.
+    #[cfg(unix)]
     Signal,
     /// Standard input hung up: its far end is gone and no key will come again.
+    #[cfg(unix)]
     InputEnded,
     /// The frame ended first.
     Done,
@@ -229,8 +231,10 @@ pub(super) struct Watch;
 
 #[cfg(not(unix))]
 impl Watch {
-    /// Nothing to register.
+    /// Registers nothing. The console is asked for its mode here, so one that cannot answer is
+    /// refused before the terminal is entered.
     pub(super) fn register() -> io::Result<Self> {
+        crossterm::terminal::is_raw_mode_enabled()?;
         Ok(Self)
     }
 

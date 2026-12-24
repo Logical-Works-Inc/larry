@@ -92,6 +92,14 @@ pub enum ExecError {
         /// The value that was refused.
         value: String,
     },
+    /// `LARRY_EXEC_OPEN=1` where no command runs, confined or not (larry#962).
+    #[error(
+        "exec LARRY_EXEC_OPEN=1 is refused on {platform}: no command runs there, confined or not; unset it"
+    )]
+    OpenRefused {
+        /// The platform.
+        platform: &'static str,
+    },
     /// `LARRY_POLICY` names a scope the executor does not know.
     #[error("exec LARRY_POLICY is not a scope name: {value}")]
     BadPolicy {
@@ -327,6 +335,12 @@ pub enum ExecError {
         /// The scope's name as `LARRY_POLICY` writes it.
         scope: String,
     },
+    /// `larry model` on a platform where Larry asks no model yet (larry#962): nothing was sent.
+    #[error("Larry asks no model on {platform} yet, so nothing was sent")]
+    ModelRefused {
+        /// The platform.
+        platform: &'static str,
+    },
     /// A brief holds a key or a token. It is sent as it stands, so nothing was
     /// sent (larry#589).
     #[error("exec: {part} holds a key or token, so the brief was not sent")]
@@ -375,10 +389,27 @@ pub enum ExecError {
         /// The variable's name.
         name: String,
     },
+    /// The environment holds this variable twice, in two spellings the system takes as one
+    /// (larry#962).
+    #[error("exec {name} is set twice, in two letter cases this system takes as one; unset one")]
+    SameVariable {
+        /// The second spelling met.
+        name: String,
+    },
     /// A session's commands could not be confined to a workspace copy, so none ran
     /// (larry#243).
     #[error("exec confinement: {0}")]
     Confine(#[source] ConfineError),
+    /// A program the executor was asked for on a platform where it starts none (larry#962).
+    #[error("exec did not start {program} in {}: Larry runs no command on {platform} yet", directory.display())]
+    NotStarted {
+        /// The program.
+        program: String,
+        /// Where it would have run.
+        directory: std::path::PathBuf,
+        /// The platform.
+        platform: &'static str,
+    },
     /// The folder is past a bound a workspace copy keeps, so no copy was made (larry#243).
     #[error("the folder is too large to copy for an isolated session: more than {limit} {what}")]
     SnapshotTooLarge {

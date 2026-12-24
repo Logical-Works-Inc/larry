@@ -23,7 +23,7 @@ use crate::executor::fence_control::FenceControl;
 use crate::executor::prepared::prepare;
 use crate::executor::receipt::{Seal, seeded_key};
 use crate::executor::sim_tree::{Shape, origin, scratch, settings};
-use crate::executor::{ExecError, Report, Task, Watch, identity};
+use crate::executor::{ConfineError, ExecError, Platform, Report, Task, Watch, identity};
 use crate::sim_error::SimError;
 
 /// The model calls of a briefed task, each its own effect (larry#769).
@@ -232,7 +232,7 @@ fn run_to_deadline(
     let report = admit_then(
         subject,
         gate,
-        || prepare_task(run, &clock),
+        || prepare_task(Platform::host(), run, &clock),
         |stage, commands| finish_task(run, stage, commands),
     )?;
     assert!(!stopped.get(), "the virtual clock moved");
@@ -458,5 +458,57 @@ fn a_later_effect_is_refused_by_policy_and_never_run_twice() -> TestResult {
         "{lines:?}"
     );
     assert_eq!(ran.get(), 1, "the work ran once");
+    Ok(())
+}
+
+/// A task prepared for Windows is refused before the clone, a command or the model, whether or
+/// not its settings opened it: an unconfined run is never what is left when confinement is not
+/// there (larry#962).
+#[test]
+fn sim_a_task_on_windows_is_refused_before_its_clone() -> TestResult {
+    let (state, root) = (scratch("steps-windows")?, scratch("steps-windows-root")?);
+    let mut settings = settings(&state, None)?;
+    let made = origin(&settings, &root, 2, Shape::Git)?;
+    let prepared = prepare(&settings)?;
+    let clock = Clock::virtual_at(Duration::from_secs(1_700_000_000));
+    for seed in 0..16 {
+        let mut rng = Seeded::from_seed(seed);
+        settings.open = rng.below(2)? == 0;
+        let mark = root.join("ran");
+        let text = format!(
+            r#"{{"repo":"{}","base":"HEAD","network":{},"acceptance":[["touch","{}"]]}}"#,
+            made.dir.display(),
+            rng.below(2)? == 0,
+            mark.display()
+        );
+        let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
+        let task_id = identity::run_id(&task, &prepared.tenant, |_| Ok(false))?;
+        let limits = settings.ceilings.limits(&task, settings.timeout)?;
+        let run = TaskRun {
+            task: &task,
+            repository: &made.dir,
+            settings: &settings,
+            task_id: &task_id,
+            limits,
+            prepared: &prepared,
+            watch: Watch::unwatched(),
+        };
+        let refused = prepare_task(Platform::Windows, run, &clock);
+        assert!(
+            matches!(
+                refused,
+                Err(ExecError::Confine(ConfineError::Unsupported {
+                    platform: "windows"
+                }))
+            ),
+            "seed {seed}, open {}: {:?}",
+            settings.open,
+            refused.err()
+        );
+        assert!(
+            !state.join("ws").join(&task_id).exists() && !mark.exists(),
+            "seed {seed}: no clone and no command"
+        );
+    }
     Ok(())
 }

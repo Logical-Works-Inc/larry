@@ -7,11 +7,11 @@
 use std::io;
 
 /// Bytes of each output stream kept from its start in the report (larry#206).
-pub(super) const HEAD_BYTES: usize = 524_288;
+pub(in crate::executor) const HEAD_BYTES: usize = 524_288;
 
 /// Bytes of each output stream kept from its end in the report (larry#206): the end of a
 /// failing log holds its error.
-pub(super) const TAIL_BYTES: usize = 524_288;
+pub(in crate::executor) const TAIL_BYTES: usize = 524_288;
 
 /// Bytes of the start of each stream a terminal session shows its model and keeps in its report.
 pub(crate) const SHOWN_HEAD_BYTES: usize = 2_048;
@@ -27,25 +27,27 @@ const _: () = assert!(
 );
 
 /// One captured stream: its first bytes, its last bytes, and how many bytes fell between them.
+#[cfg(unix)]
 #[derive(Default)]
-pub(super) struct Captured {
+pub(in crate::executor) struct Captured {
     /// The first `HEAD_BYTES` of the stream.
-    pub(super) head: Vec<u8>,
+    pub(in crate::executor) head: Vec<u8>,
     /// The last `TAIL_BYTES` of the stream, after the head.
-    pub(super) tail: Vec<u8>,
+    pub(in crate::executor) tail: Vec<u8>,
     /// The bytes between the head and the tail: counted, never kept.
-    pub(super) dropped: u64,
+    pub(in crate::executor) dropped: u64,
     /// Every byte the stream yielded: the head, the dropped bytes and the tail together. The
     /// report states it, so a person can check that kept plus dropped is what the command wrote
     /// and no byte went unaccounted (larry#319).
-    pub(super) bytes: u64,
+    pub(in crate::executor) bytes: u64,
 }
 
+#[cfg(unix)]
 impl Captured {
     /// Adds the next bytes of the stream. The head fills first; the tail keeps the most recent
     /// `TAIL_BYTES`, and what it pushes out is counted as dropped. Every byte added is counted in
     /// `bytes`, so kept plus dropped is the stream's own length (larry#319).
-    pub(super) fn push(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub(in crate::executor) fn push(&mut self, bytes: &[u8]) -> io::Result<()> {
         let added = u64::try_from(bytes.len()).map_err(io::Error::other)?;
         self.bytes = self
             .bytes
@@ -62,7 +64,7 @@ impl Captured {
     }
 
     /// Drops the tail's oldest bytes until it holds `TAIL_BYTES`, counting every one.
-    pub(super) fn trim(&mut self) -> io::Result<()> {
+    pub(in crate::executor) fn trim(&mut self) -> io::Result<()> {
         let cut = self.tail.len().saturating_sub(TAIL_BYTES);
         self.tail.drain(..cut);
         let counted = u64::try_from(cut).map_err(io::Error::other)?;
@@ -75,7 +77,7 @@ impl Captured {
 
     /// The kept bytes as text: the head, the [`cut_mark`] when bytes were dropped, then the
     /// tail. Returns the text and the dropped count.
-    pub(super) fn into_text(self) -> (String, u64) {
+    pub(in crate::executor) fn into_text(self) -> (String, u64) {
         let mut bytes = self.head;
         if self.dropped > 0 {
             bytes.extend_from_slice(cut_mark(self.dropped).as_bytes());
@@ -86,7 +88,7 @@ impl Captured {
 }
 
 /// The one mark between the head and the tail of a cut stream: how many bytes are not there.
-pub(super) fn cut_mark(bytes: u64) -> String {
+pub(in crate::executor) fn cut_mark(bytes: u64) -> String {
     format!("\n… {bytes} bytes cut …\n")
 }
 
@@ -95,7 +97,7 @@ pub(super) fn cut_mark(bytes: u64) -> String {
 /// the capture dropped before `text` was made: its mark falls inside this cut, so those bytes are
 /// counted in place of the mark's own text. Returns the count the new mark names, or `None` when
 /// `text` fits and is left whole; a length that does not fit the count is the error.
-pub(super) fn cut_middle(
+pub(in crate::executor) fn cut_middle(
     text: &mut String,
     head: usize,
     tail: usize,

@@ -67,7 +67,7 @@ git diff --check
 The document, tracker, mascot and mutation verdict checks are `cargo nextest` tests (`tests/repository_gates.rs`)
 the suite above runs, never subcommands a user types (Director 2026-12-02, larry#903; ADR 0260). The checker,
 PTY journeys and reranker are Rust (ADR 0010, 0011, 0013, 0014), so CI runs no Python. Agents may not run Python
-locally. CI runs on `ubuntu-latest`, never self-hosted, as the repository is public (larry#116). Launch Larry with
+locally. CI runs on `ubuntu-latest`, `macos-latest` and `windows-latest`, never self-hosted (larry#116). Launch Larry with
 `cargo run --locked --bin larry`; fixture runs are not backend, device or fleet acceptance.
 
 ## Size law

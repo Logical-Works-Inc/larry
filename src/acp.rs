@@ -36,7 +36,9 @@ use std::time::Duration;
 use lgwks_macros::Error;
 use lgwks_std::json::{Map, Value, json};
 
-use crate::executor::{ExecError, Isolation, Observer, Settings, container_proof, run_session};
+use crate::executor::{
+    ExecError, Isolation, Observer, Platform, Settings, container_proof, run_session,
+};
 use crate::faults::Faults;
 use crate::mcp::wire::{self, Envelope, Frame};
 
@@ -101,7 +103,7 @@ pub fn serve<R: BufRead + Send, W: Write>(reader: R, writer: W) -> io::Result<()
 ///
 /// The log could not be written.
 fn prove<L: Write>(root: &Path, log: &mut L) -> io::Result<Isolation> {
-    let proof = match container_proof(root) {
+    let proof = match container_proof(Platform::host(), root) {
         Ok(proof) => proof,
         Err(cause) => {
             writeln!(

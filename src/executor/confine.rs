@@ -40,7 +40,7 @@ use lgwks_macros::Error;
 use lgwks_runtime::rt::process::{LandlockRules, PathAccess};
 
 use super::ExecError;
-use super::run::clip;
+use super::command::clip;
 use super::system_tool::installed;
 
 /// The seccomp filter that closes the network on Linux.
@@ -148,6 +148,8 @@ pub(crate) enum Platform {
     Macos,
     /// Linux: Landlock and seccomp through `setpriv`.
     Linux,
+    /// Windows: Larry has no wrapper there yet, so no command runs (larry#962, ADR 0270).
+    Windows,
     /// Any other target: there is no wrapper, so no command runs.
     Other,
 }
@@ -159,6 +161,8 @@ impl Platform {
             Self::Macos
         } else if cfg!(target_os = "linux") {
             Self::Linux
+        } else if cfg!(windows) {
+            Self::Windows
         } else {
             Self::Other
         }
@@ -169,6 +173,7 @@ impl Platform {
         match self {
             Self::Macos => "macos",
             Self::Linux => "linux",
+            Self::Windows => "windows",
             Self::Other => "this platform",
         }
     }
@@ -178,17 +183,26 @@ impl Platform {
         match self {
             Self::Macos => Some(&[SANDBOX_EXEC]),
             Self::Linux => Some(&LINUX_TOOLS),
-            Self::Other => None,
+            Self::Windows | Self::Other => None,
         }
     }
 }
 
-/// Whether the operator opted out of confinement: `LARRY_EXEC_OPEN` is unset, or exactly `1`.
+/// Whether the operator opted out of confinement on `platform`: `LARRY_EXEC_OPEN` is unset, or
+/// exactly `1`, which Windows refuses because no command runs there either way (larry#962).
 /// Any other value is refused by name, so a typo never decides where a command runs.
-pub(super) fn opted_out(read: &dyn Fn(&str) -> Option<String>) -> Result<bool, ExecError> {
+pub(super) fn opted_out(
+    platform: Platform,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Result<bool, ExecError> {
     match read("LARRY_EXEC_OPEN") {
         None => Ok(false),
-        Some(value) if value == "1" => Ok(true),
+        Some(value) if value == "1" => match platform {
+            Platform::Windows => Err(ExecError::OpenRefused {
+                platform: platform.name(),
+            }),
+            Platform::Macos | Platform::Linux | Platform::Other => Ok(true),
+        },
         Some(value) => Err(ExecError::BadOpen { value }),
     }
 }
@@ -575,7 +589,7 @@ impl Confine {
                 )?;
                 (prefix, &LINUX_TOOLS)
             }
-            Platform::Other => {
+            Platform::Windows | Platform::Other => {
                 return Err(ConfineError::Unsupported {
                     platform: platform.name(),
                 });

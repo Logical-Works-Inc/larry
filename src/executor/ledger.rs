@@ -4,7 +4,6 @@
 
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use lgwks_deps::storefront::rusqlite;
@@ -33,6 +32,7 @@ const TENANT_KEY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tenant_keys(tenant T
 
 /// Owner-only mode for the store and its write-ahead files: they hold every
 /// tenant's reports and transcripts.
+#[cfg(unix)]
 const OWNER_ONLY: u32 = 0o600;
 
 /// The store's file names under the state directory, the database first.
@@ -61,7 +61,7 @@ pub(crate) fn private_tree(state: &Path, names: &[&str]) -> io::Result<PathBuf> 
 /// other bits off it when it already had them. An owner bit is never added.
 #[cfg(unix)]
 fn owner_only(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt as _;
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -81,6 +81,39 @@ fn owner_only(_path: &Path) -> io::Result<()> {
         io::ErrorKind::Unsupported,
         "no owner-only directory mode here",
     ))
+}
+
+/// Opens the store at `path`, made owner-only when it is new.
+#[cfg(unix)]
+fn store_file(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(OWNER_ONLY)
+        .open(path)
+}
+
+/// A system with no owner-only mode opens no store.
+#[cfg(not(unix))]
+fn store_file(_path: &Path) -> io::Result<File> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
+/// Takes every bit but the owner's off the store file at `path`.
+#[cfg(unix)]
+fn narrow(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(OWNER_ONLY))
+}
+
+/// A system with no owner-only mode narrows no store file.
+#[cfg(not(unix))]
+fn narrow(_path: &Path) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
 /// The sqlite table of live process groups, keyed by pid and start time.
@@ -142,13 +175,7 @@ impl Ledger {
     ) -> Result<Ledger, ExecError> {
         private_tree(state_dir, &[]).map_err(ExecError::StateDir)?;
         let database = state_dir.join("executor.db");
-        let store = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(OWNER_ONLY)
-            .open(&database)
-            .map_err(ExecError::KeyStore)?;
+        let store = store_file(&database).map_err(ExecError::KeyStore)?;
         let fresh = || lgwks_deps::sqlite::open(&database).map_err(ExecError::Ledger);
         let conn = match shelves {
             Some((shelves, faults)) => shelves.lease(
@@ -206,10 +233,7 @@ impl Ledger {
         )
         .map_err(ExecError::Ledger)?;
         for name in STORE_FILES {
-            match std::fs::set_permissions(
-                state_dir.join(name),
-                std::fs::Permissions::from_mode(OWNER_ONLY),
-            ) {
+            match narrow(&state_dir.join(name)) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(ExecError::KeyStore(error)),
@@ -285,6 +309,7 @@ impl Ledger {
     }
 
     /// Records a group that a task of `tenant` has started.
+    #[cfg(unix)]
     pub(crate) fn insert(
         &self,
         tenant: &str,
@@ -301,6 +326,7 @@ impl Ledger {
     }
 
     /// Removes a group that has settled.
+    #[cfg(unix)]
     pub(crate) fn remove(&self, identity: &ProcessIdentity) -> Result<(), ExecError> {
         self.forget(i64::from(identity.pid()), identity.started())
     }

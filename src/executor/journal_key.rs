@@ -15,6 +15,7 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
+use super::home_of;
 use crate::runtime::error::RuntimeError;
 use crate::runtime::journal::{Journal, JournalKey};
 use lgwks_macros::Error;
@@ -364,7 +365,7 @@ fn file_of(read: &dyn Fn(&str) -> Option<String>, state: &Path) -> Result<PathBu
     let set = |name: &str| read(name).filter(|value| !value.is_empty());
     let path = match set(KEY_FILE_VARIABLE) {
         Some(named) => PathBuf::from(named),
-        None => match set("HOME") {
+        None => match home_of(read) {
             Some(home) => PathBuf::from(home),
             None => std::env::home_dir().ok_or(KeyFault::NoHome)?,
         }

@@ -15,7 +15,7 @@ use crate::model::Route;
 impl Settings {
     /// What a run under these settings keeps from a model: the operator's key,
     /// the key variable of each of this tenant's stored routes (another
-    /// tenant's variable is never read), the state directory and HOME.
+    /// tenant's variable is never read), the state directory and the person's home.
     pub(crate) fn redactor(&self, ledger: &Ledger) -> Result<Redactor, ExecError> {
         let tenant = self.tenant_text.as_str();
         let table = ledger.routes(tenant)?;
@@ -30,8 +30,8 @@ impl Settings {
         let keys = names.into_iter().filter_map(|name| (self.read)(name));
         let mut redactor = Redactor::new(keys);
         redactor.hide(&self.state_dir, "<state>");
-        if let Some(home) = (self.read)("HOME") {
-            redactor.hide(Path::new(&home), "~");
+        if let Some(ref home) = self.home {
+            redactor.hide(Path::new(home), "~");
         }
         Ok(redactor)
     }
@@ -62,6 +62,57 @@ const SHAPES: [(&str, usize); 13] = [
 /// The two prefixes of an AWS access key id, which is 16 capitals or digits more.
 const AWS_PREFIXES: [&str; 2] = ["AKIA", "ASIA"];
 
+/// How a system spells a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PathStyle {
+    /// One separator, and letter case that counts.
+    Unix,
+    /// [`windows::WindowsPath`]'s many spellings of one path.
+    Windows,
+}
+
+impl PathStyle {
+    /// How this host spells one.
+    const fn host() -> Self {
+        if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Unix
+        }
+    }
+}
+
+/// A directory of this host.
+#[derive(Debug, PartialEq, Eq)]
+enum Hidden {
+    /// Searched for as it is.
+    Unix(String),
+    /// Searched for in every spelling.
+    Windows(windows::WindowsPath),
+}
+
+impl Hidden {
+    /// The directory `path` names in `style`, or `None` when it has none of its own (`/`).
+    fn new(style: PathStyle, path: &Path) -> Option<Self> {
+        let text = path.to_string_lossy();
+        match style {
+            PathStyle::Windows => windows::WindowsPath::parse(&text).map(Self::Windows),
+            PathStyle::Unix => path
+                .components()
+                .any(|part| matches!(part, Component::Normal(_)))
+                .then(|| Self::Unix(text.trim_end_matches('/').to_owned())),
+        }
+    }
+
+    /// How long it is, for the order in which directories are looked for.
+    fn length(&self) -> usize {
+        match *self {
+            Self::Unix(ref text) => text.len(),
+            Self::Windows(ref path) => path.length(),
+        }
+    }
+}
+
 /// What one run keeps from a model: its keys, and this host's directories with
 /// the name each is given instead.
 #[derive(Default)]
@@ -70,7 +121,7 @@ pub(crate) struct Redactor {
     keys: Vec<String>,
     /// Directories and their names, longest first so a directory inside another
     /// takes its own name.
-    paths: Vec<(String, &'static str)>,
+    paths: Vec<(Hidden, &'static str)>,
 }
 
 impl Redactor {
@@ -88,26 +139,26 @@ impl Redactor {
     /// Calls `path` by `name` from now on, as given and as the file system
     /// resolves it. A path with no directory of its own (`/`) is left alone.
     pub(crate) fn hide(&mut self, path: &Path, name: &'static str) {
-        if !path
-            .components()
-            .any(|part| matches!(part, Component::Normal(_)))
-        {
+        self.hide_as(PathStyle::host(), path, name);
+    }
+
+    /// [`Redactor::hide`] for a path spelled in `style`.
+    pub(super) fn hide_as(&mut self, style: PathStyle, path: &Path, name: &'static str) {
+        let Some(given) = Hidden::new(style, path) else {
             return;
-        }
-        let mut forms = vec![path.to_path_buf()];
+        };
         // A path that does not resolve has only the form it was given.
-        if let Ok(resolved) = std::fs::canonicalize(path) {
-            forms.push(resolved);
-        }
-        for form in forms {
-            let text = form.to_string_lossy();
-            let text = text.trim_end_matches('/');
-            if !self.paths.iter().any(|known| known.0 == text) {
-                self.paths.push((text.to_owned(), name));
+        let resolved = match std::fs::canonicalize(path) {
+            Ok(resolved) => Hidden::new(style, &resolved),
+            Err(_unresolved) => None,
+        };
+        for form in std::iter::once(given).chain(resolved) {
+            if !self.paths.iter().any(|known| known.0 == form) {
+                self.paths.push((form, name));
             }
         }
         self.paths
-            .sort_by_key(|known| std::cmp::Reverse(known.0.len()));
+            .sort_by_key(|known| std::cmp::Reverse(known.0.length()));
     }
 
     /// `text` with every key and token shape masked, byte for byte.
@@ -134,8 +185,12 @@ impl Redactor {
     pub(crate) fn observed(&self, text: &str) -> String {
         let mut shown = self.masked(text).into_owned();
         for &(ref path, name) in &self.paths {
-            if shown.contains(path.as_str()) {
-                shown = rename(&shown, path, name);
+            match *path {
+                Hidden::Unix(ref path) if shown.contains(path.as_str()) => {
+                    shown = rename(&shown, path, name);
+                }
+                Hidden::Unix(_) => {}
+                Hidden::Windows(ref path) => shown = path.renamed(&shown, name),
             }
         }
         shown
@@ -233,6 +288,13 @@ fn mask(text: &str, mut found: Vec<Range<usize>>) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+/// Whether `rest`, what follows a directory's name, carries that name on.
+fn longer(rest: &str) -> bool {
+    rest.chars()
+        .next()
+        .is_some_and(|next| next.is_alphanumeric() || matches!(next, '_' | '-'))
+}
+
 /// `text` with the directory `path` called `name` wherever it is not merely the
 /// start of a longer directory name (`/a/u` inside `/a/user` stays).
 fn rename(text: &str, path: &str, name: &str) -> String {
@@ -240,8 +302,7 @@ fn rename(text: &str, path: &str, name: &str) -> String {
     let mut done = 0;
     for (at, hit) in text.match_indices(path) {
         let end = at.saturating_add(hit.len());
-        let longer = text.get(end..).and_then(|rest| rest.chars().next());
-        if longer.is_some_and(|next| next.is_alphanumeric() || matches!(next, '_' | '-')) {
+        if text.get(end..).is_some_and(longer) {
             continue;
         }
         if let Some(before) = text.get(done..at) {
@@ -255,6 +316,10 @@ fn rename(text: &str, path: &str, name: &str) -> String {
     }
     shown
 }
+
+/// Finding a Windows directory in text.
+#[path = "redact_windows.rs"]
+mod windows;
 
 #[cfg(test)]
 #[path = "sim_redact.rs"]

@@ -18,8 +18,9 @@ use super::{
     Confine, ConfineError, FILTER_FILE, Platform, Reach, SANDBOX_EXEC, SETPRIV, SETSID, netfilter,
     opted_out, supported, supported_with, text,
 };
+use crate::executor::command::Place;
 use crate::executor::rlimit::CommandLimits;
-use crate::executor::run::{Place, RunHooks, run_command};
+use crate::executor::run::{RunHooks, run_command};
 use crate::executor::sim_tree::{Scratch, path_env, scratch, tree_digest};
 use crate::executor::system_tool::{installed, installed_on};
 use crate::executor::{ExecError, Ledger};
@@ -360,7 +361,7 @@ fn sim_confine_each_refusal_gets_its_exact_variant() -> TestResult {
 #[test]
 fn sim_confine_only_one_opts_out() -> TestResult {
     let read = |value: Option<&'static str>| {
-        opted_out(&move |name| {
+        opted_out(Platform::Linux, &move |name| {
             assert_eq!(name, "LARRY_EXEC_OPEN");
             value.map(String::from)
         })
@@ -373,6 +374,37 @@ fn sim_confine_only_one_opts_out() -> TestResult {
             other => return Err(format!("{refused:?}: {other:?}").into()),
         }
     }
+    Ok(())
+}
+
+/// On Windows no value of `LARRY_EXEC_OPEN` opens a task: `1` is refused naming the variable and
+/// the platform, every other value as everywhere, and no wrapper is ever found (larry#962).
+#[test]
+fn sim_confine_windows_has_no_open_task() -> TestResult {
+    for seed in 0..32 {
+        let value = Seeded::from_seed(seed).below(4)?.to_string();
+        let set = value.clone();
+        match opted_out(Platform::Windows, &move |_| Some(set.clone())) {
+            Err(ref cause @ ExecError::OpenRefused { platform }) if value == "1" => {
+                assert_eq!(platform, "windows", "seed {seed}");
+                assert!(cause.to_string().contains("LARRY_EXEC_OPEN=1"), "{cause}");
+            }
+            Err(ExecError::BadOpen { value: refused }) if value != "1" => {
+                assert_eq!(refused, value, "seed {seed}");
+            }
+            other => return Err(format!("seed {seed}: {value}: {other:?}").into()),
+        }
+    }
+    assert!(
+        !opted_out(Platform::Windows, &|_| None)?,
+        "unset is confined"
+    );
+    assert!(matches!(
+        supported_with(Platform::Windows, &|_| true),
+        Err(ConfineError::Unsupported {
+            platform: "windows"
+        })
+    ));
     Ok(())
 }
 

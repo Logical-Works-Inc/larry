@@ -107,7 +107,9 @@ lgwks_ast = { workspace = true, features = ["lang-rust"] }
 lgwks_macros = { workspace = true }
 # The terminal frontend (larry#239, ADR 0045): raw mode, keys, bracketed paste and resize. It was in
 # the tree under AppCUI already, so the direct edge adds no crate; AppCUI and its subtree leave.
-crossterm = { version = "=0.29.0", default-features = false, features = ["events", "bracketed-paste"] }  # gap: Logical-Works-Inc/logicalworks-crates#1067
+# `windows` is the console backend: without it crossterm has none there (larry#962). Only a Windows
+# build compiles its two crates.
+crossterm = { version = "=0.29.0", default-features = false, features = ["events", "bracketed-paste", "windows"] }  # gap: Logical-Works-Inc/logicalworks-crates#1067
 # Display width (UAX #11) for wrapping CJK, emoji and combining marks in the frame; no dependencies.
 unicode-width = "=0.2.3"  # gap: Logical-Works-Inc/logicalworks-crates#1067
 # The code mode sandbox (larry#828, ADR 0232): an interpreter that meters every instruction runs the

@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 use lgwks_macros::Error;
 use lgwks_std::json::{Value, json};
 
-use super::run::clip;
+use super::command::clip;
 use crate::model::{
     MAX_MESSAGES, Message, ModelClient, Request, Role, Tool, ToolCall, WindowRefusal,
 };

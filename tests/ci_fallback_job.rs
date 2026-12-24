@@ -201,6 +201,7 @@ fn every_job_owns_its_cache_and_saves_it_only_from_main() -> Check {
         "shared-key: test-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}",
         "shared-key: governance-${{ github.event.repository.private && 'self-hosted' || 'hosted' }}",
         "shared-key: journey-macos",
+        "shared-key: windows-build",
     ];
     let mut seen = 0;
     for (name, text) in workflows()? {
@@ -219,7 +220,38 @@ fn every_job_owns_its_cache_and_saves_it_only_from_main() -> Check {
     assert_eq!(
         seen,
         own.len(),
-        "each of the five jobs owns its own shared-key: {own:?}"
+        "each of the six jobs owns its own shared-key: {own:?}"
+    );
+    Ok(())
+}
+
+/// Windows is a target (larry#962, ADR 0270). Requirement: every pull request compiles the library
+/// and the binary there with every lint an error, starts the binary, and fails unless a task is
+/// refused by the typed state directory refusal with nothing made. A build alone, a refusal of any
+/// other kind and a task that ran would each read as green otherwise.
+#[test]
+fn the_windows_job_builds_the_binary_and_asks_it_to_refuse() -> Check {
+    let ci = workflow("ci.yml")?;
+    let (_, windows) = ci
+        .split_once("\n  windows-build:\n")
+        .ok_or("the workflow has no windows-build job")?;
+    for line in [
+        "    if: ${{ !github.event.repository.private }}\n    runs-on: windows-latest\n",
+        "    defaults:\n      run:\n        shell: bash\n",
+        "          components: clippy\n",
+        "      - run: cargo clippy --locked --lib --bins -- -D warnings\n",
+        "      - run: cargo build --locked --bin larry\n",
+        "          \"$larry\" help\n",
+        "          if refusal=\"$(LARRY_STATE_DIR=\"$state\" \"$larry\" exec </dev/null 2>&1)\"; then\n",
+        "            exit 1\n          fi\n",
+        "          [[ \"$refusal\" == *\"exec state directory: \"* ]]\n",
+        "          [[ ! -e \"$state\" ]]\n",
+    ] {
+        assert!(windows.contains(line), "windows-build keeps {line:?}");
+    }
+    assert!(
+        !windows.contains("continue-on-error"),
+        "no step of it may fail quietly"
     );
     Ok(())
 }

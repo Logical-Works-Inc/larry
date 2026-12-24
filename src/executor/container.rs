@@ -15,6 +15,8 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 
+use super::confine::Platform;
+
 /// Most bytes of `/proc/self/cgroup` read: one line per hierarchy.
 const CGROUP_BYTES: u64 = 65_536;
 
@@ -48,13 +50,20 @@ impl ContainerProof {
 }
 
 /// What proves, beneath the filesystem root `root` (`/` on the real host), that
-/// this process is in a container; `None` when nothing does.
+/// this process is in a container; `None` when nothing does. Nothing does on Windows: the
+/// markers are Linux's, so there one is a file anybody may have made (larry#962).
 ///
 /// # Errors
 ///
 /// A marker or the cgroup file exists and could not be read. The caller treats
 /// that as no proof.
-pub(crate) fn container_proof(root: &Path) -> io::Result<Option<ContainerProof>> {
+pub(crate) fn container_proof(
+    platform: Platform,
+    root: &Path,
+) -> io::Result<Option<ContainerProof>> {
+    if platform == Platform::Windows {
+        return Ok(None);
+    }
     if marker(&root.join(".dockerenv"))? {
         return Ok(Some(ContainerProof::DockerEnv));
     }

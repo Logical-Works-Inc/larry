@@ -10,15 +10,15 @@ use std::rc::Rc;
 use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::{self, Value, json};
 
+use super::command::{Backoff, Stop};
 use super::fence_control::Slot;
 use super::gate::steps::{Commands, Reach, Spec};
 use super::ledger::runs::WITHDRAWN;
 use super::proof_run::{self, Runner};
-use super::run::{Backoff, Stop};
 use super::seal::{SealedRun, seal_run};
 use super::workspace::Workspace;
 use super::{ExecError, Place, Prepared, Report, RunHooks, Settings, Task, Watch};
-use super::{author, ceiling, confine, digest_hex, island, run_command};
+use super::{Platform, author, ceiling, confine, digest_hex, island, run_command};
 use crate::contracts::authority::Scope;
 use crate::runtime::error::RuntimeError;
 
@@ -106,6 +106,7 @@ pub(super) struct Stage<'env> {
 /// deadline spent before the clone refuses typed. It runs at most once, inside the owner's bound
 /// reach of the task's own effect.
 pub(super) fn prepare_task<'env>(
+    platform: Platform,
     run: TaskRun<'env>,
     clock: &'env Clock,
 ) -> Result<Stage<'env>, ExecError> {
@@ -128,8 +129,10 @@ pub(super) fn prepare_task<'env>(
     let network = !confined || task.network();
     // A host that cannot confine refuses the task here, before the route, the clone or a
     // command, with the typed refusal a terminal session already uses (larry#243).
-    if confined {
-        confine::supported(confine::Platform::host()).map_err(ExecError::Confine)?;
+    // Windows has no open task either: `opted_out` refuses the setting, and this refuses the task
+    // whatever the settings say (larry#962).
+    if confined || platform == Platform::Windows {
+        confine::supported(platform).map_err(ExecError::Confine)?;
     }
     // The repo's floor is read before anything runs: a store that cannot answer runs nothing.
     let floor = match ledger.proof_floor(&prepared.tenant_text, repository)? {
@@ -598,7 +601,7 @@ fn confinement(
     network: bool,
 ) -> Result<Option<confine::Confine>, ExecError> {
     confined
-        .then(|| island::confine_over(confine::Platform::host(), settings, workspace, network))
+        .then(|| island::confine_over(Platform::host(), settings, workspace, network))
         .transpose()
 }
 

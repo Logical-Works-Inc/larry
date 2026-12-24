@@ -12,10 +12,8 @@ use lgwks_runtime::kernel::clock::Clock;
 use super::hold::{held_child, identified, release};
 use super::{CANCEL_POLL, abandon, await_group_gone, killed_status, settle_group, spawn_failure};
 use crate::executor::ExecError;
-use crate::executor::clones::{Owner, Record};
-
-/// Asked whether a child may go on; its first refusal ends the child.
-pub(in crate::executor) type Stop<'a> = &'a dyn Fn() -> Result<(), ExecError>;
+use crate::executor::clones::Record;
+use crate::executor::command::{Owner, Stop};
 
 /// Runs `command`, with the environment it names alone and no stream, to its exit status, asking
 /// `stop` before it starts and at most [`CANCEL_POLL`] apart while it runs. The first refusal

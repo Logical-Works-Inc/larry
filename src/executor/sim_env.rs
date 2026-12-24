@@ -13,7 +13,7 @@ use std::path::Path;
 
 use lgwks_std::seeded::Seeded;
 
-use super::{ExecError, Settings, snapshot};
+use super::{ExecError, Platform, Settings, home_of, reader, snapshot};
 use crate::sim_error::SimError;
 
 /// What every test here returns.
@@ -63,7 +63,7 @@ fn snapshot_trace(seed: u64) -> Result<String, SimError> {
         (OsString::from(READ_NAME), OsString::from_vec(value.clone())),
         (OsString::from(OTHER_NAME), OsString::from_vec(other)),
     ];
-    match (std::str::from_utf8(&value), snapshot(vars)) {
+    match (std::str::from_utf8(&value), snapshot(Platform::Linux, vars)) {
         (Ok(text), Ok(table)) => {
             assert_eq!(
                 table.get(READ_NAME).map(String::as_str),
@@ -110,7 +110,7 @@ fn sim_env_setting_unset_valid_and_non_unicode_get_their_answers() -> TestResult
         let second = trace_hash(&snapshot_trace(seed)?);
         assert_eq!(first, second, "seed {seed}: one seed gives one trace hash");
     }
-    let unset = snapshot(Vec::new())?;
+    let unset = snapshot(Platform::Linux, Vec::new())?;
     assert!(unset.is_empty(), "an empty environment is an empty table");
     Ok(())
 }
@@ -121,7 +121,10 @@ fn sim_env_setting_unset_valid_and_non_unicode_get_their_answers() -> TestResult
 fn sim_a_non_unicode_name_is_refused_not_skipped() {
     let mut name = b"LARRY_".to_vec();
     name.push(0xFF);
-    let outcome = snapshot(vec![(OsString::from_vec(name), OsString::from("1"))]);
+    let outcome = snapshot(
+        Platform::Linux,
+        vec![(OsString::from_vec(name), OsString::from("1"))],
+    );
     assert!(
         matches!(outcome, Err(ExecError::NotUnicode { .. })),
         "a variable of bytes under Larry's prefix is refused: {outcome:?}"
@@ -175,4 +178,102 @@ fn settings_with(state: &Path, path: Option<String>) -> Result<Settings, ExecErr
         "LARRY_JOURNAL_KEY_FILE" => Some(key.clone()),
         _ => None,
     })
+}
+
+/// `name` with each ASCII letter in a drawn case.
+fn respelled(stream: &mut Seeded, name: &str) -> Result<String, SimError> {
+    let mut text = String::with_capacity(name.len());
+    for letter in name.chars() {
+        text.push(if stream.below(2)? == 0 {
+            letter.to_ascii_lowercase()
+        } else {
+            letter.to_ascii_uppercase()
+        });
+    }
+    Ok(text)
+}
+
+/// The names below, one of each kind Larry reads.
+const KINDS: [&str; 5] = [
+    "PATH",
+    "USERPROFILE",
+    "LARRY_STATE_DIR",
+    "https_proxy",
+    "HOME",
+];
+
+/// On Windows a variable is found whatever the case it was set or asked in, and one set in two
+/// cases is refused by name, never answered from either; elsewhere case is part of the name
+/// (larry#962).
+#[test]
+fn sim_env_names_fold_on_windows_alone() -> TestResult {
+    for seed in 0..SEEDS {
+        let mut stream = Seeded::from_seed(seed.wrapping_add(7 << 40));
+        let name = *KINDS
+            .get(stream.index(KINDS.len())?)
+            .ok_or(SimError::Missing("a name"))?;
+        let (set, asked) = (respelled(&mut stream, name)?, respelled(&mut stream, name)?);
+        let var = |spelled: &str, value: &str| (OsString::from(spelled), OsString::from(value));
+        let table = snapshot(
+            Platform::Windows,
+            vec![var(&set, "one"), var("Editor", "x")],
+        )?;
+        assert_eq!(table.len(), 1, "seed {seed}: only what Larry reads");
+        assert_eq!(
+            reader(Platform::Windows, table)(&asked).as_deref(),
+            Some("one"),
+            "seed {seed}: {set} asked as {asked}"
+        );
+        let twice = || {
+            vec![
+                var(&name.to_ascii_uppercase(), "one"),
+                var(&name.to_ascii_lowercase(), "two"),
+            ]
+        };
+        match snapshot(Platform::Windows, twice()) {
+            Err(ExecError::SameVariable { name: refused }) => {
+                assert_eq!(refused, name.to_ascii_lowercase(), "seed {seed}");
+            }
+            other => {
+                return Err(SimError::Io(std::io::Error::other(format!(
+                    "seed {seed}: {other:?}"
+                ))));
+            }
+        }
+        let apart = snapshot(Platform::Linux, twice())?;
+        assert_eq!(
+            reader(Platform::Linux, apart)(name).as_deref(),
+            Some(if name == "https_proxy" { "two" } else { "one" }),
+            "seed {seed}: two names off Windows"
+        );
+    }
+    Ok(())
+}
+
+/// The home is `HOME`, else `USERPROFILE`; an empty one names none (larry#962).
+#[test]
+fn sim_env_home_is_the_first_variable_with_a_value() -> TestResult {
+    for seed in 0..SEEDS {
+        let mut stream = Seeded::from_seed(seed.wrapping_add(9 << 40));
+        let mut drawn = |value: &str| -> Result<Option<String>, SimError> {
+            Ok(match stream.below(3)? {
+                0 => None,
+                1 => Some(String::new()),
+                _ => Some(value.to_owned()),
+            })
+        };
+        let (home, profile) = (drawn("/h")?, drawn("C:\\p")?);
+        let found = home_of(&|name| match name {
+            "HOME" => home.clone(),
+            "USERPROFILE" => profile.clone(),
+            _ => Some(String::from("another variable")),
+        });
+        let filled = |value: &Option<String>| value.clone().filter(|text| !text.is_empty());
+        let want = match filled(&home) {
+            Some(home) => Some(home),
+            None => filled(&profile),
+        };
+        assert_eq!(found, want, "seed {seed}: {home:?} {profile:?}");
+    }
+    Ok(())
 }

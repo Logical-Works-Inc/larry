@@ -14,7 +14,7 @@ use lgwks_std::seeded::Seeded;
 use super::{
     ExportError, NOTE_BYTES, PUBLISH_TRIES, block, create, file_name, markdown, recap, store,
 };
-use crate::executor::{ExecError, sim_tree};
+use crate::executor::{ExecError, Platform, sim_tree};
 use crate::sim_error::SimError;
 use crate::tui::app::{App, Effect, Input, Key};
 use crate::tui::cells::{Entry, Header};
@@ -64,6 +64,7 @@ fn ran(passed: bool) -> Entry {
 fn kind<T>(outcome: &Result<T, ExportError>) -> &'static str {
     match *outcome {
         Ok(_) => "written",
+        Err(ExportError::Unsupported(_)) => "unsupported",
         Err(ExportError::Outside(_)) => "outside",
         Err(ExportError::Git(_)) => "git",
         Err(ExportError::Exists(_)) => "exists",
@@ -327,7 +328,14 @@ fn sim_export_holds_its_bound_and_counts_what_it_left_out() -> Outcome {
             .push(Entry::Said(format!("entry {at:03} {}", "x".repeat(65_536))));
     }
     let folder = sim_tree::scratch("tui-export-bound")?;
-    let said = super::export(&folder, "", "session", "mock-model", &kept)?;
+    let said = super::export(
+        Platform::host(),
+        &folder,
+        "",
+        "session",
+        "mock-model",
+        &kept,
+    )?;
     let text = fs::read_to_string(folder.join("session.md"))?;
     let (_, held, left_out) = markdown("name: x", &kept);
     assert_eq!(held.saturating_add(left_out), 100);
@@ -638,5 +646,28 @@ fn sim_export_through_the_driver_needs_no_row() -> Outcome {
         ))
     );
     assert_eq!(fs::read_to_string(folder.join("session.md"))?, text);
+    Ok(())
+}
+
+/// On Windows an export is refused by name, whatever the target, and the folder keeps every byte:
+/// no file, no part file and no sweep (larry#962).
+#[test]
+fn sim_export_is_refused_on_windows() -> Outcome {
+    let folder = sim_tree::scratch("tui-export-windows")?;
+    let left = folder.join(".larry-export-left.part");
+    fs::write(&left, "left")?;
+    for seed in 0..16 {
+        let mut rng = Seeded::from_seed(seed);
+        let target = match rng.below(3)? {
+            0 => String::new(),
+            1 => format!("notes-{}.md", rng.below(100)?),
+            _ => String::from("../above.md"),
+        };
+        let kept = holding(vec![ran(true)]);
+        let refused = super::export(Platform::Windows, &folder, &target, "s", "m", &kept);
+        assert_eq!(kind(&refused), "unsupported", "seed {seed}: {target}");
+        let names = fs::read_dir(&*folder)?.count();
+        assert!(names == 1 && left.exists(), "seed {seed}: nothing changed");
+    }
     Ok(())
 }

@@ -354,24 +354,30 @@ impl Signals {
     }
 }
 
-/// Ctrl-C, the one stop signal outside unix. A reload needs SIGHUP, so off unix a
-/// revoke takes effect at the next start.
-#[cfg(not(unix))]
+/// Ctrl-C, the one stop signal Windows sends. A reload needs SIGHUP, so there a revoke takes
+/// effect at the next start.
+#[cfg(windows)]
 #[derive(Debug)]
-pub struct Signals;
+#[non_exhaustive]
+pub struct Signals {
+    /// The console's Ctrl-C.
+    interrupt: lgwks_runtime::rt::signal::windows::CtrlC,
+}
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 impl Signals {
-    /// Nothing to register ahead: Ctrl-C is watched once waiting starts.
+    /// Register the handler on the process driver.
     fn register() -> Result<Self, ServeError> {
-        Ok(Self)
+        Ok(Self {
+            interrupt: lgwks_runtime::rt::signal::windows::ctrl_c().map_err(ServeError::Signal)?,
+        })
     }
 
     /// Wait for Ctrl-C, or for `done` once the edge stopped by itself.
-    fn wait(self, done: &CancellationToken, _on_reload: impl FnMut()) {
+    fn wait(mut self, done: &CancellationToken, _on_reload: impl FnMut()) {
         lgwks_runtime::rt::runtime::block_on(async move {
             lgwks_runtime::rt::select! {
-                _ = lgwks_runtime::rt::signal::ctrl_c() => {}
+                _ = self.interrupt.recv() => {}
                 () = done.cancelled() => {}
             }
         });

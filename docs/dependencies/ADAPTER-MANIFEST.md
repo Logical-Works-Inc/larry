@@ -37,7 +37,7 @@ sources: [/specification.md, /research-ledger.md, /docs/dependencies/README.md, 
 | Code reading, diffs | `lgwks_ast`, whose checked parse now judges the temp-path rule (ADR 0058) | `syn`: the estate has one reader |
 | Prompt-injection screen (larry#37) | `lgwks_deps` `llm-guard` | a classifier of our own first |
 | Rerank port (larry#53) | `lgwks_deps` `ml-candle`, `ml-tokenizers` | Python reranker: banned |
-| Terminal UI (larry#239, ADR 0045) | Larry's own cell frame on `crossterm` =0.29.0 and `unicode-width` =0.2.3, gap crates#1067 | AppCUI: bold lost its colour, 82 crates; cursive, iocraft, ratatui: see ADR 0045 |
+| Terminal UI (larry#239, ADR 0045) | Larry's own cell frame on `crossterm` =0.29.0 (`windows` for its console backend, compiled there alone, larry#962) and `unicode-width` =0.2.3, gap crates#1067 | AppCUI: bold lost its colour, 82 crates; cursive, iocraft, ratatui: see ADR 0045 |
 | HTTP routes, body, tenant bounds, TLS (larry#88, #505) | `lgwks_runtime::app` (axum via `lgwks_deps`), ADR 0021; TLS is `App::serve_tls` (`lgwks_runtime` `tls`, crates#1042, ADR 0107), replacing Larry's front and `rustls` (larry#930, ADR 0264) | Loco: +135 crates at defaults off (1.3.1), a second edge; a TLS proxy leaves the bearer key clear |
 | Human sign-in, password hashing, magic links | **planned (#89)**: Loco `auth` | estate owns none yet |
 | Approval mail, out-of-band checks (larry#41) | **planned (#91)**: Loco mailers (lettre) | estate owns none yet |

@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use lgwks_macros::Error;
 
+use super::command::{SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip};
 use super::digest_hex;
-use super::run::{SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip};
 
 /// Most bytes of output one session keeps: 32 whole captures of a 1 MiB stream.
 pub(super) const STORE_BYTES: usize = 64 << 20;

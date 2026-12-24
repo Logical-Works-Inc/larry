@@ -164,3 +164,42 @@ jobs:
       # captured, so they run again uncaptured for the log (same build).
       - name: Print the journey probes
         run: cargo test --locked -p lgwks_larry --test it -- --nocapture --test-threads 1 e2e_journey::tui_journey_probe
+
+  # Windows is a target (larry#962, ADR 0270): the library and the binary build
+  # there, and a task is refused. No test runs there yet, because no command
+  # does. Hosted only, like every lane a public repository starts (larry#116).
+  windows-build:
+    # windows-specific: the only runner that compiles the cfg(windows) code with the MSVC target and starts the binary there.
+    name: build and refuse (windows-latest)
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: windows-build
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked --lib --bins -- -D warnings
+      - run: cargo build --locked --bin larry
+      # Starts the binary, then asks it for a task: the refusal is the typed one,
+      # and the state directory it names is never made.
+      - name: Smoke the binary
+        run: |
+          larry=target/debug/larry.exe
+          state="$RUNNER_TEMP/larry-state"
+          "$larry" help
+          if refusal="$(LARRY_STATE_DIR="$state" "$larry" exec </dev/null 2>&1)"; then
+            echo "larry exec did not refuse: $refusal"
+            exit 1
+          fi
+          echo "$refusal"
+          [[ "$refusal" == *"exec state directory: "* ]]
+          [[ ! -e "$state" ]]

@@ -88,8 +88,8 @@ evidence. No background policy writer, model-backed hook or daemon exists or is 
 ## CI and platform enforcement
 
 The three workflows (`ci`, `governance`, `sim`) pick their runner from the repository's visibility
-(larry#116): `ubuntu-latest` now that it is public, never self-hosted on a public repository; read-only
-permissions and finite timeouts. `main` has no branch protection; the organization ruleset
+(larry#116): `ubuntu-latest` now that it is public, with one job each on `macos-latest` (ADR 0048) and
+`windows-latest` (ADR 0270), never self-hosted on a public repository; read-only permissions and finite timeouts. `main` has no branch protection; the organization ruleset
 `protect-default-branch` (active, no bypass) refuses only a force push and a deletion of it (read
 2026-11-09). It requires no check or review, and CODEOWNERS routes review but enforces nothing, so the
 merge gate is the green CI run plus the guard. Re-read protection before each delivery and

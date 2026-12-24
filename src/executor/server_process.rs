@@ -3,10 +3,7 @@
 //! command's, and killed with that group once it has been heard.
 
 use std::io;
-// The parent module refuses to build off Unix: a server needs its own process group.
-#[cfg(unix)]
 use std::os::fd::OwnedFd;
-#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{ChildStdin, Stdio};

@@ -37,6 +37,7 @@ use lgwks_runtime::kernel::clock::Clock;
 
 use super::ExecError;
 use super::Ledger;
+use super::Platform;
 use super::Report;
 use super::Settings;
 use super::Task;
@@ -236,9 +237,23 @@ pub(super) fn policy(read: &impl Fn(&str) -> Option<String>) -> Result<BTreeSet<
 ///
 /// # Errors
 ///
-/// [`ExecError::BadPolicy`] for a name that is no scope, and
-/// [`ExecError::PolicyRefuses`] when the policy lacks `net.egress`.
+/// [`ExecError::ModelRefused`] on Windows, [`ExecError::BadPolicy`] for a name that is no scope,
+/// and [`ExecError::PolicyRefuses`] when the policy lacks `net.egress`.
 pub fn admit_egress(read: &impl Fn(&str) -> Option<String>) -> Result<(), ExecError> {
+    admit_egress_on(Platform::host(), read)
+}
+
+/// [`admit_egress`] on `platform`. Windows sends nothing: `larry model` opens no store, so no
+/// refused state directory stops it as one stops every other model call there (larry#962).
+fn admit_egress_on(
+    platform: Platform,
+    read: &impl Fn(&str) -> Option<String>,
+) -> Result<(), ExecError> {
+    if platform == Platform::Windows {
+        return Err(ExecError::ModelRefused {
+            platform: platform.name(),
+        });
+    }
     if policy(read)?.contains(&Scope::NetworkEgress) {
         return Ok(());
     }
@@ -703,7 +718,10 @@ mod tests {
 
     use crate::contracts::authority::Scope;
 
-    use super::{SERVED_TENANTS, default_policy, policy_revision, task_settings, with_expiry};
+    use super::{
+        ExecError, Platform, SERVED_TENANTS, admit_egress_on, default_policy, policy_revision,
+        task_settings, with_expiry,
+    };
 
     /// The executor's lease and the runtime's tick are one timeline: the live
     /// clock the executor passes reads after 2023, not 1970, and the validity
@@ -774,5 +792,28 @@ mod tests {
             policy_revision(&default_policy()),
             policy_revision(&widened)
         );
+    }
+
+    /// `larry model` sends nothing on Windows, whatever the policy says or fails to say
+    /// (larry#962).
+    #[test]
+    fn sim_no_policy_sends_a_prompt_from_windows() {
+        for policy in [None, Some("net.egress"), Some(""), Some("no such scope")] {
+            let read = |_: &str| policy.map(String::from);
+            assert!(
+                matches!(
+                    admit_egress_on(Platform::Windows, &read),
+                    Err(ExecError::ModelRefused {
+                        platform: "windows"
+                    })
+                ),
+                "{policy:?}"
+            );
+            assert_eq!(
+                admit_egress_on(Platform::Linux, &read).is_ok(),
+                matches!(policy, None | Some("net.egress")),
+                "{policy:?} off Windows"
+            );
+        }
     }
 }

@@ -10,8 +10,9 @@ use std::process::{Command, Output, Stdio};
 use lgwks_std::seeded::Seeded;
 
 use super::{held_child, release};
+use crate::executor::command::Place;
 use crate::executor::rlimit::{CommandLimits, Which};
-use crate::executor::run::{Place, command_for};
+use crate::executor::run::command_for;
 use crate::executor::sim_tree::{path_env, scratch};
 
 /// What every simulation returns.

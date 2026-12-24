@@ -52,7 +52,7 @@ use crossterm::terminal;
 use lgwks_macros::Error;
 use lgwks_runtime::rt::sync::CancellationToken;
 
-use crate::executor::{ExecError, Isolation, Settings, process_env, workspace_view};
+use crate::executor::{ExecError, Isolation, Settings, home_of, process_env, workspace_view};
 use app::{App, Effect, Input, Key};
 use buffer::{Frame, render};
 use cells::{Entry, Header};
@@ -279,7 +279,7 @@ pub fn run() -> Result<(), TuiError> {
     // A refused environment is the settings' error, shown in the welcome box.
     let (settings, home) = match process_env() {
         Ok(read) => {
-            let home = read("HOME");
+            let home = home_of(&read);
             (Settings::from_env(read), home)
         }
         Err(cause) => (Err(cause), None),
@@ -324,8 +324,11 @@ pub fn run() -> Result<(), TuiError> {
     // The real stdin is back before `leave`, whose mode change acts on it. An ended input is
     // named ahead of whatever the closed terminal then refused.
     let ended = watched.and_then(|watched| match watched.restore() {
+        #[cfg(unix)]
         Ok(Stop::InputEnded) => Err(TuiError::InputEnded),
-        Ok(Stop::Signal | Stop::Done) => Ok(()),
+        #[cfg(unix)]
+        Ok(Stop::Signal) => Ok(()),
+        Ok(Stop::Done) => Ok(()),
         Err(cause) => Err(TuiError::Terminal(cause)),
     });
     // Every return reaps the session here, so its panic is reported, never dropped (larry#412).

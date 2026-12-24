@@ -63,6 +63,7 @@ pub(crate) fn prepare(settings: &Settings) -> Result<Prepared, ExecError> {
     let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
     let state = settings.state_dir.as_path();
     ledger.reap(&clock, |task| Ok(recovery::run_held(state, task)))?;
+    #[cfg(unix)]
     super::clones::reap(&clock, state, |task| recovery::run_held(state, task))?;
     // A patch a dead run left half written is given back before anything new
     // reads or runs in its folder (larry#640).
