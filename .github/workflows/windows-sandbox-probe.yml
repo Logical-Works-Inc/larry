@@ -1,0 +1,86 @@
+name: Windows sandbox probe
+# Measures the process security environment built into Windows 11 with real tools
+# (larry#1068, ADR 0272). It gates nothing and starts only by hand, from the Actions page: no push,
+# pull request or schedule runs it. The questions, their evidence and what each status means are in
+# .github/scripts/windows-sandbox-probe.ps1.
+#
+# microsoft/mxc's wxc-exec.exe is a test tool here and ships in nothing. Its release build sends
+# Microsoft up to four types of Required event for each launch (start, end, error, process exit),
+# over 200 launches a run, through Windows' own diagnostic data. No setting turns them off (mxc
+# docs/telemetry.md), so it runs only here.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    # windows-specific: the sandbox under test is a Windows API and has no counterpart elsewhere.
+    # windows-latest is Windows Server 2025 and lacks it: the first run measured that and the leg went.
+    name: probe (windows-11-arm)
+    if: ${{ !github.event.repository.private }}
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # Microsoft's npm package of the same release carries the x64 and ARM64 executors. The hash
+      # is of the whole archive, and nothing in it is unpacked or run before the hash matches.
+      - name: Download the pinned test tool
+        id: tool
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          URL: https://registry.npmjs.org/@microsoft/mxc-sdk/-/mxc-sdk-1.3.0.tgz
+          SHA256: 870330d01db201fc87e3c131e40854238ad06eff2e39e7c0a5c4bba63ebc9402
+          ARCH: arm64
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'mxc-sdk.tgz'
+          $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+          $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+          & $curl -q --proto '=https' --fail --silent --show-error --retry 3 --output $archive $env:URL
+          if ($LASTEXITCODE -ne 0) { throw "the download of $env:URL failed: curl exit $LASTEXITCODE" }
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($hash -ne $env:SHA256) {
+            Remove-Item -LiteralPath $archive
+            throw "the archive is not the pinned one: SHA-256 $hash, wanted $env:SHA256"
+          }
+          $member = "package/bin/$env:ARCH/wxc-exec.exe"
+          & $tar -xzf $archive -C $env:RUNNER_TEMP $member
+          if ($LASTEXITCODE -ne 0) { throw "tar found no $member" }
+          "wxc=$(Join-Path $env:RUNNER_TEMP $member)" >> $env:GITHUB_OUTPUT
+      # With no tool the host rows still report, and the others say NOT RUN and why.
+      - name: Measure and print the table
+        id: probe
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 16
+        env:
+          WXC: ${{ steps.tool.outputs.wxc }}
+        run: |
+          & ./.github/scripts/windows-sandbox-probe.ps1 -Wxc $env:WXC -OutDir (Join-Path $env:RUNNER_TEMP 'sandbox-probe')
+          exit $LASTEXITCODE
+      - name: Keep the requests, logs and refused accesses
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sandbox-probe-arm64
+          path: ${{ runner.temp }}/sandbox-probe
+          overwrite: true
+          retention-days: 7
+      # A FAILS row is an answer; a row that could not tell is not, so the job is then red.
+      - name: Say whether every question was answered
+        if: ${{ !cancelled() && (steps.tool.outcome != 'success' || steps.probe.outcome != 'success') }}
+        run: |
+          Write-Host '::error::at least one row is NOT RUN: its evidence in the table says why'
+          exit 1

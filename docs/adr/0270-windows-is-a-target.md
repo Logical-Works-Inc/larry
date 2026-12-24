@@ -56,7 +56,7 @@ work can be written, checked or kept from rotting.
   a task is refused; the rest of the Windows code is compiled and not run.
 - `crossterm` takes its `windows` feature, two crates that only a Windows build compiles.
 - Larry's own confinement, process group and owner-only state on Windows each need their own
-  decision before a refusal here is lifted (larry#1068).
+  decision before a refusal here is lifted (larry#1068). The confinement's is ADR 0272.
 
 ## Rejected
 
