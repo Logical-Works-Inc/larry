@@ -34,7 +34,7 @@ logicalworks-crates#1075: a std-spawn confinement wrapper, `SandboxProfile::allo
   `<state>/ws/<task_id>`, listed with `git ls-files` (tracked plus untracked, ignores applied) and
   copied file by file, links kept as links, then one baseline commit. A folder that is not a
   repository is walked only when no `.git` exists in any ancestor. A repository git cannot read is
-  refused, never walked. Bounds: 20,000 files, 256 MiB, 8 MiB of listing, 64 directory levels; past one,
+  refused, never walked. An entry whose name can open `.git` is left out and told (ADR 0271). Bounds: 20,000 files, 256 MiB, 8 MiB of listing, 64 directory levels; past one,
   `ExecError::SnapshotTooLarge` names it and the copy is removed.
 - Each approved command runs behind the kernel: `sandbox-exec -p` on macOS with a profile that denies
   `file-write*` outside the copy and its scratch directory, `setpriv --landlock-access` rules on Linux.

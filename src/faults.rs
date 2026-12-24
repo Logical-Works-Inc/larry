@@ -74,6 +74,17 @@ pub(crate) enum Fault {
         /// The link.
         entry: PathBuf,
     },
+    /// The copy of a folder left out entries whose names can open `.git` on some file system
+    /// (larry#1071).
+    #[error(
+        "left out of the copy, since the name can open .git on some file systems: {entry:?} ({entries} in all)"
+    )]
+    Withheld {
+        /// The first entry left out.
+        entry: PathBuf,
+        /// How many were.
+        entries: usize,
+    },
     /// An MCP reply could not be encoded, so the fallback reply went instead.
     #[error("a reply could not be encoded: {refused}")]
     ReplyUnencodable {
@@ -132,6 +143,9 @@ impl Fault {
             #[cfg(unix)]
             Self::LinkKept { ref entry } => {
                 json!({ "workspace": "link", "entry": shown(entry) })
+            }
+            Self::Withheld { ref entry, entries } => {
+                json!({ "workspace": "withheld", "entry": shown(entry), "entries": entries })
             }
             Self::ReplyUnencodable { ref refused } => {
                 json!({ "mcp": "reply_unencodable", "refused": refused })

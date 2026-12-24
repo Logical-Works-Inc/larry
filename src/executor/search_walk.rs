@@ -4,7 +4,8 @@
 //! Every directory is opened through the held descriptor of its parent
 //! (`fs::capability::Dir`, `openat` with `O_NOFOLLOW`), so a symlink is counted and
 //! never followed (CWE-59), and a directory swapped for a link mid-walk is refused
-//! by the kernel rather than entered. `.git` is never entered, in any case. The
+//! by the kernel rather than entered. `.git` is never entered, in any case, nor is another
+//! name that can open it, which is counted (larry#1071). The
 //! root's `.git/info/exclude` and every `.gitignore` from the root down to each
 //! directory are honoured, last rule winning, as git reads them: escapes, character
 //! classes with their POSIX names, `**` and `X/**`. A rule only holds beneath its
@@ -24,6 +25,7 @@ use lgwks_std::fs::capability::{Dir, FileKind, ListLimits, OpenFlags};
 use lgwks_std::glob::GlobPattern;
 
 use super::author::is_writable_path;
+use super::dotgit::reaches_git;
 
 /// Most directory entries one walk lists, across every directory.
 pub(crate) const MAX_ENTRIES: usize = 50_000;
@@ -89,6 +91,9 @@ pub(crate) struct Walked {
     /// Entries whose names are not UTF-8, or that vanished between the listing and
     /// the look at them.
     pub(crate) unaddressable: usize,
+    /// Entries passed over because their names can open `.git` on some file system, though they
+    /// are not spelled `.git` (larry#1071).
+    pub(crate) disguised: usize,
     /// Ignore rules not honoured: malformed, too long, past a bound in force, or in
     /// the part of an ignore file past [`MAX_IGNORE_BYTES`] (one for each such file).
     pub(crate) unheeded: usize,
@@ -655,6 +660,10 @@ fn walk_from(
                 return;
             }
             if name.eq_ignore_ascii_case(".git") {
+                continue;
+            }
+            if reaches_git(name) {
+                walked.disguised = walked.disguised.saturating_add(1);
                 continue;
             }
             let path = joined(&next.relative, name);

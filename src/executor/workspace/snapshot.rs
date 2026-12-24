@@ -5,7 +5,8 @@
 //! A git folder is listed by `git ls-files --cached --others --exclude-standard`, so
 //! the copy is the working state (uncommitted edits, untracked files, files deleted
 //! on disk) without the ignored build output; any other folder is walked. A symlink
-//! is copied as a symlink and never followed, a `.git` entry is never copied, and
+//! is copied as a symlink and never followed, a `.git` entry is never copied, an entry
+//! under another name that can open `.git` is left out and told (larry#1071), and
 //! every listed path is checked to stay beneath the folder. The copy is bounded by
 //! files, bytes, directory depth and listing size, and a folder past a bound is
 //! refused with [`ExecError::SnapshotTooLarge`] while the half-built workspace is
@@ -26,6 +27,7 @@ use super::{CHANGE_FILE, Diff, ExecError, Git, Workspace, flag, spawn_error};
 use crate::executor::AuthorFault;
 use crate::executor::author::checked_target;
 use crate::executor::command::clip;
+use crate::executor::dotgit::reaches_git;
 use crate::executor::private_tree;
 
 /// Most entries (files and links) one snapshot copies.
@@ -61,6 +63,13 @@ const BASE_CONFIG: [&str; 5] = [
     "commit.gpgsign=false",
     "maintenance.auto=false",
     "gc.auto=0",
+];
+
+/// The settings of every git call inside the person's folder, as [`guarded`] puts them.
+const GUARDS: [&str; 3] = [
+    "core.fsmonitor=false",
+    "core.protectHFS=true",
+    "core.protectNTFS=true",
 ];
 
 /// The bounds of one snapshot.
@@ -115,10 +124,14 @@ pub(crate) enum ApplyFault {
 }
 
 /// `arguments` behind the overrides every git call inside the person's folder takes: that
-/// folder's own config never names a program git runs (`core.fsmonitor`), and the system
-/// config is not read (`Git::command`). The folder is untrusted input to Larry.
+/// folder's own config never names a program git runs (`core.fsmonitor`), a name that can open
+/// `.git` on some file system is refused whatever that config and this platform say (larry#1071),
+/// and the system config is not read (`Git::command`). The folder is untrusted input to Larry.
 fn guarded<'a>(arguments: &[&'a OsStr]) -> Vec<&'a OsStr> {
-    let mut full = vec![OsStr::new("-c"), OsStr::new("core.fsmonitor=false")];
+    let mut full: Vec<&OsStr> = GUARDS
+        .into_iter()
+        .flat_map(|setting| [OsStr::new("-c"), OsStr::new(setting)])
+        .collect();
     full.extend_from_slice(arguments);
     full
 }
@@ -171,9 +184,50 @@ const SEEN: [&str; 3] = ["--cached", "--others", "--exclude-standard"];
 /// The `ls-files` flags that name the files git tracks.
 const TRACKED: [&str; 1] = ["--cached"];
 
+/// Every entry of the folder `origin` a copy may hold, relative and sorted, and apart from them
+/// the entries whose names can open `.git` on some file system: a copy of one could land in the
+/// workspace's `.git`, and a change to one in the person's, so neither is made (larry#1071).
+fn listing(
+    git: &Git<'_>,
+    origin: &Path,
+    limits: Limits,
+    which: &[&str],
+) -> Result<Listed, ExecError> {
+    let mut withheld = Vec::new();
+    let mut entries = found(git, origin, limits, which)?;
+    entries.retain(|path| match git_entry(path) {
+        Some(entry) => {
+            withheld.push(entry);
+            false
+        }
+        None => true,
+    });
+    withheld.dedup();
+    Ok(Listed { entries, withheld })
+}
+
+/// What [`listing`] found.
+struct Listed {
+    /// The entries to copy, relative and sorted.
+    entries: Vec<PathBuf>,
+    /// The entries left out, each once: the path as far as the name that can open `.git`.
+    withheld: Vec<PathBuf>,
+}
+
+/// `path` as far as its first name that can open `.git`, `None` when none can.
+fn git_entry(path: &Path) -> Option<PathBuf> {
+    let mut entry = PathBuf::new();
+    path.components()
+        .any(|part| {
+            entry.push(part);
+            reaches_git(part.as_os_str())
+        })
+        .then_some(entry)
+}
+
 /// Every entry of the folder `origin`, relative and sorted: git's listing of `which` when
 /// `origin` is a git work tree, else a walk.
-fn listing(
+fn found(
     git: &Git<'_>,
     origin: &Path,
     limits: Limits,
@@ -255,8 +309,9 @@ fn listing(
 }
 
 /// Every file and symlink beneath `origin`, relative and sorted, no `.git` entry and no
-/// link followed. Directories are visited from an explicit stack, so depth is a number
-/// and not recursion.
+/// link followed. An entry under another name that can open `.git` is named and never entered,
+/// for [`listing`] to leave out. Directories are visited from an explicit stack, so depth is
+/// a number and not recursion.
 fn walk(origin: &Path, limits: Limits) -> Result<Vec<PathBuf>, ExecError> {
     let mut found: Vec<PathBuf> = Vec::new();
     let mut pending: Vec<(PathBuf, usize)> = vec![(PathBuf::new(), 0)];
@@ -276,7 +331,9 @@ fn walk(origin: &Path, limits: Limits) -> Result<Vec<PathBuf>, ExecError> {
                 continue;
             }
             let path = relative.join(&name);
-            if kind.is_dir() {
+            if reaches_git(&name) {
+                found.push(path);
+            } else if kind.is_dir() {
                 let next = depth.saturating_add(1);
                 if next > limits.depth {
                     return Err(too_many("directory levels", limits.depth));
@@ -316,10 +373,10 @@ fn copies_as_entry(kind: std::fs::FileType) -> bool {
 }
 
 /// Whether `relative` stays beneath the folder it is joined to: only named components,
-/// none of them a `.git`.
+/// none of them one that can open `.git`.
 fn stays_beneath(relative: &Path) -> bool {
     relative.components().all(|part| match part {
-        Component::Normal(name) => !name.eq_ignore_ascii_case(".git"),
+        Component::Normal(name) => !reaches_git(name),
         Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {
             false
         }
@@ -489,7 +546,8 @@ impl Workspace {
         let root = private_tree(state, &["ws", task_id]).map_err(ExecError::Workspace)?;
         std::fs::create_dir_all(root.join("tmp")).map_err(ExecError::Workspace)?;
         // Built before any git call: a refused folder still leaves a directory to remove.
-        let workspace = Workspace {
+        let mut workspace = Workspace {
+            withheld: Vec::new(),
             tree: root.join("tree"),
             git_dir: root.join("git"),
             root,
@@ -508,7 +566,8 @@ impl Workspace {
             ],
         )?;
         super::require(init, "init")?;
-        let entries = listing(&workspace.git(), origin, limits, &SEEN)?;
+        let Listed { entries, withheld } = listing(&workspace.git(), origin, limits, &SEEN)?;
+        workspace.withheld = withheld;
         let copied = copy_entries(origin, &workspace.tree, &entries, limits)?;
         super::require(
             workspace.bound(&[OsStr::new("add"), OsStr::new("-A")])?,
@@ -532,12 +591,12 @@ impl Workspace {
 
     /// The files of the folder `origin` a person sees: those the snapshot lists.
     pub(crate) fn seen(&self, origin: &Path) -> Result<Vec<PathBuf>, ExecError> {
-        listing(&self.git(), origin, Limits::STANDARD, &SEEN)
+        listing(&self.git(), origin, Limits::STANDARD, &SEEN).map(|listed| listed.entries)
     }
 
     /// The files git tracks in the folder `origin`; every file of one that is no repository.
     pub(crate) fn tracked(&self, origin: &Path) -> Result<Vec<PathBuf>, ExecError> {
-        listing(&self.git(), origin, Limits::STANDARD, &TRACKED)
+        listing(&self.git(), origin, Limits::STANDARD, &TRACKED).map(|listed| listed.entries)
     }
 
     /// The id of the commit HEAD names now. Read once, right after the base commit and

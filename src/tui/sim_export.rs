@@ -14,6 +14,7 @@ use lgwks_std::seeded::Seeded;
 use super::{
     ExportError, NOTE_BYTES, PUBLISH_TRIES, block, create, file_name, markdown, recap, store,
 };
+use crate::executor::dotgit::sim::{FAMILIES, HARMLESS, disguise};
 use crate::executor::{ExecError, Platform, sim_tree};
 use crate::sim_error::SimError;
 use crate::tui::app::{App, Effect, Input, Key};
@@ -668,6 +669,34 @@ fn sim_export_is_refused_on_windows() -> Outcome {
         assert_eq!(kind(&refused), "unsupported", "seed {seed}: {target}");
         let names = fs::read_dir(&*folder)?.count();
         assert!(names == 1 && left.exists(), "seed {seed}: nothing changed");
+    }
+    Ok(())
+}
+
+/// No spelling of `.git` is a way in: each family of names is refused as `.git` is, for a file
+/// and for a folder on the way, and its harmless neighbours are written (larry#1071).
+#[test]
+fn sim_export_never_writes_through_a_disguised_name() -> Outcome {
+    let root = sim_tree::scratch("tui-export-dotgit")?;
+    for seed in 0..32 {
+        let mut rng = Seeded::from_seed(seed);
+        for family in 0..FAMILIES {
+            let name = disguise(&mut rng, family)?;
+            fs::create_dir_all(root.join(&name))?;
+            for target in [format!("{name}/hook"), format!("{name}/../x"), name] {
+                let outcome = create(&root, &target, b"x", store);
+                let wanted = if target.contains("/../") {
+                    "outside"
+                } else {
+                    "git"
+                };
+                assert_eq!(kind(&outcome), wanted, "{target:?}: {outcome:?}");
+            }
+        }
+    }
+    for name in HARMLESS {
+        let outcome = create(&root, name, b"x", store);
+        assert_eq!(kind(&outcome), "written", "{name:?}: {outcome:?}");
     }
     Ok(())
 }
