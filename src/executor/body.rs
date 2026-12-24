@@ -14,6 +14,7 @@ use super::fence_control::Slot;
 use super::gate::steps::{Commands, Reach, Spec};
 use super::ledger::runs::WITHDRAWN;
 use super::proof_run::{self, Runner};
+use super::run::{Backoff, Stop};
 use super::seal::{SealedRun, seal_run};
 use super::workspace::Workspace;
 use super::{ExecError, Place, Prepared, Report, RunHooks, Settings, Task, Watch};
@@ -137,7 +138,18 @@ pub(super) fn prepare_task<'env>(
     };
     let step = author::model_step(task, settings, ledger, task_id)?;
     deadline.cap(limits.timeout)?;
-    let workspace = clone(run, task_id)?;
+    // Git is asked for as a command is: the owner's cancel and the deadline at every slice, a
+    // withdrawal from outside at gaps that double (larry#963).
+    let asks = Backoff::default();
+    let stop = || {
+        watch.check()?;
+        deadline.check()?;
+        if asks.due() && ledger.run_withdrawn(&prepared.tenant_text, task_id)? {
+            return Err(ExecError::Withdrawn);
+        }
+        Ok(())
+    };
+    let workspace = clone(run, task_id, &stop)?;
     // The tenant's digest, the same text a route row is keyed by, names the
     // cache partition so no two tenants share a prompt prefix (larry#230).
     let partition = digest_hex(prepared.tenant_text.as_bytes());
@@ -147,11 +159,12 @@ pub(super) fn prepare_task<'env>(
     let base = if task.proof_plan().numbers.is_empty() {
         None
     } else {
-        let base = clone(run, &format!("{task_id}/before"))?;
+        let base = clone(run, &format!("{task_id}/before"), &stop)?;
         let confine = confinement(settings, &base, confined, network)?;
         Some(Tree::new(base, confine))
     };
-    // A clone in progress finishes first; a cancel then stops the run before the model.
+    // Whatever ends a clone in progress (larry#963), a cancel that lands just after it stops the
+    // run here, before the model.
     watch.check()?;
     let brief = step
         .map(|step| step.read(workspace.path(), &partition, &redactor))
@@ -562,14 +575,15 @@ fn binding(named: &Value) -> Result<Vec<u8>, ExecError> {
 }
 
 /// A clone of the task's repository at its base in the workspace `name`, its faults reported
-/// where this state directory's are.
-fn clone(run: TaskRun<'_>, name: &str) -> Result<Workspace, ExecError> {
+/// where this state directory's are. `stop` is asked while git runs.
+fn clone(run: TaskRun<'_>, name: &str, stop: Stop<'_>) -> Result<Workspace, ExecError> {
     let mut workspace = Workspace::create(
         &run.settings.state_dir,
         run.repository,
         run.task.base(),
         name,
         &run.settings.path,
+        stop,
     )?;
     workspace.faults = run.settings.faults().clone();
     Ok(workspace)

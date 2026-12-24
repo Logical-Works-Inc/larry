@@ -258,6 +258,15 @@ impl<'clock> Deadline<'clock> {
         Ok((timeout.min(left), left < timeout))
     }
 
+    /// Nothing while the task has time left.
+    ///
+    /// # Errors
+    ///
+    /// [`ExecError::DeadlinePassed`] when nothing is left.
+    pub(super) fn check(&self) -> Result<(), ExecError> {
+        self.cap(Duration::MAX).map(|_| ())
+    }
+
     /// What one command's end means for the task: a command the deadline `capped` that then
     /// `timed_out` was ended by the deadline, so the task ends typed; a command that ran out its
     /// own timeout is that command's result, and the task goes on.

@@ -5,6 +5,7 @@
 //! that cannot answer ends the command. Source: OWASP ASVS 4.0.3 section 4.2.1 (access control
 //! enforced at the action's boundary) and CWE-639 (one tenant naming another's record).
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -296,6 +297,8 @@ struct World {
     state: Scratch,
     root: Scratch,
     outside: Scratch,
+    /// The asks after which its owner cancels it, `None` for never.
+    cancel_after: Option<usize>,
 }
 
 impl World {
@@ -304,7 +307,19 @@ impl World {
             state: scratch("withdraw-run-state")?,
             root: scratch("withdraw-run-root")?,
             outside: scratch("withdraw-run-outside")?,
+            cancel_after: None,
         })
+    }
+
+    /// Makes every checkout run a filter that is `script`, as a repository's own may.
+    fn filtered(&self, script: &str) -> Result<(), SimError> {
+        let attributes = self.outside.join("attributes");
+        std::fs::write(&attributes, "* filter=hang\n")?;
+        let config = format!(
+            "[core]\n\tattributesFile = {}\n[filter \"hang\"]\n\tsmudge = \"{script}\"\n",
+            attributes.display()
+        );
+        Ok(std::fs::write(self.outside.join("hang.gitconfig"), config)?)
     }
 
     /// Runs a task of the `members` through the gate, withdrawable, and returns its sealed
@@ -316,6 +331,11 @@ impl World {
     ) -> Result<Value, SimError> {
         let settings = open_settings(&self.state)?;
         let made = origin(&settings, &self.root, 2, Shape::Git)?;
+        let hang = self.outside.join("hang.gitconfig");
+        if hang.try_exists()? {
+            // Git reads its settings from HOME, the state directory, once the origin is made.
+            std::fs::copy(&hang, self.state.join(".gitconfig"))?;
+        }
         let prepared = prepare(&settings)?;
         let text = format!(
             r#"{{"repo":"{}","base":"HEAD",{members}}}"#,
@@ -328,6 +348,11 @@ impl World {
         let ran = |done: usize, _: usize| {
             finished(done, &prepared.ledger, settings.state_dir(), &task_id);
         };
+        let asks = Cell::new(0_usize);
+        let cancelled = || {
+            asks.set(asks.get().saturating_add(1));
+            self.cancel_after.is_some_and(|after| asks.get() > after)
+        };
         let run = TaskRun {
             task: &task,
             repository: &made.dir,
@@ -337,7 +362,7 @@ impl World {
             prepared: &prepared,
             watch: Watch {
                 ran: &ran,
-                ..Watch::unwatched()
+                cancelled: &cancelled,
             },
         };
         let gate = Gate {
@@ -478,6 +503,49 @@ fn sim_a_withdrawal_ends_the_running_command_and_starts_no_other() -> TestResult
         assert!(body.get("proof").is_none(), "{body}");
         assert!(!marker.try_exists()?, "no later command ran: {body}");
     }
+    Ok(())
+}
+
+/// Story: a repository's filter hangs while the task is cloned. A withdrawal, the task's deadline
+/// and the owner's cancel each end the run there: the withdrawal seals the rejected report every
+/// other one gets, the others are their typed error, and nothing of the clone is left (larry#963).
+#[test]
+fn sim_a_hung_clone_ends_at_a_withdrawal_a_deadline_and_a_cancel() -> TestResult {
+    let members = r#""acceptance":[["true"]]"#;
+    let world = World::new()?;
+    let fifo = world.outside.join("hold");
+    assert!(Command::new("mkfifo").arg(&fifo).status()?.success());
+    world.filtered(&format!("cat < {}", fifo.display()))?;
+    let body = withdraw_mid_command(&world, members)?;
+    assert_eq!(kept(&body)?, (0, vec![WITHDRAWN]), "{body}");
+    nothing_left(&world)?;
+
+    for cancelled in [false, true] {
+        let mut world = World::new()?;
+        world.filtered("sleep 60")?;
+        // One ask as the run starts and one before git: the third is of a git that runs.
+        world.cancel_after = cancelled.then_some(2);
+        let bounded = format!(r#"{members},"deadline_ms":400"#);
+        let ended = world.run(if cancelled { members } else { &bounded }, |_, _, _, _| {});
+        let typed = match ended {
+            Err(SimError::Exec(ExecError::Cancelled)) => cancelled,
+            Err(SimError::Exec(ExecError::DeadlinePassed { deadline_ms: 400 })) => !cancelled,
+            Ok(_) | Err(_) => false,
+        };
+        assert!(typed, "cancelled {cancelled}: {ended:?}");
+        nothing_left(&world)?;
+    }
+    Ok(())
+}
+
+/// The run of `world` left no workspace, no recorded group and no running task.
+fn nothing_left(world: &World) -> TestResult {
+    let ledger = Ledger::open(&world.state)?;
+    assert!(ledger.live_tasks()?.is_empty(), "a group is still recorded");
+    let tenant = own(&ledger, &world.state)?;
+    assert!(ledger.live_runs(&world.state, &tenant)?.is_empty());
+    let left = std::fs::read_dir(world.state.join("ws"))?.count();
+    assert_eq!(left, 0, "a workspace is left");
     Ok(())
 }
 

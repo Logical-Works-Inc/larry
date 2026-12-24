@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use lgwks_std::seeded::Seeded;
 
 use super::super::super::ExecError;
+use super::super::super::run::UNBOUNDED;
 use super::super::super::sim_tree::{Scratch, path_env, scratch};
 #[cfg(unix)]
 use super::super::mode::reset_with;
@@ -94,7 +95,7 @@ fn sim_a_refused_clone_or_base_is_typed_and_leaves_no_workspace() -> TestResult 
         let plain = state.join("plain");
         std::fs::create_dir_all(&plain)?;
         let path = path_env()?;
-        match Workspace::create(&state, &plain, "HEAD", "run-plain", &path) {
+        match Workspace::create(&state, &plain, "HEAD", "run-plain", &path, UNBOUNDED) {
             Err(ExecError::NotARepo { repo }) => {
                 assert_eq!(repo, plain, "seed {seed:#x}: the refused folder is named");
             }
@@ -104,7 +105,7 @@ fn sim_a_refused_clone_or_base_is_typed_and_leaves_no_workspace() -> TestResult 
         }
         let origin = committed(&state, "origin", seed)?;
         let missing = format!("{seed:040x}");
-        match Workspace::create(&state, &origin, &missing, "run-base", &path) {
+        match Workspace::create(&state, &origin, &missing, "run-base", &path, UNBOUNDED) {
             Err(ExecError::BadBase { base }) => {
                 assert_eq!(base, missing, "seed {seed:#x}: the missing base is named");
             }
@@ -130,7 +131,7 @@ fn sim_a_destroyed_tree_has_no_diff_and_an_unknown_base_is_a_failed_diff() -> Te
     for seed in SEEDS {
         let state = state_directory()?;
         let origin = committed(&state, "origin", seed)?;
-        let workspace = Workspace::create(&state, &origin, "HEAD", "run", &path_env()?)?;
+        let workspace = Workspace::create(&state, &origin, "HEAD", "run", &path_env()?, UNBOUNDED)?;
         let unknown = format!("{seed:040x}");
         let refused = workspace
             .diff(&unknown)
@@ -165,7 +166,8 @@ fn sim_a_workspace_that_cannot_be_removed_is_counted_stranded() -> TestResult {
         let (channel, seen) = collected(Some(&state));
         for number in 1..=count {
             let run = format!("run-{number}");
-            let mut workspace = Workspace::create(&state, &origin, "HEAD", &run, &path_env()?)?;
+            let mut workspace =
+                Workspace::create(&state, &origin, "HEAD", &run, &path_env()?, UNBOUNDED)?;
             workspace.faults = channel.clone();
             let ws = state.join("ws");
             let moved = state.join(format!("ws-moved-{number}"));
