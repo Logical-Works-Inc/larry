@@ -12,10 +12,11 @@ use std::process::Command;
 use lgwks_std::process::process_group_exists;
 use lgwks_std::seeded::Seeded;
 
-use super::super::{Backoff, WITHDRAWN_SLICES};
 use super::{UNBOUNDED, recorded, status_until};
 use crate::executor::ExecError;
-use crate::executor::clones::{Owner, reap};
+use crate::executor::clones::reap;
+use crate::executor::command::Owner;
+use crate::executor::command::{Backoff, WITHDRAWN_SLICES};
 use crate::executor::sim_tree::{Shape, origin, path_env, scratch, settings};
 use crate::executor::workspace::Workspace;
 use crate::sim_error::SimError;

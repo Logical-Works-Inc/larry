@@ -15,7 +15,7 @@ use super::mcp_servers::{NONE_ADDED, ServerError, open, stored};
 use super::recovery::{JOURNALS_DIR, RunLock, run_held};
 use super::rlimit::CommandLimits;
 use super::run::with_server;
-use super::{ExecError, Ledger, state_dir};
+use super::{ExecError, Ledger, home_of, state_dir};
 use crate::mcp::wire::{self, Envelope, Frame};
 
 /// How long a server has to name its tools, from its start.
@@ -337,7 +337,7 @@ pub(crate) fn listing(
     // A listing a kill -9 ended left its servers running: their groups are reaped first.
     ledger.reap(&clock, |task| Ok(run_held(&state, task)))?;
     let path = read("PATH").ok_or(ExecError::PathUnset)?;
-    let home = match read("HOME") {
+    let home = match home_of(read) {
         Some(home) => PathBuf::from(home),
         None => state.clone(),
     };

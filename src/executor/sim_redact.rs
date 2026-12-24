@@ -5,7 +5,7 @@
 
 use lgwks_std::seeded::Seeded;
 
-use super::super::run::clip;
+use super::super::command::clip;
 use super::super::sim_tree::scratch;
 use super::Redactor;
 

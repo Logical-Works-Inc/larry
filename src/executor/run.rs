@@ -1,12 +1,10 @@
 //! One acceptance command in its own process group and, where the host has `setsid`, its own
 //! session, under a timeout (larry#85, larry#323).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
-#[cfg(unix)]
 use std::os::unix::{net::UnixStream, process::CommandExt};
-use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,25 +15,20 @@ use std::time::{Duration, Instant};
 use lgwks_runtime::kernel::clock::Clock;
 
 use super::ExecError;
-use super::confine::{Confine, SETSID};
+use super::command::cut::Captured;
+#[cfg(test)]
+use super::command::cut::TAIL_BYTES;
+use super::command::{Backoff, CommandResult, Place, StreamCallback, spawn_failure};
+use super::confine::SETSID;
 use super::ledger::Ledger;
-use super::rlimit::{self, CommandLimits, Which};
+use super::rlimit::{self, CommandLimits};
 use super::system_tool::installed;
-
-// A command's own process group is what a timeout or a cancel kills; a target without
-// one has no safe way to run it, so the build refuses rather than run it ungrouped.
-#[cfg(not(unix))]
-compile_error!("the executor runs each command in its own process group: Unix targets only");
 
 /// Bytes read from a pipe per piece.
 const CAPTURE_CHUNK: usize = 8_192;
 
 /// Maximum bytes one live-output callback receives.
 pub(crate) const STREAM_CHUNK: usize = 4_096;
-
-/// A nonblocking observer for live command output. The callback runs on the bounded drain
-/// readers, so it must never wait on the command or another reader.
-pub(crate) type StreamCallback = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
 /// What one command's owner holds over it: cancellation, optional live output, the tenant's
 /// limits (larry#499) and the tenant its group is recorded under (larry#781).
@@ -68,10 +61,6 @@ impl<'a> RunHooks<'a> {
     }
 }
 
-use cut::{Captured, cut_middle};
-#[cfg(test)]
-use cut::{HEAD_BYTES, TAIL_BYTES, cut_mark};
-pub(crate) use cut::{SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, clip};
 #[cfg(test)]
 pub(super) use group::GROUP_PROBE_DEADLINE;
 pub(super) use group::await_gone;
@@ -83,156 +72,11 @@ use group::{await_group_gone, settle_group, status_after_kill};
 /// never a pass condition, because a loaded host moves it (larry#268).
 const CANCEL_POLL: Duration = Duration::from_millis(25);
 
-/// Most [`CANCEL_POLL`] slices between two asks of the store whether a running command's task was
-/// withdrawn (larry#963): 500 ms, so 32 runs at once make 64 reads a second, not 1,280.
-const WITHDRAWN_SLICES: u32 = 20;
-
 /// How long a reader may keep draining once the group is settled: past it, a stream still
 /// receiving bytes, or silent, belongs to a child that left the group, and the run ends typed
 /// rather than joining with no deadline (larry#334). Silence is read for the grace too: a
 /// sibling's fork holds the writer until its `exec` (larry#454).
 const DRAIN_GRACE: Duration = Duration::from_secs(2);
-
-/// What one acceptance command did, as the report records it.
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-pub(crate) struct CommandResult {
-    /// The argv that ran.
-    argv: Vec<String>,
-    /// The process group the command led.
-    pgid: i32,
-    /// The exit code, or `None` when a signal ended the command.
-    exit_code: Option<i32>,
-    /// Whether the timeout fired and the group was killed.
-    timed_out: bool,
-    /// Whether the person cancelled the command and its group was killed
-    /// (larry#242); never true together with `timed_out`.
-    interrupted: bool,
-    /// Standard output: its head and its tail, joined by a marker line, lossily decoded.
-    stdout: String,
-    /// Standard error: its head and its tail, joined by a marker line, lossily decoded.
-    stderr: String,
-    /// Bytes of standard output dropped between its head and its tail.
-    stdout_dropped: u64,
-    /// Bytes of standard error dropped between its head and its tail.
-    stderr_dropped: u64,
-    /// Every byte of standard output the command wrote, kept or dropped (larry#319).
-    stdout_bytes: u64,
-    /// Every byte of standard error the command wrote, kept or dropped (larry#319).
-    stderr_bytes: u64,
-    /// Whether either stream dropped bytes.
-    truncated: bool,
-    /// Wall-clock duration in milliseconds; measured, never used to control the run.
-    duration_ms: u64,
-    /// The limits the command ran under, as the report records them (larry#499).
-    limits: lgwks_std::json::Value,
-    /// The limits the kernel says it passed; a command with one never passed.
-    exceeded: Vec<Which>,
-}
-
-impl CommandResult {
-    /// The exit code, or `None` when a signal ended the command.
-    pub(crate) const fn exit_code(&self) -> Option<i32> {
-        self.exit_code
-    }
-
-    /// Whether the timeout fired and the group was killed.
-    pub(crate) const fn timed_out(&self) -> bool {
-        self.timed_out
-    }
-
-    /// Whether the person cancelled the command and its group was killed (larry#242).
-    pub(crate) const fn interrupted(&self) -> bool {
-        self.interrupted
-    }
-
-    /// The kept standard output.
-    pub(crate) fn stdout(&self) -> &str {
-        self.stdout.as_str()
-    }
-
-    /// The kept standard error.
-    pub(crate) fn stderr(&self) -> &str {
-        self.stderr.as_str()
-    }
-
-    /// Whether any output was not kept.
-    pub(crate) const fn truncated(&self) -> bool {
-        self.truncated
-    }
-
-    /// The limits the kernel says the command passed, by name (larry#499).
-    pub(crate) fn exceeded(&self) -> Vec<&'static str> {
-        self.exceeded.iter().map(|which| which.name()).collect()
-    }
-
-    /// Whether the command passed: exit 0, in time, never cancelled and past no limit.
-    pub(crate) fn passed(&self) -> bool {
-        self.exit_code == Some(0)
-            && !self.timed_out
-            && !self.interrupted
-            && self.exceeded.is_empty()
-    }
-
-    /// This result with each stream cut to its first [`SHOWN_HEAD_BYTES`] and last
-    /// [`SHOWN_TAIL_BYTES`] by [`cut_middle`], each stream's dropped count set to what its mark
-    /// names and `truncated` set when anything was cut: what a terminal session shows its model
-    /// and keeps in its report (larry#93, larry#512).
-    pub(crate) fn clipped(mut self) -> Result<CommandResult, ExecError> {
-        for (text, dropped) in [
-            (&mut self.stdout, &mut self.stdout_dropped),
-            (&mut self.stderr, &mut self.stderr_dropped),
-        ] {
-            let cut = cut_middle(text, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, *dropped)
-                .map_err(|source| spawn_failure("sh", source))?;
-            if let Some(count) = cut {
-                *dropped = count;
-                self.truncated = true;
-            }
-        }
-        Ok(self)
-    }
-
-    /// This result with each kept stream passed through `rewrite` (larry#589).
-    pub(crate) fn rewritten(mut self, rewrite: impl Fn(&str) -> String) -> CommandResult {
-        self.stdout = rewrite(&self.stdout);
-        self.stderr = rewrite(&self.stderr);
-        self
-    }
-
-    /// The report object for this command.
-    #[must_use]
-    pub(crate) fn into_json(self) -> lgwks_std::json::Value {
-        lgwks_std::json::json!({
-            "argv": self.argv,
-            "pgid": self.pgid,
-            "exit_code": self.exit_code,
-            "timed_out": self.timed_out,
-            "interrupted": self.interrupted,
-            "stdout": self.stdout,
-            "stderr": self.stderr,
-            "stdout_dropped": self.stdout_dropped,
-            "stderr_dropped": self.stderr_dropped,
-            "stdout_bytes": self.stdout_bytes,
-            "stderr_bytes": self.stderr_bytes,
-            "truncated": self.truncated,
-            "duration_ms": self.duration_ms,
-            "limits": self.limits,
-        })
-    }
-}
-
-/// Where a command runs: a directory as it is, or a workspace the kernel confines it to
-/// (larry#243).
-#[derive(Clone, Copy)]
-pub(crate) enum Place<'a> {
-    /// This directory, open to whatever the command does in it.
-    Open(&'a Path),
-    /// This confinement's tree, behind its wrapper, with `TMPDIR` at its scratch directory.
-    Confined(&'a Confine),
-    /// An MCP server the person added: this directory, its standard input kept (larry#685).
-    Server(&'a Path),
-}
 
 /// Runs `argv` in `place` in a process group of its own, and a session of its own where the host
 /// has `setsid`, with the environment cleared to PATH, HOME (the workspace), and LANG=C, under
@@ -397,32 +241,6 @@ fn stops<'run>(
     }
 }
 
-/// Which slices of a wait ask the store: the first, then at gaps of 1, 2, 4 and so on slices, at
-/// most [`WITHDRAWN_SLICES`].
-#[derive(Default)]
-pub(super) struct Backoff {
-    /// Slices to pass before the next ask.
-    left: Cell<u32>,
-    /// The gap the last ask set.
-    gap: Cell<u32>,
-}
-
-impl Backoff {
-    /// Whether this slice asks.
-    pub(super) fn due(&self) -> bool {
-        if let Some(left) = self.left.get().checked_sub(1) {
-            self.left.set(left);
-            if left > 0 {
-                return false;
-            }
-        }
-        let gap = self.gap.get().saturating_mul(2).clamp(1, WITHDRAWN_SLICES);
-        self.gap.set(gap);
-        self.left.set(gap);
-        true
-    }
-}
-
 /// The command that runs `argv` in `place`, held behind `hold`'s start gate, and the program it
 /// starts, in a process group of its own (a session too where the host has `setsid`) with the
 /// environment cleared to PATH, HOME
@@ -480,7 +298,6 @@ pub(super) fn command_for(
         command.env("TMPDIR", directory);
     }
     if !session {
-        #[cfg(unix)]
         command.process_group(0);
     }
     Ok((command, program.clone()))
@@ -709,14 +526,6 @@ fn killed_status(
     })
 }
 
-/// Builds a spawn failure that names the program.
-fn spawn_failure(argv0: &str, source: io::Error) -> ExecError {
-    ExecError::Spawn {
-        argv0: argv0.to_owned(),
-        source,
-    }
-}
-
 /// Kills the leader and the group of a child that could not be tracked, then returns the
 /// error, or the reap failure that names it when the group or the leader could not be ended.
 ///
@@ -768,10 +577,6 @@ fn discard(child: &mut Child, error: ExecError) -> ExecError {
     error
 }
 
-/// What of a command's output is kept and shown (larry#206, larry#512).
-#[path = "cut.rs"]
-mod cut;
-
 /// Settling a command's process group, bounded by one clock reading (larry#268, larry#427).
 #[path = "group.rs"]
 mod group;
@@ -791,7 +596,7 @@ pub(super) use server_process::with_server;
 mod until;
 #[cfg(test)]
 pub(super) use until::UNBOUNDED;
-pub(super) use until::{Stop, status_until};
+pub(super) use until::status_until;
 
 /// Looking a command's program up before it is wrapped (larry#598).
 #[path = "program.rs"]

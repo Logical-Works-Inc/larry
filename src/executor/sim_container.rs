@@ -10,7 +10,7 @@ use std::fs;
 use lgwks_std::seeded::Seeded;
 
 use super::super::sim_tree::scratch;
-use super::{ContainerProof, container_proof};
+use super::{ContainerProof, Platform, container_proof};
 use crate::sim_error::SimError;
 
 /// What every simulation returns.
@@ -34,7 +34,7 @@ fn proof_of_cgroup(cgroup: &str) -> Result<Option<ContainerProof>, SimError> {
     let own = root.join("proc").join("self");
     fs::create_dir_all(&own)?;
     fs::write(own.join("cgroup"), cgroup)?;
-    Ok(container_proof(&root)?)
+    Ok(container_proof(Platform::Linux, &root)?)
 }
 
 /// Each driver's cgroup name proves a container, whatever the id.
@@ -100,15 +100,22 @@ fn sim_container_host_cgroup_paths_prove_nothing() -> TestResult {
 #[test]
 fn sim_container_markers_prove_only_as_regular_files() -> TestResult {
     let empty = scratch("container-empty")?;
-    assert_eq!(container_proof(&empty)?, None, "an empty root");
+    assert_eq!(
+        container_proof(Platform::Linux, &empty)?,
+        None,
+        "an empty root"
+    );
     let docker = scratch("container-docker")?;
     fs::write(docker.join(".dockerenv"), "")?;
-    assert_eq!(container_proof(&docker)?, Some(ContainerProof::DockerEnv));
+    assert_eq!(
+        container_proof(Platform::Linux, &docker)?,
+        Some(ContainerProof::DockerEnv)
+    );
     let podman = scratch("container-podman")?;
     fs::create_dir_all(podman.join("run"))?;
     fs::write(podman.join("run").join(".containerenv"), "")?;
     assert_eq!(
-        container_proof(&podman)?,
+        container_proof(Platform::Linux, &podman)?,
         Some(ContainerProof::ContainerEnv)
     );
     let shaped = scratch("container-shaped")?;
@@ -116,16 +123,23 @@ fn sim_container_markers_prove_only_as_regular_files() -> TestResult {
     fs::create_dir_all(shaped.join("run"))?;
     fs::write(shaped.join("target"), "")?;
     std::os::unix::fs::symlink(shaped.join("target"), shaped.join("run/.containerenv"))?;
-    assert_eq!(container_proof(&shaped)?, None, "a directory and a link");
+    assert_eq!(
+        container_proof(Platform::Linux, &shaped)?,
+        None,
+        "a directory and a link"
+    );
     let broken = scratch("container-broken")?;
     fs::write(broken.join("run"), "")?;
     assert!(
-        container_proof(&broken).is_err(),
+        container_proof(Platform::Linux, &broken).is_err(),
         "a marker that cannot be read is reported"
     );
     let unread = scratch("container-unread")?;
     fs::write(unread.join("proc"), "")?;
-    assert!(container_proof(&unread).is_err(), "so is the cgroup file");
+    assert!(
+        container_proof(Platform::Linux, &unread).is_err(),
+        "so is the cgroup file"
+    );
     assert_eq!(
         [
             ContainerProof::DockerEnv.name(),
@@ -134,5 +148,43 @@ fn sim_container_markers_prove_only_as_regular_files() -> TestResult {
         ],
         ["/.dockerenv", "/run/.containerenv", "the cgroup v2 path"]
     );
+    Ok(())
+}
+
+/// No fact proves a container on Windows, where any user may have made each of them, and a root
+/// that cannot be read is no error there either: nothing is looked at (larry#962).
+#[test]
+fn sim_container_nothing_proves_one_on_windows() -> TestResult {
+    for seed in 0..SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        let root = scratch("container-windows")?;
+        match rng.below(3)? {
+            0 => fs::write(root.join(".dockerenv"), "")?,
+            1 => {
+                fs::create_dir_all(root.join("run"))?;
+                fs::write(root.join("run").join(".containerenv"), "")?;
+            }
+            _ => {
+                let own = root.join("proc").join("self");
+                fs::create_dir_all(&own)?;
+                fs::write(
+                    own.join("cgroup"),
+                    format!("0::/docker/{}\n", id(&mut rng)?),
+                )?;
+            }
+        }
+        assert!(
+            container_proof(Platform::Linux, &root)?.is_some(),
+            "seed {seed}: the same root proves one on Linux"
+        );
+        assert_eq!(
+            container_proof(Platform::Windows, &root)?,
+            None,
+            "seed {seed}"
+        );
+    }
+    let broken = scratch("container-windows-broken")?;
+    fs::write(broken.join("run"), "")?;
+    assert_eq!(container_proof(Platform::Windows, &broken)?, None);
     Ok(())
 }

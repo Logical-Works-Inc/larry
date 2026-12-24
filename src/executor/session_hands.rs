@@ -11,14 +11,13 @@ use lgwks_macros::Error;
 use lgwks_std::json::{Value, json};
 
 use super::super::ExecError;
+use super::super::command::{CommandResult, Place, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES};
 use super::super::compact::Answer;
 use super::super::edit::{Edit, EditError, FileView, apply_edit, read_file};
 use super::super::outputs::Outputs;
 use super::super::patch::{FileReceipt, Patch, Undo, apply_patch};
 use super::super::redact::Redactor;
-use super::super::run::{
-    CommandResult, Place, RunHooks, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, run_command,
-};
+use super::super::run::{RunHooks, run_command};
 use super::super::search::{self, Glob, Grep, Span};
 use super::super::session::Observer;
 use super::Bench;

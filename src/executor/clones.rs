@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::process::{OrphanReap, ProcessIdentity, process_group_exists, reap_orphaned_group};
 
+use super::command::Owner;
 use super::run::await_gone;
 use super::{ExecError, private_tree};
 
@@ -21,15 +22,6 @@ const CLONES_DIR: &str = "clones";
 
 /// Between the parts of a record's name: in no run id, no pid and no start token.
 const SEPARATOR: char = '@';
-
-/// The run a clone is made for.
-#[derive(Clone, Copy)]
-pub(super) struct Owner<'a> {
-    /// The state directory.
-    pub(super) state: &'a Path,
-    /// The run's id, whose lock says whether the clone may be ended.
-    pub(super) task_id: &'a str,
-}
 
 impl Owner<'_> {
     /// Records the group `leader` leads. One empty file made at once is never read torn, and its

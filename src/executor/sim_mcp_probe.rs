@@ -524,3 +524,51 @@ fn sim_a_server_starts_at_home_with_no_inherited_environment() -> Result<(), Sim
     assert!(!seen.contains("not-for-a-server"), "{seen}");
     Ok(())
 }
+
+/// Windows names the home `USERPROFILE` (larry#962): a stored server starts in the one home the
+/// settings and the redactor read, an empty `HOME` unset, and in the state directory without one.
+#[test]
+fn sim_a_server_starts_in_the_one_home() -> Result<(), SimError> {
+    let state = scratch("larry-mcp-one-home-state")?;
+    let home = scratch("larry-mcp-one-home")?;
+    let (at, house) = (state.display().to_string(), home.display().to_string());
+    let store = |name: &str| match name {
+        "LARRY_STATE_DIR" => Some(at.clone()),
+        "PATH" => Some(String::from("/usr/bin:/bin")),
+        _ => None,
+    };
+    let script = "echo here > seen";
+    run(
+        &store,
+        &["add", "peek", "/bin/sh", "-c", script],
+        &mut Vec::new(),
+    )?;
+    let cases = [
+        (Some(house.as_str()), Some(at.as_str()), &home),
+        (None, Some(house.as_str()), &home),
+        (Some(""), Some(house.as_str()), &home),
+        (Some(""), Some(""), &state),
+        (None, None, &state),
+    ];
+    for (named, profile, started) in cases {
+        let read = |name: &str| match name {
+            "HOME" => named.map(String::from),
+            "USERPROFILE" => profile.map(String::from),
+            _ => store(name),
+        };
+        let rows = listing(&read, &AtomicBool::new(false))?;
+        for place in [&home, &state] {
+            let seen = place.join("seen");
+            assert_eq!(
+                seen.exists(),
+                std::ptr::eq(place, started),
+                "HOME {named:?}, USERPROFILE {profile:?}, in {}: {rows:?}",
+                place.display()
+            );
+            if seen.exists() {
+                std::fs::remove_file(seen)?;
+            }
+        }
+    }
+    Ok(())
+}

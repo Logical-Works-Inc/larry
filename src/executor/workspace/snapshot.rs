@@ -25,8 +25,8 @@ use lgwks_macros::Error;
 use super::{CHANGE_FILE, Diff, ExecError, Git, Workspace, flag, spawn_error};
 use crate::executor::AuthorFault;
 use crate::executor::author::checked_target;
+use crate::executor::command::clip;
 use crate::executor::private_tree;
-use crate::executor::run::clip;
 
 /// Most entries (files and links) one snapshot copies.
 pub(crate) const MAX_FILES: usize = 20_000;
@@ -312,7 +312,7 @@ fn copies_as_entry(kind: std::fs::FileType) -> bool {
 /// has no bytes to copy.
 #[cfg(not(unix))]
 fn copies_as_entry(kind: std::fs::FileType) -> bool {
-    kind.is_file() || kind.is_symlink()
+    kind.is_symlink() || !kind.is_dir()
 }
 
 /// Whether `relative` stays beneath the folder it is joined to: only named components,

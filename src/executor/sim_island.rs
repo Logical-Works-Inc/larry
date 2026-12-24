@@ -15,13 +15,14 @@ use crate::runtime::error::RuntimeError;
 use lgwks_std::seeded::Seeded;
 
 use super::{HOST_REFUSED, Island, Isolation, Outcome, POLICY_REFUSED, confine_over};
+use crate::executor::command::CommandResult;
 use crate::executor::confine::{ConfineError, Platform};
 use crate::executor::gate::{self, Subject, admit_and_run};
 use crate::executor::prepared::prepare;
 use crate::executor::receipt::Seal;
 use crate::executor::recovery::journal_path;
 use crate::executor::rlimit::CommandLimits;
-use crate::executor::run::{CommandResult, RunHooks, UNBOUNDED, run_command};
+use crate::executor::run::{RunHooks, UNBOUNDED, run_command};
 use crate::executor::session::run_session;
 use crate::executor::sim_tree::{
     Origin, Scratch, Shape, files_beneath, origin, scratch, settings, tree_digest,

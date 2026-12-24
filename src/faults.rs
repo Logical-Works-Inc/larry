@@ -69,6 +69,7 @@ pub(crate) enum Fault {
     },
     /// A mode reset met a link and left it as it was.
     #[error("the link {entry:?} was left as it is")]
+    #[cfg(unix)]
     LinkKept {
         /// The link.
         entry: PathBuf,
@@ -128,6 +129,7 @@ impl Fault {
                 ref entry,
                 ref refused,
             } => json!({ "recovery": "kept", "entry": shown(entry), "refused": refused }),
+            #[cfg(unix)]
             Self::LinkKept { ref entry } => {
                 json!({ "workspace": "link", "entry": shown(entry) })
             }

@@ -111,7 +111,6 @@ impl RunLock {
     fn held(file: std::fs::File, path: PathBuf) -> std::io::Result<Option<Self>> {
         match file.try_lock() {
             Ok(()) => {
-                #[cfg(unix)]
                 if !still_named(&file, &path)? {
                     return Ok(None);
                 }
@@ -145,6 +144,12 @@ fn still_named(file: &std::fs::File, path: &Path) -> std::io::Result<bool> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
+}
+
+/// No device and inode here to compare, so no lock is taken for held (larry#962).
+#[cfg(not(unix))]
+fn still_named(_file: &std::fs::File, _path: &Path) -> std::io::Result<bool> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
 /// What a look at another run's lock found.

@@ -22,7 +22,8 @@ use crate::executor::prepared::prepare;
 use crate::executor::recovery::{JOURNALS_DIR, RunLock, journal_path};
 use crate::executor::sim_tree::{Scratch, Shape, origin, path_env, scratch, settings};
 use crate::executor::{
-    ExecError, Place, RunHooks, Settings, Shelves, Task, Watch, identity, private_tree, run_command,
+    ExecError, Place, Platform, RunHooks, Settings, Shelves, Task, Watch, identity, private_tree,
+    run_command,
 };
 use crate::sim_error::SimError;
 
@@ -389,7 +390,7 @@ impl World {
         let report = admit_then(
             subject,
             gate,
-            || prepare_task(run, &clock),
+            || prepare_task(Platform::host(), run, &clock),
             |stage, commands| finish_task(run, stage, commands),
         )?;
         Ok(report.json().clone())

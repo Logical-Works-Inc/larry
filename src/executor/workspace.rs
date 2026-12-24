@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 use super::ExecError;
-use super::clones::Owner;
+use super::command::{Owner, Stop};
 use super::private_tree;
-use super::run::{Stop, status_until};
+use super::run::status_until;
 use crate::faults::{Fault, Faults};
 
 #[cfg(unix)]
@@ -295,11 +295,10 @@ fn reset_modes(root: &Path, faults: &Faults) -> io::Result<()> {
     mode::reset(root, faults)
 }
 
-/// A target with no modes to reset removes the tree as it is; the executor builds only where
-/// commands run in a process group, so this arm exists to keep the walk portable (larry#334).
+/// Off Unix no workspace is ever made (larry#962), so a tree found there is not Larry's to remove.
 #[cfg(not(unix))]
 fn reset_modes(_root: &Path, _faults: &Faults) -> io::Result<()> {
-    Ok(())
+    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
 /// Removes a workspace after resetting every directory beneath it to owner rwx. A command

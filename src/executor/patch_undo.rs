@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 
 use lgwks_std::fs::capability::Dir;
 
+#[cfg(unix)]
 use super::land;
 use crate::executor::edit::{self, EditError, digest_of, held, read_file};
 use crate::executor::{ExecError, Ledger, recovery};

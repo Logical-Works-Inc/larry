@@ -21,8 +21,9 @@ use super::{
     supported_with,
 };
 use crate::executor::ExecError;
+use crate::executor::command::Place;
 use crate::executor::rlimit::CommandLimits;
-use crate::executor::run::{Place, command_for};
+use crate::executor::run::command_for;
 use crate::sim_error::SimError;
 
 /// What every simulation returns.

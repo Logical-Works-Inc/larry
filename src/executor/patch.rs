@@ -13,7 +13,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, Permissions};
-use std::io::{self, Write as _};
+use std::io;
+#[cfg(unix)]
+use std::io::Write as _;
 use std::iter::{Peekable, Zip};
 use std::ops::RangeFrom;
 use std::path::{Component, Path, PathBuf};

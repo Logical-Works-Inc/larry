@@ -21,10 +21,10 @@ use lgwks_macros::Error;
 use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::seeded::{DrawError, Seeded};
 
-use super::{
-    CAPTURE_CHUNK, Captured, CommandResult, ExecError, HEAD_BYTES, Place, SHOWN_HEAD_BYTES,
-    SHOWN_TAIL_BYTES, TAIL_BYTES, capture, command_for, cut_mark, cut_middle, program,
-    wait_for_status,
+use super::{CAPTURE_CHUNK, ExecError, TAIL_BYTES, capture, command_for, program, wait_for_status};
+use crate::executor::command::cut::{Captured, HEAD_BYTES, cut_mark, cut_middle};
+use crate::executor::command::{
+    CommandResult, Place, SHOWN_HEAD_BYTES, SHOWN_TAIL_BYTES, StreamCallback,
 };
 use crate::executor::rlimit::{CommandLimits, Which};
 use crate::executor::session::sim::text as drawn_text;
@@ -359,7 +359,7 @@ fn sim_stream_callback_splits_each_read_at_its_bound() -> TestResult {
     let seen_chunks = Arc::clone(&chunks);
     let seen_bytes = Arc::clone(&bytes);
     let seen_oversized = Arc::clone(&oversized);
-    let callback: super::StreamCallback = Arc::new(move |chunk| {
+    let callback: StreamCallback = Arc::new(move |chunk| {
         seen_chunks.fetch_add(1, Ordering::Relaxed);
         seen_bytes.fetch_add(chunk.len(), Ordering::Relaxed);
         if chunk.len() > super::STREAM_CHUNK {

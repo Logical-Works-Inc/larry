@@ -12,7 +12,8 @@ use lgwks_std::json::{Value, json};
 use lgwks_std::seeded::Seeded;
 
 use super::{CommandLimits, LimitError, Which, holds_space_and_time, record};
-use crate::executor::run::{CommandResult, Place, RunHooks, run_command};
+use crate::executor::command::{CommandResult, Place};
+use crate::executor::run::{RunHooks, run_command};
 use crate::executor::sim_tree::{path_env, scratch};
 use crate::executor::{ExecError, Ledger, command_limits};
 use crate::sim_error::SimError;

@@ -5,9 +5,12 @@ mod author;
 mod body;
 mod canon;
 mod ceiling;
+#[cfg(unix)]
 mod cgroup;
+#[cfg(unix)]
 mod clones;
 pub mod code;
+mod command;
 mod compact;
 mod confine;
 mod container;
@@ -36,7 +39,10 @@ mod repo_identity;
 mod rlimit;
 mod route_select;
 pub mod routes;
+#[cfg(unix)]
 mod run;
+#[cfg(any(windows, test))]
+mod run_windows;
 mod seal;
 mod search;
 mod search_walk;
@@ -61,6 +67,11 @@ mod watch;
 mod workspace;
 pub(crate) mod workspace_view;
 
+// A command needs a group that dies with it. Windows starts none yet and says so; a target that is
+// neither has no answer at all, so the build refuses (larry#962).
+#[cfg(not(any(unix, windows)))]
+compile_error!("the executor builds for Unix, and for Windows, where it starts no command");
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
@@ -71,6 +82,7 @@ use std::time::Duration;
 use crate::contracts::authority::Scope;
 use crate::contracts::ids::TenantId;
 use body::{TaskRun, finish_task, prepare_task};
+pub(crate) use command::{Place, StreamCallback};
 pub use ledger::checkpoints::{task_checkpoint, task_checkpoints};
 pub use ledger::limits::command_limits;
 use ledger::reports::Claim;
@@ -82,14 +94,15 @@ pub use ledger::sessions::SessionStoreError;
 pub(crate) use ledger::{Ledger, Shelves, private_tree};
 pub use proof::{Floor, FloorError, floor_of, set_floor};
 pub use rlimit::LimitError;
-pub(crate) use run::{Place, RunHooks, StreamCallback, run_command};
+pub(crate) use run::{RunHooks, run_command};
+#[cfg(windows)]
+use run_windows as run;
 use workspace::sweep;
 
 use crate::faults::{Event as FaultEvent, Faults};
 use crate::model::{ModelConfig, Route, is_proxy_variable};
 pub use author::AuthorFault;
 pub use confine::ConfineError;
-#[cfg(test)]
 pub(crate) use confine::Platform;
 pub(crate) use container::{ContainerProof, container_proof};
 pub use error::ExecError;
@@ -121,10 +134,32 @@ const MODEL_COMMANDS_DENIED: &str =
 /// Largest accepted command timeout, in milliseconds (one day).
 pub(crate) const MAX_TIMEOUT_MS: u64 = 86_400_000;
 
-/// Whether Larry reads the variable `name`: `PATH`, `HOME`, every `LARRY_` one and
+/// The variables that name the person's home, the first one set first: `USERPROFILE` is Windows's.
+const HOME_VARIABLES: [&str; 2] = ["HOME", "USERPROFILE"];
+
+/// Whether Larry reads the variable `name`: `PATH`, the home's two, every `LARRY_` one and
 /// the proxy variables a model call would obey (larry#602).
 fn read_by_larry(name: &str) -> bool {
-    name == "PATH" || name == "HOME" || name.starts_with("LARRY_") || is_proxy_variable(name)
+    name == "PATH"
+        || HOME_VARIABLES.contains(&name)
+        || name.starts_with("LARRY_")
+        || is_proxy_variable(name)
+}
+
+/// The person's home, as every part of Larry reads it: the first of [`HOME_VARIABLES`] that is
+/// set and not empty (larry#962).
+pub(crate) fn home_of(read: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    HOME_VARIABLES
+        .into_iter()
+        .find_map(|name| read(name).filter(|value| !value.is_empty()))
+}
+
+/// `name` as `platform` looks it up: Windows takes `Path` and `PATH` as one name.
+fn folded(platform: Platform, name: &str) -> String {
+    match platform {
+        Platform::Windows => name.to_ascii_uppercase(),
+        Platform::Macos | Platform::Linux | Platform::Other => name.to_owned(),
+    }
 }
 
 /// The process environment as one snapshot every setting reads from: a
@@ -134,26 +169,40 @@ fn read_by_larry(name: &str) -> bool {
 ///
 /// # Errors
 ///
-/// [`ExecError::NotUnicode`] naming the first such variable.
+/// [`ExecError::NotUnicode`] naming the first such variable, and [`ExecError::SameVariable`] where
+/// the system takes two of them as one.
 pub fn process_env() -> Result<impl Fn(&str) -> Option<String> + Send + Sync + 'static, ExecError> {
-    let table = snapshot(std::env::vars_os())?;
-    Ok(move |name: &str| table.get(name).cloned())
+    let platform = Platform::host();
+    Ok(reader(platform, snapshot(platform, std::env::vars_os())?))
+}
+
+/// Reads one variable of `table`, a [`snapshot`] of `platform`'s, by any name it takes for it.
+fn reader(
+    platform: Platform,
+    table: BTreeMap<String, String>,
+) -> impl Fn(&str) -> Option<String> + Send + Sync + 'static {
+    move |name: &str| table.get(&folded(platform, name)).cloned()
 }
 
 /// The variables Larry reads out of `vars`, as text: the one place a byte string from the
-/// environment becomes a setting. A refusal names the variable, never its value.
+/// environment becomes a setting. A refusal names the variable, never its value. Two names
+/// `platform` takes as one are refused, because which of them it would answer is a guess.
 fn snapshot(
+    platform: Platform,
     vars: impl IntoIterator<Item = (OsString, OsString)>,
 ) -> Result<BTreeMap<String, String>, ExecError> {
     let mut table = BTreeMap::new();
     for (name, value) in vars {
         let lossy = name.to_string_lossy().into_owned();
-        if !read_by_larry(&lossy) {
+        if !read_by_larry(&folded(platform, &lossy)) {
             continue;
         }
         match (name.into_string(), value.into_string()) {
             (Ok(name), Ok(value)) => {
-                table.insert(name, value);
+                let twice = table.insert(folded(platform, &name), value).is_some();
+                if twice && platform == Platform::Windows {
+                    return Err(ExecError::SameVariable { name });
+                }
             }
             (Ok(_) | Err(_), Err(_)) | (Err(_), Ok(_)) => {
                 return Err(ExecError::NotUnicode { name: lossy });
@@ -356,6 +405,9 @@ impl Settings {
         let state_dir = state_dir(&read)?;
         let (ceilings, timeout) = ceiling::Ceilings::from_env(&read)?;
         let path = read("PATH").ok_or(ExecError::PathUnset)?;
+        // A remote door has no operator beside it, so it never reads the opt-out. A refused one
+        // opens no store.
+        let open = local && confine::opted_out(Platform::host(), &read)?;
         let (store, tenant, tenant_text) =
             Ledger::open_selected_on(Some(&shelves), &state_dir, &read)?;
         // One spelling for every downstream path: a relative or symlinked state
@@ -368,9 +420,7 @@ impl Settings {
             store.tenant_policy(&tenant_text)?
         };
         let fence_control = fence_control::read(&read)?;
-        // A remote door has no operator beside it, so it never reads the opt-out.
-        let open = local && confine::opted_out(&read)?;
-        let home = read("HOME");
+        let home = home_of(&read);
         Ok(Settings {
             open,
             home,
@@ -628,7 +678,7 @@ fn execute_prepared(
         gate::admit_then(
             subject,
             gate,
-            || prepare_task(run, &deadline_clock),
+            || prepare_task(Platform::host(), run, &deadline_clock),
             |stage, commands| finish_task(run, stage, commands),
         )
     };

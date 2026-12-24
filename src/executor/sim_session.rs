@@ -20,10 +20,11 @@ use lgwks_macros::Error;
 use lgwks_std::process::process_group_exists;
 use lgwks_std::seeded::{DrawError, Seeded};
 
+use super::super::command::{CommandResult, Place, clip};
 use super::super::edit::Edit;
 use super::super::patch::Patch;
 use super::super::rlimit::CommandLimits;
-use super::super::run::{CommandResult, GROUP_PROBE_DEADLINE, Place, RunHooks, clip, run_command};
+use super::super::run::{GROUP_PROBE_DEADLINE, RunHooks, run_command};
 use super::reply::{Reply, ReplyFault, parse_reply};
 use super::{ExecError, Ledger, MAX_INSTRUCTION_BYTES, SessionError, check};
 use crate::json_at::At;

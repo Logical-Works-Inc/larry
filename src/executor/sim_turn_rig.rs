@@ -4,9 +4,9 @@
 
 use lgwks_std::json::Value;
 
+use super::super::super::command::Place;
 use super::super::super::gate::steps::{Reach, Spec};
 use super::super::super::rlimit::CommandLimits;
-use super::super::super::run::Place;
 use super::super::super::session::Approval;
 use super::super::super::sim_gateway::{Reply, Scripted, StubGateway, TestResult};
 use super::super::super::sim_tree::scratch;

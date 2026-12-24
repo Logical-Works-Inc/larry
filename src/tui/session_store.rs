@@ -17,7 +17,7 @@ use super::rows::Log;
 use super::sessions::{self, Held, Owner, Snapshot};
 use super::style::Style;
 use super::worker::Receipt;
-use crate::executor::{ExecError, Ledger, Settings, skills_command};
+use crate::executor::{ExecError, Ledger, Platform, Settings, skills_command};
 
 /// Most sessions one `/resume` listing shows; the rest is counted, so a listing
 /// never fills the transcript.
@@ -255,6 +255,7 @@ impl SessionStore {
             None => "session",
         };
         let said = match export(
+            Platform::host(),
             &self.folder,
             target,
             name,

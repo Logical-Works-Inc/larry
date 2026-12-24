@@ -13,14 +13,14 @@ use std::io::{self, Write};
 use std::path::{Component, Path};
 
 use lgwks_macros::Error;
-use lgwks_std::fs::capability::{Dir, OpenFlags};
+use lgwks_std::fs::capability::Dir;
 use lgwks_std::id::V7Generator;
-use rustix::fs::{AtFlags, fsync, linkat};
 
 use super::cells::Entry;
 use super::sessions::{MAX_STORED_BYTES, Snapshot};
 use super::style::{ellipsize, sanitize_line, sanitize_shown};
 use super::worker::Receipt;
+use crate::executor::Platform;
 
 /// Room kept for the line that counts the entries left out.
 const NOTE_BYTES: usize = 128;
@@ -32,8 +32,6 @@ const RECAP_COLUMNS: usize = 80;
 const PART_PREFIX: &str = ".larry-export-";
 /// How the name of a part file ends.
 const PART_SUFFIX: &str = ".part";
-/// Most entries of a folder one sweep reads.
-const SWEEP_ENTRIES: usize = 65_536;
 /// Tries at a write whose part file another terminal's sweep took before it was locked.
 const PUBLISH_TRIES: u8 = 3;
 
@@ -41,6 +39,9 @@ const PUBLISH_TRIES: u8 = 3;
 /// read before the chat column wraps it.
 #[derive(Debug, Error)]
 pub(crate) enum ExportError {
+    /// Larry holds no folder open on this system, so it could not keep a link from moving the file.
+    #[error("{0} was not written: /export is not supported on this system yet.")]
+    Unsupported(String),
     /// The path is absolute, climbs with `..` or names no file.
     #[error("{0} is outside this folder; /export takes a file inside it.")]
     Outside(String),
@@ -80,6 +81,7 @@ pub(crate) enum ExportError {
 ///
 /// [`ExportError`]; nothing has the target's name that did not have it before.
 pub(crate) fn export(
+    platform: Platform,
     folder: &Path,
     target: &str,
     name: &str,
@@ -91,6 +93,9 @@ pub(crate) fn export(
     } else {
         target.to_owned()
     };
+    if platform == Platform::Windows {
+        return Err(ExportError::Unsupported(target));
+    }
     let about = format!("name: {name}\nfolder: {}\nmodel: {model}", folder.display());
     let (text, held, left_out) = markdown(&about, snapshot);
     let untidied = create(folder, &target, text.as_bytes(), store)?;
@@ -251,7 +256,7 @@ fn create(
     if is_part(name) {
         return Err(ExportError::Part(path()));
     }
-    let swept = sweep(&directory);
+    let swept = held::sweep(&directory);
     match written(&directory, name, bytes, &mut fill) {
         Ok(untidied) => Ok(untidied.or(swept.err())),
         Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists => {
@@ -269,26 +274,74 @@ fn is_part(name: &str) -> bool {
     name.starts_with(PART_PREFIX) && name.ends_with(PART_SUFFIX)
 }
 
-/// Removes the part files killed exports left in `directory`: regular files with a part name
-/// that no running export holds locked. A link, a folder and every other name stay.
-fn sweep(directory: &Dir) -> io::Result<()> {
-    for entry in rustix::fs::Dir::read_from(directory.as_fd())?.take(SWEEP_ENTRIES) {
-        let entry = entry?;
-        // A name that is not UTF-8 is none this module made.
-        let Ok(name) = entry.file_name().to_str() else {
-            continue;
-        };
-        if !is_part(name) {
-            continue;
+/// What the write does through a held directory descriptor.
+#[cfg(unix)]
+mod held {
+    use std::io;
+
+    use lgwks_std::fs::capability::{Dir, OpenFlags};
+    use rustix::fs::{AtFlags, fsync, linkat};
+
+    use super::is_part;
+
+    /// Most entries of a folder one sweep reads.
+    const SWEEP_ENTRIES: usize = 65_536;
+
+    /// Removes the part files killed exports left in `directory`: regular files with a part name
+    /// that no running export holds locked. A link, a folder and every other name stay.
+    pub(super) fn sweep(directory: &Dir) -> io::Result<()> {
+        for entry in rustix::fs::Dir::read_from(directory.as_fd())?.take(SWEEP_ENTRIES) {
+            let entry = entry?;
+            // A name that is not UTF-8 is none this module made.
+            let Ok(name) = entry.file_name().to_str() else {
+                continue;
+            };
+            if !is_part(name) {
+                continue;
+            }
+            // The open refuses a link and anything but a regular file.
+            if let Ok(file) = directory.open_entry(name, OpenFlags::read())
+                && file.try_lock().is_ok()
+            {
+                directory.remove_file(name)?;
+            }
         }
-        // The open refuses a link and anything but a regular file.
-        if let Ok(file) = directory.open_entry(name, OpenFlags::read())
-            && file.try_lock().is_ok()
-        {
-            directory.remove_file(name)?;
-        }
+        Ok(())
     }
-    Ok(())
+
+    /// Links `part` to `name`, which fails when the name is taken.
+    pub(super) fn link(directory: &Dir, part: &str, name: &str) -> io::Result<()> {
+        let held = directory.as_fd();
+        Ok(linkat(held, part, held, name, AtFlags::empty())?)
+    }
+
+    /// Syncs the folder to the device.
+    pub(super) fn sync(directory: &Dir) -> io::Result<()> {
+        Ok(fsync(directory.as_fd())?)
+    }
+}
+
+/// No held directory descriptor here: [`export`] refused before any of these is reached.
+#[cfg(not(unix))]
+mod held {
+    use std::io;
+
+    use lgwks_std::fs::capability::Dir;
+
+    /// Refuses.
+    pub(super) fn sweep(_directory: &Dir) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    /// Refuses.
+    pub(super) fn link(_directory: &Dir, _part: &str, _name: &str) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    /// Refuses.
+    pub(super) fn sync(_directory: &Dir) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
 }
 
 /// [`publish`], again while another terminal's sweep takes the part file between its creation
@@ -329,13 +382,10 @@ fn publish(
         .try_lock()
         .map_err(io::Error::from)
         .and_then(|()| fill(&mut file, bytes))
-        .and_then(|()| {
-            let held = directory.as_fd();
-            Ok(linkat(held, &part, held, name, AtFlags::empty())?)
-        });
+        .and_then(|()| held::link(directory, &part, name));
     let tidied = directory
         .remove_file(&part)
-        .and_then(|()| Ok(fsync(directory.as_fd())?));
+        .and_then(|()| held::sync(directory));
     linked.map(|()| tidied.err())
 }
 

@@ -10,7 +10,9 @@
 //! patch (`super::patch`, larry#624) holds each of its files through [`held`].
 
 use std::ffi::OsStr;
-use std::fs::{self, File, Permissions, TryLockError};
+#[cfg(unix)]
+use std::fs;
+use std::fs::{File, Permissions, TryLockError};
 use std::io;
 use std::path::Path;
 
