@@ -13,6 +13,7 @@ use crate::older_record;
 use crate::sim_kit;
 use crate::support;
 
+use std::fs;
 use std::path::Path;
 
 use lgwks_larry::contracts::authority::Scope;
@@ -26,23 +27,31 @@ use lgwks_std::seeded::Seeded;
 use sim_kit::{JOURNAL_KEY, Offer, Sim, fresh_journal, read_work, remove, replay};
 use support::{TestRuntime, clock, settings};
 
-/// The raw records the estate store holds at `path`, in order.
+/// The raw records the estate store holds at `path`, in order. They are read from a copy: the
+/// store's own lock is not claimed as the runtime's is, so a child another test forks could hold
+/// it past this read and into the next open of `path` (larry#1057).
 fn records(path: &Path) -> Sim<Vec<Vec<u8>>> {
-    let store = RecordJournal::<Vec<u8>>::open(path)?;
+    let aside = path.with_extension("aside");
+    fs::copy(path, &aside)?;
+    let store = RecordJournal::<Vec<u8>>::open(&aside)?;
     let mut held = Vec::new();
     for item in store.replay()? {
         held.push(item?.record().clone());
     }
+    remove(&aside)?;
     Ok(held)
 }
 
 /// Replaces the file at `path` with `held`, appended through the estate store,
-/// which computes a whole chain over whatever it is given.
+/// which computes a whole chain over whatever it is given. The store writes it aside, for the
+/// reason [`records`] gives.
 fn rewrite(path: &Path, held: &[Vec<u8>]) -> Sim<()> {
-    remove(path)?;
-    let mut store = RecordJournal::<Vec<u8>>::open(path)?;
+    let aside = path.with_extension("aside");
+    let mut store = RecordJournal::<Vec<u8>>::open(&aside)?;
     let tail = store.tail();
     store.compare_and_append_all(tail, held)?;
+    fs::copy(&aside, path)?;
+    remove(&aside)?;
     Ok(())
 }
 

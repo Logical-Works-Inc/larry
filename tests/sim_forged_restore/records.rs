@@ -2,6 +2,7 @@
 //! would: each one is JSON, and the file written back chains over whatever it now says
 //! (larry#486).
 
+use std::fs;
 use std::path::Path;
 
 use lgwks_larry::contracts::event::{EventKind, EventSequence};
@@ -18,9 +19,13 @@ use super::older_record::older;
 const TAG_BYTES: usize = 32;
 
 /// Every record the file at `path` holds, in commit order, without the version byte and
-/// tag a keyed record carries, each in the shape from before its payload was framed.
+/// tag a keyed record carries, each in the shape from before its payload was framed. They are
+/// read from a copy: the store's own lock is not claimed as the runtime's is, so a child another
+/// test forks could hold it past this read and into the next open of `path` (larry#1057).
 pub(crate) fn read(path: &Path) -> Outcome<Vec<Value>> {
-    let store = RecordJournal::<Vec<u8>>::open(path)?;
+    let aside = path.with_extension("aside");
+    fs::copy(path, &aside)?;
+    let store = RecordJournal::<Vec<u8>>::open(&aside)?;
     let mut held = Vec::new();
     for item in store.replay()? {
         let item = item?;
@@ -30,20 +35,24 @@ pub(crate) fn read(path: &Path) -> Outcome<Vec<Value>> {
         };
         held.push(older(body)?);
     }
+    fs::remove_file(&aside)?;
     Ok(held)
 }
 
 /// Writes `records` to a fresh file at `path` through the record store, so the chain
 /// over them is valid. They carry no tag, as a file from before the key does, so only
-/// `Journal::adopt` reads them.
+/// `Journal::adopt` reads them. The store writes them aside, for the reason [`read`] gives.
 pub(crate) fn write(path: &Path, records: &[Value]) -> Outcome {
     let bytes: Vec<Vec<u8>> = records
         .iter()
         .map(lgwks_std::json::to_vec)
         .collect::<Result<_, _>>()?;
-    let mut store = RecordJournal::<Vec<u8>>::open(path)?;
+    let aside = path.with_extension("aside");
+    let mut store = RecordJournal::<Vec<u8>>::open(&aside)?;
     let tail = store.tail();
     store.compare_and_append_all(tail, &bytes)?;
+    fs::copy(&aside, path)?;
+    fs::remove_file(&aside)?;
     Ok(())
 }
 
