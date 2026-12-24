@@ -40,6 +40,7 @@ locked" again.
 ## Consequences
 
 - A store held past 60 s is the store's typed refusal (`ExecError::Ledger` or `Sql`), not a
-  Larry timeout. An old `executor.db.lock` file stays on disk and is read by nothing.
+  Larry timeout. ADR 0269 gives the file `executor.db.lock` another use: a
+  store is open or restored, never both. No opener waits on another for it.
 - Falsifiers: `sim_a_ledger_write_on_a_busy_store_waits_without_spinning` (under 5% of the wait
   on the CPU), `concurrent_first_opens_of_one_fresh_ledger_all_succeed` (16 openers, 8 rounds).

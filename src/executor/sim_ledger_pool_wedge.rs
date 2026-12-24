@@ -6,7 +6,6 @@
 //! Sources: SQLite "The Schema Table", CWE-672 (use of a resource after expiration or release),
 //! CWE-770 (allocation without limits).
 
-use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -91,7 +90,7 @@ impl Store {
 
     /// A lease on the store: an idle connection, or one opened and named.
     fn lease(&self) -> Result<Lease, ExecError> {
-        let file = FileId::of(&File::open(&self.database).map_err(ExecError::KeyStore)?)?;
+        let file = FileId::of(&std::fs::metadata(&self.database).map_err(ExecError::KeyStore)?)?;
         self.shelves.lease(
             &self.database,
             file,
@@ -280,7 +279,7 @@ fn sim_ledger_pool_threads_never_see_a_store_older_than_the_one_published_before
 #[test]
 fn sim_ledger_pool_a_failed_open_leaves_no_shelf_and_the_next_lease_serves() -> TestResult {
     let store = Store::new("pool-failed-open")?;
-    let file = FileId::of(&File::open(&store.database)?)?;
+    let file = FileId::of(&std::fs::metadata(&store.database)?)?;
     for _ in 0..3 {
         let refused = store.shelves.lease(
             &store.database,
@@ -315,7 +314,7 @@ fn sim_ledger_pool_a_store_past_the_bound_is_served_unshelved_while_all_are_held
     // One owner's shelves serve every store.
     let shelves = Shelves::default();
     let lease_on = |store: &Store| -> Result<Lease, ExecError> {
-        let file = FileId::of(&File::open(&store.database).map_err(ExecError::KeyStore)?)?;
+        let file = FileId::of(&std::fs::metadata(&store.database).map_err(ExecError::KeyStore)?)?;
         shelves.lease(
             &store.database,
             file,
@@ -384,7 +383,7 @@ fn sim_ledger_pool_a_refused_rollback_is_reported_once_and_the_next_lease_serves
             left.push(named(lease)?);
         }
         drop(held);
-        let file = FileId::of(&File::open(&store.database)?)?;
+        let file = FileId::of(&std::fs::metadata(&store.database)?)?;
         let served = store.shelves.lease(
             &store.database,
             file,

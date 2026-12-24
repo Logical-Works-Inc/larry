@@ -71,9 +71,9 @@ const UNKNOWN: &str =
     "larry: unknown arguments; run `larry help` for every subcommand and its LARRY_* variables\n";
 
 /// The words a consumer's `larry help` lists, in order.
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
     "help", "mcp", "acp", "run", "model", "exec", "verify", "key", "route", "limits", "floor",
-    "withdraw", "task", "code", "serve",
+    "withdraw", "task", "restore", "code", "serve",
 ];
 
 /// What a snapshot holds of one entry: its bytes when it is a file, and when it was last written.

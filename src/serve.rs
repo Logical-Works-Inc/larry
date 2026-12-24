@@ -21,16 +21,20 @@ mod receipts;
 mod requests;
 mod submit;
 mod tls;
+mod watch;
 mod workspace;
 
 pub use error::ServeError;
 
 use keys::MAX_TENANT_KEYS;
 pub use keys::{issue_key, revoke_key};
+use watch::StoreWatch;
 
 use std::collections::BTreeMap;
+use std::fs::File;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use lgwks_runtime::app::{Answered, App, Effect, Method, Principal, RequestHeaders, Tls};
@@ -38,7 +42,7 @@ use lgwks_runtime::rt::edge::EdgeStop;
 use lgwks_runtime::rt::sync::CancellationToken;
 use lgwks_std::hash::Digest;
 
-use crate::executor::{ExecError, admit_name, state_ledger};
+use crate::executor::{Epoch, ExecError, admit_name, hold_store, state_ledger};
 use observe::{Heard, Observed, Refusal, Route};
 
 /// The variable naming the address `larry serve` binds.
@@ -80,6 +84,9 @@ pub struct Settings {
     state: String,
     /// The certificate and key the port speaks TLS with, when they are set.
     tls: Option<Tls>,
+    /// The store's lock, held for the host's life: `larry restore` is refused while a host
+    /// still admits the keys it read (larry#1052).
+    hold: File,
 }
 
 impl Settings {
@@ -111,12 +118,15 @@ impl Settings {
         let state = read("LARRY_STATE_DIR")
             .filter(|value| !value.is_empty())
             .ok_or(ServeError::Store(ExecError::StateDirUnset))?;
+        // Held before the keys are read, so no restore lands between the two.
+        let hold = hold_store(Path::new(&state)).map_err(ServeError::Store)?;
         let keys = Keys::load(&store_env(&state))?;
         Ok(Self {
             addr,
             keys,
             state,
             tls,
+            hold,
         })
     }
 }
@@ -136,6 +146,8 @@ struct Keys {
     /// The digest of a fixed token no key holds: an unknown tenant pays the same
     /// one compare as a known tenant with a wrong key.
     unheld: Digest,
+    /// The state of the store the digests were read from.
+    epoch: Epoch,
 }
 
 /// The authenticator's one decision: the principal, or the reason the bearer was refused.
@@ -153,6 +165,7 @@ impl Keys {
         Self {
             digests,
             unheld: lgwks_std::hash::blake3(b"larry serve: no tenant holds this key"),
+            epoch: Epoch::default(),
         }
     }
 
@@ -161,6 +174,10 @@ impl Keys {
     /// `usize` is treated as past the cap.
     fn load(read: &impl Fn(&str) -> Option<String>) -> Result<Self, ServeError> {
         let ledger = state_ledger(read).map_err(ServeError::Store)?;
+        // A key only the log holds could not be told from a copy's.
+        ledger.settle_keys().map_err(ServeError::Store)?;
+        // Read before the keys, so a change between the two reads as later, never as older.
+        let epoch = ledger.key_epoch().map_err(ServeError::Store)?;
         let rows = ledger
             .tenant_keys(MAX_TENANT_KEYS.saturating_add(1))
             .map_err(ServeError::Store)?;
@@ -199,7 +216,10 @@ impl Keys {
             })?;
             digests.insert(tenant.into_boxed_str(), digest);
         }
-        Ok(Self::from_digests(digests))
+        Ok(Self {
+            epoch,
+            ..Self::from_digests(digests)
+        })
     }
 
     /// Whether `tenant` holds a key and the digest it is compared with: its own, or the
@@ -247,6 +267,14 @@ fn authenticate(snapshot: &RwLock<Keys>, tenant: &str, bearer: Option<&str>) -> 
     match snapshot.read() {
         Ok(keys) => keys.authenticate(tenant, bearer),
         Err(std::sync::PoisonError { .. }) => Auth::Refused(Refusal::NoKeyHeld),
+    }
+}
+
+/// Admits no one from here on: what a reload waits for may take a minute. A poisoned snapshot
+/// already admits no one.
+fn forget(snapshot: &RwLock<Keys>) {
+    if let Ok(mut current) = snapshot.write() {
+        *current = Keys::from_digests(BTreeMap::new());
     }
 }
 
@@ -303,6 +331,15 @@ fn app(snapshot: Arc<RwLock<Keys>>, observed: &Arc<Observed>) -> App<()> {
         .route_as(Method::GET, METRICS_PATH, handler(Route::Metrics))
 }
 
+/// Why the signal watcher woke the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wake {
+    /// The operator's SIGHUP.
+    Reload,
+    /// The time to look at the store.
+    Look,
+}
+
 /// The signals `larry serve` watches, registered before the serving line is
 /// written, so a stop sent as soon as it is read is never the default action.
 /// SIGHUP re-reads the key store.
@@ -335,18 +372,20 @@ impl Signals {
         })
     }
 
-    /// Run `on_reload` on each SIGHUP until SIGTERM, SIGINT or `done`, which the
-    /// edge cancels once it stopped by itself.
-    fn wait(mut self, done: &CancellationToken, mut on_reload: impl FnMut()) {
+    /// Run `on_wake` on each SIGHUP and every [`watch::STORE_WATCH`] until SIGTERM, SIGINT or
+    /// `done`, which the edge cancels once it stopped by itself.
+    fn wait(mut self, done: &CancellationToken, mut on_wake: impl FnMut(Wake)) {
         // The runtime moved both off the crate root (crates#1016).
         lgwks_runtime::rt::runtime::block_on(async move {
             let mut serving = true;
+            let mut looks = lgwks_runtime::rt::time::interval(watch::STORE_WATCH);
             while serving {
                 lgwks_runtime::rt::select! {
                     _ = self.terminate.recv() => serving = false,
                     _ = self.interrupt.recv() => serving = false,
                     // A closed SIGHUP stream yields None: the pattern then disables this arm, so no reload loops.
-                    Some(()) = self.hangup.recv() => on_reload(),
+                    Some(()) = self.hangup.recv() => on_wake(Wake::Reload),
+                    _ = looks.tick() => on_wake(Wake::Look),
                     () = done.cancelled() => serving = false,
                 }
             }
@@ -374,7 +413,7 @@ impl Signals {
     }
 
     /// Wait for Ctrl-C, or for `done` once the edge stopped by itself.
-    fn wait(mut self, done: &CancellationToken, _on_reload: impl FnMut()) {
+    fn wait(mut self, done: &CancellationToken, _on_wake: impl FnMut(Wake)) {
         lgwks_runtime::rt::runtime::block_on(async move {
             lgwks_runtime::rt::select! {
                 _ = self.interrupt.recv() => {}
@@ -392,7 +431,8 @@ pub fn register_signals() -> Result<Signals, ServeError> {
 
 /// `larry serve`: bind, `announce` the origin clients reach and how many tenants hold a key,
 /// then serve until SIGTERM or SIGINT and drain, submitted runs included; runs and receipt
-/// reads use `env`. Each SIGHUP re-reads the key store and prints one reload line, and each
+/// reads use `env`. Each SIGHUP, and an older copy put in the store's place, re-reads the key
+/// store and prints one reload line, and each
 /// refused bearer, answered route and other answer of the edge, submits and receipt asks
 /// among them, prints one event line; each SIGHUP and the stop print the request totals. With
 /// a certificate the origin is `https`, and the estate's edge ends TLS (larry#930, ADR 0264).
@@ -424,6 +464,7 @@ pub fn run(
         .map_err(ServeError::Announce)?;
     let state = settings.state;
     let tls = settings.tls;
+    let held = settings.hold;
     let snapshot = Arc::new(RwLock::new(settings.keys));
     let (observed, writer) = observe::start()?;
     let app = submit::mount(app(Arc::clone(&snapshot), &observed), env, &observed);
@@ -432,9 +473,16 @@ pub fn run(
     let closing = CancellationToken::new();
     let served = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
-            signals.wait(&done, || {
-                observed.totals();
-                observed.reloaded(&reload(&snapshot, &state));
+            let mut watch = StoreWatch::new(&state);
+            signals.wait(&done, |wake| {
+                let went_back = wake == Wake::Look && watch.went_back(&snapshot);
+                if went_back {
+                    forget(&snapshot);
+                }
+                if went_back || wake == Wake::Reload {
+                    observed.totals();
+                    observed.reloaded(&reload(&snapshot, &state));
+                }
             });
             closing.cancel();
             stop.stop();
@@ -454,6 +502,7 @@ pub fn run(
     // The edge returned, so its observer has heard every answer.
     observed.totals();
     let written = writer.finish(&observed);
+    drop(held);
     served.and(written)
 }
 

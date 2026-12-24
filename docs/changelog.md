@@ -19,6 +19,7 @@ Newest first. Each entry says what you will notice, then where it came from.
 ## Unreleased: one installed program, one public set of commands
 
 - `cargo install` builds only `larry`; `larry-demo`, `larry-local-ci`, `larry-rerank` and `larry eval` leave, the repository gates run as `cargo nextest` tests, and CI calls them. (Director 2026-12-02, #903, ADR 0260)
+- New: `larry restore <backup>` puts a copy of `executor.db` back, and a copy written over the live store is refused, so a key the backup lacks is not admitted again. The store moves to schema 25, which an older larry refuses. (#1052, ADR 0269)
 
 ## 0.0.5 (2026-12-05): one crate, a serve door three times faster, the journal key kept
 

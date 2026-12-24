@@ -7,7 +7,7 @@ use crate::runtime::error::RuntimeError;
 use lgwks_macros::Error;
 
 use super::{
-    AuthorFault, ConfineError, FloorError, LimitError, ReceiptError, SessionError,
+    AuthorFault, ConfineError, FloorError, LimitError, ReceiptError, RestoreError, SessionError,
     SessionStoreError, TaskError,
 };
 use crate::model::{ModelError, RouteError};
@@ -232,6 +232,20 @@ pub enum ExecError {
     /// The store holding the receipt key could not be created or made owner-only.
     #[error("exec receipt key store: {0}")]
     KeyStore(#[source] std::io::Error),
+    /// Another file's bytes were copied over the store while its write-ahead log was live, so
+    /// the log would bring back keys the copy does not hold (larry#1052). Nothing is served.
+    #[error(
+        "{} was written over in place while its write-ahead log was live, so it is refused; \
+         stop every larry process and run `larry restore <backup>`",
+        store.display()
+    )]
+    StoreOverwritten {
+        /// The store's file.
+        store: PathBuf,
+    },
+    /// `larry restore` changed nothing.
+    #[error("restore: {0}")]
+    Restore(#[source] RestoreError),
     /// The OS refused entropy for a new receipt key; there is no weaker fallback.
     #[error("exec receipt key entropy: {0}")]
     Entropy(#[source] lgwks_std::random::EntropyError),

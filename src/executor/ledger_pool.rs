@@ -10,9 +10,12 @@
 //! owned guard: dropping the ledger hands its connection back. Nothing waits for a
 //! connection: a store with no idle one opens a new one, which joins the shelf while it has
 //! room. A shelf is for one file: a store removed and made again at its path is a new file,
-//! and its old connections are never served (CWE-672).
+//! and its old connections are never served (CWE-672). A file written over in place is the same
+//! file, so a lease whose file changed is judged by `epochs` before it is served (larry#1052).
 
+use std::fs::{File, Metadata};
 use std::io;
+use std::ops::Deref;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -22,6 +25,7 @@ use std::time::SystemTime;
 use lgwks_deps::storefront::rusqlite::{self, Connection};
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 
+use super::epochs::{Epoch, Stamp};
 use crate::executor::ExecError;
 use crate::faults::{Fault, Faults};
 
@@ -32,11 +36,43 @@ pub(super) const PER_STORE: usize = 32;
 /// Stores that keep a shelf: the tenant state directories one owner serves at once.
 pub(super) const STORES: usize = 16;
 
+/// An open connection with what is known of its file.
+pub(super) struct Opened {
+    /// The connection.
+    conn: Connection,
+    /// The file as it was when this connection was last judged against it, and the keys' epoch.
+    pub(super) judged: Option<(Stamp, Epoch)>,
+    /// The store's lock, held shared while the connection is open, so no restore swaps the
+    /// file under it.
+    pub(super) hold: Option<File>,
+    /// The log as it was when this connection last checkpointed all of it.
+    pub(super) trimmed: Option<Stamp>,
+}
+
+impl From<Connection> for Opened {
+    fn from(conn: Connection) -> Self {
+        Self {
+            conn,
+            judged: None,
+            hold: None,
+            trimmed: None,
+        }
+    }
+}
+
+impl Deref for Opened {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        &self.conn
+    }
+}
+
 /// A leased connection; dropping it hands the connection back.
-pub(super) type Lease = ArcMutexGuard<RawMutex, Connection>;
+pub(super) type Lease = ArcMutexGuard<RawMutex, Opened>;
 
 /// One connection on a shelf.
-type Slot = Arc<Mutex<Connection>>;
+type Slot = Arc<Mutex<Opened>>;
 
 /// What one look at a shelf finds: an idle connection in autocommit, the stale connections
 /// taken off it, and the idle ones a dropped ledger left in a transaction.
@@ -55,14 +91,15 @@ pub(super) struct FileId {
 }
 
 impl FileId {
-    /// The identity of the open `file`.
+    /// The identity of the file `meta` describes. Never a descriptor: closing one drops every
+    /// lock SQLite holds on the file for this process (SQLite "How To Corrupt An SQLite
+    /// Database File", 2.2).
     ///
     /// # Errors
     ///
-    /// [`ExecError::KeyStore`] when its metadata cannot be read.
+    /// [`ExecError::KeyStore`] when the birth time cannot be read.
     #[cfg(unix)]
-    pub(super) fn of(file: &std::fs::File) -> Result<FileId, ExecError> {
-        let meta = file.metadata().map_err(ExecError::KeyStore)?;
+    pub(super) fn of(meta: &Metadata) -> Result<FileId, ExecError> {
         // A file system with no birth time leaves the device and inode to decide alone.
         let born = match meta.created() {
             Ok(at) => Some(at),
@@ -78,7 +115,7 @@ impl FileId {
 
     /// A system with no device and inode keeps no store, as it keeps no state tree.
     #[cfg(not(unix))]
-    pub(super) fn of(_file: &std::fs::File) -> Result<FileId, ExecError> {
+    pub(super) fn of(_meta: &Metadata) -> Result<FileId, ExecError> {
         Err(ExecError::KeyStore(io::Error::new(
             io::ErrorKind::Unsupported,
             "no file identity here",
@@ -89,7 +126,7 @@ impl FileId {
 /// A connection no shelf keeps: dropped with its ledger.
 pub(super) fn alone(connection: Connection) -> Lease {
     // Nobody else holds this lock, so it is taken at once.
-    Arc::new(Mutex::new(connection)).lock_arc()
+    Arc::new(Mutex::new(Opened::from(connection))).lock_arc()
 }
 
 /// The connections of one store.
@@ -163,7 +200,7 @@ impl Shelves {
         if let Some(lease) = idle {
             return Ok(lease);
         }
-        let fresh: Slot = Arc::new(Mutex::new(open()?));
+        let fresh: Slot = Arc::new(Mutex::new(Opened::from(open()?)));
         // Nobody else holds `fresh` yet, so this lock is taken at once.
         let lease = fresh.lock_arc();
         self.shelve(database, file, fresh);

@@ -66,6 +66,7 @@ expiry is never consent.
     `LARRY_SERVE_TLS_KEY` naming PEM files it serves TLS only; without them every non-loopback bind is refused.
     `larry serve revoke <tenant>` revokes a key, and startup refuses past 65,536 keys (ADR 0021, ADR 0022,
     ADR 0040, ADR 0188, ADR 0192).
+  - `larry restore <backup>` puts a copy of `executor.db` back, larry stopped; never `cp` over it: [restore](/docs/restore.md).
 Nothing else is installed: the repository's document, tracker, mascot and mutation verdict checks are
 `cargo nextest` tests (`tests/repository_gates.rs`), never commands a user runs (Director 2026-12-02,
 larry#903; ADR 0260).

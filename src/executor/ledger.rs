@@ -2,7 +2,7 @@
 //! receipt keys' public halves and the tenant's model routes, in
 //! `<state>/executor.db` (larry#85, larry#86, larry#201, larry#501).
 
-use std::fs::File;
+use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -83,37 +83,63 @@ fn owner_only(_path: &Path) -> io::Result<()> {
     ))
 }
 
-/// Opens the store at `path`, made owner-only when it is new.
+/// What the file system says of the store's file, made empty and owner-only when it is not
+/// there. An existing file is never opened here: closing the descriptor would drop the locks
+/// this process's connections hold on it.
 #[cfg(unix)]
-fn store_file(path: &Path) -> io::Result<File> {
+fn store_meta(database: &Path) -> io::Result<Metadata> {
     use std::os::unix::fs::OpenOptionsExt as _;
 
-    File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(OWNER_ONLY)
-        .open(path)
+    match std::fs::metadata(database) {
+        Err(missing) if missing.kind() == io::ErrorKind::NotFound => std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(OWNER_ONLY)
+            .open(database)?
+            .metadata(),
+        read => read,
+    }
 }
 
-/// A system with no owner-only mode opens no store.
+/// A system with no owner-only mode keeps no store.
 #[cfg(not(unix))]
-fn store_file(_path: &Path) -> io::Result<File> {
+fn store_meta(_database: &Path) -> io::Result<Metadata> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
-/// Takes every bit but the owner's off the store file at `path`.
+/// Takes `path` down to the owner-only mode when it is wider or narrower; a file that is not
+/// there is left so. An unchanged mode writes nothing, since a write moves the change time a
+/// lease is judged by.
 #[cfg(unix)]
-fn narrow(path: &Path) -> io::Result<()> {
+fn narrowed(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
 
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(OWNER_ONLY))
+    let done = match std::fs::metadata(path) {
+        Ok(meta) if meta.permissions().mode() & 0o7777 == OWNER_ONLY => Ok(()),
+        Ok(_) => std::fs::set_permissions(path, std::fs::Permissions::from_mode(OWNER_ONLY)),
+        Err(cause) => Err(cause),
+    };
+    match done {
+        Err(gone) if gone.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
 /// A system with no owner-only mode narrows no store file.
 #[cfg(not(unix))]
-fn narrow(_path: &Path) -> io::Result<()> {
+fn narrowed(_path: &Path) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
+/// `conn`, once its file, now at `stamp`, is the one its log was written over. It is asked
+/// again only when the file changed: by a checkpoint, or by a copy (larry#1052).
+fn judged(mut conn: pool::Lease, stamp: epochs::Stamp) -> Result<pool::Lease, ExecError> {
+    if conn.judged.is_none_or(|(seen, _)| seen != stamp) {
+        let now = conn.judge()?;
+        conn.judged = Some((stamp, now));
+    }
+    Ok(conn)
 }
 
 /// The sqlite table of live process groups, keyed by pid and start time.
@@ -173,20 +199,7 @@ impl Ledger {
         shelves: Option<(&Shelves, &Faults)>,
         state_dir: &Path,
     ) -> Result<Ledger, ExecError> {
-        private_tree(state_dir, &[]).map_err(ExecError::StateDir)?;
-        let database = state_dir.join("executor.db");
-        let store = store_file(&database).map_err(ExecError::KeyStore)?;
-        let fresh = || lgwks_deps::sqlite::open(&database).map_err(ExecError::Ledger);
-        let conn = match shelves {
-            Some((shelves, faults)) => shelves.lease(
-                &database,
-                pool::FileId::of(&store)?,
-                faults,
-                fresh,
-                |connection| connection.execute_batch("ROLLBACK"),
-            )?,
-            None => pool::alone(fresh()?),
-        };
+        let conn = Self::connect(shelves, state_dir)?;
         // The steps are positional: the migrator runs the statements past the
         // file's version in order, so a shipped step never moves. Main's price
         // step claimed 8 first (larry#204) and its route-prompts step 9
@@ -200,10 +213,11 @@ impl Ledger {
         // (larry#781), the proof floors as 19 (larry#711), the running tasks as
         // 20 (larry#772), the skills turned off as 21 (larry#795), the
         // session checkpoints as 22 (larry#886), the recovery attempts as
-        // 23 (larry#866) and the run evidence as 24 (larry#502).
+        // 23 (larry#866), the run evidence as 24 (larry#502) and the key
+        // epochs as 25 (larry#1052).
         lgwks_deps::sqlite::migrate(
             &conn,
-            24,
+            epochs::EPOCH_VERSION,
             &[
                 SCHEMA,
                 KEY_SCHEMA,
@@ -229,20 +243,56 @@ impl Ledger {
                 checkpoints::CHECKPOINT_SCHEMA,
                 recovery::ATTEMPTS_SCHEMA,
                 evidence::EVIDENCE_SCHEMA,
+                epochs::EPOCH_SCHEMA,
             ],
         )
         .map_err(ExecError::Ledger)?;
         for name in STORE_FILES {
-            match narrow(&state_dir.join(name)) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(ExecError::KeyStore(error)),
-            }
+            narrowed(&state_dir.join(name)).map_err(ExecError::KeyStore)?;
         }
         let ledger = Ledger { conn };
         let tenant = ledger.dir_tenant(state_dir)?;
         ledger.backfill_tenant(&lgwks_std::hex::encode(tenant.as_bytes()))?;
         Ok(ledger)
+    }
+
+    /// A connection to `state_dir`'s store whose file is the one its log was written over
+    /// (larry#1052). The store's lock is taken first, so a restore under way is waited for.
+    fn connect(
+        shelves: Option<(&Shelves, &Faults)>,
+        state_dir: &Path,
+    ) -> Result<pool::Lease, ExecError> {
+        let database = state_dir.join("executor.db");
+        let hold = restore::hold_store(state_dir)?;
+        loop {
+            let meta = store_meta(&database).map_err(ExecError::KeyStore)?;
+            let file = pool::FileId::of(&meta)?;
+            let stamp = epochs::Stamp::of(&meta).map_err(ExecError::KeyStore)?;
+            let fresh = || epochs::open(&database);
+            let leased = match shelves {
+                Some((shelves, faults)) => {
+                    shelves.lease(&database, file, faults, fresh, |connection| {
+                        connection.execute_batch("ROLLBACK")
+                    })
+                }
+                None => fresh().map(pool::alone),
+            };
+            let judged = leased
+                .and_then(|conn| judged(conn, stamp))
+                .and_then(|mut conn| conn.trim().map(|()| conn));
+            if matches!(judged, Err(ExecError::StoreOverwritten { .. })) {
+                let now = store_meta(&database).map_err(ExecError::KeyStore)?;
+                if pool::FileId::of(&now)? != file {
+                    // A file renamed over the store since `meta` was read is a new store.
+                    continue;
+                }
+            }
+            let mut conn = judged?;
+            if conn.hold.is_none() {
+                conn.hold = Some(hold);
+            }
+            return Ok(conn);
+        }
     }
 
     /// Stores `digest` as `tenant`'s one key digest, replacing an earlier one, so
@@ -256,17 +306,15 @@ impl Ledger {
         digest: &str,
         cap: u32,
     ) -> Result<bool, ExecError> {
-        let written = self
-            .conn
-            .execute(
+        self.change_keys(&format!("{tenant}:{digest}"), |writing| {
+            writing.execute(
                 "INSERT INTO tenant_keys (tenant, digest) SELECT ?1, ?2 \
                  WHERE EXISTS (SELECT 1 FROM tenant_keys WHERE tenant = ?1) \
                  OR (SELECT COUNT(*) FROM tenant_keys) < ?3 \
                  ON CONFLICT (tenant) DO UPDATE SET digest = excluded.digest",
                 rusqlite::params![tenant, digest, i64::from(cap)],
             )
-            .map_err(ExecError::Sql)?;
-        Ok(written > 0)
+        })
     }
 
     /// Every (tenant, digest hex) pair, at most `limit` of them.
@@ -298,14 +346,12 @@ impl Ledger {
     /// Deletes `tenant`'s key digest, so its key is refused from the next reload;
     /// `false` when the tenant held no key.
     pub(crate) fn remove_tenant_key(&self, tenant: &str) -> Result<bool, ExecError> {
-        let removed = self
-            .conn
-            .execute(
+        self.change_keys(tenant, |writing| {
+            writing.execute(
                 "DELETE FROM tenant_keys WHERE tenant = ?1",
                 rusqlite::params![tenant],
             )
-            .map_err(ExecError::Sql)?;
-        Ok(removed > 0)
+        })
     }
 
     /// Records a group that a task of `tenant` has started.
@@ -504,6 +550,12 @@ mod recovery;
 
 /// The evidence a recovery keeps of each dead run (larry#502).
 pub(super) mod evidence;
+
+/// The epochs of the tenant keys, which name the file a log belongs to (larry#1052).
+pub(crate) mod epochs;
+
+/// `larry restore`, and the lock every open store holds against it (larry#1052).
+pub(super) mod restore;
 
 /// The stored default tenant and the tenant selection (larry#211 part B), a child
 /// module so the connection stays private.
