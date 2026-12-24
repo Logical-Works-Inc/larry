@@ -174,6 +174,7 @@ mod sim_fixture;
 mod sim_forged_restore;
 mod sim_ids;
 mod sim_journal_bytes;
+mod sim_journal_fork;
 mod sim_journal_quota;
 mod sim_keyed_journal;
 mod sim_large_payload;

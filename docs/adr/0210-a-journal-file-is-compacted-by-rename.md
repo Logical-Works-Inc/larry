@@ -29,6 +29,7 @@ also did not know its store's ceilings (64 MiB, 100,000 records): a sync past on
 - It syncs `<file>.next`, renames it over the file and syncs the directory. A kill leaves one whole
   file. The next open removes a leftover `.next` after it takes the lock.
 - An open refuses `Locked` when the file was replaced between its first look and its lock.
+  It never waits for a lock on a file that was replaced (ADR 0023, amendment).
 - A refused rewrite latches the journal as a refused sync does. The old file keeps every run.
 - The journal counts its file's records and bytes. It refuses typed before a ceiling of the store,
   warns at four fifths of one and refuses new work there (ADR 0202).

@@ -15,6 +15,7 @@ use std::process::Command;
 
 use lgwks_std::json::{self, Value};
 
+use crate::rng::Rng;
 use crate::rust_files::rust_files;
 use crate::workflow_promises::{job_lines, listing, read};
 
@@ -212,6 +213,64 @@ fn the_two_runners_run_every_target_exactly_once() -> TestResult {
     assert!(
         job.iter().any(|line| line.trim() == "fail-fast: false"),
         "a failure on one runner never hides what the other would have found"
+    );
+    Ok(())
+}
+
+/// Marks a child this module started, so a child never starts one of its own.
+const SLICE_CHILD: &str = "LARRY_ONE_BINARY_SLICE_CHILD";
+
+/// The files that failed as threads of one process (larry#1057): the six that restart a journal
+/// under its file lock, and the three that start `larry` children beside them.
+const SLICE: [&str; 9] = [
+    "sim_journal_bytes::",
+    "sim_keyed_journal::",
+    "sim_crash_restore::",
+    "sim_forged_restore::",
+    "sim_chaos_restart::",
+    "e30_questions::",
+    "sim_serve::",
+    "sim_serve_hostile::",
+    "sim_mcp_stdio::",
+];
+
+/// Under `cargo test` the suite is threads of one process, and a neighbour's fork held the lock
+/// of a journal another test had just closed: some of this slice was refused `Durable(Locked)` in
+/// every round. One round costs about nine seconds of four cores, so there are two, of a seeded
+/// width.
+#[test]
+fn sim_the_journal_sims_and_the_server_sims_pass_as_threads_of_one_process() -> TestResult {
+    if std::env::var_os(SLICE_CHILD).is_some() {
+        return Ok(());
+    }
+    let mut failing = Vec::new();
+    for seed in 0..2_u64 {
+        let threads = Rng(seed).below(5).saturating_add(4);
+        let output = Command::new(std::env::current_exe()?)
+            .env(SLICE_CHILD, "1")
+            .arg(format!("--test-threads={threads}"))
+            .args(SLICE)
+            .output()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        if !output.status.success() {
+            let said: Vec<&str> = text
+                .lines()
+                .filter(|line| line.starts_with("    ") || line.starts_with("Error: "))
+                .collect();
+            failing.push(format!("seed {seed}, {threads} threads: {said:#?}"));
+        }
+        let ran = |file: &&str| {
+            text.lines()
+                .any(|line| line.starts_with(&format!("test {file}")))
+        };
+        assert!(
+            SLICE.iter().all(ran),
+            "a file of the slice ran no test: {text}"
+        );
+    }
+    assert!(
+        failing.is_empty(),
+        "tests that pass one process each fail as threads of one process: {failing:#?}"
     );
     Ok(())
 }

@@ -27,6 +27,7 @@ use crate::contracts::ids::WorkerId;
 use lgwks_runtime::kernel::journal::{DurabilityPromise, MAX_JOURNAL_EVENTS, RecordJournal};
 use lgwks_std::hash::Digest;
 
+mod claim;
 mod record;
 mod rewrite;
 
@@ -53,6 +54,8 @@ const FRAMING: usize = 64;
 pub(super) struct Backing {
     /// The file, locked to this handle for its whole life.
     store: RecordJournal<Vec<u8>>,
+    /// This process holding the file; declared after `store`, so it drops after it.
+    _claim: claim::Claim,
     /// Where the file is.
     path: PathBuf,
     /// Records the index took that the file has not synced yet, in order.
@@ -89,7 +92,7 @@ impl Backing {
         key: &JournalKey,
         adopting: bool,
     ) -> Result<(Self, Vec<Held>), RuntimeError> {
-        let store = rewrite::locked(path)?;
+        let (claim, store) = rewrite::locked(path)?;
         let mut entries = Vec::with_capacity(store.committed());
         let mut chain = Digest::from_bytes([0; TAG_BYTES]);
         let mut next = 0_u64;
@@ -123,6 +126,7 @@ impl Backing {
         }
         let backing = Self {
             store,
+            _claim: claim,
             path: path.to_path_buf(),
             staged: Vec::new(),
             key: key.clone(),
