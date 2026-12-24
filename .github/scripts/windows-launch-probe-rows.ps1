@@ -261,7 +261,7 @@ function Remove-StandardAccount([string]$Name, [string]$Sid) {
 function Invoke-Standard([string]$Name, [securestring]$Password, [string]$Answers) {
     $file = Join-Path $script:Share 'windows-launch-probe.ps1'
     $info = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path,
-        "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$file`" -Standard -OutDir `"$Answers`" -Launches $Launches -Program `"$script:Program`" -Tie $script:Best")
+        "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$file`" -Standard -OutDir `"$Answers`" -Launches $Launches -Program `"$script:Program`" -Tie $script:Best -Other `"$script:StandardOther`" -System `"$(Join-Path $script:Share 'standard')`"")
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
@@ -298,14 +298,15 @@ function Invoke-Standard([string]$Name, [securestring]$Password, [string]$Answer
 function Test-StandardAccount {
     $name = "larry$($Token.Substring(0, 8))"
     $answers = Join-Path $script:Share 'answers'
-    New-Item -ItemType Directory -Path $answers | Out-Null
+    $place = Join-Path $script:Share 'standard'
+    New-Item -ItemType Directory -Path $answers, $place | Out-Null
     Copy-Item -LiteralPath (@($script:Self) + $script:MoreRows + $script:Sources) -Destination $script:Share
     $random = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(30))
     $secret = "aA1!$random"
     try {
         $sid = New-StandardAccount $name $secret
         & icacls.exe $script:Share /grant "*${sid}:(OI)(CI)RX" /Q | Out-Null
-        & icacls.exe $answers /grant "*${sid}:(OI)(CI)M" /Q | Out-Null
+        foreach ($folder in $answers, $place, $script:StandardOther) { & icacls.exe $folder /grant "*${sid}:(OI)(CI)F" /Q | Out-Null }
         $answer = Invoke-Standard $name (ConvertTo-SecureString $secret -AsPlainText -Force) $answers
         $file = Join-Path $answers 'rows.json'
         if (-not (Test-Path -LiteralPath $file)) { throw "the standard run left no answers: exit $($answer.Exit); its standard error: $($answer.Tail)" }

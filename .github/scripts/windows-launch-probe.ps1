@@ -24,7 +24,10 @@ param(
     [switch]$Standard,
     [string]$Program = '',
     # How a command is tied to its launcher: a key of $Ties, or env for not at all.
-    [ValidateSet('both', 'flag', 'assign', 'env')][string]$Tie = 'env'
+    [ValidateSet('both', 'flag', 'assign', 'env')][string]$Tie = 'env',
+    # For the second run: a folder in the first run's place and one on the system drive.
+    [string]$Other = '',
+    [string]$System = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -34,7 +37,8 @@ $MoreRows = @('windows-launch-probe-ties.ps1', 'windows-launch-probe-rows.ps1' |
 foreach ($file in $MoreRows) { . $file }
 
 # Deny: the state directory. List: every folder above the tree, only those between the state directory
-# and the tree, or none.
+# and the tree, or none. At: another place than this account's usual one, which is the runner's work
+# folder for the elevated account and its own profile for the standard one.
 $Layouts = [ordered]@{
     denied       = @{ Deny = $true; Outside = $false; List = 'all'; Text = 'State above the tree, denied; all above listed' }
     listed       = @{ Deny = $false; Outside = $false; List = 'all'; Text = 'State above the tree; all above listed' }
@@ -43,6 +47,14 @@ $Layouts = [ordered]@{
     bare         = @{ Deny = $false; Outside = $false; List = 'none'; Text = 'State above the tree; nothing listed' }
     beside       = @{ Deny = $false; Outside = $true; List = 'all'; Text = 'State beside the workspaces; all above listed' }
     beside_denied = @{ Deny = $true; Outside = $true; List = 'all'; Text = 'State beside the workspaces, denied; all above listed' }
+    beside_bare  = @{ Deny = $true; Outside = $true; List = 'none'; Text = 'State beside the workspaces, denied; nothing listed' }
+}
+$At = [ordered]@{ other = "in the other account's kind of place"; system = 'on the system drive, outside C:\Users' }
+foreach ($place in $At.Keys) {
+    foreach ($name in 'bare', 'beside_bare') {
+        $Layouts["${name}_$place"] = $Layouts[$name] + @{ At = $place }
+        $Layouts["${name}_$place"].Text += ", $($At[$place])"
+    }
 }
 $Questions = [ordered]@{
     exports   = 'processmodel.dll exports the five calls'
@@ -348,7 +360,8 @@ function Test-Handles {
 
 # Larry's real layout: <state>/ws/<task>/tree, with a secret and other names in the state directory.
 function New-Layout([string]$Name, [string]$Side) {
-    $root = Join-Path $script:Base "$Name-$Side"
+    $where = $script:Layouts[$Name]['At']
+    $root = Join-Path ($where ? $script:Elsewhere[$where] : $script:Base) "$Name-$Side"
     $state = Join-Path $root 'state'
     $work = $script:Layouts[$Name].Outside ? (Join-Path $root 'work') : (Join-Path $state 'ws')
     $place = @{ State = $state; Work = $work; Tree = Join-Path $work 't\tree'; Scratch = Join-Path $work 't\scratch' }
@@ -390,7 +403,7 @@ function Test-LayoutGit([string]$Name) {
     if (-not (& $passed $control 'control')) { throw "the same commands fail outside: $(Format-Child $control)" }
     $run = Invoke-Layout $Name $line
     if (-not $run.Refused) { Assert-Confined $run }
-    Set-Row "${Name}_git" ((& $passed $run 'box') ? 'WORKS' : 'FAILS') (Format-Child $run)
+    Set-Row "${Name}_git" ((& $passed $run 'box') ? 'WORKS' : 'FAILS') "tree: $($script:Places["$Name-box"].Tree); $(Format-Child $run)"
 }
 
 # The git row makes the folders of both sides.
@@ -628,8 +641,9 @@ function Test-Everything {
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDir = (Resolve-Path -LiteralPath $OutDir).Path
 $Sources = @('windows-launch-probe.cs', 'windows-launch-probe-start.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ })
-$Base = $Share = $Git = $ProgramError = ''
+$Base = $Share = $StandardOther = $Git = $ProgramError = ''
 $Places = @{}
+$Elsewhere = @{}
 $Series = $null
 $Listing = $null
 $MarkerHolds = $true
@@ -647,6 +661,8 @@ try {
     if ($Standard) {
         # Where Larry keeps its state: below the account's own profile.
         $Base = Join-Path $env:LOCALAPPDATA "larry-launch-$Token"
+        # The first run made both and removes them. What this account makes in them is its own.
+        $Elsewhere = @{ other = $Other; system = $System }
         Initialize-Probe
         Invoke-Row 'account' { Test-Account }
         Invoke-Row 'token' -Sandboxed { Test-Token }
@@ -658,7 +674,9 @@ try {
         $Base = Join-Path $above "larry-launch-$Token"
         # Where the standard account can read the program and the script.
         $Share = Join-Path "$env:SystemDrive\" "larry-launch-share-$Token"
-        New-Item -ItemType Directory -Path (Join-Path $Share 'program') | Out-Null
+        $Elsewhere = @{ other = Join-Path $env:LOCALAPPDATA "larry-launch-$Token"; system = Join-Path $Share 'elevated' }
+        $StandardOther = Join-Path $above "larry-launch-standard-$Token"
+        New-Item -ItemType Directory -Path (Join-Path $Share 'program'), $Elsewhere.other, $Elsewhere.system, $StandardOther | Out-Null
         try { $Program = Build-Program (Join-Path $Share 'program') } catch { $ProgramError = Get-Reason $_ }
         Initialize-Probe
         Test-Everything
@@ -667,8 +685,9 @@ try {
     Write-Host "::error::the probe stopped: $(Get-Reason $_) (line $($_.InvocationInfo.ScriptLineNumber))"
 } finally {
     if ($Standard) { $Rows | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $OutDir 'rows.json') } else { Write-Table }
-    foreach ($made in $Base, $Share) { if ($made) { Remove-Item -LiteralPath $made -Recurse -Force -ErrorAction SilentlyContinue } }
-    foreach ($made in $Base, $Share) { if ($made -and (Test-Path -LiteralPath $made)) { Write-Host "::warning::not removed: $made" } }
+    $folders = @($Base, $Share, $StandardOther) + @($Standard ? @() : $Elsewhere.Values)
+    foreach ($made in $folders) { if ($made) { Remove-Item -LiteralPath $made -Recurse -Force -ErrorAction SilentlyContinue } }
+    foreach ($made in $folders) { if ($made -and (Test-Path -LiteralPath $made)) { Write-Host "::warning::not removed: $made" } }
 }
 if (@($Rows.Values | Where-Object Status -EQ 'NOT RUN').Count) { exit 1 }
 exit 0

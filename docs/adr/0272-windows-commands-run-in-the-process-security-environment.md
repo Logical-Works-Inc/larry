@@ -1,27 +1,27 @@
 ---
 type: ADR
 title: "ADR 0272: Windows commands run in the process security environment"
-description: Which sandbox confines a command on Windows, what was measured of it with real tools, what that asks of the design, and what would change the choice.
+description: Which sandbox confines a command on Windows, what was measured of it with real tools and by calling it directly, what that asks of the design, and what would change the choice.
 resource: /docs/adr/0272-windows-commands-run-in-the-process-security-environment.md
 tags: [larry, adr, windows, confinement, sandbox, measurement]
 generated: {by: claude-code, at: 2026-12-24}
-verified: {by: claude-code, method: "windows-sandbox-probe.yml run 51590105042 on windows-11-arm, ARM64 build 26200.10251, elevated account, wxc-exec 1.3.0; Larry's own code confined nothing, 2026-12-24"}
+verified: {by: claude-code, method: "windows-sandbox-probe.yml on windows-11-arm, ARM64 build 26200.10251: run 51590105042 with wxc-exec 1.3.0, elevated; run 51617483258 calling the API, elevated and standard; Larry's own code confined nothing, 2026-12-24"}
 status: proposed
 stale_after: 2027-06-24
-sources: [larry#1068, larry#962, ADR 0046, ADR 0182, ADR 0270, "https://github.com/Logical-Works-Inc/larry/actions/runs/51590105042", "https://github.com/Logical-Works-Inc/larry/actions/runs/51587210767", "https://github.com/microsoft/mxc"]
+sources: [larry#1068, larry#962, ADR 0046, ADR 0182, ADR 0270, "https://github.com/Logical-Works-Inc/larry/actions/runs/51590105042", "https://github.com/Logical-Works-Inc/larry/actions/runs/51587210767", "https://github.com/Logical-Works-Inc/larry/actions/runs/51617483258", "https://github.com/microsoft/mxc"]
 ---
 
 # 0272: Windows commands run in the process security environment
 
-Status: proposed, 2026-12-24 (larry#1068, first stage). ADR 0270 stands: Larry still refuses every
-command on Windows. This picks the confinement that must be built before that is lifted.
+Status: proposed, 2026-12-24 (larry#1068, two rounds of measurement). ADR 0270 stands: Larry still
+refuses every command on Windows. This picks the confinement that must be built before that is lifted.
 
 ## Context
 
 A command must run confined with no prompt or elevation of its own, no administrator rights in normal
 use, no VM or container each, and little added latency. Windows 11 has a sandbox made by one call,
 `CreateProcessSecurityEnvironment` in `processmodel.dll`. `.github/workflows/windows-sandbox-probe.yml`
-asks it these questions with real tools. It starts only by hand.
+asks it these questions, in one job with real tools and in one by calling the API. It starts only by hand.
 
 ## Decision
 
@@ -31,7 +31,7 @@ asks it these questions with real tools. It starts only by hand.
   Server 2025 build 26100.34034 lacks it. Without it the refusal is typed and names the update.
 - Larry calls the API through an estate crate; its own code stays free of `unsafe`. Microsoft's `wxc-exec` is a test tool and ships in nothing.
 
-## Measured
+## Measured with real tools
 
 Run 51590105042, the last of seven: Windows 11 Enterprise 25H2 ARM64, build 26200.10251, image
 `windows-11-vs2026-arm64` 20261213.244.1, an **elevated** administrator, `wxc-exec` 1.3.0. Reads were
@@ -50,24 +50,48 @@ granted to Windows, Program Files and a copy of the Rust toolchain, writes to a 
 | Writes to the tree and scratch; to 11 places outside them | MEASURED | land; all refused |
 | Outbound TCP over IPv4, a DNS lookup, a listener on 127.0.0.1 | MEASURED | closed |
 | Children 15 s after the launcher alone is killed | MEASURED | 0 of 2 left |
-| Added time of `cmd`, 200 launches, start to exit | MEASURED | p50 72.0, p95 75.6, p99 84.3 ms; over all seven runs p50 42.2 to 80.3, p95 45.2 to 90.2, p99 47.3 to 153.2 |
+| Added time of `cmd`, 200 launches, start to exit, the test tool's own start included (p50 32.8 ms by its dry run) | MEASURED | p50 72.0, p95 75.6, p99 84.3 ms; over all seven runs p50 42.2 to 80.3, p95 45.2 to 90.2, p99 47.3 to 153.2 |
 | Windows PowerShell and `Write-Output`, 4 starts, the machine's module path (about 250 modules) | MEASURED | 22.2 to 22.3 s inside, 22.1 to 23.5 s outside |
 | The same, `$env:PSModulePath` set to the system's own modules inside the command | MEASURED | 517 to 538 ms inside, 394 to 448 ms outside |
 | With that path, an unknown command; file cmdlets and a missing program (run 51587210767) | MEASURED, outside only | 1.8 to 1.9 s; 1.9 to 10.0 s |
 | `windows-latest`, Server 2025 x64 build 26100.34034 (first run) | MEASURED | no API, nothing starts |
-| A standard account; x64 Windows 11; any other build or image | NOT RUN | |
-| UDP, IPv6, named pipes; the API without the test tool | NOT RUN | |
 
-The added time includes the test tool's own start, p50 32.8 ms by its dry run. What Larry will add
-is UNKNOWN until it calls the API itself.
+## Measured by calling the API
+
+[Run 51617483258](https://github.com/Logical-Works-Inc/larry/actions/runs/51617483258), the same Windows
+build, no test tool. Every row is MEASURED. E is the elevated account below `D:\a\_temp`; S is a standard
+account made for the run, below its own `AppData\Local`. A row that names neither is E.
+
+| Question | Result |
+|---|---|
+| The job named in the creation call (`JOB_LIST`) beside the environment | ignored without an error: the child is confined and in no such job |
+| Left after 75 launcher deaths each (59 had reported a child): right after creation, while it is suspended, at varied moments | terminate-on-close flag and assigned job: 0 (S: 0 after 40); flag alone: 0; job alone: 17 suspended children that never ran; launcher itself in a job: 0 |
+| A background child; breaking away from the job; starting a process through WMI | the job holds it, and closing the environment ends it; refused; refused |
+| Listing a folder | also lists every folder below it that was tried; with nothing listed no name shows |
+| The secret in the state directory, another task's file | unreadable in all seven layouts, E and S |
+| Git works and the state directory's names are hidden, E | only with the state beside the workspaces and denied, every folder above the tree listed |
+| The same, S | in five of seven, one of them with nothing listed; not in the two that list the state directory undenied |
+| `TEMP`, `TMP`, `LOCALAPPDATA` | all three rewritten; the `TEMP` folder does not exist |
+| Outbound TCP and UDP over IPv4, DNS, TCP and UDP to 127.0.0.1 and `::1`, named pipes, one open to Everyone | closed |
+| A standard account makes the environment and launches | yes, no prompt |
+| Added to a plain start of `cmd` in a job, 200 launches, E | one environment reused p50 6.5, p95 6.6, p99 7.1 ms; a new one each time p50 29.2, p95 30.4, p99 31.9 ms |
+| The same, S | reused p50 8.6, p95 8.3, p99 11.2 ms; new p50 31.3, p95 36.8, p99 48.6 ms |
+| Left behind by the 263 AppContainers the script saw | two `sandbox.{guid}` folders in the scratch directory; no AppContainer mapping |
+
+The added times are differences of percentiles. NOT RUN: x64 Windows 11, any other build or image, IPv6 to the
+internet (the runner has none). UNKNOWN: whether the account or the path makes git need the folders above its
+tree; the probe has rows for it that have not run.
 
 ## Consequences for the design
 
-- Let a command **list** each folder above its tree, up to the drive. The first run did not, and git
-  ended with "Unable to read current working directory". The names in those folders are then visible
-  to the command; their contents are not granted.
+- Set the terminate-on-close flag, start the command suspended, assign it to a kill-on-close job, check
+  `TokenIsAppContainer` and `IsProcessInJob`, then resume it. Do not name the job in the creation call.
+- Reuse an environment for commands with the same policy: a new one costs about 23 ms more at p50.
+- List nothing where git works without it. Listing is recursive, so a listed drive root would show the
+  command the names on the whole drive, except below a denied folder. Without it E's git ended with "Unable to read current working directory".
+- Keep the state directory beside the workspaces and deny it: the one layout that passed for both accounts.
 - Set `TEMP` and `TMP` again inside the sandbox. Windows points them at a package folder that does not
-  exist; the second run's linker failed there (`LNK1104`) and the third, with both set, linked.
+  exist; the second run's linker failed there (`LNK1104`) and the third, with both set, linked. Remove its folders with the scratch directory.
 - The shell is PowerShell or `cmd`, not `sh`. Every PowerShell command first sets
   `$env:PSModulePath = $PSHOME + '\Modules'`. Without it the first cmdlet reads every module on the
   machine, as a clean environment has no cache of them. An environment variable does not help:
@@ -78,7 +102,7 @@ is UNKNOWN until it calls the API itself.
   that does not exist, and PowerShell then writes below the working directory.
 - Warm PowerShell's other modules or measure them inside before promising a time for a real script.
 - Test confinement on `windows-11-arm`. `windows-latest` can test only the refusal.
-- Before the refusal is lifted: a standard account, x64 Windows 11 and every NOT RUN door above.
+- Before the refusal is lifted: x64 Windows 11 and every NOT RUN and UNKNOWN above.
 
 ## Rejected
 
@@ -91,7 +115,6 @@ is UNKNOWN until it calls the API itself.
 
 ## What would change this
 
-- A standard account cannot make the environment, or needs a prompt to.
 - x64 Windows 11 gives another answer to a row above, or a NOT RUN door is open.
-- Called through the estate crate, the API adds more than the p50 of 42 to 80 ms measured here with the tool.
+- Called through the estate crate, a reused environment adds clearly more than the p50 of 6.5 to 8.6 ms measured here.
 - Microsoft withdraws the API, or changes it so that a row above no longer holds.
