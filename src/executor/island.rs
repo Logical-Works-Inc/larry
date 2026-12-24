@@ -185,7 +185,7 @@ impl Island {
     ) -> Result<Island, ExecError> {
         let (mut workspace, copied) =
             Workspace::snapshot(&settings.state_dir, origin, task_id, &settings.path)?;
-        workspace.faults = settings.faults().clone();
+        workspace.report_to(settings.faults());
         // A session asks the person per command and holds no network grant (larry#498).
         let confine = confine_over(platform, settings, &workspace, false)?;
         let base = workspace.head()?;

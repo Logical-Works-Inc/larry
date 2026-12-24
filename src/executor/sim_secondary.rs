@@ -53,7 +53,7 @@ type Told = (
 );
 
 /// Every fault holding `entry`, `refused` and `stranded`.
-fn every_fault(entry: &str, refused: &str, stranded: u64) -> [Told; 9] {
+fn every_fault(entry: &str, refused: &str, stranded: u64) -> [Told; 10] {
     let at = || std::path::PathBuf::from(entry);
     let why = || refused.to_owned();
     let held = || ("entry", Value::from(entry));
@@ -114,6 +114,15 @@ fn every_fault(entry: &str, refused: &str, stranded: u64) -> [Told; 9] {
             "workspace",
             "link",
             vec![held()],
+        ),
+        (
+            Fault::Withheld {
+                entry: at(),
+                entries: 2,
+            },
+            "workspace",
+            "withheld",
+            vec![held(), ("entries", Value::from(2))],
         ),
         (
             Fault::ReplyUnencodable { refused: why() },

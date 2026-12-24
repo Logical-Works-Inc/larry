@@ -14,6 +14,7 @@ mod command;
 mod compact;
 mod confine;
 mod container;
+pub(crate) mod dotgit;
 mod edit;
 mod error;
 pub(super) mod fence_control;

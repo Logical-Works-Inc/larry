@@ -15,6 +15,7 @@ use super::super::{
 };
 use crate::executor::AuthorFault;
 use crate::executor::ExecError;
+use crate::executor::dotgit::sim::{FAMILIES, disguise};
 use crate::executor::sim_tree::{Scratch, files_beneath, path_env, scratch};
 use crate::executor::workspace::{Diff, DiffSink, Workspace};
 use crate::sim_error::SimError;
@@ -222,6 +223,28 @@ fn sim_a_listed_path_that_leaves_the_folder_is_refused() -> TestResult {
                 );
             }
             other => return Err(format!("{hostile}: {other:?}").into()),
+        }
+    }
+    assert!(files_beneath(&into)?.is_empty(), "nothing was written");
+    Ok(())
+}
+
+/// A listing that named a path another spelling of `.git` opens is refused as one that names
+/// `.git` is, so nothing but the listing's own rule stands between it and a copy (larry#1071).
+#[test]
+fn sim_a_listed_path_through_a_disguised_name_is_refused() -> TestResult {
+    let (root, into) = rooms()?;
+    for seed in SEEDS {
+        let mut rng = Seeded::from_seed(seed);
+        for family in 0..FAMILIES {
+            let hostile = PathBuf::from(format!("sub/{}/x", disguise(&mut rng, family)?));
+            std::fs::create_dir_all(root.join(&hostile))?;
+            match copy_entries(&root, &into, &[hostile], Limits::STANDARD) {
+                Err(ExecError::Workspace(cause)) => {
+                    assert_eq!(cause.kind(), ErrorKind::InvalidInput, "{seed:#x} {family}");
+                }
+                other => return Err(format!("{seed:#x} {family}: {other:?}").into()),
+            }
         }
     }
     assert!(files_beneath(&into)?.is_empty(), "nothing was written");

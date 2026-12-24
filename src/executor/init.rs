@@ -75,7 +75,7 @@ fn propose(
 ) -> Result<Proposed, ExecError> {
     let (mut workspace, _) =
         Workspace::snapshot(&settings.state_dir, origin, task_id, &settings.path)?;
-    workspace.faults = settings.faults().clone();
+    workspace.report_to(settings.faults());
     let base = workspace.head()?;
     let seen = workspace.seen(origin)?;
     let tracked = workspace.tracked(origin)?;

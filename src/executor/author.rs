@@ -20,6 +20,7 @@ use crate::model::{
     Selection, structured_content,
 };
 
+use super::dotgit::reaches_git;
 use super::redact::Redactor;
 use super::route_select::task_select;
 use super::{ExecError, Ledger, Settings, Task, TaskError, Watch, backoff, digest_hex};
@@ -94,14 +95,14 @@ impl Brief {
 }
 
 /// A path the model may write: non-empty, bounded, NUL-free, relative, made of
-/// normal components only (no `.`, `..`, root or prefix), none of them `.git` in any
-/// case (larry#335: a case-insensitive file system would otherwise reach `.git`).
+/// normal components only (no `.`, `..`, root or prefix), none of them a name that can open
+/// `.git` on some file system (larry#335, larry#1071).
 pub(crate) fn is_writable_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= MAX_PATH_BYTES
         && !path.contains('\0')
         && Path::new(path).components().all(|part| match part {
-            Component::Normal(name) => !name.eq_ignore_ascii_case(".git"),
+            Component::Normal(name) => !reaches_git(name),
             Component::CurDir
             | Component::ParentDir
             | Component::RootDir

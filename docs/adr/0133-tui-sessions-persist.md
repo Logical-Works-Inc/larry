@@ -80,7 +80,7 @@ entries are left out first and counted in it. It is made through held directory
 descriptors (`lgwks_std::fs::capability::Dir`), mode 0600, never over an existing
 name, never through a link, never into `.git` or outside the folder (CWE-22,
 CWE-59). It needs no row, so a refused database changes nothing. It waits while a
-task runs.
+task runs. ADR 0271 widens `.git` to every name that can open it.
 
 The name holds the whole file or nothing. The bytes go to a new part file
 `.larry-export-<UUIDv7>.part` beside the target, are synced, and take the name by

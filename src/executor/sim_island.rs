@@ -747,3 +747,25 @@ fn sim_kill_between_apply_and_seal_never_applies_the_change_again() -> TestResul
     assert_eq!(files.iter().filter(|name| *name == "added.txt").count(), 1);
     Ok(())
 }
+
+/// larry#1071: a session over a folder with a name that can open `.git` starts, and the host is
+/// told what the copy left out.
+#[test]
+fn sim_a_name_the_copy_left_out_is_told_to_the_host() -> TestResult {
+    for shape in Shape::ALL {
+        let mut rig = Rig::new("withheld", 11, shape)?;
+        let (channel, seen) = collected(Some(&rig.state));
+        rig.settings.faults = channel;
+        std::fs::write(rig.origin.dir.join("git~1"), "x\n")?;
+        let island = rig.open("w")?;
+        assert!(!island.workspace.path().join("git~1").exists());
+        assert_eq!(
+            seen.faults()?,
+            [Fault::Withheld {
+                entry: std::path::PathBuf::from("git~1"),
+                entries: 1,
+            }]
+        );
+    }
+    Ok(())
+}

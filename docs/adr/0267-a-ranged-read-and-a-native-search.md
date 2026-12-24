@@ -36,7 +36,7 @@ pattern can hang; Codex has neither tool and shells out.
   masking keeps line ends, so numbers hold.
 - `grep {pattern, path?, include?, ignore_case?}` and `glob {pattern, path?}` walk the tree through
   held directory descriptors (`fs::capability::Dir`, `openat` with `O_NOFOLLOW`): a symlink is
-  counted, never followed, `.git` is never entered, and the root's `.git/info/exclude` and every
+  counted, never followed, `.git` is never entered by any name (ADR 0271), and the root's `.git/info/exclude` and every
   `.gitignore` from the root down hold, last rule winning, as git reads them: escapes, POSIX classes,
   `**` in a name, and `X/**` matching only what is beneath X. A rule holds only beneath its own
   directory, so one package's rules never crowd out a sibling's. Rules are bounded (256 bytes each,

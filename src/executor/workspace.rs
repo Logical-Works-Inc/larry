@@ -113,6 +113,8 @@ pub(crate) struct Workspace {
     path_env: String,
     /// Where its secondary faults go; its host sets its own channel (larry#515).
     pub(super) faults: Faults,
+    /// The entries a copy of a folder left out, since their names can open `.git` (larry#1071).
+    withheld: Vec<PathBuf>,
 }
 
 impl Workspace {
@@ -136,6 +138,7 @@ impl Workspace {
             state: state.to_path_buf(),
             path_env: path_env.to_owned(),
             faults: Faults::operator(Some(state)),
+            withheld: Vec::new(),
         };
         // A nested clone, the "before" one, is its run's: the run holds the lock, not the name.
         let run = task_id.split_once('/').map_or(task_id, |(run, _)| run);
@@ -192,6 +195,18 @@ impl Workspace {
             });
         }
         Ok(())
+    }
+
+    /// Sets the channel of this workspace's secondary faults to its host's, and tells it once of
+    /// the entries the copy left out (larry#1071).
+    pub(super) fn report_to(&mut self, faults: &Faults) {
+        self.faults = faults.clone();
+        if let Some(first) = self.withheld.first() {
+            self.faults.emit(Fault::Withheld {
+                entry: first.clone(),
+                entries: self.withheld.len(),
+            });
+        }
     }
 
     /// The work tree the task's commands run in.

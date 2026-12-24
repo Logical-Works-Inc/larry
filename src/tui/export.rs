@@ -21,6 +21,7 @@ use super::sessions::{MAX_STORED_BYTES, Snapshot};
 use super::style::{ellipsize, sanitize_line, sanitize_shown};
 use super::worker::Receipt;
 use crate::executor::Platform;
+use crate::executor::dotgit::reaches_git;
 
 /// Room kept for the line that counts the entries left out.
 const NOTE_BYTES: usize = 128;
@@ -45,7 +46,7 @@ pub(crate) enum ExportError {
     /// The path is absolute, climbs with `..` or names no file.
     #[error("{0} is outside this folder; /export takes a file inside it.")]
     Outside(String),
-    /// The path goes into a git directory.
+    /// The path goes into a git directory, by its name or by one a file system reads as it.
     #[error("{0} is inside .git; /export never writes there.")]
     Git(String),
     /// A file, a folder or a link already has the name.
@@ -389,8 +390,8 @@ fn publish(
     linked.map(|()| tidied.err())
 }
 
-/// The names of `target` beneath the folder: every part a plain name, none of them `.git` in
-/// any case (larry#335).
+/// The names of `target` beneath the folder: every part a plain name, none of them one
+/// that can open `.git` on some file system (larry#335, larry#1071).
 fn parts(target: &str) -> Result<Vec<&str>, ExportError> {
     let mut names = Vec::new();
     for part in Path::new(target).components() {
@@ -402,7 +403,7 @@ fn parts(target: &str) -> Result<Vec<&str>, ExportError> {
             }
         }
     }
-    if names.iter().any(|name| name.eq_ignore_ascii_case(".git")) {
+    if names.iter().any(reaches_git) {
         return Err(ExportError::Git(target.to_owned()));
     }
     Ok(names)

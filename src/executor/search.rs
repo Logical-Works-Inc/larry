@@ -290,6 +290,7 @@ fn walk_note(walked: &Walked, extra: &[(usize, &str)]) -> String {
     let walk_counts = [
         (walked.links, "symlinks not followed"),
         (walked.unaddressable, "entries unreadable or not UTF-8"),
+        (walked.disguised, "entries whose names can open .git"),
         (
             walked.unheeded,
             "ignore rules not honoured (malformed, too long or past a bound)",

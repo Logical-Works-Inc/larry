@@ -20,6 +20,7 @@ Newest first. Each entry says what you will notice, then where it came from.
 
 - `cargo install` builds only `larry`; `larry-demo`, `larry-local-ci`, `larry-rerank` and `larry eval` leave, the repository gates run as `cargo nextest` tests, and CI calls them. (Director 2026-12-02, #903, ADR 0260)
 - New: `larry restore <backup>` puts a copy of `executor.db` back, and a copy written over the live store is refused, so a key the backup lacks is not admitted again. The store moves to schema 25, which an older larry refuses. (#1052, ADR 0269)
+- Fixed: a write, a patch, an export, a copy and a search no longer reach `.git` by another name a file system knows it by, such as `git~1`, `.git.` or one with an invisible character. A folder that holds such a file opens, the file is left out, and you are told. (#1071, ADR 0271)
 
 ## 0.0.5 (2026-12-05): one crate, a serve door three times faster, the journal key kept
 
