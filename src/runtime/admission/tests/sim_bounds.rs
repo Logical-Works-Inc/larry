@@ -679,7 +679,7 @@ fn sim_the_effect_ceiling_refuses_before_the_run_advances() -> Outcome {
         let before = runtime.journal().len();
         let at = epoch_plus(0)?;
         let mut report = TickReport::default();
-        let refused = runtime.admit_work(&next, &body, None, at, &mut report);
+        let refused = runtime.admit_work(&next, &body, None, false, at, &mut report);
         assert!(
             matches!(
                 refused,

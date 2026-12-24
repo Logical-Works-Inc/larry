@@ -16,7 +16,7 @@ use crate::support;
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use lgwks_larry::contracts::authority::{BudgetUnit, Scope};
+use lgwks_larry::contracts::authority::{BudgetUnit, Scope, SecurityEpoch};
 use lgwks_larry::contracts::command::{Command, CommandAcceptance, CommandContent, CommandKind};
 use lgwks_larry::contracts::effect::{EffectOutcome, ReconciliationStrategy};
 use lgwks_larry::contracts::event::{Event, EventKind, EventSequence};
@@ -217,6 +217,7 @@ fn sim_run_at_effect_capacity_refuses_one_more() -> Outcome {
         clock()?,
         journal,
     )?;
+    runtime.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
     assert_eq!(
         runtime.projection().effect_count(run),
         64,
@@ -352,6 +353,7 @@ fn sim_cross_tenant_pendings_refused_at_promote() -> Outcome {
         clock()?,
         journal,
     )?;
+    runtime.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
     let tick = runtime.tick()?;
     assert!(
         tick.refused()

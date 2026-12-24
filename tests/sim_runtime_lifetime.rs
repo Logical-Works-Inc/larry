@@ -235,7 +235,7 @@ fn sim_a_restore_after_a_retirement_keeps_what_retired_runs_answer() -> Sim {
 
         let journal = runtime.into_journal();
         let mut restored: TestRuntime =
-            restore(holding(2)?, succeeding(after..=after), clock()?, journal)?;
+            restore(holding(2)?, succeeding(next..=after), clock()?, journal)?;
         assert_eq!(restored.remaining_budget(holder), left, "seed {seed}");
         assert_eq!(
             restored.status(holder, run_of(base))?,
@@ -256,7 +256,12 @@ fn sim_a_restore_after_a_retirement_keeps_what_retired_runs_answer() -> Sim {
         assert!(restored.owner().dispatched().is_empty(), "seed {seed}");
         restored.fence_mut().authenticate(SecurityEpoch::INITIAL)?;
         one(&mut restored, command(holder, after)?)?;
-        assert_eq!(restored.owner().dispatched(), [operation_of(after)]);
+        // The fenced submission waited unreserved, so the contact sends it too (larry#1050).
+        assert_eq!(
+            restored.owner().dispatched(),
+            [operation_of(next), operation_of(after)],
+            "seed {seed}"
+        );
     }
     Ok(())
 }

@@ -696,8 +696,8 @@ fn sim_a_command_a_dead_run_never_reduced_is_recovered_without_success() -> Test
         )?;
         assert_eq!(
             runtime.projection().run_state(run),
-            Some(RunState::Reconciling),
-            "seed {seed:#x}: an unproven effect waits to be reconciled and never reads as success"
+            Some(RunState::OutcomeUnknown),
+            "seed {seed:#x}: an effect nobody can observe is unknown and never reads as success"
         );
     }
     Ok(())

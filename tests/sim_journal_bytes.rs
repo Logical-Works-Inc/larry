@@ -30,7 +30,7 @@ use lgwks_larry::runtime::restore;
 use lgwks_runtime::kernel::journal::JournalError;
 use lgwks_std::seeded::Seeded;
 
-use sim_kit::{JOURNAL_KEY, Offer, Sim, fresh_journal, read_work};
+use sim_kit::{JOURNAL_KEY, Offer, Sim, fresh_journal, read_work, work};
 use support::temp_dir::TempDir;
 use support::{TestRuntime, clock, command_id, operation, run, settings, succeeded};
 
@@ -138,13 +138,14 @@ fn scan(whole: &[u8], history: &[JournalEntry], probe: &Probe) -> Sim<Vec<usize>
     Ok(held)
 }
 
-/// The file made of `bytes` restored under a fresh owner and ticked once, after its fence has
-/// reached the authority source or before: the operations the owner was reached for, and how many
-/// entries the file held when it opened.
+/// The file made of `bytes` restored under a fresh owner and ticked, after its fence has reached
+/// the authority source or before: the operations the owner was reached for, and how many entries
+/// the file held when it opened. `contact` is how many ticks ran before the fence reached the
+/// source; `None` never reaches it.
 fn restarted(
     probe: &Probe,
     bytes: &[u8],
-    reached_source: bool,
+    contact: Option<usize>,
 ) -> Sim<(Vec<lgwks_larry::contracts::ids::OperationId>, usize)> {
     let journal = probe
         .open(bytes)?
@@ -153,7 +154,10 @@ fn restarted(
     let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
     let source = settings.security_epoch;
     let mut runtime: TestRuntime = restore(settings, owner(), clock()?, journal)?;
-    if reached_source {
+    if let Some(early) = contact {
+        for _ in 0..early {
+            runtime.tick()?;
+        }
         runtime.fence_mut().authenticate(source)?;
     }
     runtime.tick()?;
@@ -174,14 +178,6 @@ fn is_intent(entry: &JournalEntry, n: u8) -> bool {
         JournalEntry::Event(ref event) => {
             event.kind() == EventKind::EffectIntentRecorded && event.run() == run(n)
         }
-        JournalEntry::Command(_) | _ => false,
-    }
-}
-
-/// Whether `entry` is a fact recorded for run `n`.
-fn is_event_of(entry: &JournalEntry, n: u8) -> bool {
-    match *entry {
-        JournalEntry::Event(ref event) => event.run() == run(n),
         JournalEntry::Command(_) | _ => false,
     }
 }
@@ -236,18 +232,23 @@ fn sim_a_kill_at_any_byte_restarts_with_a_prefix_and_never_repeats_an_effect() -
     cuts.dedup();
     for cut in cuts {
         let bytes = whole.get(..cut).ok_or("a cut inside the file")?;
-        let (early, _) = restarted(&probe, bytes, false)?;
+        let (early, _) = restarted(&probe, bytes, None)?;
         assert_eq!(
             early,
             &[],
             "cut {cut}: a restarted host reaches no owner before it has reached its authority source"
         );
-        let (reached, count) = restarted(&probe, bytes, true)?;
+        // A tick loop that starts before the first contact strands nothing (larry#1050).
+        let (late, _) = restarted(&probe, bytes, Some(2))?;
+        let (reached, count) = restarted(&probe, bytes, Some(0))?;
+        assert_eq!(
+            late, reached,
+            "cut {cut}: ticks before the contact changed what is sent"
+        );
         let prefix = history.get(..count).ok_or("a prefix of the history")?;
         for n in 1..=RUNS {
             let asked = prefix.iter().any(|entry| is_command(entry, n));
             let intent = prefix.iter().any(|entry| is_intent(entry, n));
-            let begun = prefix.iter().any(|entry| is_event_of(entry, n));
             let times = reached
                 .iter()
                 .filter(|&&reach| reach == operation(n))
@@ -256,14 +257,13 @@ fn sim_a_kill_at_any_byte_restarts_with_a_prefix_and_never_repeats_an_effect() -
                 "cut {cut}, run {n}: the file held {:?}",
                 prefix.iter().map(describe).collect::<Vec<_>>()
             );
-            // Never again once the intent is recorded, and never twice.
-            assert!(times <= usize::from(!intent), "{said}: the effect repeated");
-            if asked && !begun {
-                assert_eq!(
-                    times, 1,
-                    "{said}: an accepted command with no fact is pending again (E28)"
-                );
-            }
+            // Never again once the intent is recorded, and exactly once before it, wherever
+            // between the command and the intent the kill landed (E28, larry#1050).
+            assert_eq!(
+                times,
+                usize::from(asked && !intent),
+                "{said}: the effect is sent exactly once"
+            );
         }
         let after = Journal::open(&probe.path(), 4096, &JOURNAL_KEY)
             .map_err(|refusal| format!("cut {cut}: the restarted file is refused: {refusal:?}"))?;
@@ -272,6 +272,83 @@ fn sim_a_kill_at_any_byte_restarts_with_a_prefix_and_never_repeats_an_effect() -
             Some(prefix),
             "cut {cut}: the restart appended after what was acknowledged and changed none of it"
         );
+    }
+    Ok(())
+}
+
+/// Story: the power is cut between a command's acceptance and its intent, and cut again while the
+/// restarted host is finishing that very command. Whatever entry the second cut stops at, the
+/// third start sends the effect exactly once unless its intent is already recorded, and the
+/// command is accepted once.
+#[test]
+fn sim_a_second_kill_while_a_cut_command_resumes_still_sends_it_once() -> Sim<()> {
+    let (_guard, whole, history) = original()?;
+    let probe = Probe::new()?;
+    let held = scan(&whole, &history, &probe)?;
+    let intent_at = history
+        .iter()
+        .position(|entry| is_intent(entry, 1))
+        .ok_or("the first run's intent")?;
+    let mut resumed = 0_usize;
+    for first in 1..=intent_at {
+        let cut = boundary(&held, first).ok_or("every entry has a boundary")?;
+        let (sent, _) = restarted(&probe, whole.get(..cut).ok_or("a cut")?, Some(0))?;
+        assert_eq!(sent, &[operation(1)], "entry {first}: the first restart");
+        let again = fs::read(probe.path())?;
+        let facts = Journal::open(&probe.path(), 4096, &JOURNAL_KEY)?
+            .entries()
+            .to_vec();
+        let accepted = facts
+            .iter()
+            .filter(|&entry| {
+                matches!(*entry, JournalEntry::Event(ref event)
+                    if event.kind() == EventKind::CommandAccepted)
+            })
+            .count();
+        assert_eq!(accepted, 1, "entry {first}: one command, one acceptance");
+        let second_held = scan(&again, &facts, &probe)?;
+        for second in first..=facts.len() {
+            let at = boundary(&second_held, second).ok_or("every entry has a boundary")?;
+            let prefix = facts.get(..second).ok_or("a prefix")?;
+            let (sent, _) = restarted(&probe, again.get(..at).ok_or("a cut")?, Some(1))?;
+            let due = usize::from(!prefix.iter().any(|entry| is_intent(entry, 1)));
+            assert_eq!(sent.len(), due, "cut at {first} then {second}: {sent:?}");
+            resumed = resumed.saturating_add(due);
+        }
+    }
+    assert!(
+        resumed > intent_at,
+        "the second cut landed before the intent"
+    );
+    Ok(())
+}
+
+/// Story: a run that already did its one piece of work is given a second, which the run's state
+/// refuses after its acceptance is recorded. Restarting the host, however often, never runs the
+/// refused one.
+#[test]
+fn sim_a_submission_its_run_refused_is_not_run_by_a_restart() -> Sim<()> {
+    let (_guard, path) = fresh_journal("refused-second", 0)?;
+    {
+        let mut runtime = durable(owner(), &path)?;
+        runtime.offer(1, &read_work(1, 1, ReconciliationStrategy::RequiresHuman))?;
+        runtime.tick()?;
+        runtime.offer(2, &work(1, 1, 2, 1, ReconciliationStrategy::RequiresHuman))?;
+        let tick = runtime.tick()?;
+        assert_eq!(
+            tick.refused().len(),
+            1,
+            "the run takes no second submission"
+        );
+    }
+    for restart in 0..3 {
+        let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
+        let source = settings.security_epoch;
+        let journal = Journal::open(&path, settings.journal_capacity, &JOURNAL_KEY)?;
+        let mut runtime: TestRuntime = restore(settings, owner(), clock()?, journal)?;
+        runtime.fence_mut().authenticate(source)?;
+        runtime.tick()?;
+        assert_eq!(runtime.owner().dispatched(), &[], "restart {restart}");
     }
     Ok(())
 }

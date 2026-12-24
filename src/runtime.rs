@@ -598,8 +598,9 @@ where
     // could not reopen (larry#212).
     let mut projection = P::with_capacity(settings.run_capacity);
     projection.rebuild(&journal)?;
-    // Admitted commands with no acceptance are pending again in journal order (E28).
-    let pending = admission::recover(&journal)?;
+    // Admitted commands with no acceptance, or cut short after it, are pending
+    // again in journal order (E28, larry#1050).
+    let pending = admission::recover(&journal, &projection)?;
     // Questions and answers are commands: the book is a fold over the journal in order (E30).
     let questions = approval::Book::rebuild(&journal)?;
     // The fence is live state the journal does not hold, so a runtime resuming

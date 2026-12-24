@@ -49,8 +49,8 @@ Rejected:
 ## Consequences
 
 - Every host that restores history must reach its authority source (`fence_mut().authenticate`) before any
-  mutating reach. Executor recovery restores with an owner that reaches nothing and never authenticates, so
-  it stays fenced as it should. The restore sims that dispatch after a restart (`sim_crash_restore`,
+  mutating reach. Executor recovery restores with an owner that reaches nothing, so
+  it authenticates at its own settings' epoch and its tick settles a dead run as unknown (larry#1050). The restore sims that dispatch after a restart (`sim_crash_restore`,
   `sim_e65_retry_after_restore_keeps_binding`) now authenticate first, as a host must.
 - Covered by `fence::tests` (`e71_a_restored_fence_reaches_nothing_until_the_source_is_contacted`,
   `e71_a_restored_zero_bound_stays_shut_after_contact`) and `tests/fence_recovery.rs`

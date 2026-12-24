@@ -341,6 +341,12 @@ fn recover_journal(
     let journal = key.open(path, settings.journal_capacity)?;
     let mut runtime =
         restore::<FoldProjection, _>(settings.clone(), Recovered, clock.clone(), journal)?;
+    // `Recovered` reaches nothing, so this sweep is its own authority source: a command the dead
+    // run never reduced is reduced, and its tenant named, with its outcome unknown (larry#1050).
+    runtime
+        .fence_mut()
+        .authenticate(settings.security_epoch)
+        .map_err(RuntimeError::from)?;
     runtime.tick()?;
     // A session's journal holds every run of that tenant, so the first it tracks names the
     // tenant of all of them; a journal that died before its first entry names none.

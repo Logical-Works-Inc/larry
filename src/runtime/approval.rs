@@ -682,6 +682,7 @@ where
         &mut self,
         command: &Command,
         display: Option<&DisplayedEffect>,
+        resumed: bool,
         at: SystemTime,
         report: &mut TickReport,
     ) -> Result<(), RuntimeError> {
@@ -702,6 +703,6 @@ where
                 .push((proposal.operation(), DenialReason::NotApproved));
             return Ok(());
         }
-        self.admit_work(command, &proposal, display, at, report)
+        self.admit_work(command, &proposal, display, resumed, at, report)
     }
 }
