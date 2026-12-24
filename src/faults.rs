@@ -86,6 +86,15 @@ pub(crate) enum Fault {
         /// The refusal.
         refused: String,
     },
+    /// A store refused to roll back the transaction a dropped ledger left open, so its connection
+    /// was taken off the shelf and the lease was served by another (larry#1053).
+    #[error("the store {store:?} refused a rollback, so its connection was dropped: {refused}")]
+    RollbackRefused {
+        /// The store.
+        store: PathBuf,
+        /// The refusal.
+        refused: String,
+    },
 }
 
 impl Fault {
@@ -128,6 +137,14 @@ impl Fault {
             Self::CheckpointUnwritten { ref refused } => {
                 json!({ "session": "checkpoint_unwritten", "refused": refused })
             }
+            Self::RollbackRefused {
+                ref store,
+                ref refused,
+            } => json!({
+                "ledger": "rollback_refused",
+                "entry": shown(store),
+                "refused": refused,
+            }),
         }
     }
 }

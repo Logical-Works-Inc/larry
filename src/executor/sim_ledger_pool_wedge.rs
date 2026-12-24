@@ -16,6 +16,8 @@ use lgwks_std::seeded::Seeded;
 use super::super::pool::{FileId, Lease, PER_STORE, STORES, Shelves};
 use crate::executor::ExecError;
 use crate::executor::sim_tree::{Scratch, scratch};
+use crate::faults::tests::{Seen, collected};
+use crate::faults::{Fault, Faults};
 use crate::sim_error::SimError;
 
 /// What an operator does to a running host's state directory, told at the ledger's door.
@@ -51,6 +53,10 @@ struct Store {
     shelves: Shelves,
     /// The generation of the newest store that is wholly in place.
     published: AtomicU64,
+    /// Where a refused rollback is reported.
+    faults: Faults,
+    /// What was reported there.
+    seen: Seen,
 }
 
 impl Store {
@@ -58,12 +64,15 @@ impl Store {
     fn new(label: &str) -> Result<Store, SimError> {
         let dir = scratch(label)?;
         replace(&dir, 1)?;
+        let (faults, seen) = collected(Some(&dir));
         let database = dir.join("pool.db");
         Ok(Store {
             dir,
             database,
             shelves: Shelves::default(),
             published: AtomicU64::new(1),
+            faults,
+            seen,
         })
     }
 
@@ -78,7 +87,7 @@ impl Store {
     /// A lease on the store: an idle connection, or one opened and named.
     fn lease(&self) -> Result<Lease, ExecError> {
         let file = FileId::of(&File::open(&self.database).map_err(ExecError::KeyStore)?)?;
-        self.shelves.lease(&self.database, file, || {
+        self.shelves.lease(&self.database, file, &self.faults, || {
             let connection = Connection::open(&self.database).map_err(ExecError::Sql)?;
             let name = CONNECTION.fetch_add(1, Ordering::SeqCst);
             connection
@@ -262,9 +271,11 @@ fn sim_ledger_pool_a_failed_open_leaves_no_shelf_and_the_next_lease_serves() -> 
     let store = Store::new("pool-failed-open")?;
     let file = FileId::of(&File::open(&store.database)?)?;
     for _ in 0..3 {
-        let refused = store.shelves.lease(&store.database, file, || {
-            Err(ExecError::KeyStore(std::io::Error::other("no open")))
-        });
+        let refused = store
+            .shelves
+            .lease(&store.database, file, &store.faults, || {
+                Err(ExecError::KeyStore(std::io::Error::other("no open")))
+            });
         assert!(
             matches!(refused, Err(ExecError::KeyStore(_))),
             "the open's own error comes back: {:?}",
@@ -292,7 +303,7 @@ fn sim_ledger_pool_a_store_past_the_bound_is_served_unshelved_while_all_are_held
     let shelves = Shelves::default();
     let lease_on = |store: &Store| -> Result<Lease, ExecError> {
         let file = FileId::of(&File::open(&store.database).map_err(ExecError::KeyStore)?)?;
-        shelves.lease(&store.database, file, || {
+        shelves.lease(&store.database, file, &store.faults, || {
             Connection::open(&store.database).map_err(ExecError::Sql)
         })
     };
@@ -320,5 +331,102 @@ fn sim_ledger_pool_a_store_past_the_bound_is_served_unshelved_while_all_are_held
     );
     assert_eq!(shelves.shelved(&extra.database), 1, "the extra got a shelf");
     assert_eq!(shelves.shelved(&idle.database), 0, "the idle shelf stayed");
+    Ok(())
+}
+
+/// A store that refuses to roll back what dropped ledgers left open: each refused connection
+/// leaves the shelf with one event naming the store and the refusal, the lease is served all the
+/// same with no transaction open, and a store that rolls back reports nothing (larry#1053).
+#[test]
+fn sim_ledger_pool_a_refused_rollback_is_reported_once_and_the_next_lease_serves() -> TestResult {
+    for (seed, idle) in [
+        (1_u64, false),
+        (9, true),
+        (0x1053, false),
+        (0xDEAD_BEEF, true),
+    ] {
+        let mut rng = Seeded::from_seed(seed);
+        let store = Store::new("pool-refused-rollback")?;
+        let wedged = rng.index(4)?.saturating_add(1);
+        let mut held = Vec::new();
+        for _ in 0..wedged {
+            let lease = store.lease()?;
+            lease.execute_batch("BEGIN")?;
+            held.push(lease);
+        }
+        let clean = if idle {
+            let lease = store.lease()?;
+            let name = named(&lease)?;
+            held.push(lease);
+            Some(name)
+        } else {
+            None
+        };
+        let mut left = Vec::new();
+        for lease in held.iter().take(wedged) {
+            left.push(named(lease)?);
+        }
+        drop(held);
+        let file = FileId::of(&File::open(&store.database)?)?;
+        let served = store.shelves.lease_with(
+            &store.database,
+            file,
+            &store.faults,
+            || {
+                let connection = Connection::open(&store.database).map_err(ExecError::Sql)?;
+                connection
+                    .execute_batch("CREATE TEMP TABLE conn_fresh(x)")
+                    .map_err(ExecError::Sql)?;
+                Ok(connection)
+            },
+            |_| Err(rusqlite::Error::InvalidQuery),
+        )?;
+        assert!(
+            served.is_autocommit(),
+            "seed {seed:#x}: a write was left open"
+        );
+        assert_eq!(generation(&served)?, 1, "seed {seed:#x}: the lease reads");
+        let name = named(&served)?;
+        assert!(!left.contains(&name), "seed {seed:#x}: {name} was refused");
+        assert_eq!(name, clean.unwrap_or_else(|| String::from("conn_fresh")));
+        assert_eq!(store.shelved(), 1, "seed {seed:#x}: a refused one stayed");
+        let refusal = Fault::RollbackRefused {
+            store: store.database.clone(),
+            refused: rusqlite::Error::InvalidQuery.to_string(),
+        };
+        assert_eq!(
+            store.seen.faults()?,
+            vec![refusal; wedged],
+            "seed {seed:#x}: one event for each refused rollback"
+        );
+        drop(served);
+        let after = store.lease()?;
+        after.execute_batch("BEGIN")?;
+        drop(after);
+        assert!(store.lease()?.is_autocommit());
+        assert_eq!(store.seen.faults()?.len(), wedged, "a rollback that worked");
+    }
+    Ok(())
+}
+
+/// The event an operator reads for a refused rollback names the store and the refusal.
+#[test]
+fn a_refused_rollback_reads_as_one_operator_line() -> TestResult {
+    let store = Store::new("pool-rollback-line")?;
+    store.faults.emit(Fault::RollbackRefused {
+        store: PathBuf::from("/state/executor.db"),
+        refused: String::from("disk I/O error"),
+    });
+    let events = store.seen.events()?;
+    let line = events.first().ok_or(SimError::Missing("an event"))?.json();
+    assert_eq!(
+        line,
+        lgwks_std::json::json!({
+            "ledger": "rollback_refused",
+            "entry": "/state/executor.db",
+            "refused": "disk I/O error",
+            "state": format!("{}", store.dir.display()),
+        })
+    );
     Ok(())
 }
