@@ -19,10 +19,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use lgwks_deps::storefront::rusqlite::Connection;
+use lgwks_deps::storefront::rusqlite::{self, Connection};
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 
 use crate::executor::ExecError;
+use crate::faults::{Fault, Faults};
 
 /// Connections one store keeps, leased and idle: `larry serve` runs 32 hosts at once, each
 /// holding a ledger at a time.
@@ -101,6 +102,16 @@ struct Shelf {
     slots: Vec<Slot>,
 }
 
+/// Sends one event on `faults` for each rollback of a connection to `database` refused.
+fn report_refused(faults: &Faults, database: &Path, refusals: Vec<String>) {
+    for refused in refusals {
+        faults.emit(Fault::RollbackRefused {
+            store: database.to_path_buf(),
+            refused,
+        });
+    }
+}
+
 /// The shelves of one owner, at most [`STORES`], each of at most [`PER_STORE`]
 /// connections. A clone is the same shelves. Only quick work runs under the lock; no
 /// connection opens or closes there.
@@ -113,8 +124,9 @@ pub(crate) struct Shelves {
 impl Shelves {
     /// A connection to `database`, which is `file`: an idle one from its shelf, else the one
     /// `open` makes, shelved while there is room. Every idle connection a dropped ledger left
-    /// in a transaction is rolled back first, since its write lock would keep out every other
-    /// writer; one whose rollback fails is taken off the shelf.
+    /// in a transaction is rolled back first with `roll_back`, since its write lock would keep out every other
+    /// writer; one whose rollback fails is taken off the shelf and reported on `faults`
+    /// (larry#1053).
     ///
     /// # Errors
     ///
@@ -123,20 +135,31 @@ impl Shelves {
         &self,
         database: &Path,
         file: FileId,
+        faults: &Faults,
         open: impl FnOnce() -> Result<Connection, ExecError>,
+        roll_back: impl Fn(&Connection) -> Result<(), rusqlite::Error>,
     ) -> Result<Lease, ExecError> {
         let (mut idle, mut retired, left) = self.checkout(database, file);
         retired.clear();
+        // Sent once no lease is held: a channel that blocks never holds a write lock (larry#1053).
+        let mut refusals = Vec::new();
         for (lease, slot) in left {
-            if lease.execute_batch("ROLLBACK").is_ok() {
-                if idle.is_none() {
-                    idle = Some(lease);
+            match roll_back(&lease) {
+                Ok(()) => {
+                    if idle.is_none() {
+                        idle = Some(lease);
+                    }
                 }
-            } else {
-                drop(lease);
-                self.evict(database, &slot);
+                Err(refused) => {
+                    // Off the shelf before the lease ends, so no other caller meets it and
+                    // reports it again.
+                    self.evict(database, &slot);
+                    drop(lease);
+                    refusals.push(refused.to_string());
+                }
             }
         }
+        report_refused(faults, database, refusals);
         if let Some(lease) = idle {
             return Ok(lease);
         }
