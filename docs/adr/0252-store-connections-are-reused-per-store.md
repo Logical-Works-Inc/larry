@@ -36,6 +36,7 @@ its owned guard.
 - Bounds: 32 connections per store, 16 stores, an idle store evicted. `migrate` reads the version
   on every lease; an open transaction is rolled back before reuse; a store made again at its path
   (device, inode, birth time) is never served by the old file's connection.
+  A file written over in place keeps that identity; ADR 0269 refuses it.
 - `parking_lot` =0.12.5 is already in the lock through tokio (+0 crates), cited to crates#1212.
 
 ## Consequences

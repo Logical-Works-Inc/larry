@@ -31,9 +31,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// Every subcommand the binary dispatches, as its arms name them (larry#228).
 /// A new arm that help forgets fails `help_lists_every_subcommand_with_its_env`.
-const SUBCOMMANDS: [&str; 15] = [
+const SUBCOMMANDS: [&str; 16] = [
     "help", "mcp", "acp", "run", "model", "exec", "verify", "key", "route", "limits", "floor",
-    "withdraw", "task", "code", "serve",
+    "withdraw", "task", "restore", "code", "serve",
 ];
 
 /// The repository's own gates are `cargo nextest` tests, not words a consumer runs

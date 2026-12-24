@@ -360,13 +360,7 @@ impl Ledger {
             return Ok(());
         }
         self.conn.execute_batch("VACUUM").map_err(ExecError::Sql)?;
-        let held_back = self
-            .conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                row.get::<_, bool>(0)
-            })
-            .map_err(ExecError::Sql)?;
-        if !held_back {
+        if !self.conn.checkpoint("TRUNCATE")? {
             self.conn
                 .execute("DELETE FROM receipt_scrub", [])
                 .map_err(ExecError::Sql)?;

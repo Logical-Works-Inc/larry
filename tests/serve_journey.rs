@@ -40,6 +40,8 @@ use crate::journal_key;
 use crate::origin;
 #[path = "serve_journey/receipts.rs"]
 mod receipts;
+#[path = "serve_journey/restore.rs"]
+mod restore;
 #[path = "serve_journey/submit.rs"]
 mod submit;
 #[path = "serve_journey/workspace.rs"]

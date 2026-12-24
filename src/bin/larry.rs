@@ -32,6 +32,10 @@ use withdraw_cli::withdraw_run;
 #[path = "larry/task_cli.rs"]
 mod task_cli;
 
+/// `larry restore`, the one way to put a copy of the store back (larry#1052).
+#[path = "larry/restore_cli.rs"]
+mod restore_cli;
+
 /// `larry code`, the code mode sandbox from a shell (larry#828, ADR 0232).
 #[path = "larry/code_cli.rs"]
 mod code_cli;
@@ -129,7 +133,7 @@ const NO_ENV: &str = "none";
 
 /// Every subcommand the dispatcher handles, in help order. A `static`, so a
 /// lookup hands out a `'static` row.
-static COMMANDS: [Subcommand; 15] = [
+static COMMANDS: [Subcommand; 16] = [
     Subcommand {
         name: "help",
         summary: "print this help and exit",
@@ -215,6 +219,12 @@ static COMMANDS: [Subcommand; 15] = [
         summary: "`task [<task_id>]` lists the checkpoint of each stopped session, or shows one whole",
         env: "LARRY_STATE_DIR, LARRY_TENANT",
         run: task_cli::task_run,
+    },
+    Subcommand {
+        name: "restore",
+        summary: "`restore <backup>` puts a copy of executor.db back; stop every larry process first",
+        env: "LARRY_STATE_DIR",
+        run: restore_cli::restore_run,
     },
     Subcommand {
         name: "code",
