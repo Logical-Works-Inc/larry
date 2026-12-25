@@ -18,7 +18,7 @@ a SQLite database with a log beside it (`executor.db-wal`), so it is never one p
 
 ## Back up
 
-- With every larry process stopped: copy `executor.db`, and `executor.db-wal` when it is there, together.
+- With every larry process stopped: copy `executor.db`, and `executor.db-wal` and `executor.db-journal` when they are there, together.
 - While larry runs: `sqlite3 "$LARRY_STATE_DIR/executor.db" ".backup '/backups/executor.db'"`.
 
 ## Restore
@@ -33,7 +33,9 @@ a SQLite database with a log beside it (`executor.db-wal`), so it is never one p
 3. Start `larry serve`. It admits the keys of the backup and no other.
 
 The backup is checked first; one that is damaged, from a newer larry or no larry store changes
-nothing. Remove `executor.db.replaced` once you no longer need it: the next restore overwrites it.
+nothing. A `-wal` or `-journal` beside the backup is read as part of it, so never put a new backup
+beside an older one of those. Remove `executor.db.replaced` once you no longer need it: the next
+restore overwrites it.
 Only the store is put back; run journals and reports stay as they are.
 
 ## Never copy over the live file

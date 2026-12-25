@@ -294,14 +294,17 @@ fn unread(path: &Path, cause: io::Error) -> ExecError {
     })
 }
 
-/// Copies `backup`, with the log beside it when it has one, to `staged` and judges it
-/// there.
+/// Copies `backup`, with the log and the rollback journal beside it when it has them, to `staged`
+/// and judges it there. Without its journal a file a killed program was writing holds rows of a
+/// transaction that never committed, and `integrity_check` can pass it (larry#1083).
 fn stage(backup: &Path, staged: &Path) -> Result<(), ExecError> {
     let unread = |cause| unread(backup, cause);
     copy_new(backup, staged).map_err(unread)?;
-    match copy_new(&beside(backup, "-wal"), &beside(staged, "-wal")) {
-        Err(none) if none.kind() == io::ErrorKind::NotFound => {}
-        copied => copied.map_err(unread)?,
+    for suffix in ["-wal", "-journal"] {
+        match copy_new(&beside(backup, suffix), &beside(staged, suffix)) {
+            Err(none) if none.kind() == io::ErrorKind::NotFound => {}
+            copied => copied.map_err(unread)?,
+        }
     }
     judge(staged).map_err(|refused| {
         if matches!(refused, ExecError::Restore(_)) {
