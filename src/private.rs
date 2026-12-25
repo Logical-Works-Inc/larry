@@ -13,6 +13,8 @@
 use std::fs::File;
 use std::io;
 use std::path::Path;
+#[cfg(any(windows, test))]
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use unix as platform;
@@ -51,7 +53,7 @@ pub(crate) fn new_key_file(path: &Path) -> io::Result<File> {
 /// Makes the file `path` when there is none. One that is there is not opened: on Unix closing the
 /// descriptor would drop the locks this process's connections hold on a database.
 pub(crate) fn file(path: &Path) -> io::Result<()> {
-    if path.try_exists()? {
+    if past_deletion(path, || path.try_exists())? {
         return Ok(());
     }
     platform::file(path)
@@ -63,6 +65,79 @@ pub(crate) fn narrowed(path: &Path) -> io::Result<()> {
     match platform::narrowed(path) {
         Err(gone) if gone.kind() == io::ErrorKind::NotFound => Ok(()),
         done => done,
+    }
+}
+
+/// Does `act` on the file `path`, and on Windows again while the file there is being deleted: its
+/// name is not free yet, and an open is refused as one of a file closed to the person is (larry#1093).
+pub(crate) fn past_deletion<T>(path: &Path, act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    platform::past_deletion(path, act)
+}
+
+/// `ERROR_ACCESS_DENIED`: a file closed to the person, or one that is being deleted.
+#[cfg(any(windows, test))]
+const ACCESS_DENIED: i32 = 5;
+
+/// The pause between two tries.
+#[cfg(any(windows, test))]
+const GOING_PAUSE: Duration = Duration::from_millis(5);
+
+/// How many refusals in a row show a file that stays to be closed, or a free name to be one that may
+/// not be taken, as in a folder nobody may write to. One alone may be of the file before: a name is
+/// free, and another start makes a new file, between the refusal and the question.
+#[cfg(any(windows, test))]
+const CLOSED_AFTER: u32 = 3;
+
+/// What holds a name that was refused.
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Named {
+    /// A file that is being deleted.
+    Going,
+    /// Nothing, or nothing any more.
+    Free,
+    /// A file that stays, or nobody can say.
+    Kept,
+}
+
+/// Does `act` again for at most `within` while `named` says that the file it is refused is going.
+/// Only `act` lets a file pass: `named` says whether to ask it again, and which refusal to tell.
+/// The answer for a file that did not go is [`io::ErrorKind::ResourceBusy`]; every other refusal is
+/// told as `act` gave it.
+#[cfg(any(windows, test))]
+fn tried<T>(
+    within: Duration,
+    mut act: impl FnMut() -> io::Result<T>,
+    mut named: impl FnMut() -> Named,
+) -> io::Result<T> {
+    let asked = Instant::now();
+    let mut last = Named::Going;
+    let mut alike = 0_u32;
+    loop {
+        let denied = match act() {
+            Err(cause) if cause.raw_os_error() == Some(ACCESS_DENIED) => cause,
+            done => return done,
+        };
+        let late = asked.elapsed() >= within;
+        let now = named();
+        alike = if now == last {
+            alike.saturating_add(1)
+        } else {
+            1
+        };
+        last = now;
+        if now == Named::Going {
+            if late {
+                return Err(io::Error::new(
+                    io::ErrorKind::ResourceBusy,
+                    "is being deleted and a program still has it open. Close that program, then \
+                     try again",
+                ));
+            }
+        } else if late || alike >= CLOSED_AFTER {
+            return Err(denied);
+        }
+        std::thread::park_timeout(GOING_PAUSE);
     }
 }
 
@@ -95,6 +170,14 @@ mod unix {
     /// Makes `path` and any missing parent with mode 0700.
     pub(super) fn make_tree(path: &Path) -> io::Result<()> {
         DirBuilder::new().recursive(true).mode(0o700).create(path)
+    }
+
+    /// `act` once: a deleted name is free at once.
+    pub(super) fn past_deletion<T>(
+        _: &Path,
+        mut act: impl FnMut() -> io::Result<T>,
+    ) -> io::Result<T> {
+        act()
     }
 
     pub(super) use make_tree as key_tree;
@@ -145,18 +228,29 @@ mod unix {
 /// The access lists.
 #[cfg(windows)]
 mod windows {
+    use std::ffi::OsStr;
     use std::fs::File;
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     use lgwks_macros::Error;
+    use lgwks_std::fs::capability::Dir;
     use lgwks_std::fs::private::{self, Owner, PrivateError};
+
+    use super::Named;
 
     /// The Administrators group, which owns what an elevated process makes with no owner named.
     const ADMINISTRATORS: &str = "S-1-5-32-544";
 
     /// What `SQLite` may leave beside a database.
     const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+    /// `ERROR_DELETE_PENDING`, which the held directory of the estate keeps apart from the above.
+    const DELETE_PENDING: i32 = 303;
+
+    /// How long a file may take to go: about as long as `SQLite` itself tries again (`winRetryIoerr`).
+    const GOING_WITHIN: Duration = Duration::from_secs(2);
 
     /// The way on from a state directory, or a file in one, that is not the person's alone: a new
     /// one, whatever made the old one so. It takes no elevated prompt and changes no list.
@@ -230,10 +324,41 @@ mod windows {
         )
     }
 
+    /// What holds the name `path`. A folder that does not say leaves the refusal as it is.
+    fn named(path: &Path) -> Named {
+        let Ok(full) = std::path::absolute(path) else {
+            return Named::Kept;
+        };
+        let (Some(folder), Some(name)) = (full.parent(), full.file_name().and_then(OsStr::to_str))
+        else {
+            return Named::Kept;
+        };
+        match Dir::open(folder).map(|folder| folder.kind(name)) {
+            Ok(Err(cause)) if cause.raw_os_error() == Some(DELETE_PENDING) => Named::Going,
+            Ok(Err(cause)) if cause.kind() == io::ErrorKind::NotFound => Named::Free,
+            Ok(Ok(_) | Err(_)) | Err(_) => Named::Kept,
+        }
+    }
+
+    /// Does `act` on `path`, again for [`GOING_WITHIN`] while the file there is being deleted.
+    pub(super) fn past_deletion<T>(
+        path: &Path,
+        act: impl FnMut() -> io::Result<T>,
+    ) -> io::Result<T> {
+        super::tried(GOING_WITHIN, act, || named(path)).map_err(|cause| {
+            if cause.kind() != io::ErrorKind::ResourceBusy {
+                return cause;
+            }
+            let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+            let said = format!("{} {cause}", path.display());
+            io::Error::new(io::ErrorKind::ResourceBusy, said)
+        })
+    }
+
     /// `cause` of a path that is there and was not opened as the person's alone. One the system
     /// keeps this shell out of is another's too: an elevated program may have made it.
-    fn unopened(path: &Path, cause: PrivateError) -> io::Error {
-        match refused(path, STATE, cause) {
+    fn unopened(path: &Path, cause: io::Error) -> io::Error {
+        match cause {
             denied
                 if denied.kind() == io::ErrorKind::PermissionDenied
                     && denied.get_ref().is_none() =>
@@ -292,17 +417,21 @@ mod windows {
         make_tree(path)?;
         private::open_dir(path)
             .and_then(|held| alone(&held))
-            .map_err(|cause| unopened(path, cause))
+            .map_err(|cause| unopened(path, refused(path, STATE, cause)))
     }
 
     /// A new file with the owner-only list.
     pub(super) fn new_file(path: &Path) -> io::Result<File> {
-        private::create_file(path).map_err(|cause| refused(path, STATE, cause))
+        past_deletion(path, || {
+            private::create_file(path).map_err(|cause| refused(path, STATE, cause))
+        })
     }
 
     /// [`new_file`] for a file beside the key file.
     pub(super) fn new_key_file(path: &Path) -> io::Result<File> {
-        private::create_file(path).map_err(|cause| refused(path, KEY_FOLDER, cause))
+        past_deletion(path, || {
+            private::create_file(path).map_err(|cause| refused(path, KEY_FOLDER, cause))
+        })
     }
 
     /// Makes `path` with the owner-only list; one another start made in between is kept.
@@ -316,9 +445,12 @@ mod windows {
     /// Reads whose `path`, a file of a state directory, is. No list is narrowed: whoever it named
     /// may have read the file.
     pub(super) fn narrowed(path: &Path) -> io::Result<()> {
-        private::open_file(path)
-            .and_then(|held| alone(&held))
-            .map_err(|cause| unopened(path, cause))
+        past_deletion(path, || {
+            private::open_file(path)
+                .and_then(|held| alone(&held))
+                .map_err(|cause| refused(path, STATE, cause))
+        })
+        .map_err(|cause| unopened(path, cause))
     }
 
     /// Refuses the journal key file `file`, open at `path`, unless it is the user's alone.
@@ -355,5 +487,7 @@ mod windows {
 #[cfg(test)]
 #[path = "sim_private.rs"]
 mod sim;
+#[cfg(all(test, windows))]
+pub(crate) use sim::being_deleted;
 #[cfg(test)]
 pub(crate) use sim::{owners_alone, put};

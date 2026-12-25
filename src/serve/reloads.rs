@@ -109,7 +109,10 @@ impl Cause {
         Self::told(
             matches!(
                 kind,
-                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+                io::ErrorKind::WouldBlock
+                    | io::ErrorKind::TimedOut
+                    | io::ErrorKind::Interrupted
+                    | io::ErrorKind::ResourceBusy
             ),
             false,
         )
@@ -419,6 +422,7 @@ mod tests {
             (sql(ffi::SQLITE_PROTOCOL), Cause::Passing),
             (turn(io::ErrorKind::WouldBlock), Cause::Passing),
             (turn(io::ErrorKind::TimedOut), Cause::Passing),
+            (turn(io::ErrorKind::ResourceBusy), Cause::Passing),
             (sql(ffi::SQLITE_NOTADB), Cause::Refused),
             (sql(ffi::SQLITE_CORRUPT), Cause::Refused),
             (store(io::ErrorKind::PermissionDenied), Cause::Unknown),

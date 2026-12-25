@@ -76,7 +76,7 @@ fn beside(path: &Path, suffix: &str) -> PathBuf {
 
 /// Removes `path`; one that is not there is removed already.
 fn remove(path: &Path) -> io::Result<()> {
-    match std::fs::remove_file(path) {
+    match private::past_deletion(path, || std::fs::remove_file(path)) {
         Err(gone) if gone.kind() == io::ErrorKind::NotFound => Ok(()),
         done => done,
     }
@@ -219,7 +219,9 @@ pub(crate) fn hold_store(state: &Path) -> Result<File, ExecError> {
     Ok(held)
 }
 
-/// Copies the regular file `from` to `to`, a new owner-only file.
+/// Copies the regular file `from` to `to`, a new owner-only file. One that is being deleted is not
+/// waited for: a program is in the middle of a commit then, and the database copied before may be
+/// torn without the journal that goes.
 fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
     if !std::fs::metadata(from)?.is_file() {
         return Err(io::Error::new(
