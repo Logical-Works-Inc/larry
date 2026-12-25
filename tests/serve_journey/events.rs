@@ -173,7 +173,7 @@ fn a_wrong_key_is_one_auth_refused_event_and_the_metrics_route_counts_it() -> Te
         !printed.contains(&acme) && !printed.contains(&beta) && !printed.contains("lk_"),
         "no line holds a key: {printed}"
     );
-    serving.signal("HUP")?;
+    serving.read_again(&state)?;
     let ack = serving.next_line()?;
     assert!(ack.contains("\"reloaded\":true"), "the reload: {ack}");
     assert_eq!(
@@ -341,7 +341,7 @@ fn a_not_found_an_oversize_body_and_a_wrong_key_are_each_one_counted_answer() ->
         Some(&json!({})),
         "beta reads nothing of acme: {other}"
     );
-    serving.signal("HUP")?;
+    serving.read_again(&state)?;
     let reloading = read_totals(&mut serving, 4)?;
     assert!(
         reloading.get("requests_total").is_some(),
@@ -661,7 +661,7 @@ fn a_failed_reload_is_counted_and_costs_no_counts() -> TestResult {
     let addr = serving.addr();
     assert_eq!(get(addr, "/t/acme/whoami", Some(&acme))?.0, 200);
     fill_key_store(&state, 0, KEY_CAP)?;
-    serving.signal("HUP")?;
+    serving.read_again(&state)?;
     let closed = serving.next_line()?;
     assert!(closed.contains("\"reloaded\":false"), "closed: {closed}");
     assert_eq!(get(addr, "/t/acme/whoami", Some(&acme))?.0, 401);
@@ -743,7 +743,7 @@ fn a_stalled_log_reader_costs_counted_lines_and_never_a_request_or_the_stop() ->
         Some(&json!(STALLED_REQUESTS)),
         "a dropped line is still a counted request: {read}"
     );
-    serving.signal("HUP")?;
+    serving.read_again(&state)?;
     let (status, stderr) = serving.signal_and_wait("TERM")?;
     assert_eq!(status.code(), Some(0), "the stop still exits 0: {stderr}");
     assert!(

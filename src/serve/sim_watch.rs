@@ -10,7 +10,7 @@ use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_std::seeded::Seeded;
 
 use super::super::{Keys, authenticate, forget, issue_key, reload, revoke_key, store_env};
-use super::StoreWatch;
+use super::{Seen, StoreWatch};
 use crate::executor::sim_tree::scratch;
 
 /// What every simulation returns.
@@ -45,7 +45,7 @@ fn sim_the_watch_leaves_key_commands_alone_and_sees_every_older_copy() -> TestRe
                 _ => {}
             }
             assert!(
-                !watch.went_back(&snapshot),
+                watch.look(&snapshot) != Seen::Replaced,
                 "seed {seed} step {step}: a key command"
             );
         }
@@ -65,7 +65,7 @@ fn sim_the_watch_leaves_key_commands_alone_and_sees_every_older_copy() -> TestRe
             std::fs::rename(&backup, &store)?;
         }
         assert!(
-            watch.went_back(&snapshot),
+            watch.look(&snapshot) == Seen::Replaced,
             "seed {seed}: the copy was not seen"
         );
         forget(&snapshot);
@@ -79,7 +79,7 @@ fn sim_the_watch_leaves_key_commands_alone_and_sees_every_older_copy() -> TestRe
             "seed {seed}"
         );
         assert!(
-            !watch.went_back(&snapshot),
+            watch.look(&snapshot) != Seen::Replaced,
             "seed {seed}: the copy was seen twice"
         );
     }
@@ -100,18 +100,27 @@ fn sim_the_watch_asks_twice_before_a_store_it_cannot_read_ends_the_keys() -> Tes
     let mut watch = StoreWatch::new(&state);
     std::fs::rename(&store, root.join("aside.db"))?;
     assert!(
-        !watch.went_back(&snapshot),
+        watch.look(&snapshot) != Seen::Replaced,
         "a store moved aside says nothing"
     );
     for _ in 0..2 {
         std::fs::write(&store, "<html>404 not found</html>".repeat(400))?;
-        assert!(!watch.went_back(&snapshot), "one miss is not two");
+        assert!(
+            watch.look(&snapshot) != Seen::Replaced,
+            "one miss is not two"
+        );
         std::fs::write(&store, &sound)?;
-        assert!(!watch.went_back(&snapshot), "the same store is no copy");
+        assert!(
+            watch.look(&snapshot) != Seen::Replaced,
+            "the same store is no copy"
+        );
     }
     std::fs::write(&store, "<html>404 not found</html>".repeat(400))?;
-    assert!(!watch.went_back(&snapshot));
-    assert!(watch.went_back(&snapshot), "a second miss ends the keys");
+    assert!(watch.look(&snapshot) != Seen::Replaced);
+    assert!(
+        watch.look(&snapshot) == Seen::Replaced,
+        "a second miss ends the keys"
+    );
     Ok(())
 }
 
@@ -149,8 +158,8 @@ fn sim_the_watch_sees_a_backup_that_landed_in_the_log_alone() -> TestResult {
     let host = Connection::open(&store)?;
     host.query_row("SELECT count(*) FROM tenant_keys", [], |_| Ok(()))?;
     let mut watch = StoreWatch::new(&state);
-    assert!(!watch.went_back(&snapshot));
-    assert!(!watch.went_back(&snapshot));
+    assert!(watch.look(&snapshot) != Seen::Replaced);
+    assert!(watch.look(&snapshot) != Seen::Replaced);
     let before = std::fs::read(&store)?;
     let other = Connection::open(&store)?;
     other.execute("ATTACH ?1 AS old", [backup.display().to_string()])?;
@@ -166,7 +175,10 @@ fn sim_the_watch_sees_a_backup_that_landed_in_the_log_alone() -> TestResult {
         std::fs::read(&store)? == before,
         "the backup is in the log alone"
     );
-    assert!(watch.went_back(&snapshot), "the backup was not seen");
+    assert!(
+        watch.look(&snapshot) == Seen::Replaced,
+        "the backup was not seen"
+    );
     drop(host);
     Ok(())
 }

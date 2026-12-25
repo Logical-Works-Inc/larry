@@ -11,13 +11,13 @@
 
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use super::ACME_PROBE;
 use super::pki::Pki;
 use super::tls::{CERT_VAR, KEY_VAR, one_refusal, start_tls, stop_serving};
 use super::tls_client::{TlsClient, config};
+use crate::os_names::symlink;
 use crate::serve_cli::{Serving, fresh_state_dir, issue_key, probe_body};
 
 /// What every test here returns.
@@ -131,7 +131,13 @@ fn sim_renewer_links_the_exact_bound_and_a_device_decide_what_serves() -> TestRe
             "{name} cannot be read: {line}"
         );
     }
-    for device in ["/dev/zero", "/dev/null"] {
+    // Windows has no path to a device that opens as these do.
+    let devices: &[&str] = if cfg!(unix) {
+        &["/dev/zero", "/dev/null"]
+    } else {
+        &[]
+    };
+    for &device in devices {
         let line = refused_with(&state, &pki.cert, Path::new(device))?;
         assert!(
             line.contains(KEY_VAR) && line.contains("is not a regular file"),
@@ -141,8 +147,14 @@ fn sim_renewer_links_the_exact_bound_and_a_device_decide_what_serves() -> TestRe
     let aimed_at_a_directory = published.join("to-a-directory");
     symlink(&published, &aimed_at_a_directory)?;
     let line = refused_with(&state, &aimed_at_a_directory, &pki.key)?;
+    // A directory opens for nobody on Windows.
+    let why = if cfg!(windows) {
+        "cannot be read"
+    } else {
+        "is not a regular file"
+    };
     assert!(
-        line.contains("is not a regular file"),
+        line.contains(why),
         "a link to a directory is not a regular file: {line}"
     );
     Ok(())
@@ -245,7 +257,7 @@ fn sim_files_that_change_or_vanish_after_start_touch_neither_the_host_nor_a_relo
     );
     fs::remove_file(&cert)?;
     fs::remove_file(&private)?;
-    host.signal("HUP")?;
+    host.read_again(&state)?;
     let ack = host.next_line()?;
     assert!(
         ack.contains("reloaded"),

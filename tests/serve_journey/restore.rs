@@ -109,6 +109,7 @@ fn a_restore_waits_for_the_host_to_stop_and_then_revokes_the_later_key() -> Test
 /// A backup copied over the file of a running host, idle or with its store open: the host prints
 /// a reload with no signal sent, and from then on the later key gets 401. With its log live the
 /// copy is refused, so no key is admitted at all until `larry restore`.
+#[cfg(unix)]
 #[test]
 fn a_backup_copied_over_a_running_hosts_store_ends_the_later_key_with_no_signal() -> TestResult {
     for open in [false, true] {
@@ -228,6 +229,7 @@ fn a_restore_into_an_empty_state_directory_replaces_nothing() -> TestResult {
 /// program holds the turn at the change to WAL, so the host's reload fails (larry#1085). It
 /// admits no one and says so once; when the program is gone it reads the store by itself, with no
 /// SIGHUP, and the key the copy lacks stays refused.
+#[cfg(unix)]
 #[test]
 fn a_host_whose_reload_failed_for_a_passing_cause_reads_again_by_itself() -> TestResult {
     let state = fresh_state_dir()?;
@@ -276,19 +278,31 @@ fn a_host_that_waits_for_its_store_stops_at_once() -> TestResult {
     program.execute_batch(
         "PRAGMA locking_mode = EXCLUSIVE; BEGIN IMMEDIATE; PRAGMA user_version = 25; COMMIT",
     )?;
-    host.signal("HUP")?;
+    #[cfg(windows)]
+    crate::host_stop::ready()?;
+    // Windows has no signal for it: there the host's own looks are refused twice and then its read.
+    host.read_command()?;
     let closed = host.next_line()?;
     assert!(
         closed.contains("\"reloaded\":false") && closed.contains("locked"),
         "{closed}"
     );
     assert_eq!(probed(&host, ACME_PROBE, &acme)?, 401);
-    // This read has just begun when the stop comes.
-    host.signal("HUP")?;
+    // This read has just begun when the stop comes. Windows has no signal for it: there the host reads
+    // again by itself, at its first look past the pause of a second, so before two are over. That
+    // read is refused as the one before was, five seconds later, and says nothing.
+    #[cfg(windows)]
+    {
+        let refused = host.next_raw_line()?;
+        assert!(refused.contains("auth_refused"), "{refused}");
+        host.says_nothing_for(Duration::from_millis(2_200))?;
+    }
+    host.read_command()?;
+    host.signal("TERM")?;
     let asked = Instant::now();
-    assert!(host.signal_and_wait("TERM")?.0.success());
+    assert!(host.wait()?.0.success());
     assert!(
-        asked.elapsed() < Duration::from_secs(4),
+        asked.elapsed() < Duration::from_secs(if cfg!(windows) { 3 } else { 4 }),
         "the stop took {:?}",
         asked.elapsed()
     );
@@ -298,6 +312,7 @@ fn a_host_that_waits_for_its_store_stops_at_once() -> TestResult {
 
 /// A copy written over the store while its log is live is refused for what it is: SIGHUP is told so
 /// again and no key is admitted. A sound store moved into its place is read with no signal.
+#[cfg(unix)]
 #[test]
 fn a_store_refused_for_what_it_is_stays_refused_until_it_changes() -> TestResult {
     let state = fresh_state_dir()?;

@@ -19,8 +19,12 @@ use lgwks_deps::storefront::rusqlite;
 use lgwks_std::json::{self, Value};
 
 use crate::coverage::forward;
+use crate::host_stop::send_signal;
+#[cfg(windows)]
+use crate::host_stop::{self, Event};
 use crate::journal_key;
 use crate::larry_guard::Larry;
+use crate::system_env;
 // Each test binary that includes this file declares `temp_dir` at its root, so the guard
 // is loaded once however many support files share it.
 pub(crate) use crate::temp_dir::TempDir;
@@ -34,6 +38,13 @@ const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(20);
 /// event lines than the test has read waits in the pipe, as it would behind a slow
 /// log collector (larry#727).
 const LINE_BACKLOG: usize = 64;
+
+/// How the standard library names exit code 1 of a child.
+pub(crate) const EXIT_ONE: &str = if cfg!(windows) {
+    "exit code: 1"
+} else {
+    "exit status: 1"
+};
 
 /// A fresh, empty state directory under the system temp dir, removed when its
 /// guard drops (larry#267).
@@ -84,6 +95,18 @@ pub(crate) fn revoke(state: &Path, tenant: &str) -> Result<Output, Box<dyn Error
     Ok(serve_command("revoke", tenant, state)?.output()?)
 }
 
+/// Opens `state`'s store to change it by hand. On Windows the log stays when this closes: the host
+/// may be opening the store, and `SQLite` would then make a new log with no owner named, which larry
+/// refuses in an elevated shell (ADR 0274).
+fn by_hand(state: &Path) -> Result<rusqlite::Connection, Box<dyn Error>> {
+    let conn = rusqlite::Connection::open(state.join("executor.db"))?;
+    conn.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        cfg!(windows),
+    )?;
+    Ok(conn)
+}
+
 /// Inserts `count` tenant key rows straight into the store `issue_key` created in
 /// `state`, named `tenant-<from>` onward, each with a 64 hex digest. One
 /// transaction, so filling the cap stays fast.
@@ -92,7 +115,7 @@ pub(crate) fn fill_key_store(
     from: usize,
     count: usize,
 ) -> Result<(), Box<dyn Error>> {
-    let mut conn = rusqlite::Connection::open(state.join("executor.db"))?;
+    let mut conn = by_hand(state)?;
     let transaction = conn.transaction()?;
     for offset in 0..count {
         let index = from.saturating_add(offset);
@@ -103,6 +126,38 @@ pub(crate) fn fill_key_store(
     }
     transaction.commit()?;
     Ok(())
+}
+
+/// Leaves in `state`'s store what a key command does that changes no key: a new state of the keys.
+/// Windows has no SIGHUP, so there this is how a test has a host read its store once more, one
+/// changed by hand included.
+#[cfg(windows)]
+fn touch_keys(state: &Path) -> Result<(), Box<dyn Error>> {
+    let mut conn = by_hand(state)?;
+    let transaction = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let last: i64 = transaction.query_row(
+        "SELECT token FROM key_epochs ORDER BY id DESC LIMIT 1",
+        [],
+        |row| row.get(0),
+    )?;
+    let token = if last == 1 { 2 } else { 1 };
+    transaction.pragma_update(None, "application_id", token)?;
+    transaction.execute("INSERT INTO key_epochs(token) VALUES (?1)", [token])?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Has the host `pid` read the store in `state` once more, whether or not a key changed: SIGHUP, and
+/// on Windows a new state of the same keys.
+pub(crate) fn read_again(pid: u32, state: &Path) -> Result<(), Box<dyn Error>> {
+    if !state.is_dir() {
+        return Err(format!("host {pid} has no state directory at {}", state.display()).into());
+    }
+    #[cfg(windows)]
+    let asked = touch_keys(state);
+    #[cfg(unix)]
+    let asked = send_signal(pid, "HUP");
+    asked
 }
 
 /// A running `larry serve` and the address it printed. Dropping it kills the
@@ -213,16 +268,37 @@ fn stderr_text(stderr: Option<ChildStderr>) -> String {
 }
 
 impl Serving {
-    /// Start `larry serve` with only PATH and `env` set, from the system temp
+    /// Start `larry serve` with only PATH, `env` and what the system needs set, from the system temp
     /// directory, and read its serving line within [`EXCHANGE_TIMEOUT`]: a host
     /// that never prints fails typed instead of hanging the test (larry#269).
     pub(crate) fn start(env: &[(&str, &str)]) -> Result<Self, Box<dyn Error>> {
+        #[cfg(windows)]
+        let command = {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
+            host_stop::stoppable(&mut command, false);
+            command
+        };
+        #[cfg(unix)]
+        let command = Command::new(env!("CARGO_BIN_EXE_larry"));
+        Self::start_as(command, env)
+    }
+
+    /// [`Serving::start`] in a console of the host's own, which [`Serving::close_console`] closes.
+    #[cfg(windows)]
+    pub(crate) fn start_in_a_console(env: &[(&str, &str)]) -> Result<Self, Box<dyn Error>> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_larry"));
+        host_stop::stoppable(&mut command, true);
+        Self::start_as(command, env)
+    }
+
+    /// Starts `command`, the binary with nothing said yet, as [`Serving::start`] has it.
+    fn start_as(mut command: Command, env: &[(&str, &str)]) -> Result<Self, Box<dyn Error>> {
         command
             .arg("serve")
             .env_clear()
             .env("PATH", std::env::var("PATH")?)
             .envs(env.iter().copied());
+        system_env::keep(&mut command);
         journal_key::keyed_command(&mut command, env)?;
         command
             .current_dir(std::env::temp_dir())
@@ -309,6 +385,16 @@ impl Serving {
         Ok(String::from(line.trim_end()))
     }
 
+    /// Holds that the host prints nothing for `span`, and is there at its end.
+    #[cfg(windows)]
+    pub(crate) fn says_nothing_for(&self, span: Duration) -> Result<(), Box<dyn Error>> {
+        let lines = self.lines.as_ref().ok_or("the host's output is closed")?;
+        match lines.recv_timeout(span) {
+            Err(RecvTimeoutError::Timeout) => Ok(()),
+            said => Err(format!("the host was to say nothing: {said:?}").into()),
+        }
+    }
+
     /// The host's process id.
     pub(crate) const fn pid(&self) -> u32 {
         self.pid
@@ -316,14 +402,34 @@ impl Serving {
 
     /// Send `signal` (`TERM`, `HUP`, `KILL` and the like) without waiting.
     pub(crate) fn signal(&self, signal: &str) -> Result<(), Box<dyn Error>> {
-        let sent = Command::new("kill")
-            .arg(format!("-{signal}"))
-            .arg(self.pid().to_string())
-            .status()?;
-        if !sent.success() {
-            return Err(format!("kill -{signal} failed: {sent}").into());
+        send_signal(self.pid(), signal)
+    }
+
+    /// Closes the window of the console the host was given.
+    #[cfg(windows)]
+    pub(crate) fn close_console(&self) -> Result<(), Box<dyn Error>> {
+        host_stop::send(Event::Close, self.pid())
+    }
+
+    /// Has the host read the key command that was just run: SIGHUP, and nothing on Windows, where the
+    /// host sees the command by itself (larry#1091).
+    pub(crate) fn read_command(&self) -> Result<(), Box<dyn Error>> {
+        if cfg!(windows) {
+            return Ok(());
         }
-        Ok(())
+        self.signal("HUP")
+    }
+
+    /// [`read_again`] for this host.
+    pub(crate) fn read_again(&self, state: &Path) -> Result<(), Box<dyn Error>> {
+        read_again(self.pid(), state)
+    }
+
+    /// Wait for the exit of a host that was told to stop; its status and stderr.
+    pub(crate) fn wait(&mut self) -> Result<(ExitStatus, String), Box<dyn Error>> {
+        let mut child = self.child.take().ok_or("the host was already waited for")?;
+        let status = child.wait()?;
+        Ok((status, stderr_text(child.stderr.take())))
     }
 
     /// Send `signal` (`TERM` or `KILL`) and wait for the exit; its status and stderr.
@@ -331,10 +437,13 @@ impl Serving {
         &mut self,
         signal: &str,
     ) -> Result<(ExitStatus, String), Box<dyn Error>> {
-        self.signal(signal)?;
-        let mut child = self.child.take().ok_or("the host was already waited for")?;
-        let status = child.wait()?;
-        Ok((status, stderr_text(child.stderr.take())))
+        if cfg!(windows) && signal == "KILL" {
+            let child = self.child.as_mut();
+            child.ok_or("the host was already waited for")?.kill()?;
+        } else {
+            self.signal(signal)?;
+        }
+        self.wait()
     }
 }
 
@@ -351,13 +460,12 @@ impl Drop for Serving {
 }
 
 /// A host that never prints its serving line fails the start with a typed
-/// message inside the bound, never a hang (larry#269): `sh` blocked on a pipe
+/// message inside the bound, never a hang (larry#269): `sort` blocked on a pipe
 /// that stays open is that host, with no wall-clock sleep anywhere.
 #[test]
 fn a_host_that_never_prints_its_line_fails_within_the_bound() -> Result<(), Box<dyn Error>> {
     let mut silent = Larry::spawn(
-        Command::new("sh")
-            .args(["-c", "read line"])
+        Command::new("sort")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
@@ -380,6 +488,45 @@ fn a_host_that_never_prints_its_line_fails_within_the_bound() -> Result<(), Box<
     Ok(())
 }
 
+/// Whether `cause` says that the other side closed before it had read everything.
+fn is_closed(cause: &io::Error) -> bool {
+    matches!(
+        cause.kind(),
+        io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+    )
+}
+
+/// Sends `request` on `stream` and reads the answer to its end. A refused body (413) may close before it
+/// is all written, and Windows then drops what it has not handed over: so there the answer is read
+/// while the request is sent, and what came before such an end is the answer.
+fn answer_to(stream: &TcpStream, request: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let (mut sending, mut reading) = (stream, stream);
+    let mut answer = Vec::new();
+    let (sent, read) = if cfg!(windows) {
+        std::thread::scope(|scope| {
+            let sent = scope.spawn(move || sending.write_all(request));
+            let read = reading.read_to_end(&mut answer);
+            (sent.join(), read)
+        })
+    } else {
+        let sent = sending.write_all(request);
+        (Ok(sent), reading.read_to_end(&mut answer))
+    };
+    match sent.map_err(|panic| format!("the sender panicked: {panic:?}"))? {
+        Ok(()) => {}
+        Err(ref cause) if is_closed(cause) => {}
+        Err(cause) => return Err(cause.into()),
+    }
+    match read {
+        Ok(_) => {}
+        Err(ref cause) if cfg!(windows) && is_closed(cause) && !answer.is_empty() => {}
+        Err(cause) => return Err(cause.into()),
+    }
+    Ok(answer)
+}
+
 /// One request on a fresh connection, with `key` as its bearer token when
 /// given: its status and body. The connection closes after the answer, so the
 /// read ends with it.
@@ -400,25 +547,18 @@ pub(crate) fn exchange(
     } else {
         "content-type: application/json\r\n"
     };
-    let head = format!(
+    let mut request = format!(
         "{method} {path} HTTP/1.1\r\nhost: {addr}\r\n{auth}{declared}content-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
-    );
-    let mut stream = TcpStream::connect(addr)?;
+    )
+    .into_bytes();
+    // In one write: an answer to the head alone would close on a body still on its way, and that reset
+    // drops an answer Windows has not handed over.
+    request.extend_from_slice(body);
+    let stream = TcpStream::connect(addr)?;
     stream.set_read_timeout(Some(EXCHANGE_TIMEOUT))?;
     stream.set_write_timeout(Some(EXCHANGE_TIMEOUT))?;
-    stream.write_all(head.as_bytes())?;
-    // A refused body (413) may close before it is all written; the answer is still read below.
-    match stream.write_all(body) {
-        Ok(()) => {}
-        // The host answered and closed its side mid-body: its answer is what this exchange reads.
-        Err(cause)
-            if cause.kind() == std::io::ErrorKind::BrokenPipe
-                || cause.kind() == std::io::ErrorKind::ConnectionReset => {}
-        Err(cause) => return Err(cause.into()),
-    }
-    let mut answer = Vec::new();
-    stream.read_to_end(&mut answer)?;
+    let answer = answer_to(&stream, &request)?;
     let text = String::from_utf8(answer)?;
     let (status_line, rest) = text.split_once("\r\n").ok_or("no status line")?;
     let status = status_line

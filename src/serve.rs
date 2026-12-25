@@ -9,7 +9,8 @@
 //! ceiling, the mailboxes, the TLS session and their refusals; Larry owns the
 //! routes, the keys, the certificate and key files, the address and the stop
 //! (larry#930, ADR 0264). The authenticator does no I/O, so it reads a snapshot
-//! of the digests; `reloads` re-reads the store on SIGHUP and swaps it.
+//! of the digests; `reloads` re-reads the store on SIGHUP, on Windows when a key
+//! command changed it, and swaps it.
 //! Without a certificate a bearer key is only ever served inside this host. What
 //! the host did is said and counted by `observe` (larry#727, ADR 0189), which
 //! `App::observe` tells of every answer the edge writes (larry#504).
@@ -20,6 +21,7 @@ mod observe;
 mod receipts;
 mod reloads;
 mod requests;
+mod signals;
 mod submit;
 mod tls;
 mod watch;
@@ -30,6 +32,7 @@ pub use error::ServeError;
 use keys::MAX_TENANT_KEYS;
 pub use keys::{issue_key, revoke_key};
 use reloads::Reloads;
+pub use signals::Signals;
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -349,94 +352,6 @@ enum Wake {
     Look,
 }
 
-/// The signals `larry serve` watches, registered before the serving line is
-/// written, so a stop sent as soon as it is read is never the default action.
-/// SIGHUP re-reads the key store.
-#[cfg(unix)]
-pub struct Signals {
-    /// SIGTERM: the orchestrator's stop.
-    terminate: lgwks_runtime::rt::signal::unix::Signal,
-    /// SIGINT: an operator's Ctrl-C.
-    interrupt: lgwks_runtime::rt::signal::unix::Signal,
-    /// SIGHUP: the operator's reload after `larry serve revoke`.
-    hangup: lgwks_runtime::rt::signal::unix::Signal,
-}
-
-#[cfg(unix)]
-impl std::fmt::Debug for Signals {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Signals { terminate, interrupt, hangup }")
-    }
-}
-
-#[cfg(unix)]
-impl Signals {
-    /// Register the three handlers on the process driver.
-    fn register() -> Result<Self, ServeError> {
-        use lgwks_runtime::rt::signal::unix::{SignalKind, signal};
-        Ok(Self {
-            terminate: signal(SignalKind::terminate()).map_err(ServeError::Signal)?,
-            interrupt: signal(SignalKind::interrupt()).map_err(ServeError::Signal)?,
-            hangup: signal(SignalKind::hangup()).map_err(ServeError::Signal)?,
-        })
-    }
-
-    /// Run `on_wake` on each SIGHUP and every [`watch::STORE_WATCH`] until SIGTERM, SIGINT or
-    /// `done`, which the edge cancels once it stopped by itself.
-    fn wait(mut self, done: &CancellationToken, mut on_wake: impl FnMut(Wake)) {
-        // The runtime moved both off the crate root (crates#1016).
-        lgwks_runtime::rt::runtime::block_on(async move {
-            let mut serving = true;
-            let mut looks = lgwks_runtime::rt::time::interval(watch::STORE_WATCH);
-            while serving {
-                lgwks_runtime::rt::select! {
-                    _ = self.terminate.recv() => serving = false,
-                    _ = self.interrupt.recv() => serving = false,
-                    // A closed SIGHUP stream yields None: the pattern then disables this arm, so no reload loops.
-                    Some(()) = self.hangup.recv() => on_wake(Wake::Reload),
-                    _ = looks.tick() => on_wake(Wake::Look),
-                    () = done.cancelled() => serving = false,
-                }
-            }
-        });
-    }
-}
-
-/// Ctrl-C, the one stop signal Windows sends. It has no SIGHUP, so a revoke takes effect there at the
-/// next start; the look at the store is as elsewhere.
-#[cfg(windows)]
-#[derive(Debug)]
-#[non_exhaustive]
-pub struct Signals {
-    /// The console's Ctrl-C.
-    interrupt: lgwks_runtime::rt::signal::windows::CtrlC,
-}
-
-#[cfg(windows)]
-impl Signals {
-    /// Register the handler on the process driver.
-    fn register() -> Result<Self, ServeError> {
-        Ok(Self {
-            interrupt: lgwks_runtime::rt::signal::windows::ctrl_c().map_err(ServeError::Signal)?,
-        })
-    }
-
-    /// Run `on_wake` every [`watch::STORE_WATCH`] until Ctrl-C, or `done` once the edge stopped by itself.
-    fn wait(mut self, done: &CancellationToken, mut on_wake: impl FnMut(Wake)) {
-        lgwks_runtime::rt::runtime::block_on(async move {
-            let mut serving = true;
-            let mut looks = lgwks_runtime::rt::time::interval(watch::STORE_WATCH);
-            while serving {
-                lgwks_runtime::rt::select! {
-                    _ = self.interrupt.recv() => serving = false,
-                    _ = looks.tick() => on_wake(Wake::Look),
-                    () = done.cancelled() => serving = false,
-                }
-            }
-        });
-    }
-}
-
 /// Registers the stop and reload signals; the binary calls it inside its runtime's block_on
 /// before [`run`] binds, so a stop read during startup is never the default action.
 pub fn register_signals() -> Result<Signals, ServeError> {
@@ -444,12 +359,14 @@ pub fn register_signals() -> Result<Signals, ServeError> {
 }
 
 /// `larry serve`: bind, `announce` the origin clients reach and how many tenants hold a key,
-/// then serve until SIGTERM or SIGINT and drain, submitted runs included; runs and receipt
-/// reads use `env`. Each SIGHUP, and an older copy put in the store's place, re-reads the key
-/// store and prints one reload line. A read that failed for a passing cause is tried again until it
-/// does, and says so once ([`reloads`], larry#1085). Each
-/// refused bearer, answered route and other answer of the edge, submits and receipt asks
-/// among them, prints one event line; each SIGHUP and the stop print the request totals. With
+/// then serve until SIGTERM or SIGINT, or on Windows until one of the console's stop events, and
+/// drain, submitted runs included; runs and receipt reads use `env`. Each SIGHUP, and an older copy
+/// put in the store's place, re-reads the key store and prints one reload line; on Windows, which has
+/// no SIGHUP, a key command does (larry#1091, ADR 0275). A read that failed for a passing cause is
+/// tried again until it does, and says so once ([`reloads`], larry#1085). Each refused bearer,
+/// answered route and other answer of the edge, submits and receipt asks among them, prints one
+/// event line; each reload and the stop print the request totals. When Windows ends the console, the
+/// session or itself, they are printed after two seconds even beside a request still under way. With
 /// a certificate the origin is `https`, and the estate's edge ends TLS (larry#930, ADR 0264).
 ///
 /// The signal watcher is a scoped thread the scope joins before this returns. The thread that
@@ -467,7 +384,7 @@ pub fn run(
     settings: Settings,
     env: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
     announce: impl FnOnce(&str, usize) -> io::Result<()>,
-    signals: Signals,
+    mut signals: Signals,
 ) -> Result<(), ServeError> {
     let bind_error = |cause| ServeError::Bind {
         addr: settings.addr,
@@ -488,7 +405,7 @@ pub fn run(
     let done = CancellationToken::new();
     let closing = CancellationToken::new();
     let reloads = Reloads::start(&state, &snapshot, &observed)?;
-    let served = std::thread::scope(|scope| {
+    let (served, said) = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
             signals.wait(&done, |wake| {
                 if !reloads.wake(wake) {
@@ -497,6 +414,12 @@ pub fn run(
             });
             closing.cancel();
             stop.stop();
+            // Said now when the process may be killed before the last request ends.
+            let said = signals.cut_short(&done);
+            if said {
+                observed.totals();
+            }
+            said
         });
         let served = match tls {
             Some(ref tls) => app.serve_tls(listener, tls, &stop),
@@ -505,16 +428,23 @@ pub fn run(
         .map_err(ServeError::Host);
         closing.cancel();
         done.cancel();
-        watcher.join().map_err(|panic| ServeError::Watcher {
-            cause: crate::panic_text(&*panic),
-        })?;
-        served
+        match watcher.join() {
+            Ok(said) => (served, said),
+            Err(panic) => {
+                let cause = crate::panic_text(&*panic);
+                (Err(ServeError::Watcher { cause }), false)
+            }
+        }
     });
     // The edge returned, so its observer has heard every answer.
-    observed.totals();
+    if !said {
+        observed.totals();
+    }
     let read = reloads.finish();
     let written = writer.finish(&observed);
     drop(held);
+    // Until here, so that a second stop does not cut the drain on Windows.
+    drop(signals);
     served.and(read).and(written)
 }
 
@@ -547,7 +477,8 @@ mod tests {
     /// in its place ends the keys it lacks (larry#1052, ADR 0269).
     #[test]
     fn a_waiting_host_looks_at_its_store_on_every_system() -> Result<(), Box<dyn Error>> {
-        let signals = lgwks_runtime::rt::runtime::block_on(async { super::register_signals() })?;
+        let mut signals =
+            lgwks_runtime::rt::runtime::block_on(async { super::register_signals() })?;
         let done = super::CancellationToken::new();
         let mut looks = 0_u8;
         signals.wait(&done, |wake| {

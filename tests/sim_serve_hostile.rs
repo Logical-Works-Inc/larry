@@ -14,7 +14,8 @@ use std::path::Path;
 use lgwks_std::hash::Hasher;
 use lgwks_std::seeded::Seeded;
 use serve_cli::{
-    Serving, exchange, fill_key_store, fresh_state_dir, get, issue_key, probe_body, revoke,
+    EXIT_ONE, Serving, exchange, fill_key_store, fresh_state_dir, get, issue_key, probe_body,
+    revoke,
 };
 
 /// What every test here returns.
@@ -134,8 +135,7 @@ fn bind_pass(seed: u64) -> Result<String, Box<dyn Error>> {
             Err(error) => error.to_string(),
         };
         assert!(
-            message.contains("exit status: 1")
-                && message.contains(&format!("{addr} is not loopback")),
+            message.contains(EXIT_ONE) && message.contains(&format!("{addr} is not loopback")),
             "seed {seed:#x} case {index}: {addr} with {flag:?} is refused: {message}"
         );
         trace.write_framed(addr.as_bytes());
@@ -170,7 +170,7 @@ fn revoke_pass(seed: u64) -> Result<String, Box<dyn Error>> {
         revoked.status.success(),
         "seed {seed:#x}: the revoke exits 0"
     );
-    serving.signal("HUP")?;
+    serving.read_command()?;
     let ack = serving.next_line()?;
     assert!(
         ack.contains("\"reloaded\":true"),
@@ -197,6 +197,7 @@ fn sim_revoke_then_sighup_refuses_the_revoked_key_for_every_seed() -> TestResult
 
 /// The wrong order: a revoke written to the store is not live until the SIGHUP
 /// that reads it. Returns the trace hash of the answers after the signal.
+#[cfg(unix)]
 fn wrong_order_pass(seed: u64) -> Result<String, Box<dyn Error>> {
     let state = fresh_state_dir()?;
     let keyed = issue_all(&state)?;
@@ -221,6 +222,7 @@ fn wrong_order_pass(seed: u64) -> Result<String, Box<dyn Error>> {
     Ok(hex(&trace))
 }
 
+#[cfg(unix)]
 #[test]
 fn sim_a_revoke_is_not_live_before_the_sighup_for_every_seed() -> TestResult {
     for seed in SEEDS {
@@ -315,7 +317,7 @@ fn sim_a_store_grown_past_the_cap_under_a_running_host_reloads_closed() -> TestR
     let addr = serving.addr();
     check_all(addr, &keyed, "", 0, &mut Hasher::new())?;
     fill_key_store(&state, 0, KEY_CAP_ROWS)?;
-    serving.signal("HUP")?;
+    serving.read_again(&state)?;
     let ack = serving.next_line()?;
     assert!(
         ack.contains("\"reloaded\":false") && ack.contains("65539"),
@@ -389,7 +391,7 @@ fn sim_a_burst_on_one_tenant_neither_starves_nor_leaks_into_another() -> TestRes
     })?;
     let revoked = revoke(&state, "alpha")?;
     assert!(revoked.status.success(), "the revoke of alpha exits 0");
-    serving.signal("HUP")?;
+    serving.read_command()?;
     assert!(
         serving.next_line()?.contains("\"reloaded\":true"),
         "the reload acknowledges"

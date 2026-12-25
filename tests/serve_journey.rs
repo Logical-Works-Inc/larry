@@ -16,9 +16,11 @@
 //! refuses a malformed or taken address, a missing state directory or a bad
 //! tenant name with a message naming it and exit 1.
 
+use crate::host_stop::send_signal;
 use crate::serve_cli;
 
 use crate::coverage;
+#[cfg(unix)]
 pub(crate) use crate::deadline;
 use crate::larry_guard;
 #[path = "support/pki.rs"]
@@ -32,6 +34,8 @@ mod tls_material;
 
 #[path = "serve_journey/auth_edge.rs"]
 mod auth_edge;
+// A task runs under each of the next four, and Larry runs none on Windows.
+#[cfg(unix)]
 #[path = "serve_journey/cancel.rs"]
 mod cancel;
 #[path = "serve_journey/edge_answers.rs"]
@@ -39,13 +43,21 @@ mod edge_answers;
 #[path = "serve_journey/events.rs"]
 mod events;
 use crate::journal_key;
+#[cfg(unix)]
 use crate::origin;
+#[path = "serve_journey/receipt_asks.rs"]
+mod receipt_asks;
+#[cfg(unix)]
 #[path = "serve_journey/receipts.rs"]
 mod receipts;
 #[path = "serve_journey/restore.rs"]
 mod restore;
+#[path = "serve_journey/stop.rs"]
+mod stop;
+#[cfg(unix)]
 #[path = "serve_journey/submit.rs"]
 mod submit;
+#[cfg(unix)]
 #[path = "serve_journey/workspace.rs"]
 mod workspace;
 
@@ -59,7 +71,8 @@ use std::time::{Duration, Instant};
 use larry_guard::Larry;
 use lgwks_std::json::{self, Value};
 use serve_cli::{
-    Serving, exchange, fill_key_store, fresh_state_dir, get, issue_key, probe_body, revoke,
+    EXIT_ONE, Serving, exchange, fill_key_store, fresh_state_dir, get, issue_key, probe_body,
+    read_again, revoke,
 };
 
 /// Keyed probes each latency column of the revoke journey samples.
@@ -111,6 +124,16 @@ fn start() -> Result<(Serving, String, serve_cli::TempDir), Box<dyn Error>> {
     let state = fresh_state_dir()?;
     let key = issue_key(&state, "acme")?;
     Ok((start_on(&state)?, key, state))
+}
+
+/// The member `name` of the JSON `body`, as text.
+fn text_of(body: &str, name: &str) -> Result<String, Box<dyn Error>> {
+    let answer: Value = json::from_str(body)?;
+    answer
+        .get(name)
+        .and_then(Value::as_str)
+        .map(String::from)
+        .ok_or_else(|| format!("no text member {name}: {body}").into())
 }
 
 /// The sample at percentile `per_cent` of `sorted`, nearest rank.
@@ -215,7 +238,13 @@ fn issuing_again_rotates_the_key() -> TestResult {
 
 #[test]
 fn sigterm_and_sigint_drain_and_exit_zero() -> TestResult {
-    for signal in ["TERM", "INT"] {
+    // A Ctrl-C reaches every process of a console there, so none is sent to one host alone.
+    let signals: &[&str] = if cfg!(windows) {
+        &["TERM"]
+    } else {
+        &["TERM", "INT"]
+    };
+    for &signal in signals {
         let (mut serving, key, _state) = start()?;
         assert_eq!(
             get(serving.addr(), ACME_PROBE, Some(&key))?.0,
@@ -290,7 +319,7 @@ fn a_bad_address_is_refused_before_binding() -> TestResult {
             Err(error) => error.to_string(),
         };
         assert!(
-            message.contains("exit status: 1")
+            message.contains(EXIT_ONE)
                 && message.contains(&format!("LARRY_SERVE_ADDR={value:?} is not an IP address")),
             "{value:?} is refused naming itself, exit 1: {message}"
         );
@@ -306,7 +335,7 @@ fn no_state_directory_is_refused_before_binding() -> TestResult {
         Err(error) => error.to_string(),
     };
     assert!(
-        message.contains("exit status: 1") && message.contains("LARRY_STATE_DIR"),
+        message.contains(EXIT_ONE) && message.contains("LARRY_STATE_DIR"),
         "no state directory is refused naming it, exit 1: {message}"
     );
     Ok(())
@@ -352,7 +381,7 @@ fn a_taken_port_is_refused_with_its_address() -> TestResult {
         Err(error) => error.to_string(),
     };
     assert!(
-        message.contains("exit status: 1") && message.contains(&format!("cannot bind {taken}")),
+        message.contains(EXIT_ONE) && message.contains(&format!("cannot bind {taken}")),
         "a taken port is refused naming it, exit 1: {message}"
     );
     Ok(())
@@ -404,7 +433,7 @@ fn a_non_loopback_bind_is_refused_with_no_opt_in() -> TestResult {
             env.extend(flag.map(|value| ("LARRY_SERVE_PLAINTEXT", value)));
             let message = refusal(Serving::start(&env), &format!("{addr} with {flag:?}"))?;
             assert!(
-                message.contains("exit status: 1")
+                message.contains(EXIT_ONE)
                     && message.contains(&format!("{addr} is not loopback"))
                     && message.contains("with no opt-in"),
                 "{addr} with {flag:?} is refused naming the address, exit 1: {message}"
@@ -436,12 +465,15 @@ fn a_revoked_key_gets_401_on_its_next_request_with_no_restart() -> TestResult {
         "the revoke exits 0: {}",
         String::from_utf8_lossy(&revoked.stderr)
     );
-    assert_eq!(
-        get(addr, ACME_PROBE, Some(&acme))?.0,
-        200,
-        "the running host keeps the key until it reads the store on SIGHUP"
-    );
-    serving.signal("HUP")?;
+    // Windows has no SIGHUP: the host reads the revoke by itself at its next look (ADR 0275).
+    if cfg!(unix) {
+        assert_eq!(
+            get(addr, ACME_PROBE, Some(&acme))?.0,
+            200,
+            "the running host keeps the key until it reads the store on SIGHUP"
+        );
+    }
+    serving.read_command()?;
     let ack = serving.next_line()?;
     let printed: Value = json::from_str(&ack)?;
     assert_eq!(
@@ -514,9 +546,7 @@ fn a_key_store_past_the_cap_refuses_startup() -> TestResult {
     fill_key_store(&state, 0, KEY_CAP)?;
     let message = refusal(start_at("127.0.0.1:0", &state), "a store past the cap")?;
     assert!(
-        message.contains("exit status: 1")
-            && message.contains("65537")
-            && message.contains("65536"),
+        message.contains(EXIT_ONE) && message.contains("65537") && message.contains("65536"),
         "startup is refused naming the count and the cap, exit 1: {message}"
     );
     let removed = revoke(&state, "tenant-0")?;
@@ -552,8 +582,11 @@ fn a_reload_whose_log_line_fails_keeps_serving_and_reports_on_stderr() -> TestRe
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::system_env::keep(&mut serve);
     journal_key::keyed_command(&mut serve, &[("LARRY_STATE_DIR", state.path().as_os_str())])?;
     coverage::forward(&mut serve);
+    #[cfg(windows)]
+    crate::host_stop::stoppable(&mut serve, false);
     let mut child = Larry::spawn(&mut serve)?;
     let stdout = child.stdout.take().ok_or("stdout was not piped")?;
     let mut serving = String::new();
@@ -561,6 +594,11 @@ fn a_reload_whose_log_line_fails_keeps_serving_and_reports_on_stderr() -> TestRe
         let mut reader = BufReader::new(stdout);
         reader.read_line(&mut serving)?;
     } // Dropping the reader closes the host's log pipe.
+    if serving.is_empty() {
+        let ended = child.wait_with_output()?;
+        let stderr = String::from_utf8_lossy(&ended.stderr);
+        return Err(format!("no serving line: {}, {stderr}", ended.status).into());
+    }
     let printed: Value = json::from_str(serving.trim_end())?;
     let addr: SocketAddr = printed
         .get("serving")
@@ -569,14 +607,7 @@ fn a_reload_whose_log_line_fails_keeps_serving_and_reports_on_stderr() -> TestRe
         .strip_prefix("http://")
         .ok_or("the serving address is http")?
         .parse()?;
-    assert!(
-        Command::new("kill")
-            .arg("-HUP")
-            .arg(child.id().to_string())
-            .status()?
-            .success(),
-        "sighup"
-    );
+    read_again(child.id(), &state)?;
     let mut log = BufReader::new(child.stderr.take().ok_or("stderr was not piped")?);
     let mut report = String::new();
     log.read_line(&mut report)?;
@@ -594,14 +625,7 @@ fn a_reload_whose_log_line_fails_keeps_serving_and_reports_on_stderr() -> TestRe
         (200, probe_body()),
         "the reload's failure changed no key"
     );
-    assert!(
-        Command::new("kill")
-            .arg("-TERM")
-            .arg(child.id().to_string())
-            .status()?
-            .success(),
-        "sigterm"
-    );
+    send_signal(child.id(), "TERM")?;
     assert_eq!(child.wait()?.code(), Some(0), "a stop still exits 0");
     Ok(())
 }
