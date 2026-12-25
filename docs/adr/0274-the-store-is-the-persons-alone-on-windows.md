@@ -8,7 +8,7 @@ generated: {by: claude-code, at: 2026-12-24}
 verified: {by: claude-code, method: "the suite on Linux, and its first two forms on windows-latest and windows-11-arm, to 2026-12-25; the way on from a refused directory on Linux not at all and under Wine 9.0 as a hint"}
 status: proposed
 stale_after: 2027-06-24
-sources: [larry#1068, larry#782, larry#1052, logicalworks-crates#1443, ADR 0212, ADR 0269, ADR 0273, "https://learn.microsoft.com/windows/win32/fileio/file-security-and-access-rights", "https://www.sqlite.org/fileformat2.html"]
+sources: [larry#1068, larry#782, larry#1052, logicalworks-crates#1443, larry#1093, ADR 0212, ADR 0269, ADR 0273, "https://learn.microsoft.com/windows/win32/fileio/file-security-and-access-rights", "https://www.sqlite.org/fileformat2.html"]
 ---
 
 # 0274: the store is the person's alone on Windows
@@ -38,6 +38,10 @@ makes belongs to the Administrators group unless an owner is named.
   rollback journal a killed process left, so rows that are only there come too. A key file has its own
   text: a new key. Larry narrows nothing itself, since it cannot say who already read it. A drive that
   keeps no access lists is refused too.
+- A file SQLite is deleting answers an open with "access denied" until its last handle is closed, as a
+  closed file does. Larry asks through the folder, where Windows tells the two apart, and asks for the file
+  again for 2 seconds. Nothing passes by that: a file is read only once its own handle shows it to be the
+  person's. One that never goes is refused with its own text, to close the program that holds it (larry#1093).
 - A state directory or a store that is a link is refused. The message says to name what it leads to.
 - The list and the owner name the person, not the shell. So a store made elevated opens in a normal
   shell, and the other way round, with no question asked.
