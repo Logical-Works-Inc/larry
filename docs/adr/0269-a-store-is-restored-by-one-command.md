@@ -28,7 +28,7 @@ and the copied bytes can equal the bytes that were there, the newer keys being i
 ## Decision
 
 - `larry restore <backup>` is the one supported way. It takes `executor.db.lock` alone, copies the
-  backup, links followed, and any `-wal` beside it to `executor.db.restore`, and judges the copy: a
+  backup, links followed, and any `-wal` or `-journal` beside it to `executor.db.restore`, and judges the copy: a
   schema version this build reads, larry's tables, `integrity_check`, its log its own. It folds or drops the old store's
   log, keeps the old store as `executor.db.replaced`, renames the copy into place and syncs the folder.
   A crash leaves the old store or the new one, never one file under the other's log. Only

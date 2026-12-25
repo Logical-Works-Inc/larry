@@ -12,6 +12,7 @@ use super::super::{RestoreError, hold_store, lock_file, made_by_owner, remove_be
 use super::{TestResult, fill, image, issue, restore, tenants};
 use crate::executor::ExecError;
 use crate::executor::sim_tree::scratch;
+use crate::sim_error::SimError;
 
 /// A backup in rollback mode copied over a store whose logs were removed, a host's connection
 /// still open on it: the open is refused in about a second, not the store's own minute.
@@ -60,6 +61,48 @@ fn sim_restore_a_backup_named_by_a_link_brings_its_log() -> TestResult {
     let fresh = root.join("fresh");
     restore(&fresh, &latest)?;
     assert_eq!(tenants(&Ledger::open(&fresh)?)?, ["acme"]);
+    Ok(())
+}
+
+/// A backup in rollback mode that another program was writing when it was killed is brought back
+/// as it was before that transaction: its rollback journal comes along (larry#1083).
+#[test]
+fn sim_restore_a_backup_cut_short_in_a_transaction_brings_no_row_of_it() -> TestResult {
+    const ROWS: usize = 400;
+    let root = scratch("restore-hot-journal")?;
+    let (state, backup, cut) = (root.join("state"), root.join("b.db"), root.join("cut.db"));
+    let ledger = Ledger::open(&state)?;
+    issue(&ledger, "acme", 1)?;
+    for number in 1..=ROWS {
+        fill(&ledger, number, 3_000)?;
+    }
+    ledger
+        .conn
+        .execute("VACUUM INTO ?1", [backup.display().to_string()])?;
+    drop(ledger);
+    let changed = |database: &Path| -> Result<i64, SimError> {
+        let asked = "SELECT COUNT(*) FROM filler WHERE n < 0";
+        Ok(Connection::open(database)?.query_row(asked, [], |row| row.get(0))?)
+    };
+    // A small cache has SQLite write pages of the open transaction into the file.
+    let writer = Connection::open(&backup)?;
+    writer.execute_batch("PRAGMA cache_size = 5; BEGIN; UPDATE filler SET n = -n")?;
+    let journal = |database: &Path| database.with_extension("db-journal");
+    std::fs::copy(&backup, &cut)?;
+    assert!(changed(&cut)? > 0, "no uncommitted row is in the file");
+    std::fs::copy(journal(&backup), journal(&cut))?;
+    restore(&state, &cut)?;
+    assert_eq!(changed(&state.join("executor.db"))?, 0);
+    let store = Ledger::open(&state)?;
+    assert_eq!(tenants(&store)?, ["acme"]);
+    let rows: i64 = store
+        .conn
+        .query_row("SELECT COUNT(*) FROM filler", [], |row| row.get(0))?;
+    assert_eq!(usize::try_from(rows)?, ROWS);
+    assert!(
+        journal(&cut).is_file(),
+        "the backup's journal was taken away"
+    );
     Ok(())
 }
 
