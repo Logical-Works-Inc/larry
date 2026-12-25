@@ -30,7 +30,7 @@ Metrics, owned by the operator of `larry serve`:
 |---|---|---|
 | `auth_refused_total` by tenant and reason | refused bearers since start | over 10 a minute for a tenant |
 | `served_total` by tenant and route | requests a route answered since start | none |
-| `reload_total` by result | SIGHUP reloads since start | any `failed` |
+| `reload_total` by result | reloads since start, by SIGHUP or by the host itself; a retry that fails as before is not counted | any `failed` |
 | `events_dropped_total` | event lines not written since start | over 0 |
 
 - A refused bearer prints `{"event":"auth_refused","tenant","reason"}`; the reason is

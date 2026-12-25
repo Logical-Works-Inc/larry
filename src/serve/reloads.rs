@@ -103,14 +103,15 @@ impl Cause {
         )
     }
 
-    /// What the system's refusal says. A file that is not this user's is refused for what it is.
+    /// What the system says. A refusal does not tell which file it is about: the store, its folder or a
+    /// lock file beside it, whose change no look would see. So it is asked again at the slow end.
     const fn of_io(kind: io::ErrorKind) -> Self {
         Self::told(
             matches!(
                 kind,
                 io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
             ),
-            matches!(kind, io::ErrorKind::PermissionDenied),
+            false,
         )
     }
 }
@@ -423,7 +424,8 @@ mod tests {
             (turn(io::ErrorKind::TimedOut), Cause::Passing),
             (sql(ffi::SQLITE_NOTADB), Cause::Refused),
             (sql(ffi::SQLITE_CORRUPT), Cause::Refused),
-            (store(io::ErrorKind::PermissionDenied), Cause::Refused),
+            (store(io::ErrorKind::PermissionDenied), Cause::Unknown),
+            (turn(io::ErrorKind::PermissionDenied), Cause::Unknown),
             (
                 ExecError::StoreOverwritten {
                     store: "executor.db".into(),

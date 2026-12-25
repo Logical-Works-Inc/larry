@@ -9,7 +9,7 @@
 //! | `requests_total` | answers the edge wrote, by route template and status | 5xx over 1 in 100 for 5 minutes |
 //! | `request_seconds` | seconds from request head to answer: buckets, p50, p95, p99 | p99 over 0.5 for 5 minutes |
 //! | `answers_missed_total` | answers never heard, the edge's queue of 4,096 being full | over 0 |
-//! | `reload_total` | SIGHUP reloads, by result | any `failed` |
+//! | `reload_total` | reloads, by result; a retry that fails as before is not counted | any `failed` |
 //! | `events_dropped_total` | event lines not written | over 0 |
 //!
 //! `App::observe` tells of every answer on one thread of the edge's own, after the caller may
