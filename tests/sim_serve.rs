@@ -73,11 +73,11 @@ const BAD_TENANT: &str = "the tenant is not a valid name";
 /// The edge's answer to a request with no valid key for its tenant.
 const UNKNOWN: &str = "name yourself";
 
-/// The app's answer to a path or verb with no route.
+/// The app's answer to a path with no route.
 const NO_ROUTE: &str = "no such route";
 
-/// The app's answer to a verb other than GET or POST.
-const BAD_VERB: &str = "an app route answers GET or POST";
+/// The app's answer to a verb the path has no route on.
+const BAD_VERB: &str = "this route does not take this method";
 
 /// The app's answer to a body that does not decode as the route's input.
 const BAD_BODY: &str = "the body does not decode as this route's input";
@@ -259,16 +259,9 @@ fn draw(rng: &mut Seeded, keyed: &[Keyed]) -> Result<Case, Box<dyn Error>> {
             )?;
             case("GET", format!("/t/{name}/{rest}"), b"", key, 404, NO_ROUTE)
         }
-        6 => case(
-            "POST",
-            format!("/t/{name}/healthz"),
-            b"",
-            key,
-            404,
-            NO_ROUTE,
-        ),
+        6 => case("HEAD", format!("/t/{name}/healthz"), b"", key, 200, ""),
         7 => {
-            let verb = choose(rng, &["PUT", "DELETE", "PATCH", "OPTIONS"])?;
+            let verb = choose(rng, &["POST", "PUT", "DELETE", "PATCH", "OPTIONS"])?;
             case(verb, format!("/t/{name}/healthz"), b"", key, 405, BAD_VERB)
         }
         8 => {

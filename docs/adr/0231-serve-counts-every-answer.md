@@ -55,7 +55,7 @@ The observer feeds the one registry of ADR 0189. Metrics added, owned by the ope
   not hold the newest answer.
 - The edge names its liveness path and a tenant's health route both `/healthz`, so the host
   totals count them together. A tenant's counts hold only its own.
-- Journeys drive 200, 400, 401, 403, 404, 405 and 413. A 431, a 503 or a 504 goes through the
+- Journeys drive 200, 400, 401, 403, 404, 405, 413 and 415. A 431, a 503 or a 504 goes through the
   same call and is NOT RUN.
 - A submit the edge gave up on after 300 s is one line with 504. The run ends later with no line:
   `served_total` counts it and its report is kept for a retry.

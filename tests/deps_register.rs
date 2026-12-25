@@ -55,7 +55,7 @@ fn runtime_rename_pending(refusal: &Refusal) -> bool {
         refusal,
         Refusal::UnregisteredEdge { krate, requirement, source, kind, .. }
             if krate == "lgwks_runtime"
-                && requirement == "=0.2.0"
+                && requirement == "=0.3.0"
                 && source == CRATES_IO
                 && kind == "normal"
     )
@@ -85,26 +85,26 @@ fn the_rename_exception_admits_only_the_crates_io_edge() {
         };
     assert!(runtime_rename_pending(&edge(
         "lgwks_runtime",
-        "=0.2.0",
+        "=0.3.0",
         CRATES_IO,
         "normal"
     )));
     let lookalike = format!("git:git+{INDEX}");
     let mirror = format!("registry:sparse+{INDEX}");
     for refused in [
-        edge("lgwks_runtime", "=0.2.0", &lookalike, "normal"),
-        edge("lgwks_runtime", "=0.2.0", &mirror, "normal"),
+        edge("lgwks_runtime", "=0.3.0", &lookalike, "normal"),
+        edge("lgwks_runtime", "=0.3.0", &mirror, "normal"),
         edge(
             "lgwks_runtime",
-            "=0.2.0",
+            "=0.3.0",
             &format!("{CRATES_IO}#evil"),
             "normal",
         ),
         edge("lgwks_runtime", "=0.2.1", CRATES_IO, "normal"),
-        edge("lgwks_runtime", "=0.2.0", CRATES_IO, "dev"),
-        edge("lgwks_runtime", "=0.2.0", CRATES_IO, "build"),
-        edge("lgwks_runtimes", "=0.2.0", CRATES_IO, "normal"),
-        edge("lgwks_bot", "=0.2.0", CRATES_IO, "normal"),
+        edge("lgwks_runtime", "=0.3.0", CRATES_IO, "dev"),
+        edge("lgwks_runtime", "=0.3.0", CRATES_IO, "build"),
+        edge("lgwks_runtimes", "=0.3.0", CRATES_IO, "normal"),
+        edge("lgwks_bot", "=0.3.0", CRATES_IO, "normal"),
     ] {
         assert!(!runtime_rename_pending(&refused), "excepted: {refused}");
     }

@@ -61,8 +61,8 @@ expiry is never consent.
     data (ADR 0039, ADR 0085).
   - `larry serve`: the HTTP host on `LARRY_SERVE_ADDR` (default `127.0.0.1:8787`) over `LARRY_STATE_DIR`;
     `larry serve key <tenant>` prints a tenant's bearer key once, `GET /healthz` is open liveness,
-    `GET /t/{tenant}/healthz` the keyed tenant probe, `POST /t/{tenant}/tasks` runs a task (ADR 0228),
-    `/t/{tenant}/receipts` lists and reads its sealed reports (ADR 0237), and SIGTERM drains it. With `LARRY_SERVE_TLS_CERT` and
+    `GET /t/{tenant}/healthz` the keyed tenant probe, `POST /t/{tenant}/tasks` runs a task (ADR 0228; bodies are
+    `application/json`), `/t/{tenant}/receipts` lists and reads its sealed reports (ADR 0237), and SIGTERM drains it. With `LARRY_SERVE_TLS_CERT` and
     `LARRY_SERVE_TLS_KEY` naming PEM files it serves TLS only; without them every non-loopback bind is refused.
     `larry serve revoke <tenant>` revokes a key, and startup refuses past 65,536 keys (ADR 0021, ADR 0022,
     ADR 0040, ADR 0188, ADR 0192).

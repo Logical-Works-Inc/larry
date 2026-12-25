@@ -31,7 +31,7 @@ proven; the date is the worst case. Requirement and decision IDs stay owned by /
 | Repos to Logical-Works-Inc 2026-11-03; alpha 2026-11-06 | `Logical-Works-Inc/larry`: public, HL3, no contributions. |
 | Kernel deprecated by absorption; one owner per capability (logic-os-kernel#850, province#4, #7) | Larry's own journal and fold move onto `lgwks_runtime`; authority comes from secure-authority. |
 | Revenue gate (province#5): nothing off the revenue slice's critical path | Face 2 (moo#184) gateway before Face 3. |
-| Newest estate pins, `gap` | lgwks_std 8.2.0, lgwks_runtime 0.2.0, lgwks_ast 7.0.0, lgwks_deps 9.4.0 (larry#1079) |
+| Newest estate pins, `gap` | lgwks_std 8.3.0, lgwks_runtime 0.3.0, lgwks_ast 7.0.0, lgwks_deps 9.4.0 (larry#1087) |
 | Python banned 2026-10-13 | The governance tooling ports to Rust (larry#53) first. |
 | Harness² published (larry#60) | Measurable learning is a track with a matched benchmark, not a README promise. |
 | HL3 ordered (2026-11-03) | LICENSE is HL3-FULL plus Part B; Safeguards are product requirements, not terms. |

@@ -21,7 +21,8 @@ Status: accepted, 2026-11-29 (larry#835, part 1 of larry#90, E47).
 
 ## Decision
 
-- `POST /t/{tenant}/tasks` takes `{"protocol": {"min", "max", "capabilities"}, "task": {...}}`.
+- `POST /t/{tenant}/tasks` takes `{"protocol": {"min", "max", "capabilities"}, "task": {...}}`,
+  sent as `Content-Type: application/json`: the edge answers any other type `415` (larry#1068, CWE-352).
 - The run is a command on the app's own pool (64 threads), so it holds no tenant's worker.
 - The door refuses in this order, before the executor opens anything: a body that is not an offer
   and a task (`400 bad_request`), an offer this runtime does not speak (`400 protocol`), a task
