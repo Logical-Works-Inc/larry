@@ -55,8 +55,8 @@ command, a clone and a held directory are refused there, and a test of what they
   a journal that holds a record could not be opened again with `lgwks_runtime` 0.1.0: it replays
   through a second handle, which its own lock shuts out on Windows, and it cuts a torn tail through
   one that may only append (logicalworks-crates#1443). The `larry` command refuses every task there, so
-  only a program that embeds the runtime can meet it. The rows that name it go when Larry takes the
-  fixed release.
+  only a program that embeds the runtime can meet it. Larry takes the fixed
+  release, 0.3.0, in larry#1087; the rows that name it go with the state storage.
 - A test that reads a journal another handle holds cannot on Windows. It reads the same history made
   again beside it, and on Linux and macOS holds the two equal.
 - A row for a whole module may hold tests that need nothing of its stage; they come back with it. With
