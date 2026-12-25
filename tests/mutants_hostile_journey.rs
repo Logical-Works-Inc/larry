@@ -10,6 +10,7 @@
 //! more (ADR 0098, larry#387).
 
 use crate::mutants_case;
+use crate::os_names::{link_dir, while_shut};
 use crate::temp_dir;
 
 use std::error::Error as _;
@@ -627,37 +628,63 @@ fn each_refusal_keeps_its_typed_cause_on_the_chain() -> Check {
     Ok(())
 }
 
-/// A directory the verdict may not list or search is refused naming the operating system's
-/// reason, never read as an empty run (CWE-280; ADR 0098, larry#387). Needs a user the mode
-/// bits bind, which every CI runner and build box user is.
-#[cfg(unix)]
+/// A directory the verdict may not list is refused naming the operating system's reason, never
+/// read as an empty run (CWE-280; ADR 0098, larry#387). Unix needs a user the mode bits bind,
+/// which every CI runner and build box user is; on Windows another program holds the directory.
 #[test]
-fn an_unlistable_artifact_tree_is_refused_with_the_permission_cause() -> Check {
-    use std::os::unix::fs::PermissionsExt as _;
-
+fn an_unlistable_artifact_tree_is_refused_with_the_systems_cause() -> Check {
+    /// `ERROR_SHARING_VIOLATION`, which `std` gives no kind of its own.
+    const SHARING_VIOLATION: i32 = 32;
+    let kind = if cfg!(windows) {
+        std::io::Error::from_raw_os_error(SHARING_VIOLATION).kind()
+    } else {
+        ErrorKind::PermissionDenied
+    };
     let settings = read(".github/workflows/mutants.yml")?;
-    // The artifacts root unlistable, one artifact unlistable, one artifact unsearchable.
-    for (relative, mode) in [
-        ("artifacts", 0o000),
-        ("artifacts/mutants-diff", 0o000),
-        ("artifacts/mutants-diff", 0o600),
-    ] {
+    let judged = |dir: &TempDir, path: &Path| {
+        refuses_with(
+            dir.path(),
+            path,
+            &mut Vec::new(),
+            "cannot be listed",
+            &Cause::Io(kind),
+        )
+        .map_err(|cause| cause.to_string())
+    };
+    for relative in ["artifacts", "artifacts/mutants-diff"] {
         let dir = TempDir::new()?;
         let path = write_honest(&dir, &no_mutants(), &settings)?;
-        let locked = dir.join(relative);
-        fs::set_permissions(&locked, fs::Permissions::from_mode(mode))?;
-        let mut out = Vec::new();
-        let judged = refuses_with(
-            dir.path(),
-            &path,
-            &mut out,
-            "cannot be listed",
-            &Cause::Io(ErrorKind::PermissionDenied),
-        );
+        while_shut(&dir.join(relative), || judged(&dir, &path))?
+            .map_err(|cause| format!("{relative}: {cause}"))?;
+    }
+    // Listed and not searched: Windows has no such directory.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TempDir::new()?;
+        let path = write_honest(&dir, &no_mutants(), &settings)?;
+        let locked = dir.join("artifacts/mutants-diff");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o600))?;
+        let refused = judged(&dir, &path);
         // Restored before the verdict is read, so the directory can be removed either way.
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700))?;
-        judged.map_err(|cause| format!("{relative} at {mode:o}: {cause}"))?;
+        refused?;
     }
+    Ok(())
+}
+
+/// An artifact that is a link to a folder with every file it should hold is refused: a run is
+/// judged from its own download alone (CWE-59). On Windows the link is a junction.
+#[test]
+fn an_artifact_behind_a_link_is_refused() -> Check {
+    let settings = read(".github/workflows/mutants.yml")?;
+    let dir = TempDir::new()?;
+    let path = write_honest(&dir, &no_mutants(), &settings)?;
+    let held = dir.join("artifacts/mutants-diff");
+    fs::rename(&held, dir.join("elsewhere"))?;
+    link_dir(dir.join("elsewhere"), &held)?;
+    let judged = judge(&path, &dir)?;
+    assert_eq!(judged.status.code(), Some(1), "{judged:?}");
     Ok(())
 }
 

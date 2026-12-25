@@ -19,6 +19,12 @@ cannot_re_tenant_an_intent|fills_ready_and_tenant_b_still_admits|\
 concurrent_tenants_are_all_answered|governance_once_passes_the_shipped_tree/)"""
 priority = 100
 
+# Each says on standard error whether the volume of the run gives 8.3 names: with none, a green
+# answer proves nothing about them (larry#1092).
+[[profile.default.overrides]]
+filter = "test(/sim_every_spelling_of_a_link_is_the_link|sim_no_spelling_starts_a_search_outside|sim_export_refuses_what_only_windows_reads/)"
+success-output = "final"
+
 # A wall-clock bound measures its neighbours' load beside the parallel suite (larry#224), so each
 # test that asserts one runs alone in this lane.
 [test-groups.serial-budget]

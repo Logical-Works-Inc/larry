@@ -16,6 +16,7 @@
 //! is named in what it returns (CWE-770). It reads no clock and no random source:
 //! one tree, one walk.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::io::{self, Read};
 use std::path::Path;
@@ -38,6 +39,10 @@ const LIST_NAME_BYTES: usize = 16_777_216;
 
 /// Most bytes of one ignore file the walk reads; the rest is passed over and counted.
 const MAX_IGNORE_BYTES: usize = 65_536;
+
+/// Whether git reads ignore rules without letter case, as it sets `core.ignorecase` in a new
+/// repository on the file systems Windows and macOS come with.
+const FOLDS_CASE: bool = cfg!(any(windows, target_os = "macos"));
 
 /// Longest ignore rule the walk compiles, in bytes; a longer one is passed over.
 pub(crate) const MAX_RULE_BYTES: usize = 256;
@@ -104,7 +109,8 @@ pub(crate) struct Walked {
 /// One rule of an ignore file.
 #[derive(Debug)]
 struct Rule {
-    /// The directory holding the ignore file, repo-relative, empty at the root.
+    /// The directory holding the ignore file, repo-relative, empty at the root, in lower case when
+    /// the rules hold in any case.
     base: String,
     /// The pattern, without its `!`, leading `/` or trailing `/`, in the walk's dialect.
     glob: GlobPattern,
@@ -135,9 +141,28 @@ pub(crate) struct Rules {
     unheeded: usize,
     /// Matching work spent so far, as [`MAX_MATCH_WORK`] counts it.
     work: Cell<u64>,
+    /// The rules hold for a name in any ASCII letter case, as under git's `core.ignorecase`.
+    any_case: bool,
 }
 
 impl Rules {
+    /// No rules yet; those added hold in any letter case with `any_case`.
+    pub(crate) fn new(any_case: bool) -> Self {
+        Self {
+            any_case,
+            ..Self::default()
+        }
+    }
+
+    /// `text` in the case the rules are held in: git folds ASCII letters and no others.
+    fn cased<'text>(&self, text: &'text str) -> Cow<'text, str> {
+        if self.any_case {
+            Cow::Owned(text.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(text)
+        }
+    }
+
     /// Adds the rules of the ignore text of the directory `base`. A line git would
     /// read but this walk cannot honour (malformed, longer than [`MAX_RULE_BYTES`] or
     /// past a bound in force) is passed over and counted.
@@ -155,7 +180,7 @@ impl Rules {
             let room = self.held.len() < MAX_RULES
                 && self.bytes.saturating_add(pattern.len()) <= MAX_RULES_BYTES;
             let compiled = (room && pattern.len() <= MAX_RULE_BYTES)
-                .then(|| git_glob(pattern))
+                .then(|| git_glob(pattern, self.any_case))
                 .flatten()
                 .map(|translated| {
                     GlobPattern::compile(&translated).map(|glob| (glob, literal_ends(&translated)))
@@ -166,7 +191,7 @@ impl Rules {
             };
             self.bytes = self.bytes.saturating_add(pattern.len());
             self.held.push(Rule {
-                base: base.to_owned(),
+                base: self.cased(base).into_owned(),
                 glob,
                 bytes: pattern.len(),
                 prefix,
@@ -191,6 +216,7 @@ impl Rules {
     /// Whether the repo-relative `path`, a directory when `directory`, is ignored:
     /// the last rule that matches it decides.
     pub(crate) fn ignored(&self, path: &str, directory: bool) -> bool {
+        let path = &*self.cased(path);
         let mut verdict = false;
         for rule in &self.held {
             if rule.directory && !directory {
@@ -336,8 +362,15 @@ fn posix_class(name: &str) -> Option<&'static str> {
 /// it cannot be kept: an escape makes its character literal (`[*]` for a wildcard),
 /// a POSIX class becomes its ranges, a `**` inside a component is a `*`, as git
 /// reads it, and a trailing `/**` matches only what is beneath, never the directory
-/// itself.
-fn git_glob(pattern: &str) -> Option<String> {
+/// itself. With `any_case` it is to be matched against a path in lower case.
+fn git_glob(pattern: &str, any_case: bool) -> Option<String> {
+    let cased = |scalar: char| {
+        if any_case {
+            scalar.to_ascii_lowercase()
+        } else {
+            scalar
+        }
+    };
     let chars: Vec<char> = pattern.chars().collect();
     let mut out = String::with_capacity(pattern.len().saturating_add(4));
     let mut at = 0;
@@ -350,11 +383,12 @@ fn git_glob(pattern: &str) -> Option<String> {
                     out.push(escaped);
                     out.push(']');
                 } else {
+                    // Git makes the name small but not this letter, so a capital matches nothing.
                     out.push(escaped);
                 }
                 at = at.saturating_add(2);
             }
-            '[' => at = bracket(&chars, at, &mut out)?,
+            '[' => at = bracket(&chars, at, any_case, &mut out)?,
             '*' => {
                 let run = chars
                     .get(at..)?
@@ -371,7 +405,7 @@ fn git_glob(pattern: &str) -> Option<String> {
                 at = after;
             }
             other => {
-                out.push(other);
+                out.push(cased(other));
                 at = at.saturating_add(1);
             }
         }
@@ -382,10 +416,24 @@ fn git_glob(pattern: &str) -> Option<String> {
     Some(out)
 }
 
+/// The small letters, as a range, of the capitals in the range from `low` over the `-` at `dash`.
+fn small_letters(low: char, chars: &[char], dash: usize) -> Option<String> {
+    let high = match *chars.get(dash.saturating_add(1))? {
+        ']' => return None,
+        '\\' => *chars.get(dash.saturating_add(2))?,
+        high => high,
+    };
+    let (low, high) = (low.max('A'), high.min('Z'));
+    (low <= high).then(|| format!("{}-{}", low.to_ascii_lowercase(), high.to_ascii_lowercase()))
+}
+
 /// Copies the bracket expression opening at `open` into `out`, its POSIX classes as
 /// ranges and its escapes as their characters; the index past it, or `None` when it
 /// is not closed.
-fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
+///
+/// With `any_case` a range of capitals also takes its small letters, and a capital alone matches
+/// nothing: git's `wildmatch.c` compares it with the letter already made small.
+fn bracket(chars: &[char], open: usize, any_case: bool, out: &mut String) -> Option<usize> {
     out.push('[');
     let mut at = open.saturating_add(1);
     if let Some(&negation) = chars.get(at).filter(|&&first| matches!(first, '!' | '^')) {
@@ -395,9 +443,20 @@ fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
     let first = at;
     // An escaped `-` is a member, never a range: it goes last, where it is literal.
     let mut dash = false;
+    // The small letters of the ranges, and the member a `-` would range from.
+    let mut small = String::new();
+    let mut from = None;
+    // Whether the next member ends a range: no `-` ranges from it.
+    let mut over = false;
     loop {
         let current = *chars.get(at)?;
         if current == ']' && at != first {
+            // A last `-` is a member too, and what follows it would make it a range.
+            if !small.is_empty() && out.ends_with('-') {
+                out.pop();
+                dash = true;
+            }
+            out.push_str(&small);
             if dash {
                 out.push('-');
             }
@@ -408,6 +467,10 @@ fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
             let rest: String = chars.get(at.saturating_add(2)..)?.iter().collect();
             let name = rest.split(":]").next().filter(|_| rest.contains(":]"))?;
             out.push_str(posix_class(name)?);
+            if any_case && name == "upper" {
+                small.push_str("a-z");
+            }
+            (from, over) = (None, false);
             at = at.saturating_add(name.chars().count()).saturating_add(4);
         } else if current == '\\' {
             let escaped = *chars.get(at.saturating_add(1))?;
@@ -415,9 +478,19 @@ fn bracket(chars: &[char], open: usize, out: &mut String) -> Option<usize> {
                 dash = true;
             } else {
                 out.push(escaped);
+                from = (!over).then_some(escaped);
             }
+            over = false;
             at = at.saturating_add(2);
         } else {
+            let low = from.take().filter(|_| current == '-');
+            if low.is_none() && !over {
+                from = Some(current);
+            }
+            over = low.is_some();
+            if any_case {
+                small.extend(low.and_then(|low| small_letters(low, chars, at)));
+            }
             out.push(current);
             at = at.saturating_add(1);
         }
@@ -569,7 +642,17 @@ pub(crate) fn walk(
     start: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Walked, Unwalkable> {
-    let mut rules = Rules::default();
+    walk_as(root, start, FOLDS_CASE, cancelled)
+}
+
+/// [`walk`], its ignore rules held in any letter case with `any_case`.
+pub(crate) fn walk_as(
+    root: &Path,
+    start: &str,
+    any_case: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Walked, Unwalkable> {
+    let mut rules = Rules::new(any_case);
     let (top, relative) = match opened(root, start, &mut rules)? {
         Opened::File(path) => {
             return Ok(Walked {
@@ -707,6 +790,6 @@ fn walk_from(
 }
 
 /// The walk's rules at their bounds, cancellation and shown paths (larry#948).
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "sim_search_rules.rs"]
 mod sim;

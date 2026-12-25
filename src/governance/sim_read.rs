@@ -12,6 +12,7 @@ use super::read::{self, ReadFault};
 use super::sim_support::{Scratch, SimResult};
 
 /// The FIFO the reader refuses by name.
+#[cfg(unix)]
 const FIFO: &str = "tools/tracker/tracker.json";
 
 /// A directory and a FIFO already present keep their own refusal flags (larry#359).
@@ -24,16 +25,19 @@ fn sim_a_directory_and_a_fifo_keep_their_own_refusals() -> SimResult {
         matches!(&result, Err(ReadFault::NotRegular { directory: true })),
         "{result:?}"
     );
-    scratch.write(FIFO, b"{}")?;
-    let fifo = scratch.path().join(FIFO);
-    fs::remove_file(&fifo)?;
-    let status = std::process::Command::new("mkfifo").arg(&fifo).status()?;
-    assert!(status.success(), "mkfifo refused: {status}");
-    let result = read::read_bounded(scratch.path(), Path::new(FIFO), 4096);
-    assert!(
-        matches!(&result, Err(ReadFault::NotRegular { directory: false })),
-        "{result:?}"
-    );
+    #[cfg(unix)]
+    {
+        scratch.write(FIFO, b"{}")?;
+        let fifo = scratch.path().join(FIFO);
+        fs::remove_file(&fifo)?;
+        let status = std::process::Command::new("mkfifo").arg(&fifo).status()?;
+        assert!(status.success(), "mkfifo refused: {status}");
+        let result = read::read_bounded(scratch.path(), Path::new(FIFO), 4096);
+        assert!(
+            matches!(&result, Err(ReadFault::NotRegular { directory: false })),
+            "{result:?}"
+        );
+    }
     Ok(())
 }
 
@@ -94,28 +98,24 @@ fn sim_a_hostile_path_is_refused_with_its_own_fault() -> SimResult {
             if cause.to_string().ends_with("ok.txt is not a directory")),
         "{refused:?}"
     );
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt as _;
-        let raw = Path::new(std::ffi::OsStr::from_bytes(b"h-\xff"));
-        let refused = read(raw);
-        assert!(
-            matches!(&refused, Err(ReadFault::Unreadable(cause))
+    let raw = crate::os_names::not_text("h-");
+    let refused = read(Path::new(&raw));
+    assert!(
+        matches!(&refused, Err(ReadFault::Unreadable(cause))
                 if cause.to_string().ends_with("is not a UTF-8 path")),
-            "{refused:?}"
+        "{refused:?}"
+    );
+    crate::os_names::symlink(
+        scratch.path().join("ok.txt"),
+        scratch.path().join("link.txt"),
+    )?;
+    crate::os_names::symlink(scratch.path().join("real"), scratch.path().join("dirlink"))?;
+    for linked in ["link.txt", "dirlink/inner.txt"] {
+        let refused = read(Path::new(linked));
+        assert!(
+            matches!(refused, Err(ReadFault::Symlink)),
+            "{linked}: {refused:?}"
         );
-        std::os::unix::fs::symlink(
-            scratch.path().join("ok.txt"),
-            scratch.path().join("link.txt"),
-        )?;
-        std::os::unix::fs::symlink(scratch.path().join("real"), scratch.path().join("dirlink"))?;
-        for linked in ["link.txt", "dirlink/inner.txt"] {
-            let refused = read(Path::new(linked));
-            assert!(
-                matches!(refused, Err(ReadFault::Symlink)),
-                "{linked}: {refused:?}"
-            );
-        }
     }
     let root_file = scratch.path().join("ok.txt");
     let refused = read::read_bounded(&root_file, Path::new("x.txt"), 4096);
@@ -127,16 +127,14 @@ fn sim_a_hostile_path_is_refused_with_its_own_fault() -> SimResult {
 }
 
 /// A directory the walk may not open refuses before anything beneath it is read (CWE-59).
-#[cfg(unix)]
 #[test]
 fn sim_a_locked_directory_on_the_walk_refuses_the_read() -> SimResult {
-    use std::os::unix::fs::PermissionsExt as _;
     let scratch = Scratch::new("reader-mid")?;
     scratch.write("sub/file.txt", b"secret")?;
     let sub = scratch.path().join("sub");
-    fs::set_permissions(&sub, fs::Permissions::from_mode(0o000))?;
-    let result = read::read_bounded(scratch.path(), Path::new("sub/file.txt"), 4096);
-    fs::set_permissions(&sub, fs::Permissions::from_mode(0o755))?;
+    let result = crate::os_names::while_shut(&sub, || {
+        read::read_bounded(scratch.path(), Path::new("sub/file.txt"), 4096)
+    })?;
     assert!(
         matches!(result, Err(ReadFault::Unreadable(_))),
         "{result:?}"
@@ -146,7 +144,6 @@ fn sim_a_locked_directory_on_the_walk_refuses_the_read() -> SimResult {
 
 /// CWE-367: the name is swapped, deleted or the seam fails between the check and the open, and
 /// each is refused by what the open then finds, never read as the file that was checked.
-#[cfg(unix)]
 #[test]
 fn sim_a_name_changed_between_the_check_and_the_open_is_never_read() -> SimResult {
     let scratch = Scratch::new("reader-window")?;
@@ -160,7 +157,7 @@ fn sim_a_name_changed_between_the_check_and_the_open_is_never_read() -> SimResul
 
     let linked = after(&|current| {
         fs::remove_file(current)?;
-        std::os::unix::fs::symlink(&target, current)
+        crate::os_names::symlink(&target, current)
     })?;
     assert!(matches!(linked, Err(ReadFault::Symlink)), "{linked:?}");
     fs::remove_file(scratch.path().join("seen.txt"))?;

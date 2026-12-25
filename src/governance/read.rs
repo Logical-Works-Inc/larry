@@ -219,7 +219,7 @@ fn missing_or_unreadable(cause: io::Error) -> ReadFault {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::super::sim_support::{Scratch, SimResult};
     use super::*;
@@ -233,8 +233,7 @@ mod tests {
         let root = scratch.path();
         std::fs::write(root.join("file.txt"), b"hi")?;
         std::fs::create_dir_all(root.join("dir"))?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(root.join("file.txt"), root.join("link.txt"))?;
+        crate::os_names::symlink(root.join("file.txt"), root.join("link.txt"))?;
         #[cfg(unix)]
         {
             let status = std::process::Command::new("mkfifo")

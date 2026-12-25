@@ -90,10 +90,7 @@ fn directory(root: &Path) -> PathBuf {
 
 /// A tracker file's path relative to the governed root, as the reader and its refusals name it.
 fn relative(name: &str) -> PathBuf {
-    TRACKER_DIRECTORY
-        .iter()
-        .fold(PathBuf::new(), |path, part| path.join(part))
-        .join(name)
+    PathBuf::from(format!("{}/{name}", TRACKER_DIRECTORY.join("/")))
 }
 
 /// Reads one bounded UTF-8 file of the tracker directory through the governance reader.
@@ -319,5 +316,5 @@ fn counts_equal(total: Option<&Value>, count: usize) -> bool {
         .is_some_and(|float| pyjson::float_repr(float) == format!("{count}.0"))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_pages;

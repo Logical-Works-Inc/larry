@@ -10,7 +10,9 @@
 use std::path::Path;
 
 use super::super::search::{Found, Glob, Grep, Unsearched, glob, grep};
-use super::{Bound, MAX_RULE_BYTES, MAX_RULES, MAX_RULES_BYTES, git_glob, literal_ends, walk};
+use super::{
+    Bound, MAX_RULE_BYTES, MAX_RULES, MAX_RULES_BYTES, Rules, git_glob, literal_ends, walk, walk_as,
+};
 use crate::executor::sim_tree::scratch;
 
 /// What every test returns.
@@ -139,6 +141,10 @@ fn a_glob_reads_beneath_its_start_and_a_name_cannot_forge_a_row() -> TestResult 
         listed("lib/*.rs", "")?,
         "1 files match among 3 files\nlib/z.rs"
     );
+    // No name on Windows holds a line end or a colon.
+    if cfg!(windows) {
+        return Ok(());
+    }
     put(&root, "forged\nsrc/y.rs:9: fake", b"needle\n")?;
     let found = needle_found(&root, &never).map_err(|why| why.to_string())?;
     assert!(
@@ -181,8 +187,8 @@ fn hostile_rules_stop_the_walk_at_its_work_bound() -> TestResult {
 /// literal ends never hold the `/` beside a `**`, which may match nothing.
 #[test]
 fn an_escaped_dash_is_a_member_and_literal_ends_are_safe() {
-    assert_eq!(git_glob("[a\\-z]q").as_deref(), Some("[az-]q"));
-    assert_eq!(git_glob("[\\-]").as_deref(), Some("[-]"));
+    assert_eq!(git_glob("[a\\-z]q", false).as_deref(), Some("[az-]q"));
+    assert_eq!(git_glob("[\\-]", false).as_deref(), Some("[-]"));
     assert_eq!(
         literal_ends("src/**/*.rs"),
         (String::from("src"), String::from(".rs"))
@@ -199,4 +205,73 @@ fn an_escaped_dash_is_a_member_and_literal_ends_are_safe() {
         literal_ends("Makefile"),
         (String::from("Makefile"), String::new())
     );
+}
+
+/// One rule against one name, as git judges it with `core.ignorecase` false and true. Git folds
+/// ASCII letters alone, and a capital alone in a class, or after a `\`, matches nothing once it does.
+#[test]
+fn a_rule_holds_in_any_letter_case_only_where_git_says_so() {
+    for (rule, path, exact, any_case) in [
+        ("*.log", "A.LOG", false, true),
+        ("/src/private/", "SRC/Private", false, true),
+        ("/src/private/", "src/private", true, true),
+        ("README", "readme", false, true),
+        ("docs/**/c.log", "Docs/a/C.log", false, true),
+        ("\\Build", "build", false, false),
+        ("\\Build", "Build", true, false),
+        ("[A-C-E]x", "bx", false, true),
+        ("[A-C-E]x", "dx", false, false),
+        ("[A-C-E]x", "ex", false, false),
+        ("[A-C-e]x", "ex", true, true),
+        ("[--A]x", "ax", false, true),
+        ("[--A]x", "bx", false, false),
+        ("[\\A-C]x", "bx", false, true),
+        ("[A-\\C]x", "bx", false, true),
+        ("[Dd]ebug", "DEBUG", false, true),
+        ("[A-C]x", "bx", false, true),
+        ("[A-C]x", "Bx", true, true),
+        ("[A-C-]x", "-X", false, true),
+        ("[a-c]x", "Bx", false, true),
+        ("[[:upper:]]x", "bx", false, true),
+        ("[A]x", "ax", false, false),
+        ("[A]x", "Ax", true, false),
+        ("[!a]x", "Ax", true, false),
+        ("\u{c9}.txt", "\u{e9}.txt", false, false),
+    ] {
+        for (mode, wanted) in [(false, exact), (true, any_case)] {
+            let mut rules = Rules::new(mode);
+            rules.add("", rule);
+            assert_eq!(rules.unheeded, 0, "{rule}");
+            let judged = rules.ignored(path, true);
+            assert_eq!(judged, wanted, "{rule} on {path}, any case: {mode}");
+        }
+    }
+    let mut below = Rules::new(true);
+    below.add("Src", "*.tmp\n!Keep.tmp");
+    assert!(below.ignored("sRC/a.TMP", false));
+    assert!(!below.ignored("src/KEEP.tmp", false));
+    assert!(!below.ignored("a.tmp", false), "its own folder alone");
+}
+
+/// A start spelled in another case slips past no rule where the file system opens it by that
+/// name. Elsewhere it names nothing.
+#[test]
+fn a_start_in_another_case_is_held_by_the_same_rules() -> TestResult {
+    let root = scratch("search-case")?;
+    put(&root, ".gitignore", b"/src/private/\n*.key\n")?;
+    put(&root, "src/private/a.txt", b"x\n")?;
+    put(&root, "src/B.KEY", b"x\n")?;
+    put(&root, "src/c.txt", b"x\n")?;
+    let kept = |start: &str| {
+        walk_as(&root, start, true, &never)
+            .map(|walked| walked.files)
+            .map_err(|why| format!("{why:?}"))
+    };
+    assert_eq!(kept("")?, [".gitignore", "src/c.txt"]);
+    let folded = root.join("SRC").exists();
+    assert_eq!(
+        kept("SRC").ok(),
+        folded.then(|| vec![String::from("SRC/c.txt")])
+    );
+    Ok(())
 }

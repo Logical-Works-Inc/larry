@@ -273,5 +273,5 @@ fn result_shape_holds(result: &Value) -> bool {
     id_ok && score_ok
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_receipts;

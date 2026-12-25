@@ -179,7 +179,6 @@ pub(crate) const fn no_mutants() -> Run {
     }
 }
 
-#[cfg(unix)]
 pub(crate) use crate::os_names::symlink as link;
 
 /// The valid job list: the plan, the warm skipped matrix entry, and every shard job ending

@@ -11,13 +11,11 @@ use std::io;
 #[cfg(unix)]
 use std::path::Path;
 
-#[cfg(unix)]
 use lgwks_std::hash;
 use lgwks_std::json::{self, Value};
 use lgwks_std::seeded::Seeded;
 
 use super::{Candidate, Deadline, Request, RerankError, Scorer, candidates, model_pin, run};
-#[cfg(unix)]
 use crate::governance::receipts::receipt_errors;
 use crate::governance::sim_support::Scratch;
 
@@ -244,7 +242,6 @@ fn sim_each_malformed_candidate_input_gets_its_exact_error() -> Check {
 }
 
 /// The reference ranking: highest score first, ties in input order, `top_k` kept.
-#[cfg(unix)]
 fn reference(rows: &[(String, String)], scores: &[f64], top_k: usize) -> Vec<(String, f64)> {
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by(|&left, &right| {
@@ -265,7 +262,6 @@ fn reference(rows: &[(String, String)], scores: &[f64], top_k: usize) -> Vec<(St
 
 /// Every legal request ranks like the reference, writes a receipt the governance checker admits,
 /// and refuses to overwrite it.
-#[cfg(unix)]
 #[test]
 fn sim_ranking_and_receipt_match_the_reference_for_every_seed() -> Check {
     for seed in 0..SEEDS {
@@ -527,18 +523,11 @@ fn the_command_line_refuses_unknown_repeated_and_missing_flags() -> Check {
         let outcome = Request::parse(args.iter().map(|arg| OsString::from(*arg)));
         assert_eq!(refusal(outcome)?, message, "{args:?}");
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStringExt as _;
-        let outcome = Request::parse([
-            OsString::from("--query"),
-            OsString::from_vec(vec![b'q', 0xff]),
-        ]);
-        assert!(
-            matches!(outcome, Err(RerankError::Argument(_))),
-            "a non-UTF-8 argument is refused as usage: {outcome:?}"
-        );
-    }
+    let outcome = Request::parse([OsString::from("--query"), crate::os_names::not_text("q")]);
+    assert!(
+        matches!(outcome, Err(RerankError::Argument(_))),
+        "a non-UTF-8 argument is refused as usage: {outcome:?}"
+    );
     Ok(())
 }
 

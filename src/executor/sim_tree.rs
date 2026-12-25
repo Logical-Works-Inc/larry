@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(unix)]
 use lgwks_std::seeded::Seeded;
 
 use super::Settings;
@@ -110,6 +109,22 @@ fn remove_tree(path: &Path) {
 pub(crate) struct Leftover {
     /// The old fixture's directory.
     path: PathBuf,
+}
+
+/// Whether the volume gave the entry `name` of `folder` its 8.3 name, told on standard error so that
+/// a run shows whether what `test` says of such a name was put to the proof.
+#[cfg(windows)]
+pub(crate) fn has_short_name(folder: &Path, name: &str, test: &str) -> io::Result<bool> {
+    use std::io::Write as _;
+
+    let there = folder.join(name).symlink_metadata().is_ok();
+    let said = if there {
+        "was put to the proof"
+    } else {
+        "does not exist here, so nothing was proved of it"
+    };
+    writeln!(io::stderr().lock(), "8.3 name {name} in {test}: {said}")?;
+    Ok(there)
 }
 
 /// A leftover at the old `<label>-<pid>` name, holding one stale file named `file`.
@@ -275,7 +290,6 @@ fn a_default_temp_dir_sends_a_guard_to_memory() {
 
 /// A file that grows after a reader checked its length (CWE-367): it holds a few bytes when
 /// the reader looks and `end` once it has, past a read's 262,144-byte bound on even seeds.
-#[cfg(unix)]
 #[derive(Debug, Clone, Copy)]
 pub(in crate::executor) struct Growth {
     /// The length the reader's length check sees.
@@ -286,7 +300,6 @@ pub(in crate::executor) struct Growth {
     pub(in crate::executor) past: bool,
 }
 
-#[cfg(unix)]
 impl Growth {
     /// The growth `seed` draws.
     pub(in crate::executor) fn seeded(seed: u64) -> Result<Growth, SimError> {

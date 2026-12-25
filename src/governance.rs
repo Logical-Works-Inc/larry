@@ -14,25 +14,27 @@ pub(crate) mod read;
 pub(crate) mod receipts;
 mod temp_paths;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod fixture;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_governance;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_markdown;
 #[cfg(test)]
 mod sim_parsers;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_read;
+#[cfg(test)]
+mod sim_read_hostile;
 #[cfg(test)]
 mod sim_sections;
 #[cfg(test)]
 pub(crate) mod sim_support;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_temp_paths;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_temp_workspace;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_tracker;
 #[cfg(test)]
 mod tests;
@@ -140,7 +142,7 @@ fn run(root: &Path) -> Result<Value, GovernanceError> {
 
 /// `validate` for in-memory documents: the report body and every error. The patterns are the
 /// caller's, compiled once for many checks.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 fn validated(
     documents: &Documents,
     patterns: &Patterns,

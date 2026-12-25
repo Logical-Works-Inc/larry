@@ -4,7 +4,6 @@
 //! bounded, well-formed fields is admitted, and each refusal names the file and the reason.
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
 
 use lgwks_std::json::{self, Value};
 
@@ -13,6 +12,7 @@ use super::{
     MAX_RECEIPT_BYTES, MAX_RECEIPTS, MODEL_PIN, ReceiptFault, pinned_identity, receipt_errors,
     receipt_phase,
 };
+use crate::os_names::{symlink, while_shut};
 
 /// The one receipt a case rewrites.
 const CASE: &str = "tools/receipts/case.json";
@@ -242,21 +242,17 @@ fn sim_the_receipts_directory_needs_both_phases_within_its_bound() -> SimResult 
 
     let directory = tree.path().join("tools/receipts");
     for number in 3..MAX_RECEIPTS {
-        fs::hard_link(
-            directory.join("pre.json"),
-            directory.join(format!("n{number}.json")),
-        )?;
+        // Not links to one file: NTFS allows 1,024 of them.
+        fs::write(directory.join(format!("n{number}.json")), &pre)?;
     }
     assert_eq!(receipt_errors(tree.path()).len(), 1, "the bound itself");
-    fs::hard_link(directory.join("pre.json"), directory.join("past.json"))?;
+    fs::write(directory.join("past.json"), &pre)?;
     assert_eq!(
         receipt_errors(tree.path()),
         [format!("reranker receipts: more than {MAX_RECEIPTS}")]
     );
 
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o000))?;
-    let locked = receipt_errors(tree.path());
-    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
+    let locked = while_shut(&directory, || receipt_errors(tree.path()))?;
     assert!(
         matches!(locked.as_slice(), [one]
             if one.starts_with("reranker receipts: cannot read the receipts directory: ")),

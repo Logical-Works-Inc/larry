@@ -3,36 +3,24 @@
 //! file is read back from the disk. Source: `CommonMark` 0.31 section 4.5 (fenced code),
 //! CWE-22 (path traversal), CWE-59 (link following), POSIX `ENOSPC`.
 
-#[cfg(unix)]
 use std::ffi::OsString;
 use std::fs;
-#[cfg(unix)]
 use std::fs::File;
-#[cfg(unix)]
-use std::io;
-#[cfg(unix)]
-use std::io::Write;
-#[cfg(unix)]
-use std::path::Path;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
 
 use lgwks_std::seeded::Seeded;
 
 use super::{ExportError, file_name, markdown, recap};
-#[cfg(unix)]
 use super::{NOTE_BYTES, PUBLISH_TRIES, block, create, store};
-#[cfg(unix)]
 use crate::executor::ExecError;
-#[cfg(unix)]
-use crate::executor::dotgit::sim::{FAMILIES, HARMLESS, disguise};
-use crate::executor::{Platform, sim_tree};
-#[cfg(unix)]
-use crate::os_names::symlink;
+use crate::executor::dotgit::names::{FAMILIES, HARMLESS, disguise};
+use crate::executor::sim_tree;
+use crate::os_names::{link_dir, symlink, while_shut};
 use crate::sim_error::SimError;
 use crate::tui::app::{App, Effect, Input, Key};
 use crate::tui::cells::{Entry, Header};
-#[cfg(unix)]
 use crate::tui::session_store::SessionStore;
-#[cfg(unix)]
 use crate::tui::sessions::MAX_STORED_BYTES;
 use crate::tui::sessions::Snapshot;
 use crate::tui::style::Style;
@@ -79,19 +67,18 @@ fn ran(passed: bool) -> Entry {
 fn kind<T>(outcome: &Result<T, ExportError>) -> &'static str {
     match *outcome {
         Ok(_) => "written",
-        Err(ExportError::Unsupported(_)) => "unsupported",
         Err(ExportError::Outside(_)) => "outside",
         Err(ExportError::Git(_)) => "git",
         Err(ExportError::Exists(_)) => "exists",
         Err(ExportError::Part(_)) => "part",
         Err(ExportError::Folder { .. }) => "folder",
         Err(ExportError::Write { .. }) => "write",
+        Err(ExportError::Unknown { .. }) => "unknown",
     }
 }
 
 /// Every path that is not a new file inside the folder is its own typed refusal, and nothing
 /// outside the folder, behind a link, inside `.git` or already there changes.
-#[cfg(unix)]
 #[test]
 fn sim_export_is_refused_outside_the_folder() -> Outcome {
     let root = sim_tree::scratch("tui-export-paths")?;
@@ -101,7 +88,7 @@ fn sim_export_is_refused_outside_the_folder() -> Outcome {
         fs::create_dir_all(made)?;
     }
     fs::write(folder.join("kept.md"), "mine")?;
-    symlink(&elsewhere, folder.join("out"))?;
+    link_dir(&elsewhere, folder.join("out"))?;
     symlink(elsewhere.join("aimed.md"), folder.join("link.md"))?;
     let absolute = elsewhere.join("absolute.md").display().to_string();
     let long = "n".repeat(300);
@@ -147,7 +134,6 @@ fn sim_export_is_refused_outside_the_folder() -> Outcome {
 
 /// A write the device refuses is tried once and leaves no part file, so the same name works once
 /// there is room.
-#[cfg(unix)]
 #[test]
 fn sim_a_failed_write_leaves_no_file() -> Outcome {
     let folder = sim_tree::scratch("tui-export-full")?;
@@ -172,7 +158,6 @@ fn sim_a_failed_write_leaves_no_file() -> Outcome {
 }
 
 /// Every file of `folder` and its bytes: the disk a kill -9 at this instant leaves behind.
-#[cfg(unix)]
 fn disk(folder: &Path) -> io::Result<Vec<(OsString, Vec<u8>)>> {
     let mut held = Vec::new();
     for entry in fs::read_dir(folder)? {
@@ -184,10 +169,19 @@ fn disk(folder: &Path) -> io::Result<Vec<(OsString, Vec<u8>)>> {
     Ok(held)
 }
 
+/// The name of the one file of `folder`. Windows lets no other handle read it while its writer
+/// holds it locked, so its bytes are not asked for.
+fn part_of(folder: &Path) -> io::Result<OsString> {
+    let mut names = fs::read_dir(folder)?;
+    let (Some(entry), None) = (names.next(), names.next()) else {
+        return Err(io::Error::other("one part file"));
+    };
+    Ok(entry?.file_name())
+}
+
 /// A writer killed after any number of bytes, none to all of them, leaves no file under the
 /// target's name, and the next `/export` of that name succeeds and sweeps what was left.
 /// Source: POSIX `kill(2)`, `link(2)`.
-#[cfg(unix)]
 #[test]
 fn sim_export_killed_at_any_byte_never_shows_a_part_file() -> Outcome {
     let folder = sim_tree::scratch("tui-export-killed")?;
@@ -200,8 +194,9 @@ fn sim_export_killed_at_any_byte_never_shows_a_part_file() -> Outcome {
             "notes.md",
             whole,
             |file: &mut File, bytes: &[u8]| {
-                file.write_all(bytes.get(..cut).ok_or(io::ErrorKind::UnexpectedEof)?)?;
-                left = disk(&folder)?;
+                let part = bytes.get(..cut).ok_or(io::ErrorKind::UnexpectedEof)?;
+                file.write_all(part)?;
+                left.push((part_of(&folder)?, part.to_vec()));
                 Err(io::Error::from(io::ErrorKind::Interrupted))
             },
         );
@@ -226,7 +221,6 @@ fn sim_export_killed_at_any_byte_never_shows_a_part_file() -> Outcome {
 /// A part file a dead export left goes with the next export of its folder. A locked one, which
 /// a running export holds, a link, a folder, another folder's and a person's file of nearly the
 /// name stay, and a file published just before its writer died keeps its bytes.
-#[cfg(unix)]
 #[test]
 fn sim_export_sweeps_only_dead_part_files() -> Outcome {
     let root = sim_tree::scratch("tui-export-sweep")?;
@@ -285,7 +279,6 @@ fn sim_export_sweeps_only_dead_part_files() -> Outcome {
 
 /// Another terminal's sweep that takes a part file before its writer locked it costs one more
 /// try; one that takes every try ends typed and leaves nothing.
-#[cfg(unix)]
 #[test]
 fn sim_export_tries_again_when_another_sweep_takes_the_part_file() -> Outcome {
     let folder = sim_tree::scratch("tui-export-taken")?;
@@ -297,9 +290,7 @@ fn sim_export_tries_again_when_another_sweep_takes_the_part_file() -> Outcome {
             b"whole",
             |file: &mut File, bytes: &[u8]| {
                 if tried < takes {
-                    for (name, _) in disk(&folder)? {
-                        fs::remove_file(folder.join(name))?;
-                    }
+                    fs::remove_file(folder.join(part_of(&folder)?))?;
                 }
                 tried = tried.saturating_add(1);
                 store(file, bytes)
@@ -324,7 +315,6 @@ fn sim_export_tries_again_when_another_sweep_takes_the_part_file() -> Outcome {
 
 /// The file holds at most [`MAX_STORED_BYTES`]: the newest entries that fit, in order, the older
 /// ones counted, and every receipt digest. The bound admits its size and refuses one past it.
-#[cfg(unix)]
 #[test]
 fn sim_export_holds_its_bound_and_counts_what_it_left_out() -> Outcome {
     let mut kept = Snapshot::empty();
@@ -350,14 +340,7 @@ fn sim_export_holds_its_bound_and_counts_what_it_left_out() -> Outcome {
             .push(Entry::Said(format!("entry {at:03} {}", "x".repeat(65_536))));
     }
     let folder = sim_tree::scratch("tui-export-bound")?;
-    let said = super::export(
-        Platform::host(),
-        &folder,
-        "",
-        "session",
-        "mock-model",
-        &kept,
-    )?;
+    let said = super::export(&folder, "", "session", "mock-model", &kept)?;
     let text = fs::read_to_string(folder.join("session.md"))?;
     let (_, held, left_out) = markdown("name: x", &kept);
     assert_eq!(held.saturating_add(left_out), 100);
@@ -639,7 +622,6 @@ fn sim_export_waits_for_the_task_and_recap_changes_nothing() {
 }
 
 /// A terminal whose settings are refused holds no row and still exports, once.
-#[cfg(unix)]
 #[test]
 fn sim_export_through_the_driver_needs_no_row() -> Outcome {
     let folder = sim_tree::scratch("tui-export-driver")?;
@@ -672,32 +654,8 @@ fn sim_export_through_the_driver_needs_no_row() -> Outcome {
     Ok(())
 }
 
-/// On Windows an export is refused by name, whatever the target, and the folder keeps every byte:
-/// no file, no part file and no sweep (larry#962).
-#[test]
-fn sim_export_is_refused_on_windows() -> Outcome {
-    let folder = sim_tree::scratch("tui-export-windows")?;
-    let left = folder.join(".larry-export-left.part");
-    fs::write(&left, "left")?;
-    for seed in 0..16 {
-        let mut rng = Seeded::from_seed(seed);
-        let target = match rng.below(3)? {
-            0 => String::new(),
-            1 => format!("notes-{}.md", rng.below(100)?),
-            _ => String::from("../above.md"),
-        };
-        let kept = holding(vec![ran(true)]);
-        let refused = super::export(Platform::Windows, &folder, &target, "s", "m", &kept);
-        assert_eq!(kind(&refused), "unsupported", "seed {seed}: {target}");
-        let names = fs::read_dir(&*folder)?.count();
-        assert!(names == 1 && left.exists(), "seed {seed}: nothing changed");
-    }
-    Ok(())
-}
-
 /// No spelling of `.git` is a way in: each family of names is refused as `.git` is, for a file
 /// and for a folder on the way, and its harmless neighbours are written (larry#1071).
-#[cfg(unix)]
 #[test]
 fn sim_export_never_writes_through_a_disguised_name() -> Outcome {
     let root = sim_tree::scratch("tui-export-dotgit")?;
@@ -705,7 +663,9 @@ fn sim_export_never_writes_through_a_disguised_name() -> Outcome {
         let mut rng = Seeded::from_seed(seed);
         for family in 0..FAMILIES {
             let name = disguise(&mut rng, family)?;
-            fs::create_dir_all(root.join(&name))?;
+            // Windows makes no name with a colon in it.
+            fs::create_dir_all(root.join(&name))
+                .or_else(|cause| if cfg!(windows) { Ok(()) } else { Err(cause) })?;
             for target in [format!("{name}/hook"), format!("{name}/../x"), name] {
                 let outcome = create(&root, &target, b"x", store);
                 let wanted = if target.contains("/../") {
@@ -717,9 +677,161 @@ fn sim_export_never_writes_through_a_disguised_name() -> Outcome {
             }
         }
     }
+    // The folder of the one name that holds a backslash, to Windows.
+    fs::create_dir_all(root.join("a"))?;
     for name in HARMLESS {
         let outcome = create(&root, name, b"x", store);
-        assert_eq!(kind(&outcome), "written", "{name:?}: {outcome:?}");
+        // To Windows this one is on another drive.
+        let wanted = if cfg!(windows) && name == "a:.git" {
+            "outside"
+        } else {
+            "written"
+        };
+        assert_eq!(kind(&outcome), wanted, "{name:?}: {outcome:?}");
     }
+    Ok(())
+}
+
+/// The folder is renamed and a link to another put in its place while the file is written: the
+/// write stays in the folder it opened, and nothing lands behind the link (CWE-367). Windows
+/// refuses that rename, since the part file is open below it.
+#[test]
+fn sim_export_stays_in_a_folder_renamed_under_it() -> Outcome {
+    let root = sim_tree::scratch("tui-export-renamed")?;
+    let (folder, aside) = (root.join("work"), root.join("aside"));
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir(&folder)?;
+    fs::create_dir(&elsewhere)?;
+    let mut moved = false;
+    let outcome = create(&folder, "notes.md", b"whole", |file: &mut File, bytes| {
+        moved = fs::rename(&folder, &aside).is_ok();
+        if moved {
+            link_dir(&elsewhere, &folder)?;
+        }
+        store(file, bytes)
+    });
+    assert_eq!(kind(&outcome), "written", "{outcome:?}");
+    assert!(moved || cfg!(windows), "Unix renames a folder in use");
+    let held = if moved { &aside } else { &folder };
+    assert_eq!(
+        disk(held)?,
+        [(OsString::from("notes.md"), b"whole".to_vec())]
+    );
+    assert_eq!(
+        fs::read_dir(&elsewhere)?.count(),
+        0,
+        "written through a link"
+    );
+    Ok(())
+}
+
+/// A file another program holds shut is still there and never replaced, and a folder whose path
+/// is past the 260 characters `MAX_PATH` allows takes an export like any other.
+#[test]
+fn sim_export_leaves_a_file_in_use_and_reaches_a_long_path() -> Outcome {
+    let root = sim_tree::scratch("tui-export-in-use")?;
+    let kept = root.join("kept.md");
+    fs::write(&kept, "mine")?;
+    let outcome = while_shut(&kept, || create(&root, "kept.md", b"x", store))?;
+    assert_eq!(kind(&outcome), "exists", "{outcome:?}");
+    assert_eq!(fs::read_to_string(&kept)?, "mine");
+
+    let deep = vec!["d".repeat(60); 6].join("/");
+    fs::create_dir_all(root.join(deep.split('/').collect::<PathBuf>()))?;
+    let outcome = create(&root, &format!("{deep}/notes.md"), b"far", store);
+    assert_eq!(kind(&outcome), "written", "{outcome:?}");
+    let far = root.join(deep.split('/').collect::<PathBuf>());
+    assert_eq!(fs::read_to_string(far.join("notes.md"))?, "far");
+    Ok(())
+}
+
+/// What Windows alone reads in a name reaches nothing: a stream, a device, a drive, a trailing
+/// dot, another case of a name that is there, and a junction under another case.
+#[cfg(windows)]
+#[test]
+fn sim_export_refuses_what_only_windows_reads_in_a_name() -> Outcome {
+    let root = sim_tree::scratch("tui-export-windows")?;
+    let (folder, elsewhere) = (root.join("work"), root.join("elsewhere"));
+    fs::create_dir_all(folder.join("sub"))?;
+    fs::create_dir(&elsewhere)?;
+    fs::write(folder.join("kept.md"), "mine")?;
+    link_dir(&elsewhere, folder.join("a-long-link-name"))?;
+    sim_tree::has_short_name(&folder, "A-LONG~1", "an export")?;
+    for (target, expected) in [
+        ("kept.md:stream", "write"),
+        ("kept.md::$DATA", "write"),
+        ("new.md:stream", "write"),
+        ("kept.md.", "write"),
+        ("new.md ", "write"),
+        ("NUL", "write"),
+        ("con.md", "write"),
+        ("C:new.md", "outside"),
+        (r"C:\new.md", "outside"),
+        (r"\new.md", "outside"),
+        (r"\\server\share\new.md", "outside"),
+        (r"sub\..\..\new.md", "outside"),
+        (r".GIT\hook", "git"),
+        ("KEPT.MD", "exists"),
+        (r"A-LONG-LINK-NAME\new.md", "folder"),
+        // The junction's 8.3 name, on a volume that gives one, and no name elsewhere.
+        (r"A-LONG~1\new.md", "folder"),
+        (r"SUB\deep.md", "written"),
+    ] {
+        let outcome = create(&folder, target, b"x", store);
+        assert_eq!(kind(&outcome), expected, "{target}: {outcome:?}");
+    }
+    assert_eq!(fs::read_dir(&elsewhere)?.count(), 0);
+    assert_eq!(fs::read_dir(&folder)?.count(), 3, "kept.md, sub, the link");
+    assert_eq!(fs::read_to_string(folder.join("kept.md"))?, "mine");
+    assert_eq!(fs::read_to_string(folder.join("sub/deep.md"))?, "x");
+    Ok(())
+}
+
+/// A publish that failed is told as what it left: the file under its name, nothing there or
+/// another file, or, when a program holds the name shut or the folder does not answer, that
+/// nobody can say.
+#[test]
+fn sim_export_never_says_not_written_of_a_file_it_cannot_look_at() -> Outcome {
+    use super::{Dir, Failed, landed};
+
+    let root = sim_tree::scratch("tui-export-landed")?;
+    let held = Dir::open(&*root).map_err(SimError::from)?;
+    fs::write(root.join("part"), "whole")?;
+    let file = File::open(root.join("part"))?;
+    let after = |kind: io::ErrorKind| landed(&held, "notes.md", &file, kind.into());
+    let busy = io::ErrorKind::StorageFull;
+    assert!(matches!(after(busy), Err(Failed::Not(_))), "nothing there");
+    fs::write(root.join("notes.md"), "another")?;
+    assert!(matches!(after(busy), Err(Failed::Not(_))), "another file");
+    fs::remove_file(root.join("notes.md"))?;
+    fs::hard_link(root.join("part"), root.join("notes.md"))?;
+    assert!(matches!(after(busy), Ok(Some(_))), "the file itself");
+    // Windows holds shut no file that is open elsewhere, so another file has the name here.
+    fs::remove_file(root.join("notes.md"))?;
+    fs::write(root.join("notes.md"), "another")?;
+    let shut = while_shut(&root.join("notes.md"), || {
+        (after(busy), after(io::ErrorKind::AlreadyExists))
+    })?;
+    assert!(matches!(shut.0, Err(Failed::Perhaps(_))), "{shut:?}");
+    assert!(matches!(shut.1, Err(Failed::Not(_))), "{shut:?}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |bits| fs::set_permissions(&*root, fs::Permissions::from_mode(bits));
+        mode(0o000)?;
+        let unseen = after(busy);
+        mode(0o700)?;
+        assert!(matches!(unseen, Err(Failed::Perhaps(_))), "{unseen:?}");
+    }
+    // A name no file can have.
+    let never = landed(&held, "a\0b.md", &file, io::ErrorKind::InvalidInput.into());
+    assert!(matches!(never, Err(Failed::Not(_))), "{never:?}");
+    let said = ExportError::Unknown {
+        path: String::from("notes.md"),
+        cause: busy.into(),
+    }
+    .to_string();
+    assert!(said.starts_with("notes.md may be there"), "{said}");
+    assert!(!said.contains("not written"), "{said}");
     Ok(())
 }

@@ -66,7 +66,12 @@ pub(super) fn follows(
                 continue;
             }
         };
-        let inner = inner.to_string_lossy().into_owned();
+        // Named with `/` on every platform, as the walk names it, so one file is read once.
+        let inner = inner
+            .iter()
+            .map(|part| part.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
         follows.push((canonical, inner, inherited_test));
     }
     follows

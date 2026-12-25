@@ -4,14 +4,11 @@
 //! pre-commit still check the real tree.
 
 use std::path::Path;
-#[cfg(unix)]
 use std::path::PathBuf;
 
-#[cfg(unix)]
 use lgwks_std::hash;
 
 use super::sim_support::Scratch;
-#[cfg(unix)]
 use super::{check, fixture, tracker};
 
 #[path = "../../tests/support/governed_whole.rs"]
@@ -29,13 +26,11 @@ fn ship_checklist() -> Result<String, Box<dyn std::error::Error>> {
 }
 
 /// The product's retained receipts: the checker's one home for the pinned receipt identity.
-#[cfg(unix)]
 fn retained_receipts() -> PathBuf {
     root().join("tools").join("receipts")
 }
 
 /// A fixture tree with its tracker page written by the product's own renderer.
-#[cfg(unix)]
 fn fixture_tree() -> Result<Scratch, Box<dyn std::error::Error>> {
     let tree = Scratch::new("governance")?;
     fixture::governed(tree.path(), &retained_receipts())?;
@@ -43,7 +38,6 @@ fn fixture_tree() -> Result<Scratch, Box<dyn std::error::Error>> {
     Ok(tree)
 }
 
-#[cfg(unix)]
 #[test]
 fn a_fixture_tree_passes_the_structural_gate() -> Result<(), Box<dyn std::error::Error>> {
     let tree = fixture_tree()?;
@@ -66,7 +60,6 @@ fn a_fixture_tree_passes_the_structural_gate() -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn a_document_past_the_line_law_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     let tree = fixture_tree()?;
@@ -86,7 +79,6 @@ fn a_document_past_the_line_law_is_refused() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn a_missing_document_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     let tree = fixture_tree()?;
@@ -103,7 +95,6 @@ fn a_missing_document_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn the_fixture_tracker_page_matches_its_render() -> Result<(), Box<dyn std::error::Error>> {
     let tree = fixture_tree()?;
@@ -138,7 +129,6 @@ fn the_fixture_tracker_page_matches_its_render() -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn two_fixture_trees_at_once_keep_their_own_report() -> Result<(), Box<dyn std::error::Error>> {
     let first = fixture_tree()?;
@@ -163,14 +153,13 @@ fn two_fixture_trees_at_once_keep_their_own_report() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn a_symlinked_fixture_document_is_refused() -> Result<(), Box<dyn std::error::Error>> {
     let tree = fixture_tree()?;
     let readme = tree.path().join("README.md");
     let moved = tree.path().join("moved.txt");
     std::fs::rename(&readme, &moved)?;
-    std::os::unix::fs::symlink(&moved, &readme)?;
+    crate::os_names::symlink(&moved, &readme)?;
     let report = check(tree.path());
     assert!(!report.ok(), "a symlinked document must fail the load");
     assert!(
@@ -183,7 +172,6 @@ fn a_symlinked_fixture_document_is_refused() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn reranker_receipts_are_present_and_valid() {
     let errors = super::receipts::receipt_errors(root());
@@ -208,7 +196,6 @@ fn missing_reranker_receipt_is_rejected() -> Result<(), Box<dyn std::error::Erro
 /// The temp-path rule (larry#267, larry#293): a fixture that splits a temp directory from the
 /// process id is refused with its file and line, while the guard route, the guard file itself, and
 /// a process id that names something other than a temp path pass.
-#[cfg(unix)]
 #[test]
 fn a_pid_temp_path_in_test_code_is_refused_and_the_guard_passes()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -272,7 +259,6 @@ fn a_pid_temp_path_in_test_code_is_refused_and_the_guard_passes()
 }
 
 /// The number of live-tree checks the cost control runs.
-#[cfg(unix)]
 const CHECKS: usize = 100;
 
 /// The wall the cost control holds (larry#293): the checks finish in under 90 s.
@@ -314,7 +300,6 @@ fn governance_names_every_workspace_member() -> Result<(), Box<dyn std::error::E
 /// Cost, measured not gated (ADR 0053): 100 checks of the live tree print p50, p95 and p99, and
 /// every one of them passes, so the walk and the parse stay in budget (larry#293). The workspace
 /// is read once for the member list and that read is printed too (larry#311).
-#[cfg(unix)]
 #[test]
 fn a_hundred_checks_of_the_tree_print_their_percentiles() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -353,7 +338,6 @@ fn a_hundred_checks_of_the_tree_print_their_percentiles() -> Result<(), Box<dyn 
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn a_cached_parse_is_invalidated_when_a_source_changes() -> Result<(), Box<dyn std::error::Error>> {
     let tree = Scratch::new("temp-path-parse-cache")?;
@@ -515,12 +499,10 @@ fn the_ship_checklist_keeps_the_frontend_order() -> Result<(), Box<dyn std::erro
 }
 
 /// The one governed document whose title names the old name: the record of the rename itself.
-#[cfg(unix)]
 const RENAME_RECORD: &str = "docs/adr/0005-rename-rocco-to-larry.md";
 
 /// Whether a document's frontmatter `title:` or `tags:` line names Rocco in any case. The body
 /// may still name real things spelt the old way (ADR 0005); the title and tags say what it is.
-#[cfg(unix)]
 fn frontmatter_names_rocco(text: &str) -> bool {
     let Some(frontmatter) = text
         .strip_prefix("---\n")
@@ -535,7 +517,6 @@ fn frontmatter_names_rocco(text: &str) -> bool {
         .any(|line| line.to_lowercase().contains("rocco"))
 }
 
-#[cfg(unix)]
 #[test]
 fn every_governed_document_is_titled_and_tagged_larry() -> Result<(), Box<dyn std::error::Error>> {
     // larry#178: ADR 0005 renamed the repository, and 54 split documents kept `tags: [rocco, ...]`
@@ -594,7 +575,6 @@ fn governance_names_the_locked_lgwks_deps() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn the_docs_tree_names_every_documents_directory() -> Result<(), Box<dyn std::error::Error>> {
     // larry#178: docs/README.md's layout listed neither the ADRs nor the split parts, and named
@@ -619,7 +599,6 @@ fn the_docs_tree_names_every_documents_directory() -> Result<(), Box<dyn std::er
 
 /// Each root-relative Markdown link target (`](/path)`) in `text`, without its `#anchor`, in
 /// text order.
-#[cfg(unix)]
 fn document_links(text: &str) -> Vec<&str> {
     text.split("](/")
         .skip(1)
@@ -631,7 +610,6 @@ fn document_links(text: &str) -> Vec<&str> {
         .collect()
 }
 
-#[cfg(unix)]
 #[test]
 fn every_product_document_link_names_a_tracked_file() -> Result<(), Box<dyn std::error::Error>> {
     // larry#232: the ship checklist and each benchmark link the document that holds their numbers,

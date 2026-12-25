@@ -93,7 +93,7 @@ impl Documents {
 
     /// The physical document of `name` (its index or a part) whose text holds `needle`, first in
     /// load order: where a control's edit of the whole document lands.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn holder(&self, name: &str, needle: &str) -> Option<String> {
         let directory = parts_directory(name);
         self.iter()
@@ -105,7 +105,7 @@ impl Documents {
     }
 
     /// The last physical document of `name`: where text appended to the whole document lands.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn last_of(&self, name: &str) -> String {
         let directory = parts_directory(name);
         let last = self
@@ -128,7 +128,7 @@ impl Documents {
 
     /// Replaces a document's text, or appends it in load order when new: the in-memory mutation
     /// the controls make, never a write to the tree.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn set(&mut self, name: &str, text: String) {
         if !self.texts.contains_key(name) {
             self.order.push(String::from(name));
@@ -137,7 +137,7 @@ impl Documents {
     }
 
     /// Drops a document, as `docs.pop(name)` did.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn remove(&mut self, name: &str) {
         self.order.retain(|kept| kept != name);
         self.texts.remove(name);
@@ -317,7 +317,7 @@ fn read_one(root: &Path, relative: &str, room: u64) -> Result<Admission, Governa
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::super::sim_support::{Scratch, SimResult};
     use super::*;
@@ -380,7 +380,7 @@ mod tests {
         );
         assert_eq!(
             relative_of(Path::new("/r"), Path::new("/elsewhere")),
-            "//elsewhere"
+            format!("{}/elsewhere", std::path::MAIN_SEPARATOR)
         );
         // In-memory set/get/text/iter/sorted/whole/holder/last/set/remove.
         let mut documents = Documents {
@@ -421,16 +421,13 @@ mod tests {
             Err(GovernanceError::IsDirectory { .. })
         ));
         std::fs::remove_dir_all(scratch.path().join("index.md"))?;
-        #[cfg(unix)]
-        {
-            let target = scratch.path().join("README.md");
-            std::os::unix::fs::symlink(&target, scratch.path().join("index.md"))?;
-            assert!(matches!(
-                load(scratch.path()),
-                Err(GovernanceError::Symlink { .. })
-            ));
-            std::fs::remove_file(scratch.path().join("index.md"))?;
-        }
+        let target = scratch.path().join("README.md");
+        crate::os_names::symlink(&target, scratch.path().join("index.md"))?;
+        assert!(matches!(
+            load(scratch.path()),
+            Err(GovernanceError::Symlink { .. })
+        ));
+        std::fs::remove_file(scratch.path().join("index.md"))?;
         scratch.write("index.md", &[0xff, 0xfe])?;
         assert!(matches!(
             load(scratch.path()),
