@@ -34,6 +34,8 @@ mod tls_material;
 mod auth_edge;
 #[path = "serve_journey/cancel.rs"]
 mod cancel;
+#[path = "serve_journey/edge_answers.rs"]
+mod edge_answers;
 #[path = "serve_journey/events.rs"]
 mod events;
 use crate::journal_key;

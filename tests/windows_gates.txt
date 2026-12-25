@@ -55,7 +55,7 @@ lib tui::sim_tui::driver::sim_driver_header_sanitizes_and_bounds_a_hostile_refus
 lib tui::sim_tui::sim_tui_header_status_names_why_commands_are_off
 lib tui::worker::tests::a_secondary_fault_reaches_the_frame_as_a_message
 
-[state storage] `lgwks_runtime` 0.1.0 opens no journal there that holds a record: it replays through a second handle, which its own lock shuts out, and cuts a torn tail through one that may only append (logicalworks-crates#1443)
+[state storage] a journal that holds a record: `lgwks_runtime` 0.3.0 opens one there (logicalworks-crates#1443), and these run again with the state storage
 it e30_questions::sim_e30_a_question_and_its_answer_survive_a_crash
 it sim_budget_restore::sim_a_restart_spends_the_recorded_dispatch_budget
 it sim_chaos_restart

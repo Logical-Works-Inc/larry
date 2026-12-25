@@ -30,3 +30,4 @@ sources: [/docs/product/SHIP.md, larry#871]
 - [x] #960 lgwks_std 8.1.0, lgwks_bot 13.1.0, lgwks_ast 6.3.2, lgwks_deps 9.4.0, lgwks_macros 2.2.2 and Rust 1.100.1 (rust-guard ESTATE-LATEST, RUST-LATEST): run ids come from one process `V7Generator`; the lint floor adds four lints, and the journal's lost-ack seam moves into its backing (#966).
 - [x] #1036 lgwks_std 8.1.0, lgwks_runtime 0.1.0, lgwks_ast 7.0.0, lgwks_deps 9.4.0, lgwks_macros 3.0.0 (rust-guard ESTATE-LATEST): lgwks_bot is renamed lgwks_runtime (crates ADR 0052); the sanctioned rename moves every source, test, doc and register row: PR #M.
 - [x] #1079 lgwks_std 8.2.0, lgwks_runtime 0.2.0: no source change, and no behaviour Larry uses changes, `larry serve` included: PR #1080.
+- [x] #1087 lgwks_std 8.3.0, lgwks_runtime 0.3.0: `larry serve` answers 415, 405, 400 and `HEAD` as the estate edge does: PR #1088.

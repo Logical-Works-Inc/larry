@@ -394,8 +394,14 @@ pub(crate) fn exchange(
         Some(token) => format!("authorization: Bearer {token}\r\n"),
         None => String::new(),
     };
+    // Every route takes a JSON body alone, and an undeclared one is a 415 (lgwks_runtime 0.3.0).
+    let declared = if body.is_empty() {
+        ""
+    } else {
+        "content-type: application/json\r\n"
+    };
     let head = format!(
-        "{method} {path} HTTP/1.1\r\nhost: {addr}\r\n{auth}content-length: {}\r\nconnection: close\r\n\r\n",
+        "{method} {path} HTTP/1.1\r\nhost: {addr}\r\n{auth}{declared}content-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
     );
     let mut stream = TcpStream::connect(addr)?;

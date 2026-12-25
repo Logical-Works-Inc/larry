@@ -19,7 +19,7 @@ sources:
 # Cargo sweep
 
 Read 2026-11-26. Rule (Director 2026-10-24, 2026-11-03): estate first (`std`, `lgwks_std`, `lgwks_runtime`,
-`lgwks_ast`, `lgwks_deps` at newest release: 8.2.0, 0.2.0, 7.0.0, 9.4.0 (larry#1079); Loco.rs where the estate
+`lgwks_ast`, `lgwks_deps` at newest release: 8.3.0, 0.3.0, 7.0.0, 9.4.0 (larry#1087); Loco.rs where the estate
 owns nothing; any other crate only with a `gap` issue on its manifest line. Labels: MEASURED, READ, DOC.
 
 ## Measured with cargo (MEASURED, stable toolchain, load average 4 to 6)
