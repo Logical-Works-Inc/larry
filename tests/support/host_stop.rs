@@ -54,17 +54,33 @@ mod console {
 
     /// What PowerShell compiles. A process has one console, so the caller gives up its own and joins
     /// the host's. It has left again before the window is told to close, or it would be told as well.
+    /// Where Windows Terminal shows the console, the console's own window is a stand-in that heeds no
+    /// close, and the terminal's window owns it, once the terminal has said so.
     const SENDER: &str = r#"
 using System;
 using System.IO;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 public static class Stops {
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool FreeConsole();
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(uint pid);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GenerateConsoleCtrlEvent(uint kind, uint group);
     [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
     [DllImport("user32.dll", SetLastError = true)] static extern bool PostMessage(IntPtr window, uint message, IntPtr first, IntPtr second);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint which);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int room);
+    static IntPtr Closes(IntPtr window) {
+        for (int look = 0; look < 100; look++) {
+            IntPtr owner = GetAncestor(window, 3);
+            StringBuilder name = new StringBuilder(64);
+            GetClassName(owner, name, name.Capacity);
+            if (owner != IntPtr.Zero && name.ToString() != "PseudoConsoleWindow") { return owner; }
+            Thread.Sleep(100);
+        }
+        return IntPtr.Zero;
+    }
     static string Said(string call, bool done) {
         return done ? "sent" : call + " failed: " + Marshal.GetLastWin32Error();
     }
@@ -78,7 +94,8 @@ public static class Stops {
         }
         IntPtr window = GetConsoleWindow();
         FreeConsole();
-        if (window == IntPtr.Zero) { return "the console has no window"; }
+        if (window != IntPtr.Zero) { window = Closes(window); }
+        if (window == IntPtr.Zero) { return "the console has no window that closes"; }
         return Said("PostMessage", PostMessage(window, 0x0010, IntPtr.Zero, IntPtr.Zero));
     }
     public static void Serve(int port) {
