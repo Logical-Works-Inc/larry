@@ -61,6 +61,7 @@ pub mod mutants;
 #[cfg(test)]
 #[path = "../tests/support/os_names.rs"]
 pub(crate) mod os_names;
+mod private;
 pub mod rerank;
 pub mod runtime;
 pub mod serve;

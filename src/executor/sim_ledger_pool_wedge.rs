@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lgwks_deps::storefront::rusqlite::{self, Connection};
 use lgwks_std::seeded::Seeded;
 
-use super::super::pool::{FileId, Lease, PER_STORE, STORES, Shelves};
+#[cfg(unix)]
+use super::super::pool::PER_STORE;
+use super::super::pool::{FileId, Lease, STORES, Shelves};
 use crate::executor::ExecError;
 use crate::executor::sim_tree::{Scratch, scratch};
 use crate::faults::tests::{Seen, collected};
@@ -56,6 +58,7 @@ struct Store {
     /// The shelves under test.
     shelves: Shelves,
     /// The generation of the newest store that is wholly in place.
+    #[cfg(unix)]
     published: AtomicU64,
     /// Where a refused rollback is reported.
     faults: Faults,
@@ -74,6 +77,7 @@ impl Store {
             dir,
             database,
             shelves: Shelves::default(),
+            #[cfg(unix)]
             published: AtomicU64::new(1),
             faults,
             seen,
@@ -81,6 +85,7 @@ impl Store {
     }
 
     /// Puts the next generation in place and publishes it once the rename is done.
+    #[cfg(unix)]
     fn replace(&self) -> Result<u64, SimError> {
         let next = self.published.load(Ordering::SeqCst).saturating_add(1);
         replace(&self.dir, next)?;
@@ -90,7 +95,7 @@ impl Store {
 
     /// A lease on the store: an idle connection, or one opened and named.
     fn lease(&self) -> Result<Lease, ExecError> {
-        let file = FileId::of(&std::fs::metadata(&self.database).map_err(ExecError::KeyStore)?)?;
+        let file = FileId::at(&self.database).map_err(ExecError::KeyStore)?.0;
         self.shelves.lease(
             &self.database,
             file,
@@ -132,6 +137,7 @@ fn named(connection: &Connection) -> Result<String, rusqlite::Error> {
 /// holder keeps its connection, the new file's lease is a connection of its own, the old
 /// connection never reaches a later caller when its holder lets go, and the shelf holds only
 /// the new file's.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_a_held_connection_of_a_replaced_store_never_returns_to_the_shelf() -> TestResult
 {
@@ -162,6 +168,7 @@ fn sim_ledger_pool_a_held_connection_of_a_replaced_store_never_returns_to_the_sh
 /// Leases kept and let go in a seeded order, each time one more store replaced or a transaction
 /// left open: a lease is always on the newest store, never shares a connection with another held
 /// lease, always comes back with no transaction open, and the shelf stays within its bound.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_seeded_churn_serves_only_the_newest_store_one_caller_each() -> TestResult {
     for seed in [1_u64, 9, 0x0965_0910, 0xC0FF_EE11, 0xDEAD_BEEF] {
@@ -216,6 +223,7 @@ fn sim_ledger_pool_seeded_churn_serves_only_the_newest_store_one_caller_each() -
 /// Threads lease while another thread keeps putting new stores in place: a thread that read the
 /// newest published generation before it leased is never served a connection on an older one,
 /// whatever the interleaving.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_threads_never_see_a_store_older_than_the_one_published_before_them() -> TestResult
 {
@@ -279,7 +287,7 @@ fn sim_ledger_pool_threads_never_see_a_store_older_than_the_one_published_before
 #[test]
 fn sim_ledger_pool_a_failed_open_leaves_no_shelf_and_the_next_lease_serves() -> TestResult {
     let store = Store::new("pool-failed-open")?;
-    let file = FileId::of(&std::fs::metadata(&store.database)?)?;
+    let file = FileId::at(&store.database)?.0;
     for _ in 0..3 {
         let refused = store.shelves.lease(
             &store.database,
@@ -314,7 +322,7 @@ fn sim_ledger_pool_a_store_past_the_bound_is_served_unshelved_while_all_are_held
     // One owner's shelves serve every store.
     let shelves = Shelves::default();
     let lease_on = |store: &Store| -> Result<Lease, ExecError> {
-        let file = FileId::of(&std::fs::metadata(&store.database).map_err(ExecError::KeyStore)?)?;
+        let file = FileId::at(&store.database).map_err(ExecError::KeyStore)?.0;
         shelves.lease(
             &store.database,
             file,
@@ -383,7 +391,7 @@ fn sim_ledger_pool_a_refused_rollback_is_reported_once_and_the_next_lease_serves
             left.push(named(lease)?);
         }
         drop(held);
-        let file = FileId::of(&std::fs::metadata(&store.database)?)?;
+        let file = FileId::at(&store.database)?.0;
         let served = store.shelves.lease(
             &store.database,
             file,

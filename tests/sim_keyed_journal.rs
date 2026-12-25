@@ -9,7 +9,6 @@
 //! its unkeyed chain is whole again, are refused at open, before replay. A
 //! journal opened under another key is refused too.
 
-#[cfg(unix)]
 use crate::older_record;
 use crate::sim_kit;
 use crate::support;
@@ -20,12 +19,10 @@ use std::path::Path;
 use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
 use lgwks_larry::runtime::journal::Journal;
-#[cfg(unix)]
 use lgwks_larry::runtime::journal::JournalKey;
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::restore;
 use lgwks_runtime::kernel::journal::RecordJournal;
-#[cfg(unix)]
 use lgwks_std::seeded::Seeded;
 
 use sim_kit::{JOURNAL_KEY, Offer, Sim, fresh_journal, read_work, remove, replay};
@@ -50,7 +47,6 @@ fn records(path: &Path) -> Sim<Vec<Vec<u8>>> {
 /// Replaces the file at `path` with `held`, appended through the estate store,
 /// which computes a whole chain over whatever it is given. The store writes it aside, for the
 /// reason [`records`] gives.
-#[cfg(unix)]
 fn rewrite(path: &Path, held: &[Vec<u8>]) -> Sim<()> {
     let aside = path.with_extension("aside");
     let mut store = RecordJournal::<Vec<u8>>::open(&aside)?;
@@ -64,7 +60,6 @@ fn rewrite(path: &Path, held: &[Vec<u8>]) -> Sim<()> {
 
 /// `record` with one byte added to its payload, so the entry still decodes and
 /// says something the runtime never wrote.
-#[cfg(unix)]
 fn edited(record: &[u8]) -> Sim<Vec<u8>> {
     // A keyed record holds its payload raw, between its parts and its tag.
     if record.first() == Some(&1) {
@@ -132,7 +127,6 @@ fn sim_a_record_holds_its_payload_once() -> Sim<()> {
 }
 
 /// `held` with the record at position `at` left out.
-#[cfg(unix)]
 fn without(held: &[Vec<u8>], at: usize) -> Vec<Vec<u8>> {
     let before = held.iter().take(at);
     before
@@ -142,7 +136,6 @@ fn without(held: &[Vec<u8>], at: usize) -> Vec<Vec<u8>> {
 }
 
 /// One forgery of `held` at position `at`: edit, drop, swap, repeat or strip.
-#[cfg(unix)]
 fn forged(held: &[Vec<u8>], kind: u64, at: usize) -> Sim<Vec<Vec<u8>>> {
     let mut out = held.to_vec();
     match kind {
@@ -167,14 +160,12 @@ fn forged(held: &[Vec<u8>], kind: u64, at: usize) -> Sim<Vec<Vec<u8>>> {
 }
 
 /// How an open of `path` under `key` ends, as text.
-#[cfg(unix)]
 fn opened(path: &Path, key: &JournalKey) -> String {
     format!("{:?}", Journal::open(path, 4096, key).map(|j| j.len()))
 }
 
 /// `held` as the build before the key wrote it: each entry alone as one JSON
 /// object, with no version byte ahead of it and no tag behind it.
-#[cfg(unix)]
 fn unkeyed(held: &[Vec<u8>]) -> Sim<Vec<Vec<u8>>> {
     held.iter()
         .map(|record| {
@@ -190,7 +181,6 @@ fn unkeyed(held: &[Vec<u8>]) -> Sim<Vec<Vec<u8>>> {
 /// restores whole when adopted. Adopting rewrites nothing, what is appended is
 /// keyed, and from then on neither the old records can be edited nor an
 /// unkeyed one added behind a keyed one.
-#[cfg(unix)]
 #[test]
 fn a_journal_written_before_the_key_restores_only_while_it_is_adopted() -> Sim<()> {
     replay(0_u64..20, |seed| -> Sim<(usize, usize, String, String)> {
@@ -274,7 +264,6 @@ fn a_journal_written_before_the_key_restores_only_while_it_is_adopted() -> Sim<(
 /// Every forgery of a written journal is refused as unauthenticated, as is an
 /// open under another key, and the same records written back unchanged still
 /// open.
-#[cfg(unix)]
 #[test]
 fn a_rewritten_journal_with_a_recomputed_chain_is_refused() -> Sim<()> {
     replay(0_u64..40, |seed| -> Sim<(u64, usize, String)> {

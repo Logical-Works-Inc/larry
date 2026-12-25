@@ -347,16 +347,13 @@ impl Reloads {
 #[cfg(test)]
 mod tests {
     use std::io;
-    #[cfg(unix)]
     use std::sync::RwLock;
     use std::time::{Duration, Instant};
 
     use lgwks_deps::sqlite::SqliteError;
     use lgwks_deps::storefront::rusqlite::{self, ffi};
 
-    #[cfg(unix)]
     use super::super::{Keys, issue_key, store_env};
-    #[cfg(unix)]
     use super::read;
     use super::{Cause, Outage};
     use crate::executor::{ExecError, RestoreError};
@@ -453,7 +450,6 @@ mod tests {
 
     /// A store read whole whose key row is damaged: the host's own reads and looks, which write to
     /// its log, are never taken for a change, and a key command is.
-    #[cfg(unix)]
     #[test]
     fn only_a_key_command_changes_a_store_refused_for_its_key_rows()
     -> Result<(), Box<dyn std::error::Error>> {

@@ -7,8 +7,13 @@ use std::path::Path;
 
 use lgwks_deps::storefront::rusqlite::Connection;
 
-use super::super::super::{Ledger, Shelves};
-use super::super::{RestoreError, hold_store, lock_file, made_by_owner, remove_beside};
+use super::super::super::Ledger;
+#[cfg(unix)]
+use super::super::super::Shelves;
+use super::super::remove_beside;
+use super::super::{RestoreError, hold_store};
+#[cfg(unix)]
+use super::super::{lock_file, made_by_owner};
 use super::{TestResult, fill, image, issue, restore, tenants};
 use crate::executor::ExecError;
 use crate::executor::sim_tree::scratch;
@@ -16,6 +21,7 @@ use crate::sim_error::SimError;
 
 /// A backup in rollback mode copied over a store whose logs were removed, a host's connection
 /// still open on it: the open is refused in about a second, not the store's own minute.
+#[cfg(unix)]
 #[test]
 fn sim_restore_a_rollback_copy_beside_an_open_connection_does_not_hold_the_host_up() -> TestResult {
     let root = scratch("restore-rollback-cleared")?;
@@ -44,7 +50,6 @@ fn sim_restore_a_rollback_copy_beside_an_open_connection_does_not_hold_the_host_
 
 /// A backup named by a link brings the log beside the file it leads to: a revocation that only
 /// the log holds is not lost.
-#[cfg(unix)]
 #[test]
 fn sim_restore_a_backup_named_by_a_link_brings_its_log() -> TestResult {
     let root = scratch("restore-link")?;
@@ -57,7 +62,7 @@ fn sim_restore_a_backup_named_by_a_link_brings_its_log() -> TestResult {
     assert!(ledger.remove_tenant_key("mallory")?);
     image(&state, &copied)?;
     let latest = root.join("latest.db");
-    std::os::unix::fs::symlink(copied.join("executor.db"), &latest)?;
+    crate::os_names::symlink(copied.join("executor.db"), &latest)?;
     let fresh = root.join("fresh");
     restore(&fresh, &latest)?;
     assert_eq!(tenants(&Ledger::open(&fresh)?)?, ["acme"]);
@@ -108,7 +113,6 @@ fn sim_restore_a_backup_cut_short_in_a_transaction_brings_no_row_of_it() -> Test
 
 /// A backup that is one of the files a restore clears, by its name or by a link, is refused and
 /// still there.
-#[cfg(unix)]
 #[test]
 fn sim_restore_never_deletes_the_backup_it_was_given() -> TestResult {
     let root = scratch("restore-own-name")?;
@@ -118,7 +122,7 @@ fn sim_restore_never_deletes_the_backup_it_was_given() -> TestResult {
         let backup = state.join(name);
         std::fs::copy(state.join("executor.db"), &backup)?;
         let link = root.join(format!("link-to-{name}"));
-        std::os::unix::fs::symlink(&backup, &link)?;
+        crate::os_names::symlink(&backup, &link)?;
         for given in [&backup, &link] {
             assert!(
                 matches!(
@@ -232,10 +236,16 @@ fn sim_restore_a_lock_file_belongs_to_the_owner_of_its_directory() -> TestResult
 }
 
 /// A store emptied under a host's open connection is refused in seconds, not the store's minute:
-/// the host's reload runs where its signals wait.
+/// the host asks again by itself, and no later reload waits a minute behind this one.
 #[test]
 fn sim_restore_an_emptied_store_does_not_hold_the_host_up() -> TestResult {
-    for logs_kept in [true, false] {
+    // Windows removes no log of an open store.
+    let ways = if cfg!(unix) {
+        &[true, false][..]
+    } else {
+        &[true][..]
+    };
+    for &logs_kept in ways {
         let root = scratch(&format!("restore-emptied-{logs_kept}"))?;
         issue(&Ledger::open(&root)?, "acme", 1)?;
         let host = Ledger::open(&root)?;

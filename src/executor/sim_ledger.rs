@@ -9,14 +9,18 @@
 //! what must hold: no row survives its settled group, and no group dies that its
 //! row does not name. One seed drives every draw, so a failing seed replays exactly.
 
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
+#[cfg(unix)]
 use std::process::Command;
 use std::time::Duration;
 
 use lgwks_macros::Error;
 use lgwks_runtime::kernel::clock::{Clock, ClockError};
-use lgwks_std::process::{ProcessIdentity, identify_process, process_group_exists};
+#[cfg(unix)]
+use lgwks_std::process::identify_process;
+use lgwks_std::process::{ProcessIdentity, process_group_exists};
 use lgwks_std::seeded::Seeded;
 
 use super::super::ExecError;
@@ -37,6 +41,8 @@ const DEAD_PID: i32 = 2_147_483_646;
 /// The start token a dead pid carries in these rows: the reading this platform makes.
 const DEAD_START: &str = if cfg!(target_os = "linux") {
     "proc:x:1"
+} else if cfg!(windows) {
+    "win:1"
 } else {
     "kinfo:1.000000"
 };
@@ -257,6 +263,7 @@ enum GroupSimError {
     #[error("identity: {0}")]
     Identity(#[from] lgwks_std::process::ProcessIdentityError),
     /// The executor's own group could not be identified.
+    #[cfg(unix)]
     #[error("the executor's own group could not be identified")]
     GroupDown,
     /// The virtual clock refused the step this simulation asked of it.
@@ -284,12 +291,14 @@ enum GroupSimError {
         rows: usize,
     },
     /// A group was signalled by a row that does not name it.
+    #[cfg(unix)]
     #[error("seed {seed:#x}: a stranger's group was signalled by a row it does not name")]
     Stranger {
         /// The seed that drew the scenario.
         seed: u64,
     },
     /// The damaged rows did not settle once each.
+    #[cfg(unix)]
     #[error("seed {seed:#x}: {first} settled, expected the {expected} damaged rows")]
     Settled {
         /// The seed that drew the scenario.
@@ -314,6 +323,7 @@ enum GroupSimError {
         rows: usize,
     },
     /// The owned or stranger row settled other than once.
+    #[cfg(unix)]
     #[error(
         "seed {seed:#x}: the owned and stranger rows settle once each, got {second} and {third}"
     )]
@@ -499,6 +509,7 @@ fn sim_two_tenants_reap_only_their_own_rows_for_every_seed() -> TestResult {
 /// the executor really recorded. A group dies only for the row that names its identity, a
 /// stranger's live group is never signalled, and a damaged row is dropped unsignalled.
 /// Returns the trace of what the oracle observed.
+#[cfg(unix)]
 fn saboteur_trace(seed: u64) -> Result<String, GroupSimError> {
     let directory = scratch_directory()?;
     let mut seeded = Seeded::from_seed(seed);
@@ -564,6 +575,7 @@ fn saboteur_trace(seed: u64) -> Result<String, GroupSimError> {
 /// The saboteur: for every seed, damaged rows and a stranger's live group never get a signal
 /// they did not earn, the executor's own row settles only once its group is gone, and the seed
 /// replays the same trace hash (larry#214).
+#[cfg(unix)]
 #[test]
 fn sim_a_saboteur_damages_rows_and_no_group_outside_its_identity_dies_for_every_seed() -> TestResult
 {
@@ -584,6 +596,7 @@ const BUSY_WAIT: Duration = Duration::from_millis(300);
 
 /// This thread's own CPU clock: a sleeping wait does not advance it, a spin does, and host
 /// load changes neither, so the bound below cannot pass or fail on how busy the machine is.
+#[cfg(unix)]
 fn thread_cpu() -> Result<Duration, std::num::TryFromIntError> {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
     Ok(Duration::new(
@@ -595,7 +608,8 @@ fn thread_cpu() -> Result<Duration, std::num::TryFromIntError> {
 /// A ledger write on a store another executor is writing waits on the store's busy handler,
 /// spends under 5% of the wait on the CPU, is refused as a typed statement error once the
 /// bound passes, and lands once the holder lets go (larry#398: the lock loop this replaced
-/// spun a full core per waiter for 60 s and starved the holder on a 1 to 2 vCPU host).
+/// spun a full core per waiter for 60 s and starved the holder on a 1 to 2 vCPU host). No safe
+/// call reads this thread's CPU clock on Windows, so the 5% is held on Linux and macOS.
 #[test]
 fn sim_a_ledger_write_on_a_busy_store_waits_without_spinning() -> TestResult {
     let directory = scratch_directory()?;
@@ -603,14 +617,17 @@ fn sim_a_ledger_write_on_a_busy_store_waits_without_spinning() -> TestResult {
     let holder = lgwks_deps::sqlite::open(&directory.join("executor.db"))?;
     holder.execute_batch("BEGIN IMMEDIATE")?;
     ledger.conn.busy_timeout(BUSY_WAIT)?;
+    #[cfg(unix)]
     let before = thread_cpu()?;
     let refused = ledger.keep_report(TENANT, "busy-run", "digest", b"report", KEPT_AT);
+    #[cfg(unix)]
     let spent = thread_cpu()?.saturating_sub(before);
     holder.execute_batch("ROLLBACK")?;
     assert!(
         matches!(refused, Err(ExecError::Sql(_))),
         "a write past the busy bound is the typed statement error: {refused:?}"
     );
+    #[cfg(unix)]
     assert!(
         spent.saturating_mul(20) < BUSY_WAIT,
         "the waiting write spent {spent:?} of CPU over a {BUSY_WAIT:?} wait"
@@ -750,7 +767,12 @@ fn sim_a_state_directory_that_is_a_file_is_the_typed_state_dir_error() -> TestRe
     std::fs::write(&state, "a file where the state directory goes")?;
     match Ledger::open(&state.join("inner")) {
         Err(ExecError::StateDir(cause)) => {
-            assert_eq!(cause.kind(), std::io::ErrorKind::NotADirectory, "{cause}");
+            let kind = if cfg!(windows) {
+                std::io::ErrorKind::NotFound
+            } else {
+                std::io::ErrorKind::NotADirectory
+            };
+            assert_eq!(cause.kind(), kind, "{cause}");
             Ok(())
         }
         Err(other) => Err(format!("the state directory error, not: {other}").into()),

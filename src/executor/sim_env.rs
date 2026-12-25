@@ -8,12 +8,10 @@
 //! as a value, so no case sets the process environment.
 
 use std::ffi::OsString;
-#[cfg(unix)]
 use std::path::Path;
 
 use lgwks_std::seeded::Seeded;
 
-#[cfg(unix)]
 use super::Settings;
 use super::{ExecError, Platform, home_of, reader, snapshot};
 use crate::os_names::not_text;
@@ -144,7 +142,6 @@ fn sim_a_non_unicode_name_is_refused_not_skipped() {
 
 /// `PATH` has no default: over 64 seeded paths each is kept exactly, and a table without one is
 /// a typed refusal that names it, never the empty string.
-#[cfg(unix)]
 #[test]
 fn sim_an_unset_path_is_refused_and_a_set_one_is_kept() -> TestResult {
     let state = crate::executor::sim_tree::scratch("env-path")?;
@@ -176,7 +173,6 @@ fn sim_an_unset_path_is_refused_and_a_set_one_is_kept() -> TestResult {
 /// Settings over a real state directory and `path` as `PATH`, which `None` leaves unset. The
 /// start names the key file beside its own tree (larry#913), and the state is a guarded scratch,
 /// so no run of the test leaves a store behind in the checkout.
-#[cfg(unix)]
 fn settings_with(state: &Path, path: Option<String>) -> Result<Settings, ExecError> {
     let (state, key) = (
         state.display().to_string(),

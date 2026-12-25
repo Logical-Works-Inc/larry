@@ -6,7 +6,6 @@
 //! Source: CWE-312 (cleartext storage), CWE-345 (insufficient verification of data
 //! authenticity) and NIST SP 800-57 part 1 (a retired key verifies and never signs).
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use lgwks_deps::storefront::rusqlite;
@@ -379,10 +378,10 @@ fn sim_racing_first_uses_share_one_signing_key() -> TestResult {
             first,
             "a reopen keeps the key"
         );
-        let mode = std::fs::metadata(directory.join("executor.db"))?
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600, "the store is owner-only");
+        assert!(
+            crate::private::owners_alone(&directory.join("executor.db"))?,
+            "the store is owner-only"
+        );
         keys_per_round.push(first);
     }
     let distinct = keys_per_round

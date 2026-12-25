@@ -169,20 +169,6 @@ impl Clone for Store {
     }
 }
 
-/// Creates the database file readable by its owner alone before SQLite opens it,
-/// which then gives its write-ahead files the same mode.
-fn owner_only(path: &Path) -> Result<(), RuntimeError> {
-    let mut options = std::fs::File::options();
-    options.create(true).truncate(false).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    options.open(path).map_err(refused)?;
-    Ok(())
-}
-
 impl Store {
     /// A writer over `rows`, which hold no batch.
     fn over(rows: Connection) -> Self {
@@ -204,7 +190,12 @@ impl Store {
 
     /// The database at `path`, created when absent.
     pub(super) fn at(path: &Path) -> Result<Self, RuntimeError> {
-        owner_only(path)?;
+        // Before `SQLite` reads a file that is there, or makes one beside it (ADR 0274).
+        #[cfg(windows)]
+        crate::private::store(path).map_err(refused)?;
+        crate::private::file(path).map_err(refused)?;
+        #[cfg(windows)]
+        crate::private::log_files(path, true).map_err(refused)?;
         let rows = lgwks_deps::sqlite::open(path).map_err(refused)?;
         lgwks_deps::sqlite::migrate(&rows, 1, &[SCHEMA]).map_err(refused)?;
         Ok(Self::over(rows))
@@ -360,4 +351,36 @@ impl Store {
         let query = rows.prepare_cached(FIND).map_err(refused)?;
         Ok(query.get_status(lgwks_deps::storefront::rusqlite::StatementStatus::Run))
     }
+}
+
+/// Windows: rows that others may open, or a log beside them that others may, are refused before
+/// `SQLite` reads either, and nothing is made beside them (larry#1068, CWE-732).
+#[cfg(all(test, windows))]
+#[test]
+fn rows_that_are_not_the_persons_are_refused_unread() -> Result<(), Box<dyn std::error::Error>> {
+    use crate::executor::sim_tree::{leftover, scratch};
+
+    for wide in ["", "-wal"] {
+        let beside = scratch("retired-not-ours")?;
+        let rows = beside.join("run.journal.retired");
+        if !wide.is_empty() {
+            crate::private::put(&rows, b"")?;
+        }
+        // A file renamed in keeps the list it had in the folder it was made in.
+        let open = leftover("larry-retired-wide", "held")?;
+        let bad = beside.join(format!("run.journal.retired{wide}"));
+        std::fs::rename(open.join("held"), &bad)?;
+        let names = || -> std::io::Result<usize> { Ok(std::fs::read_dir(&*beside)?.count()) };
+        let before = names()?;
+        let refused = Store::reopen(&rows, Seal::default()).map(drop);
+        let said = refused.err().map(|cause| cause.to_string());
+        assert!(
+            said.as_ref()
+                .is_some_and(|text| text.contains("LARRY_STATE_DIR")),
+            "{wide}: {said:?}"
+        );
+        assert_eq!(names()?, before, "{wide}: something was made");
+        assert_eq!(std::fs::read(&bad)?, b"left by a dead run", "{wide}");
+    }
+    Ok(())
 }

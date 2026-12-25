@@ -16,7 +16,6 @@
 use crate::sim_kit;
 use crate::support;
 
-#[cfg(unix)]
 use std::path::Path;
 
 use lgwks_larry::contracts::authority::Scope;
@@ -26,7 +25,6 @@ use lgwks_larry::runtime::journal::{Journal, JournalEntry};
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::restore;
 
-#[cfg(unix)]
 use sim_kit::{JOURNAL_KEY, fresh_journal, remove};
 use sim_kit::{Offer, Sim, read_work, reader, replay};
 use support::{TestRuntime, clock, operation, settings};
@@ -36,7 +34,6 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 
 /// The `FileRead` runtime over the durable journal at `path`, a fresh owner
 /// answering `Unknown` forever.
-#[cfg(unix)]
 fn durable(path: &Path) -> Sim<TestRuntime> {
     let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
     let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
@@ -44,7 +41,6 @@ fn durable(path: &Path) -> Sim<TestRuntime> {
 }
 
 /// Ticks `runtime` `count` times and returns how many dispatches its owner saw.
-#[cfg(unix)]
 fn ticks(runtime: &mut TestRuntime, count: usize) -> Result<usize, Box<dyn std::error::Error>> {
     for _ in 0..count {
         runtime.tick()?;
@@ -55,7 +51,6 @@ fn ticks(runtime: &mut TestRuntime, count: usize) -> Result<usize, Box<dyn std::
 /// An `IdempotentRetrySafe` effect that reports `Unknown` every time spends its
 /// dispatches once; every later restart must add none, so no `EffectKey` names
 /// a second physical dispatch (larry#182, ADR 0017).
-#[cfg(unix)]
 #[test]
 fn sim_a_restart_spends_the_recorded_dispatch_budget() -> Outcome {
     replay(0_u64..8, |seed| -> Sim<(usize, usize)> {

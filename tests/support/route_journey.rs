@@ -15,6 +15,7 @@ pub(crate) use crate::larry_cli;
 pub(crate) use crate::mock_model;
 pub(crate) use crate::origin;
 pub(crate) use crate::route_key;
+#[cfg(unix)]
 pub(crate) use crate::sealed_report;
 
 use crate::coverage::forward;

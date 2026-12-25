@@ -484,6 +484,6 @@ impl Ledger {
 }
 
 /// The store round trip, the tenant wall, the bound and the damage refusal.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "ledger_routes_tests.rs"]
 mod tests;

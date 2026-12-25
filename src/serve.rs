@@ -43,7 +43,7 @@ use lgwks_runtime::rt::edge::EdgeStop;
 use lgwks_runtime::rt::sync::CancellationToken;
 use lgwks_std::hash::Digest;
 
-use crate::executor::{Epoch, ExecError, admit_name, hold_store, state_ledger};
+use crate::executor::{Epoch, ExecError, Ledger, Shelves, admit_name, hold_store, state_ledger};
 use observe::{Heard, Observed, Refusal, Route};
 
 /// The variable naming the address `larry serve` binds.
@@ -174,7 +174,11 @@ impl Keys {
     /// is refused with its count, never truncated; a count that cannot be read as
     /// `usize` is treated as past the cap.
     fn load(read: &impl Fn(&str) -> Option<String>) -> Result<Self, ServeError> {
-        let ledger = state_ledger(read).map_err(ServeError::Store)?;
+        Self::read(&state_ledger(read).map_err(ServeError::Store)?)
+    }
+
+    /// The digests in `ledger`, as [`Keys::load`] has them.
+    fn read(ledger: &Ledger) -> Result<Self, ServeError> {
         // A key only the log holds could not be told from a copy's.
         ledger.settle_keys().map_err(ServeError::Store)?;
         // Read before the keys, so a change between the two reads as later, never as older.
@@ -271,8 +275,8 @@ fn authenticate(snapshot: &RwLock<Keys>, tenant: &str, bearer: Option<&str>) -> 
     }
 }
 
-/// Admits no one from here on: what a reload waits for may take a minute. A poisoned snapshot
-/// already admits no one.
+/// Admits no one from here on: a reload may first wait for the store. A poisoned snapshot already
+/// admits no one.
 fn forget(snapshot: &RwLock<Keys>) {
     if let Ok(mut current) = snapshot.write() {
         *current = Keys::from_digests(BTreeMap::new());
@@ -283,7 +287,11 @@ fn forget(snapshot: &RwLock<Keys>) {
 /// key now. A store that cannot be read, or is past the cap, swaps in no keys and
 /// returns its cause: the reload fails closed.
 fn reload(snapshot: &RwLock<Keys>, state: &str) -> Result<usize, ServeError> {
-    let (keys, outcome) = match Keys::load(&store_env(state)) {
+    // Shelves of its own: a later SIGHUP waits for this read, so it waits no minute.
+    let read = Ledger::open_shelved(&Shelves::of_host(), Path::new(state))
+        .map_err(ServeError::Store)
+        .and_then(|ledger| Keys::read(&ledger));
+    let (keys, outcome) = match read {
         Ok(keys) => (keys, Ok(())),
         Err(cause) => (Keys::from_digests(BTreeMap::new()), Err(cause)),
     };
@@ -338,7 +346,6 @@ enum Wake {
     /// The operator's SIGHUP.
     Reload,
     /// The time to look at the store.
-    #[cfg(unix)]
     Look,
 }
 
@@ -395,8 +402,8 @@ impl Signals {
     }
 }
 
-/// Ctrl-C, the one stop signal Windows sends. A reload needs SIGHUP, so there a revoke takes
-/// effect at the next start.
+/// Ctrl-C, the one stop signal Windows sends. It has no SIGHUP, so a revoke takes effect there at the
+/// next start; the look at the store is as elsewhere.
 #[cfg(windows)]
 #[derive(Debug)]
 #[non_exhaustive]
@@ -414,12 +421,17 @@ impl Signals {
         })
     }
 
-    /// Wait for Ctrl-C, or for `done` once the edge stopped by itself.
-    fn wait(mut self, done: &CancellationToken, _on_wake: impl FnMut(Wake)) {
+    /// Run `on_wake` every [`watch::STORE_WATCH`] until Ctrl-C, or `done` once the edge stopped by itself.
+    fn wait(mut self, done: &CancellationToken, mut on_wake: impl FnMut(Wake)) {
         lgwks_runtime::rt::runtime::block_on(async move {
-            lgwks_runtime::rt::select! {
-                _ = self.interrupt.recv() => {}
-                () = done.cancelled() => {}
+            let mut serving = true;
+            let mut looks = lgwks_runtime::rt::time::interval(watch::STORE_WATCH);
+            while serving {
+                lgwks_runtime::rt::select! {
+                    _ = self.interrupt.recv() => serving = false,
+                    _ = looks.tick() => on_wake(Wake::Look),
+                    () = done.cancelled() => serving = false,
+                }
             }
         });
     }
@@ -515,7 +527,6 @@ mod tests {
 
     use lgwks_std::seeded::Seeded;
 
-    #[cfg(unix)]
     use super::default_addr;
     use super::keys::check_tenant;
     use super::{
@@ -532,7 +543,24 @@ mod tests {
         Keys::from_digests(digests)
     }
 
-    #[cfg(unix)]
+    /// Every system: a host that is told of no signal still looks at its store, so an older copy put
+    /// in its place ends the keys it lacks (larry#1052, ADR 0269).
+    #[test]
+    fn a_waiting_host_looks_at_its_store_on_every_system() -> Result<(), Box<dyn Error>> {
+        let signals = lgwks_runtime::rt::runtime::block_on(async { super::register_signals() })?;
+        let done = super::CancellationToken::new();
+        let mut looks = 0_u8;
+        signals.wait(&done, |wake| {
+            assert_eq!(wake, super::Wake::Look);
+            looks = looks.saturating_add(1);
+            if looks == 2 {
+                done.cancel();
+            }
+        });
+        assert_eq!(looks, 2, "the look repeats");
+        Ok(())
+    }
+
     #[test]
     fn an_unset_address_binds_loopback_only() -> Result<(), Box<dyn std::error::Error>> {
         let state = crate::executor::sim_tree::scratch("larry-serve-unit")?;

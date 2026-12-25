@@ -5,7 +5,7 @@ description: How an operator takes a copy of executor.db and puts it back so tha
 resource: /docs/restore.md
 tags: [larry, guide, operator, restore, backup]
 generated: {by: claude-code, at: 2026-12-24}
-verified: {by: claude-code, method: tests/serve_journey/restore.rs and executor::ledger::restore::sim, 2026-12-24}
+verified: {by: claude-code, method: tests/serve_journey/restore.rs and executor::ledger::restore::sim, 2026-12-25}
 status: public-alpha
 stale_after: 2027-03-24
 sources: [larry#1052, ADR 0269, "https://www.sqlite.org/howtocorrupt.html"]
@@ -36,7 +36,26 @@ The backup is checked first; one that is damaged, from a newer larry or no larry
 nothing. A `-wal` or `-journal` beside the backup is read as part of it, so never put a new backup
 beside an older one of those. Remove `executor.db.replaced` once you no longer need it: the next
 restore overwrites it.
-Only the store is put back; run journals and reports stay as they are.
+The store is put back whole, the reports of its runs included. Run journals stay as they are.
+
+## From a state directory Windows larry refuses
+
+Larry on Windows refuses a state directory, or a file in it, that others may open or that an elevated
+program made. Change no access list: let larry make a new one and bring the store along.
+
+Bring it only when nobody else could have written to the old folder. Larry cannot show what they changed:
+`keyed_tenants`, which `larry serve` prints, counts tenants and does not show a replaced key, route or
+policy. If you are not certain, start afresh: name a new folder and issue the keys and routes anew.
+
+1. Stop every program that has the old store open.
+2. Set `LARRY_STATE_DIR` to a folder that does not exist yet, or rename the old folder.
+3. Run `larry restore <old folder>\executor.db`. Rows that are still in the log beside it come too, and
+   the old folder is only read. If the old file cannot be read, it is open to administrators alone: run this
+   one command from an elevated prompt. The new store is yours all the same.
+4. Start `larry serve`.
+
+The reports come along, as rows of the store. Run journals stay in the old folder. The journal key file is outside it and stays in use. A refused
+key file is replaced the same way, by a new one; receipts then start with `larry key rotate`.
 
 ## Never copy over the live file
 
@@ -45,4 +64,5 @@ old keys back. Larry refuses such a store and names this command, and a running 
 admitting the keys the copy lacks within about a second. Run `larry restore` with the same backup.
 `sqlite3`'s `.restore` into the live store is treated the same way. A copy whose tenant keys are the same as the store's is not noticed, and may be damaged. Do not
 open the store with `sqlite3` after such a copy: that can write the old keys into it.
+Never put a new `executor.db` beside an old `executor.db-journal`: SQLite would write the old pages into it.
 [ADR 0269](/docs/adr/0269-a-store-is-restored-by-one-command.md) lists what cannot be detected.

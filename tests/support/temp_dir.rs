@@ -43,7 +43,7 @@ impl TempDir {
     pub(crate) fn new() -> io::Result<TempDir> {
         for _ in 0..ATTEMPTS {
             let path = next_path()?;
-            match fs::create_dir(&path) {
+            match scratch_base::create_scratch(&path) {
                 Ok(()) => return Ok(TempDir { path }),
                 Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(cause) => return Err(cause),
@@ -61,7 +61,7 @@ impl TempDir {
                 Err(cause)
             }
         })?;
-        fs::create_dir_all(&path)?;
+        scratch_base::create_scratch(&path)?;
         Ok(TempDir { path })
     }
 

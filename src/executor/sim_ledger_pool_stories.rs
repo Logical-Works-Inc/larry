@@ -9,12 +9,15 @@
 //! resource after expiration or release), CWE-367 (time of check to time of use), CWE-770.
 
 use std::error::Error;
+#[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 use std::time::Duration;
 
+#[cfg(unix)]
 use lgwks_std::seeded::Seeded;
 
+#[cfg(unix)]
 use super::super::super::pool::{PER_STORE, STORES};
 use super::super::super::{Ledger, Shelves};
 use crate::executor::sim_tree::scratch;
@@ -48,8 +51,9 @@ fn keys(ledger: &Ledger) -> Result<Vec<String>, SimError> {
 }
 
 /// Every plain file of `from` copied into `to`: a backup of a store nobody has open.
+#[cfg(unix)]
 fn copy_files(from: &Path, to: &Path) -> Result<(), SimError> {
-    std::fs::create_dir_all(to)?;
+    crate::private::make_tree(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
@@ -60,6 +64,7 @@ fn copy_files(from: &Path, to: &Path) -> Result<(), SimError> {
 }
 
 /// The write-ahead log and its index beside the store in `state`, removed when they are there.
+#[cfg(unix)]
 fn remove_logs(state: &Path) -> Result<(), SimError> {
     for name in ["executor.db-wal", "executor.db-shm"] {
         match std::fs::remove_file(state.join(name)) {
@@ -72,6 +77,7 @@ fn remove_logs(state: &Path) -> Result<(), SimError> {
 }
 
 /// The permission bits of `path`.
+#[cfg(unix)]
 fn mode(path: &Path) -> Result<u32, SimError> {
     Ok(std::fs::metadata(path)?.permissions().mode() & 0o777)
 }
@@ -80,6 +86,7 @@ fn mode(path: &Path) -> Result<u32, SimError> {
 /// flight: every lease after it reads yesterday's keys, so a key issued since is revoked; the
 /// holder keeps its own file and its own keys; the shelf holds only the restored store's
 /// connection; a backup that was world-readable is narrowed; and today's store is kept aside whole.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_a_restore_by_rename_revokes_a_key_for_every_new_lease() -> TestResult {
     // Story: a stolen key is revoked by restoring last night's backup while a request is in flight.
@@ -143,6 +150,7 @@ fn sim_ledger_pool_a_restore_by_rename_revokes_a_key_for_every_new_lease() -> Te
 /// A state link repointed between two stores, atomically, again and again: each lease reads the
 /// store the link names at that moment, a write lands in that store and no other, and the shelf
 /// never holds more than the one connection.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_a_state_link_repointed_is_followed_and_never_mixes_two_stores() -> TestResult {
     // Story: a deploy script flips the `state` symlink between blue and green under a running host.
@@ -184,6 +192,7 @@ fn sim_ledger_pool_a_state_link_repointed_is_followed_and_never_mixes_two_stores
 /// Sixteen threads open the store through a state link while another flips the link to one store
 /// after another, each made before the run: a thread that read the newest flipped generation
 /// before it opened is never served an older one, and a held lease reads its own to the end.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_threads_through_a_flipping_link_never_read_a_store_older_than_the_flip()
 -> TestResult {
@@ -264,6 +273,7 @@ fn sim_ledger_pool_threads_through_a_flipping_link_never_read_a_store_older_than
 /// One store reached by twenty spellings of its path, more than the shelves keep: the shelves stay
 /// at their bound, and once the store is replaced every spelling reads the new store, those whose
 /// shelf was kept and those whose shelf was long gone alike.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_every_spelling_of_a_path_reads_the_store_that_replaced_it() -> TestResult {
     // Story: three scripts and a cron job each name the state directory differently.
@@ -311,6 +321,7 @@ fn sim_ledger_pool_every_spelling_of_a_path_reads_the_store_that_replaced_it() -
 /// lease reads the newest store, every holder keeps the store it was handed, and the shelf holds
 /// as many connections as the most leases ever held at once on the newest store (no more than its
 /// bound) so a connection that sits idle is always reused before another is opened.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_churn_with_restores_keeps_the_shelf_at_the_peak_of_the_newest_store()
 -> TestResult {
@@ -448,6 +459,7 @@ fn sim_ledger_pool_a_ledger_dropped_in_a_write_never_locks_the_store_for_the_res
 /// A web page saved as `executor.db` is renamed over the store: no lease may be served from the
 /// store that was there, every lease is refused while the junk stands, and once a real backup is
 /// renamed over it the next lease reads the backup.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_junk_renamed_over_the_store_is_refused_and_a_backup_after_it_is_served()
 -> TestResult {

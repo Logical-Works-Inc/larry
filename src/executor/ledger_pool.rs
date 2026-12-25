@@ -13,19 +13,18 @@
 //! and its old connections are never served (CWE-672). A file written over in place is the same
 //! file, so a lease whose file changed is judged by `epochs` before it is served (larry#1052).
 
-use std::fs::{File, Metadata};
+use std::fs::File;
 use std::io;
 use std::ops::Deref;
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use lgwks_deps::storefront::rusqlite::{self, Connection};
+use lgwks_std::fs;
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 
-use super::epochs::{Epoch, Stamp};
+use super::epochs::{Asker, Epoch, Stamp};
 use crate::executor::ExecError;
 use crate::faults::{Fault, Faults};
 
@@ -78,48 +77,42 @@ type Slot = Arc<Mutex<Opened>>;
 /// taken off it, and the idle ones a dropped ledger left in a transaction.
 type Checkout = (Option<Lease>, Vec<Slot>, Vec<(Lease, Slot)>);
 
-/// Which file a connection was opened on: the device, the inode and, where the file system
-/// keeps it, the birth time, so a store made again on a reused inode is a different file.
+/// Which file a connection was opened on: its identity and, where the file system keeps it, the
+/// birth time, so a store made again on a reused number is a different file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FileId {
-    /// The device holding the file.
-    device: u64,
-    /// The inode number.
-    inode: u64,
+    /// The file on its volume.
+    file: fs::FileId,
     /// The birth time; a file system without one leaves it out.
     born: Option<SystemTime>,
 }
 
 impl FileId {
-    /// The identity of the file `meta` describes. Never a descriptor: closing one drops every
+    /// The identity and the stamp of the file at `path`, both of one file: a file renamed over it
+    /// between the reads has them read again. On Unix never a descriptor: closing one drops every
     /// lock SQLite holds on the file for this process (SQLite "How To Corrupt An SQLite
     /// Database File", 2.2).
     ///
     /// # Errors
     ///
-    /// [`ExecError::KeyStore`] when the birth time cannot be read.
-    #[cfg(unix)]
-    pub(super) fn of(meta: &Metadata) -> Result<FileId, ExecError> {
-        // A file system with no birth time leaves the device and inode to decide alone.
-        let born = match meta.created() {
-            Ok(at) => Some(at),
-            Err(missing) if missing.kind() == io::ErrorKind::Unsupported => None,
-            Err(error) => return Err(ExecError::KeyStore(error)),
-        };
-        Ok(FileId {
-            device: meta.dev(),
-            inode: meta.ino(),
-            born,
-        })
-    }
-
-    /// A system with no device and inode keeps no store, as it keeps no state tree.
-    #[cfg(not(unix))]
-    pub(super) fn of(_meta: &Metadata) -> Result<FileId, ExecError> {
-        Err(ExecError::KeyStore(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "no file identity here",
-        )))
+    /// A file that cannot be asked, and a file system that names no file.
+    pub(super) fn at(path: &Path) -> io::Result<(FileId, Stamp)> {
+        let mut file = fs::FileId::at(path)?;
+        loop {
+            let meta = std::fs::metadata(path)?;
+            let now = fs::FileId::at(path)?;
+            if now != file {
+                file = now;
+                continue;
+            }
+            // A file system with no birth time leaves the identity to decide alone.
+            let born = match meta.created() {
+                Ok(at) => Some(at),
+                Err(missing) if missing.kind() == io::ErrorKind::Unsupported => None,
+                Err(error) => return Err(error),
+            };
+            return Ok((FileId { file, born }, Stamp::of(&meta)?));
+        }
     }
 }
 
@@ -156,9 +149,25 @@ fn report_refused(faults: &Faults, database: &Path, refusals: Vec<String>) {
 pub(crate) struct Shelves {
     /// Every shelf, keyed by the store's path.
     shelves: Arc<Mutex<Vec<Shelf>>>,
+    /// Who opens a new connection.
+    asker: Asker,
 }
 
 impl Shelves {
+    /// The shelves of a running host, whose opens never wait long: a refused reload is tried again
+    /// (larry#1085), and a drain waits for the runs that open the store (ADR 0269).
+    pub(crate) fn of_host() -> Self {
+        Self {
+            shelves: Arc::default(),
+            asker: Asker::Host,
+        }
+    }
+
+    /// Who opens a new connection.
+    pub(super) const fn asker(&self) -> Asker {
+        self.asker
+    }
+
     /// A connection to `database`, which is `file`: an idle one from its shelf, else the one
     /// `open` makes, shelved while there is room. Every idle connection a dropped ledger left
     /// in a transaction is rolled back first with `roll_back`, since its write lock would keep out every other
@@ -286,7 +295,7 @@ impl Shelves {
     }
 
     /// The connections `database`'s shelf holds.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn shelved(&self, database: &Path) -> usize {
         match self
             .shelves
@@ -300,7 +309,7 @@ impl Shelves {
     }
 
     /// The stores that keep a shelf.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn stores(&self) -> usize {
         self.shelves.lock().len()
     }

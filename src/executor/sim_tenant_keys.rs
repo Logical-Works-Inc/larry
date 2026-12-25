@@ -414,7 +414,7 @@ fn sim_a_repository_outside_the_tenants_roots_is_refused() -> TestResult {
     for name in ["a/inner", "ab", "b"] {
         std::fs::create_dir_all(base.join(name))?;
     }
-    std::os::unix::fs::symlink(base.join("ab"), base.join("a/escape"))?;
+    crate::os_names::symlink(base.join("ab"), base.join("a/escape"))?;
     let ledger = Ledger::open(&state)?;
     ledger.set_tenant_repo_root("first", &base.join("a"))?;
     ledger.set_tenant_repo_root("second", &base.join("b"))?;

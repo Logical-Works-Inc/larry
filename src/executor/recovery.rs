@@ -24,6 +24,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use lgwks_std::fs::FileId;
+
 use crate::contracts::authority::Scope;
 use crate::contracts::binding::{BindingError, ResolvedEffect};
 use crate::contracts::effect::{EffectIntent, EffectOutcome};
@@ -134,22 +136,14 @@ impl RunLock {
     }
 }
 
-/// Whether `path` still names the file `file` holds open: same device, same inode.
-#[cfg(unix)]
+/// Whether `path` still names the file `file` holds open.
 fn still_named(file: &std::fs::File, path: &Path) -> std::io::Result<bool> {
-    use std::os::unix::fs::MetadataExt as _;
-    let open = file.metadata()?;
-    match std::fs::metadata(path) {
-        Ok(named) => Ok((named.dev(), named.ino()) == (open.dev(), open.ino())),
+    let open = FileId::of(file)?;
+    match FileId::at(path) {
+        Ok(named) => Ok(named == open),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
-}
-
-/// No device and inode here to compare, so no lock is taken for held (larry#962).
-#[cfg(not(unix))]
-fn still_named(_file: &std::fs::File, _path: &Path) -> std::io::Result<bool> {
-    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
 /// What a look at another run's lock found.

@@ -474,6 +474,7 @@ fn sim_a_refused_save_leaves_one_notice() -> Outcome {
 
 /// A database that will not open is named once; refused settings add nothing,
 /// because the welcome box already says why.
+#[cfg(unix)]
 #[test]
 fn sim_a_database_that_will_not_open_is_named() -> Outcome {
     let state = sim_tree::scratch("tui-sessions-damaged")?;

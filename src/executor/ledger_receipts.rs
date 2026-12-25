@@ -371,6 +371,6 @@ impl Ledger {
 
 /// Seeded simulations of the seed at rest: the upgrade, a start that dies inside
 /// it, and rows that were changed or moved.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "sim_receipt_seed.rs"]
 mod sim;

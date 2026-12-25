@@ -631,7 +631,7 @@ fn a_thousand_requests_are_each_one_served_line_and_the_metrics_count_them() -> 
         latencies.push(started.elapsed());
         assert_eq!(status, 200, "request {round}");
     }
-    let (_, resident) = ps::sample(&serving.pid().to_string()).ok_or("no sample of the host")?;
+    let resident = ps::resident(&serving.pid().to_string())?.ok_or("no sample of the host")?;
     let wanted = served("acme", "/whoami");
     for (index, line) in read_events(&mut serving, REQUESTS)?.iter().enumerate() {
         assert_eq!(line, &wanted, "line {index}");

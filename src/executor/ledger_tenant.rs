@@ -198,6 +198,6 @@ fn named_selection(read: &impl Fn(&str) -> Option<String>) -> Result<Option<Tena
 }
 
 /// Seeded adversarial simulations of the tenant store: ids, keys and rotation.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "sim_tenant_keys.rs"]
 mod sim;

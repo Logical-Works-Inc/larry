@@ -2,11 +2,9 @@
 //! journal file seals them, so a crash between the rows and the rename restores,
 //! rows that are gone or changed are refused, and a clone writes only its own.
 
-#[cfg(unix)]
 use std::path::Path;
 
 use super::file::bounded;
-#[cfg(unix)]
 use super::file::{over, rows_of, whole_beside};
 use super::*;
 
@@ -40,7 +38,6 @@ fn completed(runtime: &TestRuntime, seed: u64, indices: std::ops::RangeInclusive
 /// A retired run answers its owner from the store and nobody else, an unknown
 /// run answers nothing, and a restart changes neither. The database is readable
 /// by its owner alone.
-#[cfg(unix)]
 #[test]
 fn sim_a_retired_status_answers_its_owner_only() -> Sim {
     for seed in 0..4_u64 {
@@ -70,6 +67,8 @@ fn sim_a_retired_status_answers_its_owner_only() -> Sim {
             let mode = std::fs::metadata(rows_of(&path))?.permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "seed {seed}");
         }
+        #[cfg(windows)]
+        drop(lgwks_std::fs::private::open_file(rows_of(&path))?);
     }
     Ok(())
 }
@@ -77,7 +76,6 @@ fn sim_a_retired_status_answers_its_owner_only() -> Sim {
 /// A process killed after a batch commits and before the file is renamed leaves
 /// the old file and the extra rows. The restore drops the rows, keeps every
 /// earlier answer, still holds the runs and retires them again.
-#[cfg(unix)]
 #[test]
 fn sim_a_crash_between_the_rows_and_the_rename_restores() -> Sim {
     for seed in 0..4_u64 {
@@ -115,7 +113,6 @@ fn sim_a_crash_between_the_rows_and_the_rename_restores() -> Sim {
 
 /// Rows the file sealed that are missing, removed or changed are refused typed:
 /// a replay is never admitted for want of its answer.
-#[cfg(unix)]
 #[test]
 fn sim_missing_or_altered_retired_rows_are_refused() -> Sim {
     // `None` takes the database away.

@@ -402,7 +402,7 @@ fn sim_a_vanished_mark_is_skipped_not_refused() -> TestResult {
     let file = keys.join("journal.key");
     let gone = PathBuf::from("/larry-key-marks-a-state-directory-long-gone");
     let vanished = keys.join(mark_name(&file, &gone)?);
-    std::os::unix::fs::symlink("/larry-key-marks-never-a-file", &vanished)?;
+    crate::os_names::symlink("/larry-key-marks-never-a-file", &vanished)?;
     let live = sim_tree::scratch("key-marks-vanished-live")?;
     super::super::prepare(&settings_over(&live, &file)?)?;
     assert!(
@@ -415,6 +415,7 @@ fn sim_a_vanished_mark_is_skipped_not_refused() -> TestResult {
 /// A key directory the start cannot clean fails the start instead of silently
 /// growing forever: housekeeping that cannot be verified is an error, never a
 /// skipped step (larry#913).
+#[cfg(unix)]
 #[test]
 fn sim_an_unwritable_key_directory_fails_the_start() -> TestResult {
     use std::os::unix::fs::PermissionsExt as _;

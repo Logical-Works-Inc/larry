@@ -22,15 +22,21 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
+#[cfg(unix)]
 use std::process::Output;
 
 use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_std::json::{self, Value, json};
 use route_journey::json_at::At;
 use route_journey::larry_cli::stderr_of;
-use route_journey::mock_model::{Config, Fault, run};
-use route_journey::origin::{TempDir, commit_all, fixture};
+#[cfg(unix)]
+use route_journey::mock_model::Fault;
+use route_journey::mock_model::{Config, run};
+#[cfg(unix)]
+use route_journey::origin::commit_all;
+use route_journey::origin::{TempDir, fixture};
 use route_journey::route_key::key_env;
+#[cfg(unix)]
 use route_journey::sealed_report::{flag_of, report_of};
 use route_journey::{TestResult, host_of, larry_route};
 use route_tenant::Tenant;
@@ -39,6 +45,7 @@ use route_tenant::Tenant;
 /// authored record names the route id, its own model, its own gateway's host and
 /// its own residency; each gateway saw only its own tenant's model and key; no
 /// report carries a key or the name of a key variable.
+#[cfg(unix)]
 #[test]
 fn two_tenants_at_once_each_receipt_names_its_own_route_and_host() -> TestResult {
     let (state_a, origin_a) = fixture()?;
@@ -84,6 +91,7 @@ fn two_tenants_at_once_each_receipt_names_its_own_route_and_host() -> TestResult
 /// A task naming a route the tenant does not have is refused before any byte
 /// leaves the host, with the id named, even though the tenant has a default: a
 /// typo never falls through to it.
+#[cfg(unix)]
 #[test]
 fn an_unknown_route_is_refused_and_the_mock_counts_zero_requests() -> TestResult {
     let (state, origin) = fixture()?;
@@ -106,6 +114,7 @@ fn an_unknown_route_is_refused_and_the_mock_counts_zero_requests() -> TestResult
 /// refused naming `larry route add` and sends nothing, while a task with no
 /// brief never reaches a model and runs. Bug caught: a compiled-in default
 /// gateway that quietly takes the prompt.
+#[cfg(unix)]
 #[test]
 fn no_route_refuses_a_brief_task_and_runs_a_task_without_one() -> TestResult {
     let (state, origin) = fixture()?;
@@ -248,6 +257,7 @@ fn route_add_list_remove_round_trips_and_no_key_bytes_appear() -> TestResult {
 /// same document is sent again as a fresh process after a restart. The retry
 /// answers with the bytes the first run sealed, naming the first route, and the
 /// gateway serves nothing more.
+#[cfg(unix)]
 #[test]
 fn a_keyed_retry_after_restart_seals_the_same_route() -> TestResult {
     let (state, origin) = fixture()?;
@@ -273,6 +283,7 @@ fn a_keyed_retry_after_restart_seals_the_same_route() -> TestResult {
 /// gains a commit holding decoy route files that point at a dead address, and the
 /// task, run from an empty state directory with an empty environment, still goes
 /// to the tenant's stored route.
+#[cfg(unix)]
 #[test]
 fn a_route_runs_from_a_clean_directory() -> TestResult {
     let (state, origin) = fixture()?;
@@ -295,6 +306,7 @@ fn a_route_runs_from_a_clean_directory() -> TestResult {
 
 /// A route names a key variable the child does not have: the task is refused
 /// naming the variable (never a value) and sends nothing.
+#[cfg(unix)]
 #[test]
 fn a_route_whose_key_variable_is_unset_is_refused_naming_it() -> TestResult {
     let (state, origin) = fixture()?;
@@ -328,6 +340,7 @@ fn a_route_whose_key_variable_is_unset_is_refused_naming_it() -> TestResult {
 /// child's environment: the gateway counts zero requests and sees no
 /// `Authorization` header. Bug caught: a stored `--key-env GH_TOKEN` whose value
 /// is sent as the bearer token to the tenant's chosen host (CWE-200).
+#[cfg(unix)]
 #[test]
 fn a_stored_route_cannot_name_a_variable_outside_its_namespace() -> TestResult {
     let (state, origin) = fixture()?;
@@ -483,6 +496,7 @@ fn add_rows(state: &Path, count: u32) -> Result<(), Box<dyn Error>> {
 /// remove, with no row printed; a briefed task is refused the same way and sends nothing;
 /// removing that route lists all 256 again. Bug caught: the listing silently dropping every
 /// row past the bound, the default among them (larry#518).
+#[cfg(unix)]
 #[test]
 fn a_store_past_the_route_bound_is_refused_naming_it() -> TestResult {
     let (state, origin) = fixture()?;
@@ -575,7 +589,7 @@ fn a_store_past_the_route_bound_is_changed_by_no_refused_command() -> TestResult
                 "{args:?}: the store changed"
             );
             assert!(
-                !state.path().join("executor.db-wal").exists(),
+                fs::metadata(state.path().join("executor.db-wal")).map_or(0, |log| log.len()) == 0,
                 "{args:?}: a write was left in the log"
             );
         }
@@ -586,6 +600,7 @@ fn a_store_past_the_route_bound_is_changed_by_no_refused_command() -> TestResult
 /// A briefed task over a fresh tenant whose gateway answers its first request
 /// with `fault`; the exec child also gets `extra`. Returns its output and how
 /// many requests the gateway served.
+#[cfg(unix)]
 fn under_fault(fault: Fault, extra: &[(&str, &OsStr)]) -> Result<(Output, u64), Box<dyn Error>> {
     let (state, origin) = fixture()?;
     let config = Config {
@@ -606,6 +621,7 @@ fn under_fault(fault: Fault, extra: &[(&str, &OsStr)]) -> Result<(Output, u64), 
 /// carries escape bytes prints none of them, a reply slower than
 /// `LARRY_MODEL_TIMEOUT_MS` times out and is not resent, and a reply padded the
 /// way OpenRouter pads it is read.
+#[cfg(unix)]
 #[test]
 fn a_route_keeps_the_model_settings_and_refuses_each_gateway_fault_once() -> TestResult {
     let (hostile, served) = under_fault(Fault::HostileRefusal { status: 401 }, &[])?;
@@ -647,6 +663,7 @@ fn a_route_keeps_the_model_settings_and_refuses_each_gateway_fault_once() -> Tes
 }
 
 /// One seeded run over the stored route `main`, and the gateway's trace hash.
+#[cfg(unix)]
 fn traced(state: &TempDir, origin: &TempDir, seed: u64) -> Result<String, Box<dyn Error>> {
     run(Config::seeded(seed), |mock| {
         let tenant = Tenant::standard(state, origin, mock);
@@ -658,6 +675,7 @@ fn traced(state: &TempDir, origin: &TempDir, seed: u64) -> Result<String, Box<dy
 
 /// Deterministic: the same seed over the same tenant gives the gateway the same
 /// requests and so one trace hash, and another seed gives another.
+#[cfg(unix)]
 #[test]
 fn the_same_seed_over_a_route_replays_one_trace() -> TestResult {
     let (state, origin) = fixture()?;

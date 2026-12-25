@@ -290,6 +290,6 @@ pub(crate) fn find(rows: &[(String, String)], target: &str) -> Result<String, Se
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "sim_sessions.rs"]
 mod tests;

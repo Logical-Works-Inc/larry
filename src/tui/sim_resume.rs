@@ -442,6 +442,14 @@ fn sim_a_refused_command_leaves_the_frame_and_its_row() -> Outcome {
         resume(&mut off, ""),
         ["sessions are off until the settings are fixed; see /status."]
     );
+    Ok(())
+}
+
+/// A database that will not open is named, and no session is resumed from it.
+#[cfg(unix)]
+#[test]
+fn sim_a_resume_over_a_database_that_will_not_open_names_it() -> Outcome {
+    let state = sim_tree::scratch("tui-resume-shut")?;
     let read = super::settings(&state)?;
     std::fs::remove_file(state.join("executor.db"))?;
     std::fs::create_dir_all(state.join("executor.db"))?;

@@ -24,16 +24,17 @@ fn route(id: &str, model: &str) -> Result<Route, RouteError> {
 
 /// A fresh ledger in its own directory, and the directory: empty when it is made and removed
 /// when its guard drops, so a reused process id never lands a test in a stale tree (larry#267).
-fn open() -> Result<(Ledger, crate::executor::sim_tree::Scratch), Box<dyn std::error::Error>> {
+fn open() -> Result<(crate::executor::sim_tree::Scratch, Ledger), Box<dyn std::error::Error>> {
     let directory = crate::executor::sim_tree::scratch("larry-routes")?;
-    Ok((Ledger::open(&directory)?, directory))
+    let ledger = Ledger::open(&directory)?;
+    Ok((directory, ledger))
 }
 
 /// Routes put, read back, defaulted, replaced and removed round trip; two
 /// tenants on one id never see each other's row; a row edited into damage is refused.
 #[test]
 fn route_store_round_trips_through_the_ledger() -> Result<(), Box<dyn std::error::Error>> {
-    let (ledger, directory) = open()?;
+    let (directory, ledger) = open()?;
     ledger.put_route("tenant-a", &route("alpha", "model-a1")?, true)?;
     ledger.put_route("tenant-a", &route("beta", "model-a2")?, false)?;
     ledger.put_route("tenant-b", &route("alpha", "model-b1")?, false)?;
@@ -128,6 +129,7 @@ fn route_store_round_trips_through_the_ledger() -> Result<(), Box<dyn std::error
         "tenant a still reads: the damage is tenant b's"
     );
     // A cleanup that fails is a test failure, never a dropped error.
+    drop(ledger);
     std::fs::remove_dir_all(&directory)?;
     Ok(())
 }
@@ -161,7 +163,7 @@ fn sim_a_store_past_the_bound_is_refused_and_never_cut() -> Result<(), Box<dyn s
     for seed in 0..4_u64 {
         let mut draws = lgwks_std::seeded::Seeded::from_seed(seed);
         for rows in [0_u32, 255, 256, 257, 10_000] {
-            let (ledger, _directory) = open()?;
+            let (_directory, ledger) = open()?;
             fill(&ledger, "tenant-a", rows)?;
             fill(&ledger, "tenant-b", 3)?;
             let mut chosen = None;
@@ -227,7 +229,7 @@ fn sim_a_store_past_the_bound_refuses_every_write_and_keeps_its_bytes()
             0 => 257,
             _ => 257 + u32::try_from(draws.below(300)?)?,
         };
-        let (ledger, directory) = open()?;
+        let (directory, ledger) = open()?;
         fill(&ledger, "tenant-a", rows)?;
         fill(&ledger, "tenant-b", 256)?;
         let held = format!("r{:05}", draws.below(u64::from(rows))?);
@@ -278,7 +280,7 @@ fn sim_a_store_past_the_bound_refuses_every_write_and_keeps_its_bytes()
 #[test]
 fn a_refused_price_or_remove_leaves_the_store_as_it_was() -> Result<(), Box<dyn std::error::Error>>
 {
-    let (ledger, directory) = open()?;
+    let (directory, ledger) = open()?;
     ledger.put_route("tenant-a", &route("alpha", "model-a")?, true)?;
     ledger.put_route("tenant-a", &route("beta", "model-a")?, false)?;
     ledger.conn.execute(
@@ -314,7 +316,7 @@ fn a_refused_price_or_remove_leaves_the_store_as_it_was() -> Result<(), Box<dyn 
 /// negative is damaged with the rate named (larry#204, part of #533).
 #[test]
 fn route_prices_round_trip_bump_and_refuse_damage() -> Result<(), Box<dyn std::error::Error>> {
-    let (ledger, directory) = open()?;
+    let (directory, ledger) = open()?;
     ledger.put_route("tenant-a", &route("alpha", "model-a1")?, true)?;
     let stored = ledger.routes("tenant-a")?;
     let first = stored.lookup(Some("alpha")).ok_or("stored route")?;
@@ -371,6 +373,7 @@ fn route_prices_round_trip_bump_and_refuse_damage() -> Result<(), Box<dyn std::e
         ),
         "a rate past the bound is damaged, not read"
     );
+    drop(ledger);
     std::fs::remove_dir_all(&directory)?;
     Ok(())
 }

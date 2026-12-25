@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-/// A file by its device and inode, so every name of it is one file.
-pub(super) type FileId = (u64, u64);
+/// A file by its volume and its number there, so every name of it is one file.
+pub(super) type FileId = (u64, u128);
 
 /// How long after a close a lock may still be a child's copy. An exec follows its fork in
 /// milliseconds; past this the refusal stands.
@@ -143,7 +143,7 @@ mod tests {
             let mut claims = Claims::default();
             // What each file's handles did: how many are open, and when one last closed.
             let mut said: Vec<(FileId, usize, Option<u64>)> =
-                (0_u64..4).map(|inode| ((seed, inode), 0, None)).collect();
+                (0_u128..4).map(|inode| ((seed, inode), 0, None)).collect();
             let mut at = 0_u64;
             for step in 0..256 {
                 at = at.saturating_add(draw.below(window.checked_div(3).ok_or("a window")?)?);

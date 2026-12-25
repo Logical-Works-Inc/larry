@@ -278,7 +278,7 @@ impl Backing {
     }
 
     /// Whether opening took back an append a killed writer never finished.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(super) fn torn_tail_repaired(&self) -> bool {
         self.store.torn_tail_repaired()
     }
@@ -288,7 +288,7 @@ impl Backing {
 #[path = "../../../tests/support/temp_dir.rs"]
 mod temp_dir;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use crate::contracts::command::{Command, CommandContent, CommandKind};
     use crate::contracts::ids::{CommandId, TenantId};

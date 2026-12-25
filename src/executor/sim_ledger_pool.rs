@@ -18,6 +18,7 @@ use crate::executor::sim_tree::scratch;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 /// Rounds of removing and making the store again, so a reused inode number is drawn.
+#[cfg(unix)]
 const ROUNDS: i64 = 16;
 
 /// Threads that open and drop the store at once.
@@ -72,6 +73,7 @@ fn sim_ledger_pool_a_store_reuses_its_connection() -> TestResult {
 /// A store removed and made again at its path, for many rounds so an inode number comes
 /// back, is served by a connection on the new file: the old file's table is gone and a write
 /// lands in the file on disk.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_a_replaced_store_is_never_served_by_the_old_connection() -> TestResult {
     let state = scratch("pool-replaced")?;

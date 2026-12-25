@@ -250,7 +250,9 @@ fn cut_at(stop: usize) -> Result<Cut, SimError> {
         if at == stop {
             copy_tree(&root, &kept)?;
             for name in ["executor.db", "executor.db-wal"] {
-                match std::fs::copy(live.join(name), state.join(name)) {
+                match std::fs::read(live.join(name))
+                    .and_then(|held| crate::private::put(&state.join(name), &held))
+                {
                     Err(cause) if cause.kind() != io::ErrorKind::NotFound => return Err(cause),
                     _ => {}
                 }

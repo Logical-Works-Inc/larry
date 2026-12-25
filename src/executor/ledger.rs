@@ -2,7 +2,6 @@
 //! receipt keys' public halves and the tenant's model routes, in
 //! `<state>/executor.db` (larry#85, larry#86, larry#201, larry#501).
 
-use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +12,7 @@ use lgwks_std::process::{ProcessIdentity, reap_orphaned_group};
 use super::ExecError;
 use super::run::await_gone;
 use crate::faults::Faults;
+use crate::private;
 
 /// Schema of the live-group table, version 1. `IF NOT EXISTS` because two executors
 /// starting at once on one state directory both read `user_version` 0 and both run the
@@ -30,11 +30,6 @@ const KEY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS receipt_key(id INTEGER PRIM
 const TENANT_KEY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS tenant_keys(tenant TEXT PRIMARY KEY, \
     digest TEXT NOT NULL CHECK (length(digest) = 64));";
 
-/// Owner-only mode for the store and its write-ahead files: they hold every
-/// tenant's reports and transcripts.
-#[cfg(unix)]
-const OWNER_ONLY: u32 = 0o600;
-
 /// The store's file names under the state directory, the database first.
 const STORE_FILES: [&str; 3] = ["executor.db", "executor.db-wal", "executor.db-shm"];
 
@@ -46,90 +41,16 @@ const STORE_FILES: [&str; 3] = ["executor.db", "executor.db-wal", "executor.db-s
 /// # Errors
 ///
 /// The error of the level that could not be made, read or narrowed. A level another user
-/// owns and left open is refused here, because its mode cannot be changed.
+/// owns and left open is refused here, because its mode cannot be changed, and on Windows so is
+/// one that is not shown to be the user's alone.
 pub(crate) fn private_tree(state: &Path, names: &[&str]) -> io::Result<PathBuf> {
     let mut path = state.to_path_buf();
-    owner_only(&path)?;
+    private::directory(&path)?;
     for name in names {
         path.push(name);
-        owner_only(&path)?;
+        private::directory(&path)?;
     }
     Ok(path)
-}
-
-/// Makes `path` and any missing parent with the owner-only mode, then takes the group and
-/// other bits off it when it already had them. An owner bit is never added.
-#[cfg(unix)]
-fn owner_only(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)?;
-    let mode = std::fs::metadata(path)?.permissions().mode() & 0o7777;
-    if mode & 0o077 == 0 {
-        return Ok(());
-    }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o7700))
-}
-
-/// A system with no owner-only mode keeps no state tree: every level is refused.
-#[cfg(not(unix))]
-fn owner_only(_path: &Path) -> io::Result<()> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "no owner-only directory mode here",
-    ))
-}
-
-/// What the file system says of the store's file, made empty and owner-only when it is not
-/// there. An existing file is never opened here: closing the descriptor would drop the locks
-/// this process's connections hold on it.
-#[cfg(unix)]
-fn store_meta(database: &Path) -> io::Result<Metadata> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    match std::fs::metadata(database) {
-        Err(missing) if missing.kind() == io::ErrorKind::NotFound => std::fs::File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(OWNER_ONLY)
-            .open(database)?
-            .metadata(),
-        read => read,
-    }
-}
-
-/// A system with no owner-only mode keeps no store.
-#[cfg(not(unix))]
-fn store_meta(_database: &Path) -> io::Result<Metadata> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
-}
-
-/// Takes `path` down to the owner-only mode when it is wider or narrower; a file that is not
-/// there is left so. An unchanged mode writes nothing, since a write moves the change time a
-/// lease is judged by.
-#[cfg(unix)]
-fn narrowed(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let done = match std::fs::metadata(path) {
-        Ok(meta) if meta.permissions().mode() & 0o7777 == OWNER_ONLY => Ok(()),
-        Ok(_) => std::fs::set_permissions(path, std::fs::Permissions::from_mode(OWNER_ONLY)),
-        Err(cause) => Err(cause),
-    };
-    match done {
-        Err(gone) if gone.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
-    }
-}
-
-/// A system with no owner-only mode narrows no store file.
-#[cfg(not(unix))]
-fn narrowed(_path: &Path) -> io::Result<()> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
 /// `conn`, once its file, now at `stamp`, is the one its log was written over. It is asked
@@ -164,7 +85,8 @@ impl Ledger {
     /// The store holds tenant records, so it is created owner-only before SQLite
     /// opens it (SQLite gives the write-ahead files the database's mode), and a
     /// store left wider by an earlier release is narrowed on every open, as is
-    /// the state directory itself (larry#782).
+    /// the state directory itself (larry#782). Windows narrows neither and refuses both
+    /// (ADR 0274).
     ///
     /// # Errors
     ///
@@ -248,7 +170,7 @@ impl Ledger {
         )
         .map_err(ExecError::Ledger)?;
         for name in STORE_FILES {
-            narrowed(&state_dir.join(name)).map_err(ExecError::KeyStore)?;
+            private::narrowed(&state_dir.join(name)).map_err(ExecError::KeyStore)?;
         }
         let ledger = Ledger { conn };
         let tenant = ledger.dir_tenant(state_dir)?;
@@ -265,10 +187,10 @@ impl Ledger {
         let database = state_dir.join("executor.db");
         let hold = restore::hold_store(state_dir)?;
         loop {
-            let meta = store_meta(&database).map_err(ExecError::KeyStore)?;
-            let file = pool::FileId::of(&meta)?;
-            let stamp = epochs::Stamp::of(&meta).map_err(ExecError::KeyStore)?;
-            let fresh = || epochs::open(&database);
+            private::file(&database).map_err(ExecError::KeyStore)?;
+            let (file, stamp) = pool::FileId::at(&database).map_err(ExecError::KeyStore)?;
+            let asker = shelves.map_or_else(epochs::Asker::default, |(shelves, _)| shelves.asker());
+            let fresh = || epochs::open(&database, asker);
             let leased = match shelves {
                 Some((shelves, faults)) => {
                     shelves.lease(&database, file, faults, fresh, |connection| {
@@ -281,9 +203,10 @@ impl Ledger {
                 .and_then(|conn| judged(conn, stamp))
                 .and_then(|mut conn| conn.trim().map(|()| conn));
             if matches!(judged, Err(ExecError::StoreOverwritten { .. })) {
-                let now = store_meta(&database).map_err(ExecError::KeyStore)?;
-                if pool::FileId::of(&now)? != file {
-                    // A file renamed over the store since `meta` was read is a new store.
+                private::file(&database).map_err(ExecError::KeyStore)?;
+                let (now, _) = pool::FileId::at(&database).map_err(ExecError::KeyStore)?;
+                if now != file {
+                    // A file renamed over the store since `file` was read is a new store.
                     continue;
                 }
             }
@@ -355,7 +278,7 @@ impl Ledger {
     }
 
     /// Records a group that a task of `tenant` has started.
-    #[cfg(unix)]
+    #[cfg(any(unix, test))]
     pub(crate) fn insert(
         &self,
         tenant: &str,
@@ -372,7 +295,7 @@ impl Ledger {
     }
 
     /// Removes a group that has settled.
-    #[cfg(unix)]
+    #[cfg(any(unix, test))]
     pub(crate) fn remove(&self, identity: &ProcessIdentity) -> Result<(), ExecError> {
         self.forget(i64::from(identity.pid()), identity.started())
     }
@@ -573,12 +496,12 @@ pub(crate) use pool::Shelves;
 
 /// Seeded adversarial simulations of the report rows a keyed retry answers from
 /// (larry#182 defect 3).
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "sim_ledger.rs"]
 mod sim;
 
 /// Ledger tests: a dead leader and a damaged row are both settled.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use crate::contracts::authority::Scope;
     use lgwks_deps::storefront::rusqlite;
@@ -600,6 +523,8 @@ mod tests {
     /// (the proc form is Linux-only and is refused elsewhere as unsupported).
     const PLATFORM_START: &str = if cfg!(target_os = "linux") {
         "proc:x:1"
+    } else if cfg!(windows) {
+        "win:1"
     } else {
         "kinfo:1.000000"
     };
@@ -639,6 +564,7 @@ mod tests {
 
     /// A row whose task a live run still holds is another executor's command on this state
     /// directory: the start-up reap neither signals its group nor drops its row (larry#456).
+    #[cfg(unix)]
     #[test]
     fn a_held_task_group_is_never_reaped() -> Result<(), Box<dyn std::error::Error>> {
         use std::os::unix::process::CommandExt;
@@ -674,6 +600,7 @@ mod tests {
     /// A group that survives its reap keeps its row, so the next start tries again. The
     /// row's identity names a start the live group does not carry, so the reap reads it
     /// as reused and signals nothing; the group stays up and its row stays with it (larry#214).
+    #[cfg(unix)]
     #[test]
     fn a_surviving_group_keeps_its_row() -> Result<(), Box<dyn std::error::Error>> {
         use std::os::unix::process::CommandExt;

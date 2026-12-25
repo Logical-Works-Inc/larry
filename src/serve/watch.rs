@@ -10,7 +10,6 @@ use super::Keys;
 use crate::executor::{ExecError, Stamp, probe, stamps};
 
 /// How often a running host looks at its store.
-#[cfg(unix)]
 pub(super) const STORE_WATCH: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The running host's watch over its store (larry#1052).
@@ -66,6 +65,6 @@ impl<'a> StoreWatch<'a> {
 }
 
 /// Seeded looks at a store changed by its own commands and by copies.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "sim_watch.rs"]
 mod sim;

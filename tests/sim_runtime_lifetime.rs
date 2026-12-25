@@ -666,7 +666,6 @@ const JOURNAL_KEY: JournalKey = JournalKey::new([55; 32]);
 /// A journal file keeps its open work: the rewrite that retires the finished run
 /// beside it carries it over, a table full of open runs still refuses the next
 /// one, and a process gone at that full table restores every open run.
-#[cfg(unix)]
 #[test]
 fn sim_a_durable_journal_keeps_its_open_work() -> Sim {
     for seed in 0..4_u64 {

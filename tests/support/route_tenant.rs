@@ -13,16 +13,21 @@ use std::error::Error;
 use std::ffi::OsStr;
 use std::process::Output;
 
+#[cfg(unix)]
 use crate::larry_guard::Larry;
+#[cfg(unix)]
 use crate::route_journey::json_at::At;
+#[cfg(unix)]
 use crate::route_journey::larry_cli::stderr_of;
 use crate::route_journey::mock_model::Handle;
 use crate::route_journey::origin::TempDir;
 use crate::route_journey::route_key::key_env;
+#[cfg(unix)]
 use crate::route_journey::sealed_report::{denial_lines, flag_of, report_of};
-use crate::route_journey::{
-    NewRoute, TestResult, add_route, briefed_task, exec_with_key, host_of, start_with_key,
-};
+#[cfg(unix)]
+use crate::route_journey::start_with_key;
+use crate::route_journey::{NewRoute, TestResult, add_route, briefed_task, exec_with_key, host_of};
+#[cfg(unix)]
 use lgwks_std::json::{self, Value, json};
 
 /// One tenant: a state directory, an origin repository, a gateway and a key.
@@ -87,6 +92,7 @@ impl<'tenant> Tenant<'tenant> {
     }
 
     /// Runs `larry exec` on `task` with the tenant's key in the child's environment.
+    #[cfg(unix)]
     pub(crate) fn exec(&self, task: &str) -> Result<Output, Box<dyn Error>> {
         self.exec_with(task, &[])
     }
@@ -108,6 +114,7 @@ impl<'tenant> Tenant<'tenant> {
     }
 
     /// Starts `larry exec` on `task` with the extra variables `extra` as well, unwaited.
+    #[cfg(unix)]
     pub(crate) fn start(
         &self,
         task: &str,
@@ -133,6 +140,7 @@ impl<'tenant> Tenant<'tenant> {
     }
 
     /// What a report must say about the route this tenant's task ran under.
+    #[cfg(unix)]
     pub(crate) fn sealed_route(&self, id: &str) -> Value {
         json!({
             "id": id,
@@ -145,6 +153,7 @@ impl<'tenant> Tenant<'tenant> {
     }
 
     /// Asserts the gateway saw this tenant's model and key, and only those.
+    #[cfg(unix)]
     pub(crate) fn assert_gateway_saw_only_this_tenant(&self) -> TestResult {
         let bodies = self.mock.requests();
         assert!(!bodies.is_empty(), "the gateway served the briefed task");
@@ -168,6 +177,7 @@ impl<'tenant> Tenant<'tenant> {
 
     /// Asserts the exec `output` is an accepted report whose authored record
     /// names this tenant's route `id`, and that no key or key variable is in it.
+    #[cfg(unix)]
     pub(crate) fn assert_sealed_under(&self, output: &Output, id: &str) -> TestResult {
         let report = report_of(output)?;
         assert!(flag_of(&report, "accepted")?, "{}", stderr_of(output));

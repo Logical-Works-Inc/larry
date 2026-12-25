@@ -324,7 +324,7 @@ fn server_rss_kib(command: i32) -> TestResult<u64> {
         .args(["-p", &command.to_string(), "-o", "ppid="])
         .output()?;
     let pid = String::from_utf8(parent.stdout)?;
-    let (_, rss) = ps::sample(pid.trim()).ok_or("ps read no server")?;
+    let rss = ps::resident(pid.trim())?.ok_or("ps read no server")?;
     Ok(rss)
 }
 

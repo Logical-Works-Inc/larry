@@ -18,7 +18,6 @@ pub(crate) use crate::temp_dir;
 pub(crate) use temp_dir::TempDir;
 
 /// A state dir for the executor and a fresh origin repository, in that order.
-#[cfg(unix)]
 pub(crate) fn fixture() -> Result<(TempDir, TempDir), Box<dyn Error>> {
     let state = TempDir::new()?;
     let origin = TempDir::new()?;

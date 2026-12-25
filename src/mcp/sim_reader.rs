@@ -9,25 +9,19 @@
 
 use std::error::Error;
 use std::io::{self, Write};
-#[cfg(unix)]
 use std::io::{BufRead, Read};
 use std::sync::{Condvar, Mutex};
-#[cfg(unix)]
 use std::time::Duration;
 
-#[cfg(unix)]
 use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::json::{self, Value, json};
 
-#[cfg(unix)]
 use super::super::super::tools;
 use super::super::super::tools::Executor;
 use super::super::super::{modern, serve_with, wire};
-#[cfg(unix)]
 use super::super::MAX_HELD;
 use super::super::locked;
 use super::rng::Rng;
-#[cfg(unix)]
 use crate::executor::sim_tree;
 use crate::executor::{Settings, Task, Watch};
 use crate::faults::Faults;
@@ -36,16 +30,12 @@ use crate::faults::Faults;
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// Seeds the sweep runs, each twice.
-#[cfg(unix)]
 const SEEDS: u64 = 32;
 /// Requests of each half.
-#[cfg(unix)]
 const REQUESTS: usize = 100;
 /// The bound on a wait that only a broken server reaches; it decides no pass.
-#[cfg(unix)]
 const PATIENCE: Duration = Duration::from_secs(30);
 /// The acceptance command that marks a task which ends only on its cancel.
-#[cfg(unix)]
 const HOLDS: &str = "hold";
 
 /// Everything the server wrote, and a signal for each line.
@@ -59,7 +49,6 @@ struct Wire {
 
 impl Wire {
     /// Waits until `lines` whole lines were written.
-    #[cfg(unix)]
     fn await_lines(&self, lines: usize) -> io::Result<()> {
         let short =
             |bytes: &mut Vec<u8>| bytes.iter().filter(|&&byte| byte == b'\n').count() < lines;
@@ -93,7 +82,6 @@ impl Write for &Wire {
 }
 
 /// One frame the client sends, and the lines it waits for before sending it.
-#[cfg(unix)]
 struct Sent {
     /// The line, newline included.
     line: Vec<u8>,
@@ -102,7 +90,6 @@ struct Sent {
 }
 
 /// A client that holds each frame back until its lines are written.
-#[cfg(unix)]
 struct Client<'wire> {
     /// The frames still to send.
     frames: std::vec::IntoIter<Sent>,
@@ -112,7 +99,6 @@ struct Client<'wire> {
     wire: &'wire Wire,
 }
 
-#[cfg(unix)]
 impl Read for Client<'_> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let count = self.fill_buf()?.read(out)?;
@@ -121,7 +107,6 @@ impl Read for Client<'_> {
     }
 }
 
-#[cfg(unix)]
 impl BufRead for Client<'_> {
     fn fill_buf(&mut self) -> io::Result<&[u8]> {
         if self.current.is_empty()
@@ -140,7 +125,6 @@ impl BufRead for Client<'_> {
 }
 
 /// What one reply must be: its id and how it ended.
-#[cfg(unix)]
 #[derive(Debug, PartialEq, Eq)]
 struct Owed {
     /// The request id.
@@ -150,7 +134,6 @@ struct Owed {
 }
 
 /// The id and ending of one written line; `None` for a line with no id.
-#[cfg(unix)]
 fn read_line(line: &str) -> io::Result<Option<Owed>> {
     let frame: Value = json::from_str(line).map_err(io::Error::other)?;
     let Some(id) = frame.get("id").map(Value::to_string) else {
@@ -175,7 +158,6 @@ fn read_line(line: &str) -> io::Result<Option<Owed>> {
 }
 
 /// The reply a request under `id` is owed.
-#[cfg(unix)]
 fn owed(id: &str, ended: &str) -> Owed {
     Owed {
         id: Value::from(id).to_string(),
@@ -194,9 +176,8 @@ fn request(id: &str, method: &str, params: &Value) -> Vec<u8> {
 }
 
 /// One task call under `id` whose acceptance command is `command`.
-#[cfg(unix)]
 fn submit(id: &str, command: &str) -> Vec<u8> {
-    let arguments = json!({"goal":"g","repo":"/origin","files":["README"],"acceptance":[command]});
+    let arguments = json!({"goal":"g","repo":sim_tree::rooted("/tmp/origin"),"files":["README"],"acceptance":[command]});
     request(
         id,
         "tools/call",
@@ -205,7 +186,6 @@ fn submit(id: &str, command: &str) -> Vec<u8> {
 }
 
 /// The frames of one seed and the replies owed before end of input, in order.
-#[cfg(unix)]
 #[derive(Default)]
 struct Script {
     /// What the client sends.
@@ -214,16 +194,13 @@ struct Script {
     replies: Vec<Owed>,
 }
 
-#[cfg(unix)]
 impl Script {
     /// Sends `line` once `after` lines were written.
-    #[cfg(unix)]
     fn send(&mut self, line: Vec<u8>, after: usize) {
         self.frames.push(Sent { line, after });
     }
 
     /// Sends `line` once every earlier reply was written; it is owed one reply.
-    #[cfg(unix)]
     fn lockstep(&mut self, line: Vec<u8>, id: &str, ended: &str) {
         self.send(line, self.replies.len());
         self.replies.push(owed(id, ended));
@@ -231,7 +208,6 @@ impl Script {
 }
 
 /// The script of one seed.
-#[cfg(unix)]
 fn script(seed: u64) -> Script {
     let mut rng = Rng(seed);
     let mut script = Script::default();
@@ -279,7 +255,6 @@ fn script(seed: u64) -> Script {
 /// The run behind each task: a held one ends only on its cancel. A cancel that
 /// never reaches it ends the wait on the estate's clock, as a typed error the
 /// assertions refuse.
-#[cfg(unix)]
 fn run_task(task: &Task, clock: &Clock, watch: Watch<'_>) -> Value {
     if !task.acceptance().iter().flatten().any(|word| word == HOLDS) {
         return json!({"isError": false});
@@ -296,7 +271,6 @@ fn run_task(task: &Task, clock: &Clock, watch: Watch<'_>) -> Value {
 
 /// One seed's run: what was written before end of input, in order, and the held
 /// replies after it, sorted.
-#[cfg(unix)]
 fn replay(seed: u64, executor: &Executor, clock: &Clock) -> io::Result<(Vec<String>, Vec<String>)> {
     let Script { frames, replies } = script(seed);
     let wire = Wire::default();
@@ -628,7 +602,6 @@ fn sim_every_stateless_frame_gets_the_reference_verdict_for_every_seed() -> Test
 /// A task held on a runner delays no `ping`, `tools/list` or second task, one
 /// hundred calls at once are held to the bound and refused past it, replies keep
 /// frame order, and one seed writes one trace.
-#[cfg(unix)]
 #[test]
 fn sim_a_long_task_delays_no_reply_and_replies_keep_frame_order() -> TestResult {
     let state = sim_tree::scratch("mcp-reader")?;
