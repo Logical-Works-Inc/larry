@@ -500,16 +500,13 @@ mod tests {
     use lgwks_std::json::json;
 
     use super::{Decision, EVENTS, Event, Handoff, Observer, Receipt, Relay, receipt_from};
-    #[cfg(unix)]
     use crate::executor::Settings;
-    #[cfg(unix)]
     use crate::faults::Fault;
 
     /// A secondary fault of the frame's session is a message in the frame; one the frame cannot
     /// take is not lost to it silently, the channel answers it was not taken and writes it to
     /// standard error (larry#515). Source: the TUI owns the terminal, so a stray write to it
     /// corrupts the screen (ADR 0169).
-    #[cfg(unix)]
     #[test]
     fn a_secondary_fault_reaches_the_frame_as_a_message() -> Result<(), Box<dyn std::error::Error>>
     {

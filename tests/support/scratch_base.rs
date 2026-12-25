@@ -24,6 +24,16 @@ pub(crate) fn shared_base() -> io::Result<PathBuf> {
     Ok(PathBuf::from("/var/tmp"))
 }
 
+/// Makes the scratch directory `path`, whose name must be free. On Windows it is the user's alone,
+/// as a state directory must be (larry#1068): what a temp dir hands down names more accounts.
+pub(crate) fn create_scratch(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    let made = lgwks_std::fs::private::create_dir(path).map_err(io::Error::from);
+    #[cfg(not(windows))]
+    let made = fs::create_dir(path);
+    made
+}
+
 /// The directory a scratch is made in: the configured temp dir, unless a scratch there would not
 /// stand alone. Two places are left for [`shared_base`]: on Linux a plain directory, which the
 /// confinement lists (larry#577), and anywhere inside a git checkout, which every git call in a

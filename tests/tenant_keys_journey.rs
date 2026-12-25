@@ -8,28 +8,36 @@ use crate::journal_key;
 use crate::larry_cli;
 use crate::larry_guard;
 use crate::origin;
+#[cfg(unix)]
 use crate::sealed_report;
 
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+#[cfg(unix)]
+use larry_cli::spawn_larry_args;
+use larry_cli::stderr_of;
 use larry_cli::stdin_feed::feed_stdin;
-use larry_cli::{spawn_larry_args, stderr_of};
 use larry_guard::Larry;
+#[cfg(unix)]
 use lgwks_std::json::Value;
+#[cfg(unix)]
 use lgwks_std::seeded::Seeded;
-use origin::{TempDir, fixture};
+use origin::TempDir;
+#[cfg(unix)]
+use origin::fixture;
+#[cfg(unix)]
 use sealed_report::{denial_lines, flag_of, report_of};
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// A task document naming `repo`, `base` and the acceptance commands as raw JSON.
+#[cfg(unix)]
 fn task_json(repo: &Path, base: &str, acceptance: &str) -> String {
     format!(
         r#"{{"repo":"{}","base":"{}","acceptance":{}}}"#,
@@ -40,11 +48,13 @@ fn task_json(repo: &Path, base: &str, acceptance: &str) -> String {
 }
 
 /// Runs `larry exec` with `env` set, pipes `task` in and closes stdin.
+#[cfg(unix)]
 fn spawn_exec(env: &[(&str, &OsStr)], task: &str) -> Result<Larry, Box<dyn Error>> {
     spawn_larry_args(&["exec"], env, task.as_bytes())
 }
 
 /// Runs `larry exec` to its end with `task` on stdin and returns its output.
+#[cfg(unix)]
 fn run_exec(state: &Path, task: &str, timeout_ms: Option<u64>) -> Result<Output, Box<dyn Error>> {
     let timeout = timeout_ms.map(|ms| ms.to_string());
     let mut env: Vec<(&str, &OsStr)> = Vec::new();
@@ -56,6 +66,7 @@ fn run_exec(state: &Path, task: &str, timeout_ms: Option<u64>) -> Result<Output,
 }
 
 /// The member `key` of `value` as text.
+#[cfg(unix)]
 fn text_of<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
     value
         .get(key)
@@ -112,7 +123,7 @@ fn run_where(
 ) -> Result<Output, Box<dyn Error>> {
     use std::process::{Command, Stdio};
 
-    let tenant = OsStr::from_bytes(tenant.as_bytes()).to_owned();
+    let tenant = OsStr::new(tenant).to_owned();
     // One directory under any spelling takes the one key file beside its
     // canonical path. A path that is not there yet (a refusal must create
     // nothing) keys beside the path as named.
@@ -145,16 +156,19 @@ fn run_where(
 }
 
 /// Runs `larry exec` in `state` as tenant `tenant`.
+#[cfg(unix)]
 fn exec_as(state: &Path, tenant: &str, task: &str) -> Result<Output, Box<dyn Error>> {
     run_as(&["exec"], state, tenant, task.as_bytes())
 }
 
 /// Runs `larry verify` in `state` as tenant `tenant`.
+#[cfg(unix)]
 fn verify_as(state: &Path, tenant: &str, report: &[u8]) -> Result<Output, Box<dyn Error>> {
     run_as(&["verify"], state, tenant, report)
 }
 
 /// The receipt's key id member as a number.
+#[cfg(unix)]
 fn key_id_of(report: &Value) -> Result<u64, Box<dyn Error>> {
     report
         .get("receipt")
@@ -165,6 +179,7 @@ fn key_id_of(report: &Value) -> Result<u64, Box<dyn Error>> {
 
 /// Provisions `tenant`'s policy and repository root in `state`: named tenants
 /// start with no rows, so a journey names what its tenants may run.
+#[cfg(unix)]
 fn provision_as(state: &Path, tenant: &str, root: &Path) -> TestResult {
     lgwks_larry::executor::provision_tenant(
         |name| match name {
@@ -179,6 +194,7 @@ fn provision_as(state: &Path, tenant: &str, root: &Path) -> TestResult {
 }
 
 /// Two tenants on one state directory each verify only their own receipts.
+#[cfg(unix)]
 #[test]
 fn sim_two_tenants_on_one_state_directory_verify_only_their_own() -> TestResult {
     let (state, origin) = fixture()?;
@@ -218,6 +234,7 @@ fn sim_two_tenants_on_one_state_directory_verify_only_their_own() -> TestResult 
 }
 
 /// A rotated key verifies old receipts by key id and seals new ones under the new id.
+#[cfg(unix)]
 #[test]
 fn a_rotated_key_verifies_old_receipts_by_key_id_and_seals_new_ones_under_the_new_id() -> TestResult
 {
@@ -248,6 +265,7 @@ fn a_rotated_key_verifies_old_receipts_by_key_id_and_seals_new_ones_under_the_ne
 
 /// A denied tenant seals its refusal and another tenant still runs: policy is
 /// per tenant even when the ledger is shared.
+#[cfg(unix)]
 #[test]
 fn a_denied_tenant_seals_its_refusal_and_another_still_runs() -> TestResult {
     let (state, origin) = fixture()?;
@@ -275,6 +293,7 @@ fn a_denied_tenant_seals_its_refusal_and_another_still_runs() -> TestResult {
 }
 /// Moving the state directory keeps every tenant id: the same keyed task maps to
 /// the same run id after the move.
+#[cfg(unix)]
 #[test]
 fn moving_the_state_directory_keeps_every_tenant_id() -> TestResult {
     let (state, origin) = fixture()?;
@@ -311,6 +330,7 @@ fn moving_the_state_directory_keeps_every_tenant_id() -> TestResult {
 
 /// The reserved UUIDs of RFC 9562 sections 5.9 and 5.10 as a person types
 /// them, the max one in both cases the parser reads, and what each refusal says.
+#[cfg(unix)]
 const RESERVED: [(&str, &str); 3] = [
     ("00000000-0000-0000-0000-000000000000", "the nil UUID"),
     ("ffffffff-ffff-ffff-ffff-ffffffffffff", "the max UUID"),
@@ -342,6 +362,7 @@ fn files_under(directory: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, Box<dyn E
 /// tenant refuses one with one typed line, on an empty state directory it
 /// creates nothing, and on a directory two seeded tenants already use it
 /// changes no byte and both still run.
+#[cfg(unix)]
 #[test]
 fn a_nil_tenant_is_refused_at_every_door() -> TestResult {
     let (state, origin) = fixture()?;
@@ -436,6 +457,7 @@ fn an_empty_state_directory_is_never_given_a_store_or_a_secret() -> TestResult {
 /// Runs `larry exec` in `state` as `tenant` under the operator's confinement
 /// opt-out, so a command can mark a file outside its tree and a refused run is
 /// seen to have run nothing.
+#[cfg(unix)]
 fn exec_open_as(state: &Path, tenant: &str, task: &str) -> Result<Output, Box<dyn Error>> {
     let env = [
         ("LARRY_STATE_DIR", state.as_os_str()),
@@ -447,6 +469,7 @@ fn exec_open_as(state: &Path, tenant: &str, task: &str) -> Result<Output, Box<dy
 
 /// A task keyed `key` whose command appends `word` to `marks` and then prints `bytes`
 /// bytes, which its sealed report keeps.
+#[cfg(unix)]
 fn keyed_marking(repo: &Path, key: &str, marks: &Path, word: &str, bytes: u32) -> String {
     let script = format!(
         "echo {word} >> {}; head -c {bytes} /dev/zero",
@@ -462,6 +485,7 @@ fn keyed_marking(repo: &Path, key: &str, marks: &Path, word: &str, bytes: u32) -
 }
 
 /// Sets `tenant`'s limit `word` with `larry limits`.
+#[cfg(unix)]
 fn limits_as(state: &Path, tenant: &str, word: &str) -> TestResult {
     let output = run_as(&["limits", word], state, tenant, b"")?;
     assert_eq!(
@@ -477,6 +501,7 @@ fn limits_as(state: &Path, tenant: &str, word: &str) -> TestResult {
 /// record still answers a retry, another tenant on the same state directory runs, and a
 /// raised quota admits again (larry#781; the IETF idempotency-key draft lets a server
 /// bound how long and how much it keeps, CWE-770).
+#[cfg(unix)]
 #[test]
 fn a_tenant_at_its_report_quota_is_refused_and_the_others_run() -> TestResult {
     let (state, origin) = fixture()?;
@@ -522,6 +547,7 @@ fn a_tenant_at_its_report_quota_is_refused_and_the_others_run() -> TestResult {
 /// One directory through relative, absolute and symlink paths is one tenant:
 /// the same keyed task maps to the same run id, the same key verifies it, and
 /// a root provisioned through one spelling authorizes the other two (larry#211).
+#[cfg(unix)]
 #[test]
 fn one_dir_through_relative_absolute_and_symlink_paths_is_one_tenant() -> TestResult {
     let (_fstate, origin) = fixture()?;
@@ -529,7 +555,7 @@ fn one_dir_through_relative_absolute_and_symlink_paths_is_one_tenant() -> TestRe
     let state = parent.path().join("state");
     std::fs::create_dir_all(&state)?;
     let link = parent.path().join("link");
-    std::os::unix::fs::symlink(&state, &link)?;
+    crate::os_names::symlink(&state, &link)?;
     // The root is provisioned once, through the absolute spelling.
     lgwks_larry::executor::provision_tenant(
         |name| match name {

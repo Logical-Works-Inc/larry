@@ -16,6 +16,7 @@ use std::io::{self, Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 
 use super::home_of;
+use crate::private;
 use crate::runtime::error::RuntimeError;
 use crate::runtime::journal::{Journal, JournalKey};
 use lgwks_macros::Error;
@@ -81,6 +82,9 @@ pub enum KeyFault {
         /// The key file.
         path: PathBuf,
     },
+    /// The key file is not shown to be the user's alone, by the access list Windows keeps of it.
+    #[error("{0}")]
+    NotPrivate(#[source] io::Error),
     /// The file is longer than a key.
     #[error("{} does not hold 64 hex digits", path.display())]
     TooLong {
@@ -184,7 +188,7 @@ impl HostKey {
         let Some((mark, state)) = adopting else {
             return Ok(());
         };
-        match owner_only::new_file(mark) {
+        match private::new_key_file(mark) {
             Ok(mut file) => {
                 if let Some(text) = state.to_str() {
                     file.write_all(text.as_bytes())
@@ -413,10 +417,7 @@ fn stored(path: &Path) -> Result<Option<HostKey>, KeyFault> {
         Err(ReadFault::Missing(_)) => return Ok(None),
         Err(fault) => return Err(refused(fault)),
     };
-    let metadata = file.metadata().map_err(|cause| io_fault(path, cause))?;
-    if !owner_only::holds(&metadata) {
-        return Err(KeyFault::Exposed { path: named() });
-    }
+    owned(path, &file)?;
     let bytes = read_open(&file, MAX_KEY_FILE, || Ok(())).map_err(refused)?;
     let text = std::str::from_utf8(&bytes).map_err(|cause| KeyFault::NotText {
         path: path.to_path_buf(),
@@ -444,11 +445,11 @@ fn make(path: &Path) -> Result<(), KeyFault> {
         });
     };
     let fault = |cause: io::Error| io_fault(path, cause);
-    owner_only::directory(directory).map_err(fault)?;
+    private::key_tree(directory).map_err(fault)?;
     let drawn = lgwks_std::random::bytes::<32>().map_err(KeyFault::Random)?;
     let name = lgwks_std::random::bytes::<8>().map_err(KeyFault::Random)?;
     let part = directory.join(format!(".journal.key.{}", lgwks_std::hex::encode(name)));
-    let mut file = owner_only::new_file(&part).map_err(fault)?;
+    let mut file = private::new_key_file(&part).map_err(fault)?;
     let linked = file
         .write_all(lgwks_std::hex::encode(drawn).as_bytes())
         .and_then(|()| file.sync_all())
@@ -461,63 +462,27 @@ fn make(path: &Path) -> Result<(), KeyFault> {
     linked.and(removed).map_err(fault)
 }
 
-/// The owner-only modes the key file and its directory are made and read under.
+/// Refuses the key file `file`, open at `path`, when another user may read or write it.
 #[cfg(unix)]
-mod owner_only {
-    use std::fs::{DirBuilder, File, Metadata, OpenOptions};
-    use std::io;
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-    use std::path::Path;
+fn owned(path: &Path, file: &fs::File) -> Result<(), KeyFault> {
+    use std::os::unix::fs::PermissionsExt as _;
 
-    /// Makes `path` and any missing parent, each readable by its owner alone.
-    pub(super) fn directory(path: &Path) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(path)
+    let metadata = file.metadata().map_err(|cause| io_fault(path, cause))?;
+    if metadata.permissions().mode() & 0o077 == 0 {
+        return Ok(());
     }
-
-    /// A new file at `path` only its owner reads; an existing name is refused.
-    pub(super) fn new_file(path: &Path) -> io::Result<File> {
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-    }
-
-    /// Whether no other user may read or write the file.
-    pub(super) fn holds(metadata: &Metadata) -> bool {
-        metadata.permissions().mode() & 0o077 == 0
-    }
+    Err(KeyFault::Exposed {
+        path: path.to_path_buf(),
+    })
 }
 
-/// A system with no owner-only mode keeps no key: every step refuses.
-#[cfg(not(unix))]
-mod owner_only {
-    use std::fs::{File, Metadata};
-    use std::io;
-    use std::path::Path;
-
-    /// The refusal of a system that cannot keep a file from other users.
-    fn refused() -> io::Error {
-        io::Error::new(io::ErrorKind::Unsupported, "no owner-only file mode here")
-    }
-
-    /// Refused.
-    pub(super) fn directory(_path: &Path) -> io::Result<()> {
-        Err(refused())
-    }
-
-    /// Refused.
-    pub(super) fn new_file(_path: &Path) -> io::Result<File> {
-        Err(refused())
-    }
-
-    /// No file here can be shown to be its owner's alone.
-    pub(super) const fn holds(_metadata: &Metadata) -> bool {
-        false
-    }
+/// Refuses the key file `file`, open at `path`, unless it is shown to be the user's alone.
+#[cfg(windows)]
+fn owned(path: &Path, file: &fs::File) -> Result<(), KeyFault> {
+    private::check(path, file).map_err(KeyFault::NotPrivate)
 }
 
 /// Seeded simulations of the key marks a start leaves (larry#913).
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "sim_key_marks.rs"]
 mod sim;

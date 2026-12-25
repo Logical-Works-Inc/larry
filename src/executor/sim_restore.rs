@@ -15,9 +15,10 @@ use lgwks_std::seeded::Seeded;
 
 use super::super::epochs::{EPOCH_VERSION, Epoch, known, probe};
 use super::super::{Ledger, Shelves};
-use super::{RestoreError, restore_store};
+use super::{RestoreError, copy_new, restore_store};
 use crate::executor::ExecError;
 use crate::executor::sim_tree::scratch;
+use crate::private::put;
 use crate::sim_error::SimError;
 
 /// What every simulation returns.
@@ -68,10 +69,10 @@ fn restore(state: &Path, backup: &Path) -> Result<std::path::PathBuf, ExecError>
 /// The store and its log in `from`, as a `kill -9` leaves them, copied to a new `to`. The index
 /// is left out: SQLite makes it again from the log, as it does after a restart of the machine.
 fn image(from: &Path, to: &Path) -> Result<(), SimError> {
-    std::fs::create_dir_all(to)?;
+    crate::private::make_tree(to)?;
     for name in ["executor.db", "executor.db-wal"] {
         if from.join(name).exists() {
-            std::fs::copy(from.join(name), to.join(name))?;
+            copy_new(&from.join(name), &to.join(name))?;
         }
     }
     Ok(())
@@ -181,149 +182,12 @@ fn sim_ledger_pool_a_backup_copied_over_the_file_in_place_is_refused_until_it_is
 }
 
 /// The backup is copied over the store after its log files are removed, the careful way.
+#[cfg(unix)]
 #[test]
 fn sim_ledger_pool_a_backup_copied_over_a_store_cleared_of_its_logs_is_refused_until_it_is_restored()
 -> TestResult {
     // Story: the careful operator removes the -wal and -shm first, then copies, and the host serves on.
     copied_over(true)
-}
-
-/// What the opens after a copy did.
-#[derive(Debug, Default)]
-struct Tally {
-    /// Refused, whatever the cause.
-    refused: usize,
-    /// Refused as written over.
-    typed: usize,
-    /// Served.
-    read: usize,
-}
-
-impl Tally {
-    /// Counts `opened`, which reads the keys `held` or is refused.
-    fn sees(
-        &mut self,
-        story: &str,
-        held: &[(String, String)],
-        opened: Result<Ledger, ExecError>,
-    ) -> Result<(), SimError> {
-        match opened {
-            Ok(ledger) => {
-                assert_eq!(keys(&ledger)?, held, "{story}");
-                self.read = self.read.saturating_add(1);
-            }
-            // Pages of the old log over the copy can also read as damage: refused too.
-            other => {
-                self.refused = self.refused.saturating_add(1);
-                self.typed = self.typed.saturating_add(usize::from(overwritten(&other)));
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Seeded lives of one store on a shelf: keys issued, rotated and revoked, pages written,
-/// checkpoints of each kind, leases held across them, and the host killed and started again.
-/// No open of its own store is ever refused and every one reads the model's keys. Then a
-/// backup taken at a seeded moment is copied over the file, or renamed over it with the log
-/// left behind: every later open reads that backup's keys or is refused.
-#[test]
-fn sim_restore_no_life_of_a_store_is_refused_and_no_copy_over_it_serves_a_key_it_lacks()
--> TestResult {
-    let mut tally = Tally::default();
-    for seed in 0..64_u64 {
-        let mut rng = Seeded::from_seed(0x1052_0000 | seed);
-        let root = scratch("restore-lives")?;
-        let mut state = root.join("state-0");
-        let mut shelves = Shelves::default();
-        let mut model = std::collections::BTreeMap::new();
-        let mut backups = Vec::new();
-        for step in 0..40_usize {
-            let story = format!("seed {seed} step {step}");
-            let ledger = Ledger::open_shelved(&shelves, &state)
-                .map_err(|cause| format!("{story}: larry's own store was refused: {cause}"))?;
-            let tenant = format!("t{}", rng.index(5)?);
-            match rng.index(9)? {
-                0..=2 => {
-                    issue(&ledger, &tenant, step)?;
-                    model.insert(tenant, digest(step));
-                }
-                3 => {
-                    let held = model.remove(&tenant).is_some();
-                    assert_eq!(ledger.remove_tenant_key(&tenant)?, held, "{story}");
-                }
-                4 => fill(&ledger, step, rng.index(64 * PAGE)?)?,
-                5 => {
-                    let kind = ["PASSIVE", "FULL", "RESTART", "TRUNCATE"]
-                        .get(rng.index(4)?)
-                        .ok_or(SimError::Missing("a checkpoint"))?;
-                    let run = format!("PRAGMA wal_checkpoint({kind})");
-                    ledger.conn.query_row(&run, [], |_| Ok(()))?;
-                }
-                6 => {
-                    // A second lease, so more than one connection has seen the store.
-                    let beside = Ledger::open_shelved(&shelves, &state)?;
-                    fill(&beside, step, 10)?;
-                }
-                7 => {
-                    let killed = root.join(format!("state-{}", step.saturating_add(1)));
-                    image(&state, &killed)?;
-                    drop(ledger);
-                    shelves = Shelves::default();
-                    state = killed;
-                    continue;
-                }
-                _ => {
-                    let file = root.join(format!("backup-{step}.db"));
-                    ledger
-                        .conn
-                        .execute("VACUUM INTO ?1", [file.display().to_string()])?;
-                    // As a copy of a stopped host's file is; the other mode has its own test.
-                    Connection::open(&file)?
-                        .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
-                    backups.push((file, model.clone()));
-                }
-            }
-            let now: Vec<_> = model.clone().into_iter().collect();
-            assert_eq!(keys(&ledger)?, now, "{story}");
-        }
-        let Some((backup, held)) = backups.get(rng.index(backups.len().max(1))?).cloned() else {
-            continue;
-        };
-        let held: Vec<_> = held.into_iter().collect();
-        // Every lease of the running host has read the store, as a host's have.
-        keys(&Ledger::open_shelved(&shelves, &state)?)?;
-        let store = state.join("executor.db");
-        if rng.index(3)? == 0 {
-            std::fs::copy(&backup, root.join("next.db"))?;
-            std::fs::rename(root.join("next.db"), &store)?;
-        } else {
-            std::fs::copy(&backup, &store)?;
-        }
-        if rng.index(4)? == 0 {
-            super::remove_beside(&store)?;
-        }
-        let restarted = root.join("restarted");
-        image(&state, &restarted)?;
-        let mut sees =
-            |host, opened| tally.sees(&format!("seed {seed}: the {host} host"), &held, opened);
-        if rng.index(2)? == 0 {
-            sees("running", Ledger::open_shelved(&shelves, &state))?;
-            sees("running again", Ledger::open_shelved(&shelves, &state))?;
-            sees("reloading", Ledger::open(&state))?;
-        }
-        sees("restarted", Ledger::open(&restarted))?;
-        sees("restarted again", Ledger::open(&restarted))?;
-        // A clean stop closes each idle connection, the last with the old log still open.
-        drop(shelves);
-        sees("stopped and started", Ledger::open(&state))?;
-        sees("started again", Ledger::open(&state))?;
-    }
-    assert!(
-        tally.typed > 40 && tally.read > 40,
-        "the seeds reached both ends: {tally:?}"
-    );
-    Ok(())
 }
 
 /// A backup in rollback mode, as `VACUUM INTO` and an earlier restore leave one, is refused over
@@ -393,9 +257,9 @@ fn sim_restore_a_kill_at_any_page_of_a_checkpoint_is_never_taken_for_a_copy() ->
             .ok_or(SimError::Missing("the pages written"))?;
         torn.splice(..cut.min(before.len()), whole.iter().copied());
         let killed = root.join(format!("killed-{written}"));
-        std::fs::create_dir_all(&killed)?;
-        std::fs::write(killed.join("executor.db"), &torn)?;
-        std::fs::write(killed.join("executor.db-wal"), &log)?;
+        crate::private::make_tree(&killed)?;
+        put(&killed.join("executor.db"), &torn)?;
+        put(&killed.join("executor.db-wal"), &log)?;
         let next = Ledger::open(&killed).map_err(|cause| format!("page {written}: {cause}"))?;
         assert_eq!(tenants(&next)?, ["acme", "beta"], "page {written}");
         next.settle_keys()?;
@@ -555,7 +419,16 @@ fn sim_restore_leases_keep_the_log_short_and_the_last_close_folds_it() -> TestRe
     }
     assert!(written > 24 << 20, "the seeds wrote {written} bytes");
     drop(shelves);
-    assert!(!log.exists(), "the last close left the log");
+    // Windows keeps the file, emptied, since it is the person's own (ADR 0274).
+    let left = std::fs::metadata(&log).map(|log| log.len());
+    assert!(
+        if cfg!(windows) {
+            matches!(left, Ok(0))
+        } else {
+            left.is_err()
+        },
+        "the last close left a log: {left:?}"
+    );
     assert!(std::fs::metadata(state.join("executor.db"))?.len() > u64::try_from(written)?);
     Ok(())
 }
@@ -734,7 +607,7 @@ fn sim_restore_takes_a_backup_with_its_log_and_keeps_the_store_it_replaced() -> 
     let (state, copied, other) = (root.join("state"), root.join("copied"), root.join("other"));
     let ledger = Ledger::open(&state)?;
     issue(&ledger, "acme", 1)?;
-    std::fs::create_dir_all(&other)?;
+    crate::private::make_tree(&other)?;
     std::fs::copy(state.join("executor.db"), other.join("executor.db"))?;
     issue(&ledger, "beta", 2)?;
     fill(&ledger, 1, PAGE)?;
@@ -764,8 +637,11 @@ fn sim_restore_takes_a_backup_with_its_log_and_keeps_the_store_it_replaced() -> 
         "the copy's log stayed"
     );
     let kept = root.join("kept");
-    std::fs::create_dir_all(&kept)?;
-    std::fs::copy(state.join("executor.db.replaced"), kept.join("executor.db"))?;
+    crate::private::make_tree(&kept)?;
+    copy_new(
+        &state.join("executor.db.replaced"),
+        &kept.join("executor.db"),
+    )?;
     assert_eq!(tenants(&Ledger::open(&kept)?)?, ["acme", "beta", "mallory"]);
     let fresh = root.join("fresh");
     restore(&fresh, &copied.join("executor.db"))?;
@@ -843,3 +719,11 @@ fn sim_restore_a_log_with_no_key_change_still_refuses_a_copy() -> TestResult {
 /// The names, links and owners a restore meets.
 #[path = "sim_restore_files.rs"]
 mod files;
+
+/// Which shell may use a store, and what a refused one keeps.
+#[path = "sim_restore_owner.rs"]
+mod owner;
+
+/// Seeded lives of one store, each ended by a copy over it.
+#[path = "sim_restore_lives.rs"]
+mod lives;

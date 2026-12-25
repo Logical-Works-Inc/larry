@@ -10,6 +10,11 @@ use std::path::Path;
 /// mode for either; the hosted runner has the first.
 pub(crate) fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     let (target, link) = (target.as_ref(), link.as_ref());
+    // Windows keeps the text as it is given and reads no `/` in it: such a link leads nowhere.
+    #[cfg(windows)]
+    let spelled = std::path::PathBuf::from_iter(target.components());
+    #[cfg(windows)]
+    let target = spelled.as_path();
     #[cfg(unix)]
     let made = std::os::unix::fs::symlink(target, link);
     #[cfg(windows)]

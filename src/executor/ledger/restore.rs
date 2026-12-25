@@ -19,6 +19,7 @@ use lgwks_macros::Error;
 
 use super::{epochs, private_tree};
 use crate::executor::{ExecError, state_dir};
+use crate::private;
 
 /// The lock file beside the store.
 const LOCK: &str = "executor.db.lock";
@@ -90,11 +91,8 @@ fn remove_beside(database: &Path) -> io::Result<()> {
 
 /// The lock file at `lock`, open and not yet locked. One made here belongs to the owner of the
 /// directory it is in: a command run once as root must not leave a lock the service cannot open.
-/// Only the new file is given away, by its descriptor, and `create_new` follows no link (CWE-59).
-#[cfg(unix)]
+/// Only the new file is given away, by its descriptor, and a new file follows no link (CWE-59).
 pub(super) fn lock_file(lock: &Path) -> io::Result<File> {
-    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, fchown};
-
     let named =
         |cause: io::Error| io::Error::new(cause.kind(), format!("{}: {cause}", lock.display()));
     let there = || File::options().read(true).write(true).open(lock);
@@ -102,40 +100,42 @@ pub(super) fn lock_file(lock: &Path) -> io::Result<File> {
         Err(none) if none.kind() == io::ErrorKind::NotFound => {}
         opened => return opened.map_err(named),
     }
-    let made = File::options()
-        .create_new(true)
-        .read(true)
-        .write(true)
-        .mode(super::OWNER_ONLY)
-        .open(lock);
-    let made = match made {
+    match private::new_file(lock) {
         // Another process made it in between.
-        Err(raced) if raced.kind() == io::ErrorKind::AlreadyExists => {
-            return there().map_err(named);
-        }
-        made => made.map_err(named)?,
-    };
-    let Some(owner) = lock.parent().map(std::fs::metadata).transpose()? else {
-        return Ok(made);
-    };
-    if made.metadata()?.uid() != owner.uid() {
-        match fchown(&made, Some(owner.uid()), Some(owner.gid())) {
-            // A container's root may not give files away; the lock is then its own, as its store is.
-            Err(kept)
-                if matches!(
-                    kept.kind(),
-                    io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput
-                ) => {}
-            given => given.map_err(named)?,
+        Err(raced) if raced.kind() == io::ErrorKind::AlreadyExists => there().map_err(named),
+        made => {
+            let made = made.map_err(named)?;
+            #[cfg(unix)]
+            give_to_owner(&made, lock).map_err(named)?;
+            Ok(made)
         }
     }
-    Ok(made)
 }
 
-/// A system with no owner-only mode has no store to lock.
-#[cfg(not(unix))]
-pub(super) fn lock_file(_lock: &Path) -> io::Result<File> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
+/// Gives the new file `made` at `lock` to the owner of the directory it is in. Windows needs no
+/// such step: a new file there is the person's, elevated or not.
+#[cfg(unix)]
+fn give_to_owner(made: &File, lock: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt as _, fchown};
+
+    let Some(owner) = lock.parent().map(std::fs::metadata).transpose()? else {
+        return Ok(());
+    };
+    if made.metadata()?.uid() == owner.uid() {
+        return Ok(());
+    }
+    match fchown(made, Some(owner.uid()), Some(owner.gid())) {
+        // A container's root may not give files away; the lock is then its own, as its store is.
+        Err(kept)
+            if matches!(
+                kept.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput
+            ) =>
+        {
+            Ok(())
+        }
+        given => given,
+    }
 }
 
 /// Refuses the user who made `made` when `state`'s store is another's. The store's owner decides,
@@ -177,12 +177,6 @@ fn own_store(state: &Path) -> io::Result<()> {
     owned
 }
 
-/// A system with no owner-only mode keeps no store to restore.
-#[cfg(not(unix))]
-fn own_store(_state: &Path) -> io::Result<()> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
-}
-
 /// The file `backup` leads to, links followed, since SQLite keeps a log beside the file and not
 /// beside a link. A file the restore removes before it copies is refused.
 fn backup_file(backup: &Path, staged: &Path) -> io::Result<PathBuf> {
@@ -199,6 +193,17 @@ fn backup_file(backup: &Path, staged: &Path) -> io::Result<PathBuf> {
     Ok(file)
 }
 
+/// The lock file of the store in `state`, open and not yet locked. With no lock file no larry has
+/// the store open, so on Windows a store that is not the person's is refused before one is made.
+fn store_lock(state: &Path) -> Result<File, ExecError> {
+    let lock = state.join(LOCK);
+    #[cfg(windows)]
+    if !lock.exists() {
+        private::store(&state.join("executor.db")).map_err(ExecError::KeyStore)?;
+    }
+    lock_file(&lock).map_err(|cause| ExecError::Restore(RestoreError::State(cause)))
+}
+
 /// The store's lock, shared, in a state directory made when missing: held while a store is
 /// open, and by a host for its life. It waits for a restore under way.
 ///
@@ -209,16 +214,13 @@ fn backup_file(backup: &Path, staged: &Path) -> io::Result<PathBuf> {
 pub(crate) fn hold_store(state: &Path) -> Result<File, ExecError> {
     let refused = |cause| ExecError::Restore(RestoreError::State(cause));
     private_tree(state, &[]).map_err(ExecError::StateDir)?;
-    let held = lock_file(&state.join(LOCK)).map_err(refused)?;
+    let held = store_lock(state)?;
     held.lock_shared().map_err(refused)?;
     Ok(held)
 }
 
 /// Copies the regular file `from` to `to`, a new owner-only file.
-#[cfg(unix)]
 fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-
     if !std::fs::metadata(from)?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -226,19 +228,8 @@ fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
         ));
     }
     let mut read = File::open(from)?;
-    let mut write = File::options()
-        .create_new(true)
-        .write(true)
-        .mode(super::OWNER_ONLY)
-        .open(to)?;
-    io::copy(&mut read, &mut write)?;
+    io::copy(&mut read, &mut private::new_file(to)?)?;
     Ok(())
-}
-
-/// A system with no owner-only mode takes no copy of a store.
-#[cfg(not(unix))]
-fn copy_new(_from: &Path, _to: &Path) -> io::Result<()> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
 /// Folds `store`'s log into its file and leaves nothing beside it.
@@ -257,6 +248,8 @@ fn fold(store: &Connection) -> Result<(), ExecError> {
 /// knows, every page sound, its log its own. It ends as one file.
 fn judge(staged: &Path) -> Result<(), ExecError> {
     let not = |why: String| ExecError::Restore(RestoreError::NotAStore { why });
+    #[cfg(windows)]
+    epochs::own_files(staged, true)?;
     let store = Connection::open(staged).map_err(ExecError::Sql)?;
     epochs::hold_log(&store, true)?;
     epochs::verify(&store)?;
@@ -298,12 +291,12 @@ fn unread(path: &Path, cause: io::Error) -> ExecError {
 /// and judges it there. Without its journal a file a killed program was writing holds rows of a
 /// transaction that never committed, and `integrity_check` can pass it (larry#1083).
 fn stage(backup: &Path, staged: &Path) -> Result<(), ExecError> {
-    let unread = |cause| unread(backup, cause);
-    copy_new(backup, staged).map_err(unread)?;
+    copy_new(backup, staged).map_err(|cause| unread(backup, cause))?;
     for suffix in ["-wal", "-journal"] {
-        match copy_new(&beside(backup, suffix), &beside(staged, suffix)) {
+        let from = beside(backup, suffix);
+        match copy_new(&from, &beside(staged, suffix)) {
             Err(none) if none.kind() == io::ErrorKind::NotFound => {}
-            copied => copied.map_err(unread)?,
+            copied => copied.map_err(|cause| unread(&from, cause))?,
         }
     }
     judge(staged).map_err(|refused| {
@@ -317,7 +310,10 @@ fn stage(backup: &Path, staged: &Path) -> Result<(), ExecError> {
         };
         ExecError::Restore(RestoreError::NotAStore { why })
     })?;
-    File::open(staged)
+    // Windows syncs only a handle that may write.
+    File::options()
+        .write(true)
+        .open(staged)
         .and_then(|file| file.sync_all())
         .map_err(|cause| ExecError::Restore(RestoreError::State(cause)))
 }
@@ -326,6 +322,8 @@ fn stage(backup: &Path, staged: &Path) -> Result<(), ExecError> {
 /// was written over is dropped: it belongs to no file here.
 fn settle(database: &Path) -> Result<(), ExecError> {
     if database.exists() {
+        #[cfg(windows)]
+        epochs::own_files(database, true)?;
         let folded = Connection::open(database)
             .map_err(ExecError::Sql)
             .and_then(|store| {
@@ -376,8 +374,11 @@ pub fn restore_store(
 ) -> Result<PathBuf, ExecError> {
     let refused = |cause| ExecError::Restore(RestoreError::State(cause));
     let state = private_tree(&state_dir(&read)?, &[]).map_err(ExecError::StateDir)?;
+    // On Windows a store that is not the person's alone is refused as it is opened. The refusal
+    // says how a new state directory takes its rows.
+    #[cfg(unix)]
     own_store(&state).map_err(refused)?;
-    let alone = lock_file(&state.join(LOCK)).map_err(refused)?;
+    let alone = store_lock(&state)?;
     alone.try_lock().map_err(|held| match held {
         TryLockError::WouldBlock => ExecError::Restore(RestoreError::InUse),
         TryLockError::Error(cause) => refused(cause),
@@ -403,6 +404,6 @@ pub fn restore_store(
 }
 
 /// Seeded simulations of the restore and of the copies it replaces.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "../sim_restore.rs"]
 mod sim;

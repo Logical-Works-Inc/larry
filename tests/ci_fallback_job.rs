@@ -227,7 +227,8 @@ fn every_job_owns_its_cache_and_saves_it_only_from_main() -> Check {
 
 /// Windows is a target (larry#962, ADR 0270). Requirement: every pull request compiles the library
 /// and the binary there with every lint an error, starts the binary, and fails unless a task is
-/// refused by the typed state directory refusal with nothing made. A build alone, a refusal of any
+/// refused by its typed refusal, and unless one store opens in turn from an elevated and a normal
+/// shell, with every file in it owned by the person (ADR 0274). A build alone, a refusal of any
 /// other kind and a task that ran would each read as green otherwise. Then the whole suite runs,
 /// its tests linted too, with no filter: what does not run there is only what a `cfg` keeps out and
 /// `tests/windows_gates.txt` names (larry#1068, ADR 0273).
@@ -245,13 +246,19 @@ fn the_windows_job_builds_the_binary_and_asks_it_to_refuse() -> Check {
         "      - run: cargo clippy --locked --all-targets -- -D warnings\n",
         "      - run: cargo build --locked --bin larry\n",
         "          \"$larry\" help\n",
-        "          if refusal=\"$(LARRY_STATE_DIR=\"$state\" \"$larry\" exec </dev/null 2>&1)\"; then\n",
+        "          for turn in made again; do\n            said=\"$(\"$larry\" route list 2>&1)\"\n            [[ -z \"$said\" ]]\n",
+        "          [[ -e \"$state/executor.db\" ]]\n",
+        "          if refusal=\"$(\"$larry\" exec 2>&1 <<<'{\"repo\":\"C:/\",\"base\":\"HEAD\",\"acceptance\":[[\"true\"]]}')\"; then\n",
         "            exit 1\n          fi\n",
-        "          [[ \"$refusal\" == *\"exec state directory: \"* ]]\n",
-        "          [[ ! -e \"$state\" ]]\n",
+        "          [[ \"$refusal\" == *\"exec confinement: windows has no kernel confinement\"* ]]\n",
+        "          icacls $dir /grant \"$($env:USERNAME):(OI)(CI)F\" | Out-Null\n",
+        "            runas /trustlevel:0x20000 \"cmd /c $cmd\" | Out-Null\n",
+        "$said[0] -match 'deny only' -and $said[1] -eq 'exit=0'\n",
+        "            (Elevated $a), (Normal $a 1), (Elevated $a)\n            (Normal $b 2), (Elevated $b), (Normal $b 3)\n",
+        "          if ($passed -contains $false -or $others) { exit 1 }\n",
         "        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6\n",
         "          tool: nextest@0.9.152\n",
-        "      - run: cargo nextest run --workspace --locked --no-fail-fast\n",
+        "      - run: cargo nextest run --workspace --locked --no-fail-fast\n        env:\n          TEMP: ${{ runner.temp }}\n          TMP: ${{ runner.temp }}\n",
     ] {
         assert!(windows.contains(line), "windows-build keeps {line:?}");
     }

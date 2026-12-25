@@ -112,7 +112,7 @@ impl Ledger {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::{ExecError, Floor, Ledger, MAX_FLOORS};
 

@@ -30,7 +30,6 @@ pub(super) fn over(
 }
 
 /// Where the rewrite of the journal at `path` is made before it takes its place.
-#[cfg(unix)]
 fn rewrite_of(path: &Path) -> PathBuf {
     let mut next = path.as_os_str().to_os_string();
     next.push(".next");
@@ -45,7 +44,6 @@ pub(super) fn rows_of(path: &Path) -> PathBuf {
 }
 
 /// Every sealed answer and refusal of the retired `index`th run.
-#[cfg(unix)]
 fn answers(runtime: &mut TestRuntime, seed: u64, index: u64) -> Sim {
     let owner = holder(seed, index);
     assert_eq!(
@@ -84,7 +82,6 @@ fn submit_batch(runtime: &mut TestRuntime, batch: Vec<Command>) -> Sim<Vec<Admis
 }
 
 /// What each of the sixteen tenants still has to spend.
-#[cfg(unix)]
 fn budgets(runtime: &TestRuntime) -> Vec<u64> {
     (1..=16_u8)
         .map(|byte| runtime.remaining_budget(tenant(byte)))
@@ -94,7 +91,6 @@ fn budgets(runtime: &TestRuntime) -> Vec<u64> {
 /// The bytes of the journal at `path` while its runtime holds it. Windows lets no other handle
 /// read them, so `write` makes the same history again beside it, and where the held file can be
 /// read the two are the same.
-#[cfg(unix)]
 pub(super) fn whole_beside(path: &Path, write: impl FnOnce(&Path) -> Sim) -> Sim<Vec<u8>> {
     let twin = path.with_extension("twin");
     write(&twin)?;
@@ -108,7 +104,6 @@ pub(super) fn whole_beside(path: &Path, write: impl FnOnce(&Path) -> Sim) -> Sim
 /// A durable runtime runs far more work than its table and its byte quota hold,
 /// the file stays small, and a restart keeps every answer, the budget, the
 /// consumer's cursor and the next sequence.
-#[cfg(unix)]
 #[test]
 fn sim_a_durable_runtime_outlives_its_run_table_and_its_quota() -> Sim {
     for seed in 0..4_u64 {
@@ -173,7 +168,6 @@ fn sim_a_durable_runtime_outlives_its_run_table_and_its_quota() -> Sim {
 /// A process killed anywhere in the rewrite leaves either the old file with a
 /// partial copy beside it, or the new file. Both restore, and neither sends an
 /// effect again.
-#[cfg(unix)]
 #[test]
 fn sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal() -> Sim {
     for seed in 0..4_u64 {
@@ -227,7 +221,6 @@ fn sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal() -> Sim {
 
 /// A rewrite the device refuses ends the tick typed and latches the journal; the
 /// file keeps every run, and the next process rewrites it.
-#[cfg(unix)]
 #[test]
 fn sim_a_refused_rewrite_latches_the_journal_and_loses_nothing() -> Sim {
     for seed in 0..4_u64 {

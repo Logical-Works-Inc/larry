@@ -640,7 +640,7 @@ fn tui_journey_two_state_dirs_keep_their_own_reports() -> Journey {
 
 /// CPU seconds and RSS KiB of `pid`, from the probe's own `ps` sample (larry#269).
 fn sample(pid: &str) -> Journey<(f64, u64)> {
-    ps::sample(pid).ok_or_else(|| format!("ps reported nothing for {pid}").into())
+    ps::sample(pid)?.ok_or_else(|| format!("ps reported nothing for {pid}").into())
 }
 
 /// The `rank`th percentile of `sorted`, by nearest rank, in milliseconds.

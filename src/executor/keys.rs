@@ -162,7 +162,7 @@ pub fn rotate_receipt_key(
     Ok((id, secret.public_key()))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::super::sim_tree::scratch;
     use super::{HostKey, Ledger};

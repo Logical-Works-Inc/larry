@@ -49,11 +49,11 @@ mod search;
 mod search_walk;
 mod session;
 mod session_turn;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_destination;
 #[cfg(test)]
 mod sim_env;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) mod sim_gateway;
 #[cfg(all(test, unix))]
 mod sim_repo_identity;

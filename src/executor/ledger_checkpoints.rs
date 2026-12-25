@@ -195,6 +195,6 @@ pub fn task_checkpoint(
 }
 
 /// The checkpoint rows' bound, tenant scoping and byte bound (larry#886).
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "ledger_checkpoints_tests.rs"]
 mod tests;

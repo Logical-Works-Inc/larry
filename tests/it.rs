@@ -38,7 +38,6 @@ mod mock_model;
 #[path = "support/mutants_case.rs"]
 #[cfg(unix)]
 mod mutants_case;
-#[cfg(unix)]
 mod older_record;
 #[path = "support/origin.rs"]
 mod origin;
@@ -52,19 +51,14 @@ mod read_grant;
 #[path = "support/rng.rs"]
 mod rng;
 #[path = "support/route_cli.rs"]
-#[cfg(unix)]
 mod route_cli;
 #[path = "support/route_journey.rs"]
-#[cfg(unix)]
 mod route_journey;
 #[path = "support/route_key.rs"]
-#[cfg(unix)]
 mod route_key;
 #[path = "support/route_spawn.rs"]
-#[cfg(unix)]
 mod route_spawn;
 #[path = "support/route_tenant.rs"]
-#[cfg(unix)]
 mod route_tenant;
 #[path = "support/rss.rs"]
 mod rss;
@@ -72,8 +66,8 @@ mod rss;
 mod rust_files;
 #[path = "mcp_support/schema.rs"]
 mod schema;
-#[path = "support/sealed_report.rs"]
 #[cfg(unix)]
+#[path = "support/sealed_report.rs"]
 mod sealed_report;
 #[path = "sim_kit/seed.rs"]
 mod seed;
@@ -139,7 +133,6 @@ mod invariant_cites;
 mod issue_link_job;
 mod it_root;
 mod journal_key_hygiene;
-#[cfg(unix)]
 mod legacy_route_journey;
 mod lifecycle;
 mod mcp_stdio_journey;
@@ -171,13 +164,10 @@ mod release_manifest;
 mod replay_expiry;
 mod replay_pinned;
 mod retired_advice_journey;
-#[cfg(unix)]
 mod route_cli_journey;
 #[cfg(unix)]
 mod route_kind_journey;
-#[cfg(unix)]
 mod route_price_journey;
-#[cfg(unix)]
 mod route_price_rates_journey;
 #[cfg(unix)]
 mod route_select_journey;
@@ -194,7 +184,6 @@ mod sim_bounds;
 mod sim_budget;
 mod sim_budget_restore;
 mod sim_cancel;
-#[cfg(unix)]
 mod sim_chaos_restart;
 mod sim_code_sandbox;
 mod sim_code_sandbox_late;
@@ -217,10 +206,8 @@ mod sim_exec_gate;
 mod sim_fence;
 mod sim_fence_model;
 mod sim_fixture;
-#[cfg(unix)]
 mod sim_forged_restore;
 mod sim_ids;
-#[cfg(unix)]
 mod sim_journal_bytes;
 #[cfg(unix)]
 mod sim_journal_fork;
@@ -247,11 +234,8 @@ mod sim_renewed_lease;
 mod sim_replay;
 mod sim_rerank_faults;
 mod sim_retry_window;
-#[cfg(unix)]
 mod sim_route_price;
-#[cfg(unix)]
 mod sim_route_resolve;
-#[cfg(unix)]
 mod sim_route_table;
 mod sim_runtime_lifetime;
 mod sim_runtime_settings;
@@ -262,7 +246,6 @@ mod sim_serve;
 mod sim_serve_hostile;
 mod sim_tenant_caps;
 mod sim_tick_work;
-#[cfg(unix)]
 mod tenant_keys_journey;
 mod tick_refusals;
 #[path = "support/wide_lane.rs"]

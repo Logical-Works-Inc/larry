@@ -46,7 +46,7 @@ impl Dialling {
     }
 
     /// Whether every dialled address must be public.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(super) const fn is_public_only(&self) -> bool {
         self.public_only
     }

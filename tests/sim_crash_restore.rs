@@ -14,9 +14,7 @@ use crate::sim_kit;
 use crate::support;
 
 use std::fs;
-#[cfg(unix)]
 use std::io::Write;
-#[cfg(unix)]
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -25,19 +23,16 @@ use lgwks_larry::contracts::authority::Scope;
 use lgwks_larry::contracts::command::CommandAcceptance;
 use lgwks_larry::contracts::effect::ReconciliationStrategy;
 use lgwks_larry::contracts::ids::ContentDigest;
-#[cfg(unix)]
 use lgwks_larry::contracts::ids::TenantId;
 use lgwks_larry::contracts::state::RunState;
 use lgwks_larry::runtime::error::RuntimeError;
 use lgwks_larry::runtime::journal::Journal;
-#[cfg(unix)]
 use lgwks_larry::runtime::journal::JournalEntry;
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::projection::ProjectionBackend;
 use lgwks_larry::runtime::projection::replay_authorizations;
 use lgwks_larry::runtime::restore;
 use lgwks_runtime::kernel::journal::JournalError;
-#[cfg(unix)]
 use sim_kit::work;
 use sim_kit::{
     JOURNAL_KEY, Offer, Sim, dispatch, fresh_journal, read_work, reader, remove, reopen, replay,
@@ -476,7 +471,6 @@ fn sim_crash_unknown_permanent_stays_unknown() -> Outcome {
 
 /// The `FileRead` runtime over the durable journal at `path`, replaying what
 /// the file already holds.
-#[cfg(unix)]
 fn durable(owner: ScriptedOwner, path: &Path) -> Sim<TestRuntime> {
     let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
     let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
@@ -484,7 +478,6 @@ fn durable(owner: ScriptedOwner, path: &Path) -> Sim<TestRuntime> {
 }
 
 /// The tenant an entry is recorded under.
-#[cfg(unix)]
 fn tenant_of(entry: &JournalEntry) -> Option<TenantId> {
     match *entry {
         JournalEntry::Command(ref command) => Some(command.tenant()),
@@ -495,7 +488,6 @@ fn tenant_of(entry: &JournalEntry) -> Option<TenantId> {
 
 /// larry#75: dropping the runtime loses no acknowledged entry; the file
 /// reopens to the same trace, the run finishes, and the finish is on disk too.
-#[cfg(unix)]
 #[test]
 fn sim_crash_restore_from_the_file_after_a_drop_keeps_every_acknowledged_entry() -> Outcome {
     replay(160_u64..168, |seed| -> Sim<ContentDigest> {
@@ -531,7 +523,6 @@ fn sim_crash_restore_from_the_file_after_a_drop_keeps_every_acknowledged_entry()
 
 /// larry#75: a kill inside an append leaves part of a frame; the next open
 /// takes it back, keeps every acknowledged entry and the run restores.
-#[cfg(unix)]
 #[test]
 fn sim_a_torn_tail_is_taken_back_and_the_run_restores() -> Outcome {
     replay(168_u64..176, |seed| -> Sim<(ContentDigest, u64)> {
@@ -571,7 +562,6 @@ fn sim_a_torn_tail_is_taken_back_and_the_run_restores() -> Outcome {
 
 /// larry#75: two tenants' journals are two files; after a crash each file
 /// holds only its own tenant's entries and runs.
-#[cfg(unix)]
 #[test]
 fn sim_two_tenants_journals_stay_separate_across_a_crash() -> Outcome {
     replay(176_u64..184, |seed| -> Sim<Vec<ContentDigest>> {
@@ -614,7 +604,6 @@ fn sim_two_tenants_journals_stay_separate_across_a_crash() -> Outcome {
 
 /// larry#75: the file has one writer; a second opener is refused while the
 /// first holds it, and the refusal costs the holder nothing.
-#[cfg(unix)]
 #[test]
 fn sim_a_second_opener_is_refused_while_the_first_holds_the_file() -> Outcome {
     replay(184_u64..192, |seed| -> Sim<usize> {

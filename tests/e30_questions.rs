@@ -10,7 +10,6 @@
 use crate::support;
 
 use std::collections::BTreeSet;
-#[cfg(unix)]
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -20,22 +19,18 @@ use lgwks_larry::contracts::effect::ReconciliationStrategy;
 use lgwks_larry::contracts::ids::{CommandId, ContentDigest, RunId, TenantId, WorkerId};
 use lgwks_larry::contracts::replay::DenialReason;
 use lgwks_larry::runtime::error::RuntimeError;
-#[cfg(unix)]
 use lgwks_larry::runtime::journal::{Journal, JournalKey};
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::projection::ProjectionBackend;
 use lgwks_larry::runtime::protocol::{
     PrincipalIssuer, ProtocolCapability, ProtocolError, ProtocolOffer, ProtocolVersionRange,
 };
-#[cfg(unix)]
 use lgwks_larry::runtime::restore;
 use lgwks_larry::runtime::{Answer, Decision, Question, QuestionError, Runtime, Subject};
 use lgwks_runtime::kernel::clock::Clock;
 
 use support::admitted::admitted;
-#[cfg(unix)]
 use support::seeded;
-#[cfg(unix)]
 use support::temp_dir::TempDir;
 use support::{
     TestRuntime, cancel, clock, command_id, epoch, human_as, operation, proposal, run, settings,
@@ -48,7 +43,6 @@ type Outcome = Result<(), Box<dyn std::error::Error>>;
 const OPEN_SECS: u64 = 600;
 
 /// The key every journal file here is tagged under.
-#[cfg(unix)]
 const JOURNAL_KEY: JournalKey = JournalKey::new([30; 32]);
 
 fn worker(byte: u8) -> WorkerId {
@@ -689,14 +683,12 @@ fn wide(index: usize, lead: u8) -> [u8; 16] {
     bytes
 }
 
-#[cfg(unix)]
 fn journal_file(seed: u64) -> Result<(TempDir, PathBuf), std::io::Error> {
     let guard = TempDir::new()?;
     let path = guard.path().join(format!("larry-e30-{seed}.journal"));
     Ok((guard, path))
 }
 
-#[cfg(unix)]
 fn reopen(
     path: &std::path::Path,
     owner: ScriptedOwner,
@@ -713,7 +705,6 @@ fn reopen(
 /// answer, the restored runtime still holds the work, an answer acknowledged
 /// and then lost to a second kill is in the file, and the effect is
 /// dispatched exactly once, after the approval and never before.
-#[cfg(unix)]
 #[test]
 fn sim_e30_a_question_and_its_answer_survive_a_crash() -> Outcome {
     for seed in 0..32_u64 {

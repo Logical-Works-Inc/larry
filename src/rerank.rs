@@ -9,7 +9,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Read, Write};
 use std::num::ParseIntError;
 use std::path::{Path, PathBuf};
@@ -667,14 +667,7 @@ fn write_exclusive(path: &Path, line: &str) -> Result<(), RerankError> {
 /// Creates `path`, refusing one that already exists, and writes `line` and a newline into it,
 /// owner read-write only, then syncs it.
 fn write_new(path: &Path, line: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
+    let mut file = crate::private::new_file(path)?;
     file.write_all(line)?;
     file.write_all(b"\n")?;
     file.sync_all()

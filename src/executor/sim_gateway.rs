@@ -9,14 +9,17 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+#[cfg(unix)]
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+#[cfg(unix)]
 use std::time::Duration;
 
 use lgwks_std::json::{self, Value, json};
 
 use super::session::{Approval, Observer};
+#[cfg(unix)]
 use super::{ExecError, Ledger, Settings};
 
 /// What every simulation over this gateway returns.
@@ -26,6 +29,7 @@ pub(crate) type TestResult<Outcome = ()> =
 /// A remote door's settings over a fresh `state` and the gateway at `url`:
 /// the tenant's stored policy is `policy` and `work` is its one allowed root,
 /// as `larry serve provision` leaves them.
+#[cfg(unix)]
 pub(crate) fn remote_settings(
     state: &str,
     url: &str,
@@ -68,8 +72,10 @@ pub(crate) enum Reply {
     Said(String),
     /// A 200 whose body is exactly this document: a reply in any shape, such as
     /// one that calls tools.
+    #[cfg(unix)]
     Document(String),
     /// A finished completion that also reports what it spent.
+    #[cfg(unix)]
     Spent {
         /// The completion's content.
         content: String,
@@ -86,10 +92,12 @@ pub(crate) enum Reply {
         body: String,
     },
     /// The gateway reads the request and hangs up without a byte.
+    #[cfg(unix)]
     Dropped,
     /// A 200 `text/event-stream` whose body is these server-sent event blocks, in order
     /// (larry#508). With a `hold`, the gateway sends the first block and waits for the
     /// person to hear it before it sends the rest.
+    #[cfg(unix)]
     Events {
         /// Each block whole, its blank line included.
         events: Vec<String>,
@@ -101,6 +109,7 @@ pub(crate) enum Reply {
 /// How long a held stream waits for its first block to be heard before it sends the rest
 /// anyway: a fail-safe that turns a client that never streams into a failed assertion,
 /// never a hang. A stream heard in time is released at once, so no pass waits on it.
+#[cfg(unix)]
 const HOLD_BOUND: Duration = Duration::from_secs(10);
 
 /// The rest of a held stream waits here until the person heard its first block.
@@ -111,6 +120,7 @@ pub(crate) struct Hold {
     /// Woken when it is set.
     woke: Condvar,
     /// Whether the gateway was released by that hearing rather than by [`HOLD_BOUND`].
+    #[cfg(unix)]
     released: AtomicBool,
 }
 
@@ -124,11 +134,13 @@ impl Hold {
     }
 
     /// Whether the rest of the stream was sent only after its first block was heard.
+    #[cfg(unix)]
     pub(crate) fn first_was_heard(&self) -> bool {
         self.released.load(Ordering::SeqCst)
     }
 
     /// Waits until the first block is heard, at most [`HOLD_BOUND`].
+    #[cfg(unix)]
     fn wait(&self) {
         let Ok(heard) = self.heard.lock() else {
             return;
@@ -344,6 +356,7 @@ fn respond(stream: &TcpStream, reply: &Reply, read: impl FnOnce()) -> io::Result
             json!({"choices": [{"message": {"content": content}, "finish_reason": "stop"}]})
                 .to_string(),
         ),
+        #[cfg(unix)]
         Reply::Spent {
             ref content,
             prompt,
@@ -356,9 +369,12 @@ fn respond(stream: &TcpStream, reply: &Reply, read: impl FnOnce()) -> io::Result
             })
             .to_string(),
         ),
+        #[cfg(unix)]
         Reply::Document(ref document) => (200, document.clone()),
         Reply::Refused { status, ref body } => (status, body.clone()),
+        #[cfg(unix)]
         Reply::Dropped => return Ok(request),
+        #[cfg(unix)]
         Reply::Events {
             ref events,
             ref hold,
@@ -379,6 +395,7 @@ fn respond(stream: &TcpStream, reply: &Reply, read: impl FnOnce()) -> io::Result
 
 /// Answers with `events` as a server-sent stream whose end is the closed connection, the
 /// first block flushed alone and, under `hold`, the rest sent once it was heard.
+#[cfg(unix)]
 fn stream_events(stream: &TcpStream, events: &[String], hold: Option<&Hold>) -> io::Result<()> {
     let mut stream = stream.try_clone()?;
     write!(
@@ -403,6 +420,7 @@ pub(in crate::executor) enum Cancel {
     /// Never.
     Never,
     /// Once the session has asked more than this many times whether it is cancelled.
+    #[cfg(unix)]
     AfterAsks(usize),
     /// While deciding on a step: the yes arrives with the cancel.
     OnApprove,
@@ -461,6 +479,7 @@ impl Scripted {
     }
 
     /// This person, whose first heard draft releases `hold`.
+    #[cfg(unix)]
     pub(in crate::executor) fn holding(mut self, hold: Arc<Hold>) -> Self {
         self.hold = Some(hold);
         self
@@ -509,7 +528,11 @@ impl Observer for Scripted {
     fn cancelled(&self) -> bool {
         let asks = self.asks.get().saturating_add(1);
         self.asks.set(asks);
-        self.cancelled || matches!(self.cancel, Cancel::AfterAsks(after) if asks > after)
+        #[cfg(unix)]
+        if matches!(self.cancel, Cancel::AfterAsks(after) if asks > after) {
+            return true;
+        }
+        self.cancelled
     }
 
     /// The poll of a call in flight runs as often as time passes, so it is no ask: a cancel

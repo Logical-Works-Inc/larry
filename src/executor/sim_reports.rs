@@ -506,7 +506,7 @@ fn sim_no_name_or_path_reaches_another_tenant() -> TestResult {
             path.display()
         );
     }
-    std::os::unix::fs::symlink(&theirs, roots.join("alpha").join("link"))?;
+    crate::os_names::symlink(&theirs, roots.join("alpha").join("link"))?;
     assert!(matches!(
         ledger.authorized_repo("alpha", &state, &roots.join("alpha").join("link"), false),
         Err(ExecError::RepoNotAllowed { .. })

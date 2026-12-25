@@ -222,7 +222,7 @@ static COMMANDS: [Subcommand; 16] = [
     },
     Subcommand {
         name: "restore",
-        summary: "`restore <backup>` puts a copy of executor.db back; stop every larry process first",
+        summary: "`restore <backup>` puts a copy of executor.db back, or a refused store in a new LARRY_STATE_DIR; stop every larry process first",
         env: "LARRY_STATE_DIR",
         run: restore_cli::restore_run,
     },

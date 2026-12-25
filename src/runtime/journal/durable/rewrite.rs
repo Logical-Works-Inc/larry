@@ -38,22 +38,21 @@ fn discard(next: &Path) -> Result<(), RuntimeError> {
     }
 }
 
-/// Which file `path` names, or `None` when it names none.
-#[cfg(unix)]
+/// Which file `path` names, or `None` when it names none. Where the file system names no file, a
+/// second opener racing a rewrite is not detected.
 fn identity(path: &Path) -> Result<Option<FileId>, RuntimeError> {
-    use std::os::unix::fs::MetadataExt as _;
-    match std::fs::metadata(path) {
-        Ok(found) => Ok(Some((found.dev(), found.ino()))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+    match lgwks_std::fs::FileId::at(path) {
+        Ok(found) => Ok(Some((found.volume(), found.file()))),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::Unsupported
+            ) =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(device(error)),
     }
-}
-
-/// The platform gives no file identity, so a second opener racing a rewrite is
-/// not detected here, as the estate's own durable replace is not.
-#[cfg(not(unix))]
-fn identity(path: &Path) -> Result<Option<FileId>, RuntimeError> {
-    std::fs::exists(path).map_err(device).map(|_| None)
 }
 
 /// Refused when a writer's rewrite replaced the file between the look at it
@@ -199,15 +198,12 @@ mod tests {
     use crate::contracts::ids::{RunId, TenantId};
     use lgwks_runtime::kernel::journal::{JournalError, MAX_JOURNAL_BYTES, MAX_JOURNAL_EVENTS};
 
-    #[cfg(unix)]
     use lgwks_std::seeded::Seeded;
 
     use super::{WRITTEN_AT, unmoved};
-    #[cfg(unix)]
     use super::{identity, locked, outwait};
     use crate::admitted::admitted;
     use crate::runtime::error::RuntimeError;
-    #[cfg(unix)]
     use crate::runtime::journal::Journal;
     use crate::runtime::journal::durable::temp_dir::TempDir;
     use crate::runtime::journal::durable::{Backing, STORE_BYTES};
@@ -232,7 +228,6 @@ mod tests {
     }
 
     /// The file's own count of its bytes.
-    #[cfg(unix)]
     fn counted(journal: &Journal) -> Option<usize> {
         journal.durable.as_ref().map(|backing| backing.bytes)
     }
@@ -240,7 +235,6 @@ mod tests {
     /// larry#792: what the journal counts never passes what the real store can
     /// hold, so a file at its byte ceiling refuses typed, syncs what it took,
     /// is pressed from four fifths and reopens with the same count.
-    #[cfg(unix)]
     #[test]
     fn sim_a_file_at_its_stores_byte_ceiling_refuses_typed_and_is_not_latched() -> Outcome {
         let guard = TempDir::new()?;
@@ -387,7 +381,6 @@ mod tests {
 
     /// larry#1057: a close, a refusal of the bytes and a rewrite each leave the file to be waited
     /// for, and a handle that is open leaves it a writer's.
-    #[cfg(unix)]
     #[test]
     fn sim_every_way_a_file_is_let_go_opens_its_window() -> Outcome {
         for seed in 0_u64..8 {
@@ -441,7 +434,7 @@ mod tests {
     #[test]
     fn sim_a_replaced_file_is_refused_and_a_new_one_is_not() {
         let path = Path::new("a.journal");
-        for before in 1_u64..64 {
+        for before in 1_u128..64 {
             for (after, moved) in [
                 (Some((1, before)), false),
                 (Some((1, 0)), true),

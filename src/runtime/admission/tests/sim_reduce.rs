@@ -7,7 +7,6 @@
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::iter;
-#[cfg(unix)]
 use std::path::Path;
 
 use crate::contracts::authority::SecurityEpoch;
@@ -21,7 +20,6 @@ use super::{
     Ack, Outcome, Rt, accepted, clock, command, idle_body, ids, memory, offer, pending, settings,
     work_body,
 };
-#[cfg(unix)]
 use super::{JOURNAL_KEY, durable, journal_file};
 use crate::admitted::admitted;
 use crate::runtime::error::RuntimeError;
@@ -232,7 +230,6 @@ fn trace_hash(journal: &Journal) -> u64 {
 }
 
 /// The runtime over the file at `path`, bounded to `capacity` entries.
-#[cfg(unix)]
 fn durable_with(path: &Path, capacity: usize) -> Result<Rt, Box<dyn std::error::Error>> {
     let mut settings = settings()?;
     settings.journal_capacity = capacity;
@@ -369,7 +366,6 @@ fn sim_a_reduce_failure_then_retry_is_never_a_silent_duplicate() -> Outcome {
 
 /// One kill after the failed reduce: the file holds A's command unreduced, the
 /// restore reduces it once with room for it, and B keeps running beside it.
-#[cfg(unix)]
 fn killed_after_a_failed_reduce(seed: u64) -> Result<u64, Box<dyn std::error::Error>> {
     let (_guard, path) = journal_file("reducefail", seed)?;
     let case = drive_to_failure(seed, durable_with(&path, ceiling(seed)?)?)?;
@@ -410,7 +406,6 @@ fn killed_after_a_failed_reduce(seed: u64) -> Result<u64, Box<dyn std::error::Er
 /// larry#219: a kill after the failed reduce loses nothing and doubles
 /// nothing. Each seed runs twice and must give one trace hash; the seeds
 /// differ from each other.
-#[cfg(unix)]
 #[test]
 fn sim_a_reduce_failure_survives_restore_and_reduces_once() -> Outcome {
     let mut seen = BTreeSet::new();

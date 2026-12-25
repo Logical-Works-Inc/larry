@@ -4,9 +4,7 @@
 
 use std::cell::Cell;
 use std::io;
-#[cfg(unix)]
 use std::path::PathBuf;
-#[cfg(unix)]
 use std::process::Command;
 use std::time::Duration;
 
@@ -14,17 +12,12 @@ use lgwks_runtime::kernel::clock::Clock;
 use lgwks_std::seeded::Seeded;
 
 use super::await_gone;
-#[cfg(unix)]
 use super::{RunHooks, run_command, status_until, with_server};
-#[cfg(unix)]
 use crate::executor::command::{Owner, Place};
 #[cfg(unix)]
 use crate::executor::confine::{Confine, Platform, Reach};
-#[cfg(unix)]
 use crate::executor::rlimit::CommandLimits;
-#[cfg(unix)]
 use crate::executor::sim_tree::{path_env, scratch};
-#[cfg(unix)]
 use crate::executor::{ExecError, Ledger};
 use crate::sim_error::SimError;
 
@@ -32,7 +25,6 @@ use crate::sim_error::SimError;
 const SEEDS: u64 = 32;
 
 /// The program and the directory a refusal names; anything else is not the refusal.
-#[cfg(unix)]
 fn named<T>(outcome: Result<T, ExecError>) -> Result<(String, PathBuf), SimError> {
     match outcome {
         Err(ExecError::NotStarted {
@@ -47,7 +39,6 @@ fn named<T>(outcome: Result<T, ExecError>) -> Result<(String, PathBuf), SimError
 
 /// A command, the executor's own git and an added server are each refused before anything of
 /// theirs exists: the program each names would leave a file, and none does.
-#[cfg(unix)]
 #[test]
 fn sim_windows_starts_nothing() -> Result<(), SimError> {
     let state = scratch("run-windows")?;

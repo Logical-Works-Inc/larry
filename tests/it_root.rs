@@ -247,7 +247,7 @@ const SLICE: [&str; 10] = [
 
 /// Under `cargo test` the suite is threads of one process, and a neighbour's fork held the lock
 /// of a journal another test had just closed: some of this slice was refused `Durable(Locked)` in
-/// every round. One round costs about nine seconds of four cores, so there are two, of a seeded
+/// every round. A round costs about nine seconds of four cores, so there are two, at once, of a seeded
 /// width.
 #[test]
 fn sim_the_journal_sims_and_the_server_sims_pass_as_threads_of_one_process() -> TestResult {
@@ -264,14 +264,27 @@ fn sim_the_journal_sims_and_the_server_sims_pass_as_threads_of_one_process() -> 
                 || !gated.holds(file.trim_end_matches(':'))
         })
         .collect();
+    // Both rounds at once: a round waits on its flushes far longer than on a core.
+    let exe = std::env::current_exe()?;
+    let rounds = std::thread::scope(|scope| {
+        let mut started = Vec::new();
+        for seed in 0..2_u64 {
+            let threads = Rng(seed).below(5).saturating_add(4);
+            let mut round = Command::new(&exe);
+            round
+                .env(SLICE_CHILD, "1")
+                .arg(format!("--test-threads={threads}"))
+                .args(&slice);
+            started.push(scope.spawn(move || (seed, threads, round.output())));
+        }
+        started
+            .into_iter()
+            .map(|round| round.join().map_err(|_panicked| "a round panicked"))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
     let mut failing = Vec::new();
-    for seed in 0..2_u64 {
-        let threads = Rng(seed).below(5).saturating_add(4);
-        let output = Command::new(std::env::current_exe()?)
-            .env(SLICE_CHILD, "1")
-            .arg(format!("--test-threads={threads}"))
-            .args(&slice)
-            .output()?;
+    for (seed, threads, output) in rounds {
+        let output = output?;
         let text = String::from_utf8_lossy(&output.stdout);
         if !output.status.success() {
             let said: Vec<&str> = text

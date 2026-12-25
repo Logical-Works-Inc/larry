@@ -201,7 +201,6 @@ fn a_listed_word_with_arguments_it_does_not_take_is_refused() -> TestResult {
 
 /// `larry route remove` on an id no route has is refused with the `route` word
 /// first and the id named, like every other route refusal (larry#295).
-#[cfg(unix)]
 #[test]
 fn route_remove_of_an_unknown_id_names_route() -> TestResult {
     let state = TempDir::new()?;
@@ -234,7 +233,6 @@ fn route_remove_of_an_unknown_id_names_route() -> TestResult {
 /// subcommand's refusal is exactly one stderr line ending in one newline with
 /// nothing on stdout (larry#543). A doubled synopsis or a missing newline
 /// joins the next shell line to the refusal.
-#[cfg(unix)]
 #[test]
 fn route_usage_ends_with_one_newline() -> TestResult {
     use std::ffi::OsStr;
@@ -309,17 +307,16 @@ fn route_usage_ends_with_one_newline() -> TestResult {
 /// `larry exec` reads `acceptance` as argv arrays. A document that sends a
 /// string, a bare string per command, or a non-string item is refused with the
 /// form and an example, never with a bare "wrong type" (larry#228).
-#[cfg(unix)]
 #[test]
 fn exec_a_wrong_typed_acceptance_names_argv_arrays() -> TestResult {
     let state = TempDir::new()?;
     // The repository path is the test's own temp directory: no document that reaches
     // further than the parser ever names a host path.
-    let repo = state.path().display();
+    let repo = lgwks_std::json::Value::from(state.path().display().to_string());
     let malformed = [
-        format!(r#"{{"repo":"{repo}","base":"HEAD","acceptance":"run"}}"#),
-        format!(r#"{{"repo":"{repo}","base":"HEAD","acceptance":["run"]}}"#),
-        format!(r#"{{"repo":"{repo}","base":"HEAD","acceptance":[["ok"],7]}}"#),
+        format!(r#"{{"repo":{repo},"base":"HEAD","acceptance":"run"}}"#),
+        format!(r#"{{"repo":{repo},"base":"HEAD","acceptance":["run"]}}"#),
+        format!(r#"{{"repo":{repo},"base":"HEAD","acceptance":[["ok"],7]}}"#),
     ];
     for task in malformed {
         let output = spawn_larry_args(
@@ -444,12 +441,12 @@ fn a_dropped_larry_guard_leaves_no_orphan() -> TestResult {
     assert!(reply.contains("jsonrpc"), "the server answers: {reply:?}");
     let pid = child.id().to_string();
     assert!(
-        ps::sample(&pid).is_some(),
+        ps::resident(&pid)?.is_some(),
         "larry {pid} runs before the drop"
     );
     drop(child);
     assert!(
-        ps::sample(&pid).is_none(),
+        ps::resident(&pid)?.is_none(),
         "larry {pid} is gone with its guard"
     );
     Ok(())
@@ -493,7 +490,6 @@ fn the_codebook_names_the_serve_launcher_module() -> TestResult {
 /// Each `serve` verb runs only under its own word: `key` issues, `revoke` revokes and
 /// `provision` records a root. Every near miss of a verb (one letter dropped, upper case,
 /// a trailing letter) is refused with nothing written (larry#88, ADR 0054; POSIX exit status).
-#[cfg(unix)]
 #[test]
 fn each_serve_verb_runs_only_under_its_own_word() -> TestResult {
     let state = TempDir::new()?;

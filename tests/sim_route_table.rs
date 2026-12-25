@@ -467,14 +467,24 @@ fn trace_of(seed: u64) -> Result<String, Box<dyn Error>> {
 /// directories give one trace hash and another seed gives another.
 #[test]
 fn sim_same_seed_same_route_trace_hash() -> TestResult {
-    for seed in 0..8_u64 {
-        let first = trace_of(seed)?;
-        assert_eq!(first, trace_of(seed)?, "seed {seed}: one seed, one hash");
-        assert_ne!(
-            first,
-            trace_of(seed.saturating_add(100))?,
-            "seed {seed}: another seed, another trace"
-        );
+    // Each seed on a thread of its own: a trace waits on its store's flushes, not on a core.
+    let traces = std::thread::scope(|scope| {
+        let mut started = Vec::new();
+        for seed in 0..8_u64 {
+            started.push(scope.spawn(move || {
+                [seed, seed, seed.saturating_add(100)]
+                    .map(|from| trace_of(from).map_err(|cause| cause.to_string()))
+            }));
+        }
+        started
+            .into_iter()
+            .map(|seed| seed.join().map_err(|_panicked| "a seed panicked"))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
+    for (seed, [first, again, other]) in traces.into_iter().enumerate() {
+        let first = first?;
+        assert_eq!(first, again?, "seed {seed}: one seed, one hash");
+        assert_ne!(first, other?, "seed {seed}: another seed, another trace");
     }
     Ok(())
 }

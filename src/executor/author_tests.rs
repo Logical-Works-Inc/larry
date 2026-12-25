@@ -5,16 +5,12 @@
 use std::error::Error;
 use std::fs;
 
-#[cfg(unix)]
 use super::super::{Ledger, Settings, digest_hex};
-#[cfg(unix)]
 use super::model_step;
 use super::sim::scratch;
 use super::{AuthorFault, checked_target, file_text};
 use crate::executor::ExecError;
-#[cfg(unix)]
 use crate::executor::Task;
-#[cfg(unix)]
 use crate::model::{Message, ModelError, Role};
 
 /// What every test returns.
@@ -65,7 +61,6 @@ fn a_fenced_reply_is_written_as_its_body_with_a_final_newline() {
 
 /// The settings over `state_dir` whose model is at `url`, with `extra` set too.
 /// The start names the key file beside its own tree (larry#913).
-#[cfg(unix)]
 fn settings_at(
     state_dir: &std::path::Path,
     url: String,
@@ -96,20 +91,20 @@ fn settings_at(
 /// its tenant's token is spent, the next completion is refused before any
 /// gateway byte. A step built on its own limiter would answer Transport from
 /// the dead gateway instead (larry#204).
-#[cfg(unix)]
 #[test]
 fn a_brief_task_is_refused_once_its_tenant_spends_its_budget() -> TestResult {
     let state = scratch("brief-budget")?;
     let state_dir = state.join("state");
-    fs::create_dir_all(&state_dir)?;
+    crate::private::make_tree(&state_dir)?;
     let url = String::from("http://127.0.0.1:9/v1");
     let settings = settings_at(&state_dir, url, Some(("LARRY_MODEL_TOKEN_BUDGET", "1")))?;
     let ledger = Ledger::open(&state_dir)?;
     let task = Task::parse(
-        format!(
-            r#"{{"repo":"{}","base":"HEAD","goal":"write the note","files":["note.txt"],"acceptance":[["true"]]}}"#,
-            state_dir.display()
-        )
+        lgwks_std::json::json!({
+            "repo": state_dir, "base": "HEAD", "goal": "write the note",
+            "files": ["note.txt"], "acceptance": [["true"]],
+        })
+        .to_string()
         .as_bytes(),
     )?;
     let Some(step) = model_step(&task, &settings, &ledger, "run")? else {
@@ -135,20 +130,18 @@ fn a_brief_task_is_refused_once_its_tenant_spends_its_budget() -> TestResult {
         ),
         "the spent tenant is refused before any gateway byte"
     );
-    fs::remove_dir_all(&state)?;
     Ok(())
 }
 
 /// A file the brief names that holds a token refuses the brief by that file's
 /// name before the first request, and the file is left as it was (larry#589,
 /// CWE-200).
-#[cfg(unix)]
 #[test]
 fn a_brief_file_holding_a_token_is_refused_before_any_request() -> TestResult {
     let state = scratch("brief-secret")?;
     let state_dir = state.join("state");
     let tree = state.join("tree");
-    fs::create_dir_all(&state_dir)?;
+    crate::private::make_tree(&state_dir)?;
     fs::create_dir_all(&tree)?;
     let held = format!("token ghp_{}\n", "7".repeat(36));
     fs::write(tree.join("held.txt"), &held)?;
@@ -158,7 +151,8 @@ fn a_brief_file_holding_a_token_is_refused_before_any_request() -> TestResult {
     let settings = settings_at(&state_dir, url, None)?;
     let ledger = Ledger::open(&state_dir)?;
     let task = Task::parse(
-        br#"{"repo":"/","base":"HEAD","goal":"tidy","files":["new.txt","held.txt"],"acceptance":[["true"]]}"#,
+        crate::executor::sim_tree::rooted(r#"{"repo":"/tmp/r","base":"HEAD","goal":"tidy","files":["new.txt","held.txt"],"acceptance":[["true"]]}"#)
+        .as_bytes(),
     )?;
     let Some(step) = model_step(&task, &settings, &ledger, "run")? else {
         return Err("a brief task builds a model step".into());
@@ -172,6 +166,5 @@ fn a_brief_file_holding_a_token_is_refused_before_any_request() -> TestResult {
     assert!(gateway.accept().is_err(), "nothing was sent");
     assert_eq!(fs::read_to_string(tree.join("held.txt"))?, held);
     assert!(!tree.join("new.txt").exists(), "nothing was written");
-    fs::remove_dir_all(&state)?;
     Ok(())
 }

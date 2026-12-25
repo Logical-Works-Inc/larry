@@ -19,7 +19,7 @@ Status: proposed, 2026-12-24 (larry#1068). Amends ADR 0270, whose CI job ran no 
 
 ADR 0270 made Windows a target that builds and refuses. Its tests did not compile there: most
 took a name from `std::os::unix`. So nothing held the Windows half of the code but reading it, and the
-stages of larry#1068 would each have landed unproven. Some suites still cannot run: the store, a
+stages of larry#1068 would each have landed unproven. Some suites still cannot run: a
 command, a clone and a held directory are refused there, and a test of what they do has no subject.
 
 ## Decision
@@ -39,10 +39,10 @@ command, a clone and a held directory are refused there, and a test of what they
   `cfg_attr` that adds one or decides what is built.
 - A test about behaviour Windows shares runs there. The shared helpers in `tests/support` and
   `executor::sim_tree` take the platform's own way to link, to name a file no text holds, to
-  read a resident set and to spell a rooted path. Reading a resident set starts a PowerShell
+  read a resident set and to spell a rooted path. Reading a resident set starts `tasklist`
   there, so a loop that reads a hundred reads ten, and a benchmark of 64 samples one. A file opened
-  there is dear too: `sim_journal_bytes` opens each cut of a journal on Linux and macOS, and on Windows,
-  once its row goes, those that halve down to each record's end.
+  there is dear too: `sim_journal_bytes` opens each cut of a journal on Linux and macOS, and on Windows
+  those that halve down to each record's end.
 
 ## Consequences
 
@@ -55,8 +55,8 @@ command, a clone and a held directory are refused there, and a test of what they
   a journal that holds a record could not be opened again with `lgwks_runtime` 0.1.0: it replays
   through a second handle, which its own lock shuts out on Windows, and it cuts a torn tail through
   one that may only append (logicalworks-crates#1443). The `larry` command refuses every task there, so
-  only a program that embeds the runtime can meet it. Larry takes the fixed
-  release, 0.3.0, in larry#1087; the rows that name it go with the state storage.
+  only a program that embeds the runtime can meet it. `lgwks_runtime` 0.3.0 carries the
+  fix, and its rows are gone (ADR 0274).
 - A test that reads a journal another handle holds cannot on Windows. It reads the same history made
   again beside it, and on Linux and macOS holds the two equal.
 - A row for a whole module may hold tests that need nothing of its stage; they come back with it. With

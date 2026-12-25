@@ -218,7 +218,7 @@ pub(super) fn peak_rss_kib(pid: u32) -> Result<u64, Box<dyn Error>> {
             .parse()
             .map_err(Into::into);
     }
-    let (_, rss) = ps::sample(&pid.to_string()).ok_or("ps reported nothing for the host")?;
+    let rss = ps::resident(&pid.to_string())?.ok_or("ps reported nothing for the host")?;
     Ok(rss)
 }
 

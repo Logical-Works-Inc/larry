@@ -364,6 +364,6 @@ pub(crate) fn skills_command(
 }
 
 /// Seeded simulations of what is loaded for each tenant.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "sim_skills.rs"]
 mod sim;

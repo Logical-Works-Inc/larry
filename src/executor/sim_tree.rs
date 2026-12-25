@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(unix)]
 use lgwks_std::seeded::Seeded;
 
-#[cfg(unix)]
 use super::Settings;
 use crate::sim_error::SimError;
 
@@ -158,7 +157,7 @@ pub(crate) fn scratch(label: &str) -> Result<Scratch, SimError> {
         Err(cause) => return Err(cause.into()),
     }
     scratch_base::remove_key_sidecar(&dir)?;
-    std::fs::create_dir_all(&dir)?;
+    scratch_base::create_scratch(&dir)?;
     Ok(Scratch {
         path: std::fs::canonicalize(dir)?,
     })
@@ -187,7 +186,7 @@ pub(crate) fn key_file(state: &Path) -> io::Result<PathBuf> {
     std::fs::create_dir_all(&sidecar)?;
     let file = sidecar.join("journal.key");
     if !file.try_exists()? {
-        write_owner_only(&file, KEY_TEXT)?;
+        crate::private::new_file(&file)?.write_all(KEY_TEXT.as_bytes())?;
     }
     Ok(file)
 }
@@ -199,17 +198,6 @@ const KEY_TEXT: &str = concat!(
     "4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a",
     "\n",
 );
-
-/// Writes `text` to a new file at `path` that only its owner reads, so the
-/// executor's exposed-key refusal never fires (larry#487). Windows has no such mode, and no
-/// executor there that reads a key.
-fn write_owner_only(path: &Path, text: &str) -> io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(text.as_bytes())
-}
 
 /// A directory left at the next name by a dead process with the same id is gone before the
 /// test starts, a scratch is empty, and dropping it removes the tree and counts no leftover.
@@ -333,7 +321,6 @@ pub(in crate::executor) fn path_env() -> Result<String, SimError> {
 /// Settings over `state`, with `policy` as `LARRY_POLICY` when given. The start
 /// names the key file beside its own tree, never the operator's home
 /// (larry#913).
-#[cfg(unix)]
 pub(in crate::executor) fn settings(
     state: &Path,
     policy: Option<&str>,

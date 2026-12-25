@@ -54,8 +54,11 @@ and the copied bytes can equal the bytes that were there, the newer keys being i
   copy. So `wal_autocheckpoint` is 0, and a lease checkpoints a log past 4 MiB, a closing connection the rest.
 - A file in rollback mode is opened only if every other connection lets it change mode within a second, or five for a file with no schema, such as an emptied one;
   one held exclusively is given up after five seconds:
-  those of a host it was copied under never do, and the host's signals must not wait a minute for it.
-  First opens of a restored store take turns at it under the estate's `executor.db.open-lock`.
+  those of a host it was copied under never do, and a host's next reload and its drain must not wait a minute for it.
+  First opens of a restored store take turns at it under the estate's `executor.db.open-lock`. A turn flushes, so on a slow
+  disk one can outlast that second: a command or a start waits for its turn the minute of every later wait.
+  Its own second starts with its turn, unless a program refused another open meanwhile: then the line is refused together.
+  A running host has the second, or the five, for both, and asks again after a refused reload.
 - A running host looks at the file and its log every second, since `sqlite3`'s `.restore` lands in the log.
   When the store went back to an older copy, or is refused, it admits no one, then reloads as SIGHUP does. Its own key commands still wait for SIGHUP.
 - A host whose reload failed has no keys and reads again by itself, on a thread its signals do not wait for (larry#1085). It says the
@@ -89,7 +92,7 @@ and the copied bytes can equal the bytes that were there, the newer keys being i
     a later state: a running host takes it up at the next SIGHUP or start.
   - A store from before step 25 is guarded once a host started on it or a key changed.
   - Two different states share a 31-bit token once in 2^31.
-- Only `executor.db` is put back. Journals and reports stay as they are.
+- Only `executor.db` is put back. The reports are rows of it. Run journals stay as they are.
 
 ## Rejected
 

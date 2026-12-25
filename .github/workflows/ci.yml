@@ -191,24 +191,79 @@ jobs:
       - run: cargo clippy --locked --lib --bins -- -D warnings
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --locked --bin larry
-      # Starts the binary, then asks it for a task: the refusal is the typed one,
-      # and the state directory it names is never made.
+      # Starts the binary, lets it make a state directory and open it again without
+      # a word, then asks it for a task: the refusal is the typed one.
       - name: Smoke the binary
         run: |
           larry=target/debug/larry.exe
           state="$RUNNER_TEMP/larry-state"
           "$larry" help
-          if refusal="$(LARRY_STATE_DIR="$state" "$larry" exec </dev/null 2>&1)"; then
+          export LARRY_STATE_DIR="$state"
+          for turn in made again; do
+            said="$("$larry" route list 2>&1)"
+            [[ -z "$said" ]]
+          done
+          [[ -e "$state/executor.db" ]]
+          if refusal="$("$larry" exec 2>&1 <<<'{"repo":"C:/","base":"HEAD","acceptance":[["true"]]}')"; then
             echo "larry exec did not refuse: $refusal"
             exit 1
           fi
           echo "$refusal"
-          [[ "$refusal" == *"exec state directory: "* ]]
-          [[ ! -e "$state" ]]
+          [[ "$refusal" == *"exec confinement: windows has no kernel confinement"* ]]
+      # One person's elevated and normal shell use one store in turn, each of them
+      # first once. The runner's normal shell has the Administrators group for deny
+      # only and keeps the High label, so it is close to a desktop's and not the same.
+      - name: Use one store from an elevated and a normal shell
+        shell: pwsh
+        run: |
+          $larry = (Resolve-Path target/debug/larry.exe).Path
+          $dir = Join-Path $env:RUNNER_TEMP 'shells'
+          New-Item -ItemType Directory $dir | Out-Null
+          icacls $dir /grant "$($env:USERNAME):(OI)(CI)F" | Out-Null
+          function Elevated($state) {
+            $env:LARRY_STATE_DIR = $state
+            $said = & $larry route list 2>&1
+            Write-Host "elevated: exit=$LASTEXITCODE $said"
+            return $LASTEXITCODE -eq 0 -and -not $said
+          }
+          function Normal($state, $turn) {
+            $out = Join-Path $dir "$turn.txt"
+            $cmd = Join-Path $dir "$turn.cmd"
+            @(
+              '@echo off'
+              "set LARRY_STATE_DIR=$state"
+              "whoami /groups | findstr /c:S-1-5-32-544 > `"$out`""
+              "`"$larry`" route list >>`"$out`" 2>&1"
+              ">>`"$out`" echo exit=%errorlevel%"
+            ) | Set-Content -Encoding ascii $cmd
+            runas /trustlevel:0x20000 "cmd /c $cmd" | Out-Null
+            $end = (Get-Date).AddSeconds(60)
+            do {
+              Start-Sleep -Milliseconds 200
+              $said = if (Test-Path $out) { @(Get-Content $out) } else { @() }
+            } until ($said -match '^exit=' -or (Get-Date) -gt $end)
+            Write-Host "normal: $($said -join ' ')"
+            return $said.Count -eq 2 -and $said[0] -match 'deny only' -and $said[1] -eq 'exit=0'
+          }
+          $a = Join-Path $dir 'a'
+          $b = Join-Path $dir 'b'
+          $passed = @(
+            (Elevated $a), (Normal $a 1), (Elevated $a)
+            (Normal $b 2), (Elevated $b), (Normal $b 3)
+          )
+          $others = Get-ChildItem -Recurse $a, $b | Where-Object {
+            (Get-Acl $_.FullName).Owner -notlike "*\$env:USERNAME"
+          }
+          Write-Host "passed: $passed; owned by another: $others"
+          if ($passed -contains $false -or $others) { exit 1 }
       # Bounded, so a hung download fails the job at once and never holds it.
       - timeout-minutes: 3
         uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: nextest@0.9.152
       # Every test runs, so one failure never hides what the others would find.
+      # The stores they make are flushed often: on the disk a runner keeps for its jobs.
       - run: cargo nextest run --workspace --locked --no-fail-fast
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}

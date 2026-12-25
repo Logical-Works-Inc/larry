@@ -502,7 +502,7 @@ impl Door {
             env,
             running: Mutex::default(),
             observed,
-            shelves: Shelves::default(),
+            shelves: Shelves::of_host(),
             workspace: workspace_route::Host::default(),
         }
     }

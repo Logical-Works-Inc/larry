@@ -6,7 +6,6 @@
 //! person's skill beats the folder's, and the report names what was sent.
 
 use std::collections::BTreeSet;
-use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use lgwks_std::json::json;
@@ -19,6 +18,7 @@ use crate::executor::sim_gateway::{Reply, Scripted, StubGateway, TestResult};
 use crate::executor::sim_tree::scratch;
 use crate::executor::{Isolation, Ledger, Settings, digest_hex, run_session};
 use crate::json_at::At;
+use crate::os_names::symlink;
 use crate::sim_error::SimError;
 
 /// Writes `.agents/skills/<name>/SKILL.md` under `root` holding `text`.
@@ -140,7 +140,10 @@ fn hostile(folder: &Path, outside: &Path) -> TestResult {
         "esc\u{1b}[2J",
         &long,
     ] {
-        put(folder, bad, b"SECRET")?;
+        // Windows lets no file name hold a control character.
+        if cfg!(unix) || !bad.contains('\u{1b}') {
+            put(folder, bad, b"SECRET")?;
+        }
     }
     for empty in ["empty", "folder-file/SKILL.md", "linked-file"] {
         std::fs::create_dir_all(skills.join(empty))?;
@@ -186,6 +189,7 @@ fn sim_each_unloadable_skill_says_why() -> TestResult {
     ];
     let mut expected: Vec<String> = refused
         .iter()
+        .filter(|&&(name, _)| cfg!(unix) || !name.starts_with("esc"))
         .map(|&(name, why)| format!("{name}  not loaded: {why}  (folder)"))
         .collect();
     expected.push(String::from("ok-1  on  (folder)"));

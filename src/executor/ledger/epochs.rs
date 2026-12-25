@@ -19,6 +19,8 @@ use std::io::{self, BufReader, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+#[cfg(windows)]
+use lgwks_deps::storefront::rusqlite::FileControl;
 use lgwks_deps::storefront::rusqlite::config::DbConfig;
 use lgwks_deps::storefront::rusqlite::{
     self, Connection, ErrorCode, OptionalExtension as _, Transaction, TransactionBehavior,
@@ -46,6 +48,25 @@ const SETTLE_WITHIN: Duration = Duration::from_secs(1);
 /// store beside a live host looks the same, so this too stays under a supervisor's patience.
 const CREATE_WITHIN: Duration = Duration::from_secs(5);
 
+/// How long an open waits for the others that take their turn at the change to WAL: the minute each
+/// later wait on the store has. A turn flushes, so a slow disk decides how long one lasts, and only
+/// a process that hangs inside one lasts this long.
+const TURN_WITHIN: Duration = Duration::from_secs(60);
+
+/// How long an open asks for a store that another open was just refused, while it waited its turn.
+const ASK_AGAIN: Duration = Duration::from_millis(100);
+
+/// Who asks for a connection, which says how long it waits for its turn at the change to WAL.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) enum Asker {
+    /// A command or a start: [`TURN_WITHIN`], since a refusal ends it.
+    #[default]
+    Command,
+    /// A running host: the wait counts against the time for a program that holds the store. It asks
+    /// again by itself, so a short wait is enough, and its drain opens the store too.
+    Host,
+}
+
 /// The pause between two tries.
 const SETTLE_PAUSE: Duration = Duration::from_millis(5);
 
@@ -54,14 +75,24 @@ const LOG_LIMIT: u32 = 4 * 1024 * 1024;
 
 /// What a write to the store's file moves: its length and its two times. The change time is
 /// read because `cp -p` sets the other one back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Stamp {
     /// The bytes of the file.
     len: u64,
     /// The modification time.
     modified: SystemTime,
-    /// The change time, in seconds and nanoseconds.
-    changed: (i64, i64),
+    /// The change time, in seconds and nanoseconds. Windows keeps one that the standard library
+    /// does not read (rust-lang/rust#121478), and its `copy` keeps the other time.
+    changed: Option<(i64, i64)>,
+}
+
+impl PartialEq for Stamp {
+    /// Whether nothing wrote the file between the two. A stamp with no change time cannot say, so
+    /// it equals none, itself included, and its file is judged again.
+    fn eq(&self, other: &Self) -> bool {
+        self.changed.is_some()
+            && (self.len, self.modified, self.changed) == (other.len, other.modified, other.changed)
+    }
 }
 
 impl Stamp {
@@ -70,21 +101,19 @@ impl Stamp {
     /// # Errors
     ///
     /// A system that keeps no modification time.
-    #[cfg(unix)]
     pub(crate) fn of(meta: &Metadata) -> io::Result<Self> {
-        use std::os::unix::fs::MetadataExt as _;
-
+        #[cfg(unix)]
+        let changed = {
+            use std::os::unix::fs::MetadataExt as _;
+            Some((meta.ctime(), meta.ctime_nsec()))
+        };
+        #[cfg(not(unix))]
+        let changed = None;
         Ok(Self {
             len: meta.len(),
             modified: meta.modified()?,
-            changed: (meta.ctime(), meta.ctime_nsec()),
+            changed,
         })
-    }
-
-    /// A system with no change time to read cannot tell a copy, so it stamps no file.
-    #[cfg(not(unix))]
-    pub(crate) fn of(_meta: &Metadata) -> io::Result<Self> {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
 
@@ -121,12 +150,9 @@ pub(super) fn is_junk(cause: &rusqlite::Error) -> bool {
 }
 
 /// `database` as a URI that reads the file alone, past the log and every lock.
-#[cfg(unix)]
 fn file_alone(database: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-
     let mut uri = String::from("file:");
-    for &byte in database.as_os_str().as_bytes() {
+    for &byte in database.as_os_str().as_encoded_bytes() {
         if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {
             uri.push(char::from(byte));
         } else {
@@ -140,7 +166,6 @@ fn file_alone(database: &Path) -> String {
 
 /// The token `database`'s file names, `None` when its bytes are no database. SQLite reads it:
 /// closing a descriptor of our own would drop every lock this process holds on the file.
-#[cfg(unix)]
 fn token_on_disk(database: &Path) -> Result<Option<i64>, ExecError> {
     let database = std::fs::canonicalize(database).map_err(ExecError::KeyStore)?;
     let named = Connection::open_with_flags(
@@ -160,15 +185,6 @@ fn token_on_disk(database: &Path) -> Result<Option<i64>, ExecError> {
     }
 }
 
-/// A system that keeps no store names no token, so no file passes for the one its log
-/// was written over.
-#[cfg(not(unix))]
-fn token_on_disk(_database: &Path) -> Result<Option<i64>, ExecError> {
-    Err(ExecError::KeyStore(io::Error::from(
-        io::ErrorKind::Unsupported,
-    )))
-}
-
 /// Every epoch the store knows through its log, the newest last.
 fn epochs(store: &Connection) -> Result<Vec<Epoch>, rusqlite::Error> {
     let mut statement = store.prepare("SELECT id, token FROM key_epochs ORDER BY id")?;
@@ -182,7 +198,7 @@ fn epochs(store: &Connection) -> Result<Vec<Epoch>, rusqlite::Error> {
 }
 
 /// How many epochs `store` knows: one once its keys are settled.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(super) fn known(store: &Connection) -> Result<usize, ExecError> {
     epochs(store).map(|rows| rows.len()).map_err(ExecError::Sql)
 }
@@ -275,6 +291,8 @@ fn first_look(database: &Path, within: Duration) -> Result<(Connection, Epoch), 
 ///
 /// Those of [`verify`].
 pub(crate) fn probe(database: &Path) -> Result<Epoch, ExecError> {
+    #[cfg(windows)]
+    own_files(database, false)?;
     first_look(database, SETTLE_WITHIN).map(|(_, newest)| newest)
 }
 
@@ -283,7 +301,7 @@ pub(crate) fn probe(database: &Path) -> Result<Epoch, ExecError> {
 ///
 /// # Errors
 ///
-/// A file or a log that cannot be read, and a system with no [`Stamp`].
+/// A file or a log that cannot be read.
 pub(crate) fn stamps(database: &Path) -> io::Result<(Stamp, Option<Stamp>)> {
     let database = std::fs::canonicalize(database)?;
     let file = Stamp::of(&std::fs::metadata(&database)?)?;
@@ -305,6 +323,25 @@ fn fields<const N: usize>(log: &mut impl Read) -> io::Result<[[u8; 4]; N]> {
         log.read_exact(field)?;
     }
     Ok(read)
+}
+
+/// Refuses a store that is not the person's alone, then makes what `SQLite` would make beside it,
+/// the rollback journal with `journal`. Both come before `SQLite` opens `database`: it makes the
+/// log at every open that finds none, in an elevated process as the Administrators group's.
+#[cfg(windows)]
+pub(super) fn own_files(database: &Path, journal: bool) -> Result<(), ExecError> {
+    crate::private::store(database)
+        .and_then(|()| crate::private::log_files(database, journal))
+        .map_err(ExecError::KeyStore)
+}
+
+/// Has the last connection to close empty the log and keep it, as a file made anew by the next
+/// open would not be the person's by itself.
+#[cfg(windows)]
+fn keep_log(store: &Connection) -> Result<(), ExecError> {
+    store
+        .file_control(Some(rusqlite::MAIN_DB), FileControl::PersistWal(&mut 1))
+        .map_err(ExecError::Sql)
 }
 
 /// Whether the transactions in `log` hold every page of `wanted`. A frame counts while it has the salts of the
@@ -378,42 +415,100 @@ fn log_stamp(database: &Path) -> io::Result<Option<Stamp>> {
     }
 }
 
-/// Puts the store in WAL mode when it is not, waiting `within` at most for whoever is in
-/// the way. SQLite asks no busy handler at some steps of that change, so of several first opens
+/// Whether the file of `store` is in WAL mode. The mode alone is what the connection remembers from
+/// its last read, so the file is read first.
+fn in_wal(store: &Connection) -> Result<bool, ExecError> {
+    version(store)?;
+    store
+        .pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))
+        .map(|mode| mode.eq_ignore_ascii_case("wal"))
+        .map_err(ExecError::Sql)
+}
+
+/// The lock file of the turns at the store `database`, which SQLite's own path of it names.
+fn turn_of(database: &Path) -> PathBuf {
+    let mut turn = database.as_os_str().to_owned();
+    turn.push(".open-lock");
+    PathBuf::from(turn)
+}
+
+/// The mark the last refused turn at `database` left, 0 for none. An open reads it before its first
+/// look, which can already wait behind another open's turn.
+pub(super) fn refusal_mark(database: &Path) -> u64 {
+    std::fs::canonicalize(database)
+        .and_then(|database| std::fs::metadata(turn_of(&database)))
+        .map_or(0, |meta| meta.len())
+}
+
+/// Puts the store in WAL mode when it is not, waiting `within` at most for a program that
+/// holds it. SQLite asks no busy handler at some steps of that change, so of several first opens
 /// of a restored store some would be refused (larry#873). They take turns under the lock the
-/// estate's own open takes for it.
-fn take_wal(store: &Connection, within: Duration) -> Result<(), ExecError> {
-    let settled = || -> Result<bool, ExecError> {
-        store
-            .pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))
-            .map(|mode| mode.eq_ignore_ascii_case("wal"))
-            .map_err(ExecError::Sql)
-    };
-    if settled()? {
+/// estate's own open takes for it, and only a host's wait for its turn counts against `within`.
+///
+/// A program that holds the store refuses the whole line together: a turn that ends so leaves the
+/// lock file at another length, and an open that read `before`, its [`refusal_mark`], asks for
+/// [`ASK_AGAIN`] only.
+pub(super) fn take_wal(
+    store: &Connection,
+    within: Duration,
+    asker: Asker,
+    before: u64,
+) -> Result<(), ExecError> {
+    if in_wal(store)? {
         return Ok(());
     }
-    let mut turn = file_of(store)?.into_os_string();
-    turn.push(".open-lock");
     let refused = |cause| ExecError::Restore(RestoreError::State(cause));
-    let turn = lock_file(Path::new(&turn)).map_err(refused)?;
+    let turn = lock_file(&turn_of(&file_of(store)?)).map_err(refused)?;
     let asked = Instant::now();
+    let turn_within = match asker {
+        Asker::Command => TURN_WITHIN,
+        Asker::Host => within.saturating_sub(ASK_AGAIN),
+    };
     while let Err(held) = turn.try_lock() {
         match held {
-            TryLockError::WouldBlock if asked.elapsed() < within => {
+            TryLockError::WouldBlock if asked.elapsed() < turn_within => {
                 std::thread::park_timeout(SETTLE_PAUSE);
             }
-            held @ (TryLockError::WouldBlock | TryLockError::Error(_)) => {
-                return Err(refused(held.into()));
+            TryLockError::WouldBlock => {
+                return Err(refused(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "another process has been opening this store for {:.1} s; stop it and try \
+                         again",
+                        asked.elapsed().as_secs_f64()
+                    ),
+                )));
             }
+            TryLockError::Error(cause) => return Err(refused(cause)),
         }
     }
-    if settled()? {
-        return Ok(());
+    let seen = turn.metadata().map_err(refused)?.len();
+    let patience = |most: Duration| {
+        let most = if seen == before { most } else { ASK_AGAIN };
+        let left = match asker {
+            Asker::Command => most,
+            Asker::Host => most.min(within.saturating_sub(asked.elapsed())),
+        };
+        store.busy_timeout(left).map_err(ExecError::Sql)
+    };
+    let changed = patience(CREATE_WITHIN)
+        .and_then(|()| in_wal(store))
+        .and_then(|done| {
+            if done {
+                return Ok(());
+            }
+            #[cfg(windows)]
+            own_files(&file_of(store)?, true)?;
+            patience(within)?;
+            store
+                .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))
+                .map_err(ExecError::Sql)
+        });
+    if changed.as_ref().is_err_and(is_busy) {
+        turn.set_len(seen.wrapping_add(1) % 4_096)
+            .map_err(refused)?;
     }
-    store
-        .busy_timeout(within.saturating_sub(asked.elapsed()))
-        .and_then(|()| store.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())))
-        .map_err(ExecError::Sql)
+    changed
 }
 
 /// The estate's open of `database`, judged first. A file in rollback mode, as many backups are,
@@ -428,16 +523,21 @@ fn take_wal(store: &Connection, within: Duration) -> Result<(), ExecError> {
 /// # Errors
 ///
 /// Those of [`verify`] and of the open.
-pub(super) fn open(database: &Path) -> Result<Connection, ExecError> {
+pub(super) fn open(database: &Path, asker: Asker) -> Result<Connection, ExecError> {
+    #[cfg(windows)]
+    own_files(database, false)?;
+    let before = refusal_mark(database);
     let (first, _) = first_look(database, CREATE_WITHIN)?;
     let within = if version(&first)? > 0 {
         SETTLE_WITHIN
     } else {
         CREATE_WITHIN
     };
-    take_wal(&first, within)?;
+    take_wal(&first, within, asker, before)?;
     let store = lgwks_deps::sqlite::open(database).map_err(ExecError::Ledger)?;
     hold_log(&store, true)?;
+    #[cfg(windows)]
+    keep_log(&store)?;
     store
         .pragma_update(None, "wal_autocheckpoint", 0)
         .and_then(|()| store.pragma_update(None, "journal_size_limit", LOG_LIMIT))

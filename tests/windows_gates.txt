@@ -3,88 +3,6 @@
 # when a `cfg` keeps a test from Windows with no row here, and when a row has no such `cfg`.
 # A row leaves with its `cfg`; a new one needs a reason the code can show.
 
-[state storage] the store refuses to open: Larry makes no owner-only directory and reads no file identity there
-it cli_help_journey::each_serve_verb_runs_only_under_its_own_word
-it cli_help_journey::exec_a_wrong_typed_acceptance_names_argv_arrays
-it cli_help_journey::route_remove_of_an_unknown_id_names_route
-it cli_help_journey::route_usage_ends_with_one_newline
-it consumer_surface_journey::a_retired_setting_changes_nothing_and_makes_no_eval_directory
-it legacy_route_journey
-it route_cli_journey
-it route_price_journey
-it route_price_rates_journey
-it sim_route_price
-it sim_route_resolve
-it sim_route_table
-it tenant_keys_journey
-lib acp::sim::faults::sim_acp_a_lost_ledger_or_refused_route_ends_the_prompt_saying_why
-lib acp::sim::faults::sim_acp_every_session_refusal_matches_the_reference_for_every_seed
-lib executor::author::tests::a_brief_file_holding_a_token_is_refused_before_any_request
-lib executor::journal_key::sim
-lib executor::keys::tests
-lib executor::ledger::budgets::tests
-lib executor::ledger::checkpoints::tests
-lib executor::ledger::floor::tests
-lib executor::ledger::policy::tests
-lib executor::ledger::receipts::sim
-lib executor::ledger::reports::sim
-lib executor::ledger::restore::sim
-lib executor::ledger::routes::tests
-lib executor::ledger::runs::sim
-lib executor::ledger::sessions::tests
-lib executor::ledger::sim
-lib executor::ledger::tenant::sim
-lib executor::ledger::tests
-lib executor::redact::tests::a_stored_route_key_is_masked_and_a_foreign_one_is_not_read
-lib executor::route_select::tests
-lib executor::routes::tests::a_saved_route_prints_its_key_variable
-lib executor::routes::tests::route_residency_store_and_clear_say_saved_and_cleared
-lib executor::run_windows::sim::a_confined_command_is_refused_by_its_own_copy
-lib executor::run_windows::sim::sim_windows_starts_nothing
-lib executor::sim_destination
-lib executor::sim_env::sim_an_unset_path_is_refused_and_a_set_one_is_kept
-lib executor::sim_gateway
-lib executor::skills::sim
-lib mcp::tasks::sim::reader::sim_a_long_task_delays_no_reply_and_replies_keep_frame_order
-lib runtime::journal::durable::rewrite::tests::sim_every_way_a_file_is_let_go_opens_its_window
-lib serve::tests::an_unset_address_binds_loopback_only
-lib serve::reloads::tests::only_a_key_command_changes_a_store_refused_for_its_key_rows
-lib tui::sessions::tests
-lib tui::sim_tui::driver::sim_driver_header_names_the_model_or_why_there_is_none
-lib tui::sim_tui::driver::sim_driver_header_sanitizes_and_bounds_a_hostile_refusal
-lib tui::sim_tui::sim_tui_header_status_names_why_commands_are_off
-lib tui::worker::tests::a_secondary_fault_reaches_the_frame_as_a_message
-
-[state storage] a journal that holds a record: `lgwks_runtime` 0.3.0 opens one there (logicalworks-crates#1443), and these run again with the state storage
-it e30_questions::sim_e30_a_question_and_its_answer_survive_a_crash
-it sim_budget_restore::sim_a_restart_spends_the_recorded_dispatch_budget
-it sim_chaos_restart
-it sim_crash_restore::sim_a_second_opener_is_refused_while_the_first_holds_the_file
-it sim_crash_restore::sim_a_torn_tail_is_taken_back_and_the_run_restores
-it sim_crash_restore::sim_crash_restore_from_the_file_after_a_drop_keeps_every_acknowledged_entry
-it sim_crash_restore::sim_two_tenants_journals_stay_separate_across_a_crash
-it sim_forged_restore
-it sim_journal_bytes
-it sim_keyed_journal::a_journal_written_before_the_key_restores_only_while_it_is_adopted
-it sim_keyed_journal::a_rewritten_journal_with_a_recomputed_chain_is_refused
-it sim_one_door::sim_a_batch_through_the_door_is_answered_in_order_and_durable_on_return
-it sim_replay::sim_replay_from_the_file_matches_the_memory_trace_for_every_seed
-it sim_runtime_lifetime::answers::sim_a_crash_between_the_rows_and_the_rename_restores
-it sim_runtime_lifetime::answers::sim_a_retired_status_answers_its_owner_only
-it sim_runtime_lifetime::answers::sim_missing_or_altered_retired_rows_are_refused
-it sim_runtime_lifetime::file::sim_a_crash_during_the_rewrite_leaves_one_authoritative_journal
-it sim_runtime_lifetime::file::sim_a_durable_runtime_outlives_its_run_table_and_its_quota
-it sim_runtime_lifetime::file::sim_a_refused_rewrite_latches_the_journal_and_loses_nothing
-it sim_runtime_lifetime::quota::sim_a_journal_file_at_its_byte_quota_refuses_and_holds_its_size
-it sim_runtime_lifetime::sim_a_durable_journal_keeps_its_open_work
-lib runtime::admission::tests::sim_a_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once
-lib runtime::admission::tests::sim_a_sync_refusal_admits_nothing_and_a_restore_admits_once
-lib runtime::admission::tests::sim_an_acknowledged_admission_survives_a_crash_and_is_reduced_once
-lib runtime::admission::tests::sim_batch
-lib runtime::admission::tests::sim_reduce::sim_a_reduce_failure_survives_restore_and_reduces_once
-lib runtime::journal::durable::rewrite::tests::sim_a_file_at_its_stores_byte_ceiling_refuses_typed_and_is_not_latched
-lib runtime::journal::durable::tests
-
 [handle-relative directories] the estate's `Dir` opens no directory there, so governance, search, patch, export and the init scan refuse
 it mutants_hostile_journey
 it mutants_source_journey::a_whole_run_with_no_source_named_passes_through_the_workflow_verdict
@@ -143,6 +61,11 @@ repository_gates the_mutants_verdict_judges_an_honest_run
 repository_gates the_tracker_page_is_current_after_a_write
 repository_gates the_workflow_judges_the_downloaded_run
 
+[process launch] the test holds a process group of its own, which only Unix has
+lib executor::ledger::sim::sim_a_saboteur_damages_rows_and_no_group_outside_its_identity_dies_for_every_seed
+lib executor::ledger::tests::a_held_task_group_is_never_reaped
+lib executor::ledger::tests::a_surviving_group_keeps_its_row
+
 [own git and servers] Larry starts no git and no MCP server there
 lib executor::clones
 lib executor::dotgit::sim
@@ -166,11 +89,15 @@ lib executor::workspace::snapshot::sim
 
 [kernel confinement] no confinement is built there
 it confine_path_journey
+lib acp::sim::faults::sim_acp_every_session_refusal_matches_the_reference_for_every_seed
 lib executor::confine::sim
+lib executor::run_windows::sim::a_confined_command_is_refused_by_its_own_copy
+lib tui::sim_tui::sim_tui_header_status_names_why_commands_are_off
 
 [model commands] Larry starts no command and asks no model there
 it acp_harbor_journey
 it consumer_surface_journey::a_leftover_eval_origin_is_inert_and_no_task_runs_from_it
+it consumer_surface_journey::a_retired_setting_changes_nothing_and_makes_no_eval_directory
 it e2e_journey
 it executor_fence_journey
 it executor_idempotency_journey
@@ -187,15 +114,32 @@ it proof_floor_journey
 it provider_kinds_journey
 it receipt_journey
 it receipt_seed_journey
+it route_cli_journey::a_keyed_retry_after_restart_seals_the_same_route
+it route_cli_journey::a_route_keeps_the_model_settings_and_refuses_each_gateway_fault_once
+it route_cli_journey::a_route_runs_from_a_clean_directory
+it route_cli_journey::a_route_whose_key_variable_is_unset_is_refused_naming_it
+it route_cli_journey::a_store_past_the_route_bound_is_refused_naming_it
+it route_cli_journey::a_stored_route_cannot_name_a_variable_outside_its_namespace
+it route_cli_journey::an_unknown_route_is_refused_and_the_mock_counts_zero_requests
+it route_cli_journey::no_route_refuses_a_brief_task_and_runs_a_task_without_one
+it route_cli_journey::the_same_seed_over_a_route_replays_one_trace
+it route_cli_journey::two_tenants_at_once_each_receipt_names_its_own_route_and_host
 it route_kind_journey
 it route_select_journey
 it secondary_fault_journey
 it sim_exec_gate
+it tenant_keys_journey::a_denied_tenant_seals_its_refusal_and_another_still_runs
+it tenant_keys_journey::a_nil_tenant_is_refused_at_every_door
+it tenant_keys_journey::a_rotated_key_verifies_old_receipts_by_key_id_and_seals_new_ones_under_the_new_id
+it tenant_keys_journey::a_tenant_at_its_report_quota_is_refused_and_the_others_run
+it tenant_keys_journey::moving_the_state_directory_keeps_every_tenant_id
+it tenant_keys_journey::one_dir_through_relative_absolute_and_symlink_paths_is_one_tenant
+it tenant_keys_journey::sim_two_tenants_on_one_state_directory_verify_only_their_own
 lib acp::sim_permission::sim_acp_permission_allow_always_asks_once_for_the_prompt
 lib acp::sim_permission::sim_acp_permission_in_a_container_asks_then_runs_on_the_host
-lib executor::author::tests::a_brief_task_is_refused_once_its_tenant_spends_its_budget
 lib executor::gate::sim_steps
 lib executor::island::sim
+lib executor::ledger::runs::sim::runs
 lib executor::run
 lib executor::session::issue207_tests
 lib executor::session::sim::sim_a_panic_inside_run_command_ends_the_witness_and_reports_the_panic
@@ -219,9 +163,33 @@ lib tui::stop::tests
 [none] the subject is Unix: a cgroup, a permission bit, a process limit, the spelling of a path or `fork`
 it sim_journal_fork
 lib executor::cgroup
+lib executor::journal_key::sim::sim_an_unwritable_key_directory_fails_the_start
+lib executor::ledger::restore::sim::files::sim_restore_a_lock_file_belongs_to_the_owner_of_its_directory
+lib executor::ledger::restore::sim::files::sim_restore_is_refused_to_all_but_the_owner_of_the_store
 lib executor::redact::windows::sim::a_unix_path_keeps_its_one_spelling
 lib executor::rlimit::sim
 lib executor::system_tool::sim
+
+[none] SQLite opens a store so that Windows renames, replaces and removes neither it nor its log while it is open
+lib acp::sim::faults::sim_acp_a_lost_ledger_or_refused_route_ends_the_prompt_saying_why
+lib executor::ledger::restore::sim::files::sim_restore_a_rollback_copy_beside_an_open_connection_does_not_hold_the_host_up
+lib executor::ledger::restore::sim::sim_ledger_pool_a_backup_copied_over_a_store_cleared_of_its_logs_is_refused_until_it_is_restored
+lib executor::ledger::sim::pool::sim_ledger_pool_a_replaced_store_is_never_served_by_the_old_connection
+lib executor::ledger::sim::pool_wedge::sim_ledger_pool_a_held_connection_of_a_replaced_store_never_returns_to_the_shelf
+lib executor::ledger::sim::pool_wedge::sim_ledger_pool_seeded_churn_serves_only_the_newest_store_one_caller_each
+lib executor::ledger::sim::pool_wedge::sim_ledger_pool_threads_never_see_a_store_older_than_the_one_published_before_them
+lib executor::ledger::sim::pool_wedge::stories::sim_ledger_pool_a_restore_by_rename_revokes_a_key_for_every_new_lease
+lib executor::ledger::sim::pool_wedge::stories::sim_ledger_pool_churn_with_restores_keeps_the_shelf_at_the_peak_of_the_newest_store
+lib executor::ledger::sim::pool_wedge::stories::sim_ledger_pool_every_spelling_of_a_path_reads_the_store_that_replaced_it
+lib executor::ledger::sim::pool_wedge::stories::sim_ledger_pool_junk_renamed_over_the_store_is_refused_and_a_backup_after_it_is_served
+lib tui::sessions::tests::resume::sim_a_resume_over_a_database_that_will_not_open_names_it
+lib tui::sessions::tests::sim_a_database_that_will_not_open_is_named
+
+[none] a store or a state directory reached through a link is refused there (ADR 0274)
+lib executor::ledger::restore::sim::files::sim_restore_over_a_linked_store_keeps_the_old_one_where_it_is
+lib executor::ledger::restore::sim::files::sim_restore_the_log_of_a_linked_store_stays_short
+lib executor::ledger::sim::pool_wedge::stories::sim_ledger_pool_a_state_link_repointed_is_followed_and_never_mixes_two_stores
+lib executor::ledger::sim::pool_wedge::stories::sim_ledger_pool_threads_through_a_flipping_link_never_read_a_store_older_than_the_flip
 
 [none] the confinement's own list of directories is Linux's
 it temp_dir::a_guard_never_sits_in_a_directory_the_confinement_lists
