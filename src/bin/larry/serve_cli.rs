@@ -53,14 +53,20 @@ fn serve_key_once(tenant: &str) -> Result<(), Failed<ServeError>> {
 }
 
 /// `larry serve revoke <tenant>`: delete the tenant's key digest from `LARRY_STATE_DIR`, so a
-/// running serve refuses it from its next SIGHUP and a stopped one at its next start.
+/// running serve refuses it from its next SIGHUP and a stopped one at its next start. Windows has no
+/// SIGHUP, so there the answer says to restart a running one.
 fn serve_revoke_once(tenant: &str) -> Result<(), Failed<ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
     lgwks_larry::serve::revoke_key(read, tenant).map_err(Failed::Run)?;
+    let takes_effect = if cfg!(windows) {
+        "at the next start of larry serve; restart a running one now"
+    } else {
+        "a running serve on SIGHUP; a stopped one at its next start"
+    };
     let line = lgwks_std::json::json!({
         "tenant": tenant,
         "revoked": true,
-        "takes_effect": "a running serve on SIGHUP; a stopped one at its next start",
+        "takes_effect": takes_effect,
     });
     write_line(&line).map_err(|cause| Failed::Run(ServeError::Announce(cause)))
 }

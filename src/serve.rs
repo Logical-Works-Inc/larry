@@ -346,7 +346,6 @@ enum Wake {
     /// The operator's SIGHUP.
     Reload,
     /// The time to look at the store.
-    #[cfg(unix)]
     Look,
 }
 
@@ -403,8 +402,8 @@ impl Signals {
     }
 }
 
-/// Ctrl-C, the one stop signal Windows sends. A reload needs SIGHUP, so there a revoke takes
-/// effect at the next start.
+/// Ctrl-C, the one stop signal Windows sends. It has no SIGHUP, so a revoke takes effect there at the
+/// next start; the look at the store is as elsewhere.
 #[cfg(windows)]
 #[derive(Debug)]
 #[non_exhaustive]
@@ -422,12 +421,17 @@ impl Signals {
         })
     }
 
-    /// Wait for Ctrl-C, or for `done` once the edge stopped by itself.
-    fn wait(mut self, done: &CancellationToken, _on_wake: impl FnMut(Wake)) {
+    /// Run `on_wake` every [`watch::STORE_WATCH`] until Ctrl-C, or `done` once the edge stopped by itself.
+    fn wait(mut self, done: &CancellationToken, mut on_wake: impl FnMut(Wake)) {
         lgwks_runtime::rt::runtime::block_on(async move {
-            lgwks_runtime::rt::select! {
-                _ = self.interrupt.recv() => {}
-                () = done.cancelled() => {}
+            let mut serving = true;
+            let mut looks = lgwks_runtime::rt::time::interval(watch::STORE_WATCH);
+            while serving {
+                lgwks_runtime::rt::select! {
+                    _ = self.interrupt.recv() => serving = false,
+                    _ = looks.tick() => on_wake(Wake::Look),
+                    () = done.cancelled() => serving = false,
+                }
             }
         });
     }
@@ -537,6 +541,24 @@ mod tests {
             digests.insert(Box::from(*name), lgwks_std::hash::blake3(key.as_bytes()));
         }
         Keys::from_digests(digests)
+    }
+
+    /// Every system: a host that is told of no signal still looks at its store, so an older copy put
+    /// in its place ends the keys it lacks (larry#1052, ADR 0269).
+    #[test]
+    fn a_waiting_host_looks_at_its_store_on_every_system() -> Result<(), Box<dyn Error>> {
+        let signals = lgwks_runtime::rt::runtime::block_on(async { super::register_signals() })?;
+        let done = super::CancellationToken::new();
+        let mut looks = 0_u8;
+        signals.wait(&done, |wake| {
+            assert_eq!(wake, super::Wake::Look);
+            looks = looks.saturating_add(1);
+            if looks == 2 {
+                done.cancel();
+            }
+        });
+        assert_eq!(looks, 2, "the look repeats");
+        Ok(())
     }
 
     #[test]

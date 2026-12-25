@@ -157,7 +157,6 @@ it serve_cli
 it serve_journey
 it sim_serve
 it sim_serve_hostile
-lib serve::watch::sim
 lib tui::stop::tests
 
 [none] the subject is Unix: a cgroup, a permission bit, a process limit, the spelling of a path or `fork`

@@ -65,7 +65,8 @@ and the copied bytes can equal the bytes that were there, the newer keys being i
   failure once and its keys once. The pause starts at a second and doubles to thirty; SIGHUP reads at once and starts it anew.
   - Tried again: a store or a turn that somebody else holds. Every error that does not tell, a denied permission among them, waits the thirty seconds.
   - Refused for what it is: a store written over, damaged, from a newer larry, past the key cap or with a damaged key
-    row. It is read again only once its file or log changed. A read of the last two writes to the log, so for them the token of the
+    row. It is read again only once its file or log changed. Windows tells no change of a file
+    through the standard library, so there it is read again at each pause. A read of the last two writes to the log, so for them the token of the
     keys must have changed: a key command there needs no SIGHUP, since a host with no keys has none to protect.
   - A store that is not there is waited for and never made.
 
