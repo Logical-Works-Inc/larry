@@ -10,7 +10,9 @@
 use std::error::Error;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
+use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_std::json::{self, Value};
 
 use super::serve_cli::{Serving, fresh_state_dir, get, issue_key};
@@ -219,5 +221,111 @@ fn a_restore_into_an_empty_state_directory_replaces_nothing() -> TestResult {
         assert!(!refused.status.success(), "{words:?}");
     }
     assert_eq!(std::fs::read_dir(&empty)?.count(), 0);
+    Ok(())
+}
+
+/// A store in rollback mode with only `acme`'s key is copied over a running host's while another
+/// program holds the turn at the change to WAL, so the host's reload fails (larry#1085). It
+/// admits no one and says so once; when the program is gone it reads the store by itself, with no
+/// SIGHUP, and the key the copy lacks stays refused.
+#[test]
+fn a_host_whose_reload_failed_for_a_passing_cause_reads_again_by_itself() -> TestResult {
+    let state = fresh_state_dir()?;
+    let store = state.join("executor.db");
+    let acme = issue_key(&state, "acme")?;
+    let backups = fresh_state_dir()?;
+    let backup = backups.join("backup.db");
+    let copy = Connection::open(&store)?;
+    copy.execute("VACUUM INTO ?1", [backup.display().to_string()])?;
+    drop(copy);
+    let mallory = issue_key(&state, "mallory")?;
+    let mut host = start_on(&state)?;
+    assert_eq!(probed(&host, MALLORY_PROBE, &mallory)?, 200);
+    let turn = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state.join("executor.db.open-lock"))?;
+    turn.lock()?;
+    std::fs::copy(&backup, &store)?;
+    let closed = host.next_line()?;
+    assert!(closed.contains("\"reloaded\":false"), "{closed}");
+    assert_eq!(probed(&host, ACME_PROBE, &acme)?, 401);
+    assert_eq!(probed(&host, MALLORY_PROBE, &mallory)?, 401);
+    drop(turn);
+    let open: Value = json::from_str(&host.next_line()?)?;
+    assert_eq!(
+        open.get("keyed_tenants").and_then(Value::as_u64),
+        Some(1),
+        "the next line is the read that did: {open}"
+    );
+    assert_eq!(probed(&host, ACME_PROBE, &acme)?, 200);
+    assert_eq!(probed(&host, MALLORY_PROBE, &mallory)?, 401);
+    assert!(host.signal_and_wait("TERM")?.0.success());
+    Ok(())
+}
+
+/// Another program holds the whole store, so each read of the host waits five seconds for it. A
+/// stop sent while one waits ends the host before that read is over.
+#[test]
+fn a_host_that_waits_for_its_store_stops_at_once() -> TestResult {
+    let state = fresh_state_dir()?;
+    let acme = issue_key(&state, "acme")?;
+    let mut host = start_on(&state)?;
+    let program = Connection::open(state.join("executor.db"))?;
+    program.execute_batch(
+        "PRAGMA locking_mode = EXCLUSIVE; BEGIN IMMEDIATE; PRAGMA user_version = 25; COMMIT",
+    )?;
+    host.signal("HUP")?;
+    let closed = host.next_line()?;
+    assert!(
+        closed.contains("\"reloaded\":false") && closed.contains("locked"),
+        "{closed}"
+    );
+    assert_eq!(probed(&host, ACME_PROBE, &acme)?, 401);
+    // This read has just begun when the stop comes.
+    host.signal("HUP")?;
+    let asked = Instant::now();
+    assert!(host.signal_and_wait("TERM")?.0.success());
+    assert!(
+        asked.elapsed() < Duration::from_secs(4),
+        "the stop took {:?}",
+        asked.elapsed()
+    );
+    drop(program);
+    Ok(())
+}
+
+/// A copy written over the store while its log is live is refused for what it is: SIGHUP is told so
+/// again and no key is admitted. A sound store moved into its place is read with no signal.
+#[test]
+fn a_store_refused_for_what_it_is_stays_refused_until_it_changes() -> TestResult {
+    let state = fresh_state_dir()?;
+    let store = state.join("executor.db");
+    let acme = issue_key(&state, "acme")?;
+    let backups = fresh_state_dir()?;
+    let backup = backups.join("executor.db");
+    std::fs::copy(&store, &backup)?;
+    let mut host = start_on(&state)?;
+    lease(&host, &acme)?;
+    let mallory = issue_key(&state, "mallory")?;
+    std::fs::copy(&backup, &store)?;
+    for told in ["the look", "the SIGHUP"] {
+        let closed = host.next_line()?;
+        assert!(closed.contains("written over in place"), "{told}: {closed}");
+        assert_eq!(probed(&host, ACME_PROBE, &acme)?, 401, "{told}");
+        if told == "the look" {
+            host.signal("HUP")?;
+        }
+    }
+    std::fs::remove_file(state.join("executor.db-wal"))?;
+    let next = state.join("next.db");
+    std::fs::copy(&backup, &next)?;
+    std::fs::rename(&next, &store)?;
+    let open = host.next_line()?;
+    assert!(open.contains("\"reloaded\":true"), "{open}");
+    assert_eq!(probed(&host, ACME_PROBE, &acme)?, 200);
+    assert_eq!(probed(&host, MALLORY_PROBE, &mallory)?, 401);
+    assert!(host.signal_and_wait("TERM")?.0.success());
     Ok(())
 }

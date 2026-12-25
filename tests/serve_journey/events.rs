@@ -670,8 +670,8 @@ fn a_failed_reload_is_counted_and_costs_no_counts() -> TestResult {
         vec![refused("acme", "no_key_held")],
         "a closed reload holds no key for anyone"
     );
+    // The change opens the host with no SIGHUP (larry#1085).
     assert!(revoke(&state, "tenant-0")?.status.success(), "the revoke");
-    serving.signal("HUP")?;
     let open = serving.next_line()?;
     assert!(open.contains("\"reloaded\":true"), "open again: {open}");
     assert_eq!(
