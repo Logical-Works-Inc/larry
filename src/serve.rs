@@ -9,7 +9,7 @@
 //! ceiling, the mailboxes, the TLS session and their refusals; Larry owns the
 //! routes, the keys, the certificate and key files, the address and the stop
 //! (larry#930, ADR 0264). The authenticator does no I/O, so it reads a snapshot
-//! of the digests; the signal watcher re-reads the store on SIGHUP and swaps it.
+//! of the digests; `reloads` re-reads the store on SIGHUP and swaps it.
 //! Without a certificate a bearer key is only ever served inside this host. What
 //! the host did is said and counted by `observe` (larry#727, ADR 0189), which
 //! `App::observe` tells of every answer the edge writes (larry#504).
@@ -18,6 +18,7 @@ mod error;
 mod keys;
 mod observe;
 mod receipts;
+mod reloads;
 mod requests;
 mod submit;
 mod tls;
@@ -28,7 +29,7 @@ pub use error::ServeError;
 
 use keys::MAX_TENANT_KEYS;
 pub use keys::{issue_key, revoke_key};
-use watch::StoreWatch;
+use reloads::Reloads;
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -337,6 +338,7 @@ enum Wake {
     /// The operator's SIGHUP.
     Reload,
     /// The time to look at the store.
+    #[cfg(unix)]
     Look,
 }
 
@@ -432,19 +434,21 @@ pub fn register_signals() -> Result<Signals, ServeError> {
 /// `larry serve`: bind, `announce` the origin clients reach and how many tenants hold a key,
 /// then serve until SIGTERM or SIGINT and drain, submitted runs included; runs and receipt
 /// reads use `env`. Each SIGHUP, and an older copy put in the store's place, re-reads the key
-/// store and prints one reload line, and each
+/// store and prints one reload line. A read that failed for a passing cause is tried again until it
+/// does, and says so once ([`reloads`], larry#1085). Each
 /// refused bearer, answered route and other answer of the edge, submits and receipt asks
 /// among them, prints one event line; each SIGHUP and the stop print the request totals. With
 /// a certificate the origin is `https`, and the estate's edge ends TLS (larry#930, ADR 0264).
 ///
-/// The signal watcher is a scoped thread the scope joins before this returns. The
+/// The signal watcher is a scoped thread the scope joins before this returns. The thread that
+/// reads the keys is left behind when a read is under way, so a stop waits for no store. The
 /// line writer is joined too, unless its reader has stopped reading, when the process
 /// exit ends it.
 ///
 /// # Errors
 ///
 /// [`ServeError::Bind`], [`ServeError::Signal`], [`ServeError::Announce`] from
-/// `announce`, [`ServeError::Watcher`] when the watcher panicked, [`ServeError::Writer`]
+/// `announce`, [`ServeError::Watcher`] when the watcher or the reader of the keys panicked, [`ServeError::Writer`]
 /// when the line writer cannot start or panicked, or [`ServeError::Host`] from the
 /// edge.
 pub fn run(
@@ -471,17 +475,12 @@ pub fn run(
     let stop = EdgeStop::new();
     let done = CancellationToken::new();
     let closing = CancellationToken::new();
+    let reloads = Reloads::start(&state, &snapshot, &observed)?;
     let served = std::thread::scope(|scope| {
         let watcher = scope.spawn(|| {
-            let mut watch = StoreWatch::new(&state);
             signals.wait(&done, |wake| {
-                let went_back = wake == Wake::Look && watch.went_back(&snapshot);
-                if went_back {
-                    forget(&snapshot);
-                }
-                if went_back || wake == Wake::Reload {
-                    observed.totals();
-                    observed.reloaded(&reload(&snapshot, &state));
+                if !reloads.wake(wake) {
+                    done.cancel();
                 }
             });
             closing.cancel();
@@ -501,9 +500,10 @@ pub fn run(
     });
     // The edge returned, so its observer has heard every answer.
     observed.totals();
+    let read = reloads.finish();
     let written = writer.finish(&observed);
     drop(held);
-    served.and(written)
+    served.and(read).and(written)
 }
 
 #[cfg(test)]

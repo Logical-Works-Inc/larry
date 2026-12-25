@@ -48,6 +48,7 @@ lib executor::skills::sim
 lib mcp::tasks::sim::reader::sim_a_long_task_delays_no_reply_and_replies_keep_frame_order
 lib runtime::journal::durable::rewrite::tests::sim_every_way_a_file_is_let_go_opens_its_window
 lib serve::tests::an_unset_address_binds_loopback_only
+lib serve::reloads::tests::only_a_key_command_changes_a_store_refused_for_its_key_rows
 lib tui::sessions::tests
 lib tui::sim_tui::driver::sim_driver_header_names_the_model_or_why_there_is_none
 lib tui::sim_tui::driver::sim_driver_header_sanitizes_and_bounds_a_hostile_refusal
