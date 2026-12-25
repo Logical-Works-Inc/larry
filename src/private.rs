@@ -82,8 +82,9 @@ const ACCESS_DENIED: i32 = 5;
 #[cfg(any(windows, test))]
 const GOING_PAUSE: Duration = Duration::from_millis(5);
 
-/// How many refusals in a row, each with a file there that is not going, show it closed. One alone
-/// may be of the file before it: another start makes a new one as soon as the name is free.
+/// How many refusals in a row show a file that stays to be closed, or a free name to be one that may
+/// not be taken, as in a folder nobody may write to. One alone may be of the file before: a name is
+/// free, and another start makes a new file, between the refusal and the question.
 #[cfg(any(windows, test))]
 const CLOSED_AFTER: u32 = 3;
 
@@ -93,7 +94,7 @@ const CLOSED_AFTER: u32 = 3;
 enum Named {
     /// A file that is being deleted.
     Going,
-    /// Nothing any more.
+    /// Nothing, or nothing any more.
     Free,
     /// A file that stays, or nobody can say.
     Kept,
@@ -101,7 +102,8 @@ enum Named {
 
 /// Does `act` again for at most `within` while `named` says that the file it is refused is going.
 /// Only `act` lets a file pass: `named` says whether to ask it again, and which refusal to tell.
-/// The answer for a file that did not go is [`io::ErrorKind::ResourceBusy`].
+/// The answer for a file that did not go is [`io::ErrorKind::ResourceBusy`]; every other refusal is
+/// told as `act` gave it.
 #[cfg(any(windows, test))]
 fn tried<T>(
     within: Duration,
@@ -109,20 +111,22 @@ fn tried<T>(
     mut named: impl FnMut() -> Named,
 ) -> io::Result<T> {
     let asked = Instant::now();
-    let mut kept = 0_u32;
+    let mut last = Named::Going;
+    let mut alike = 0_u32;
     loop {
         let denied = match act() {
             Err(cause) if cause.raw_os_error() == Some(ACCESS_DENIED) => cause,
             done => return done,
         };
         let late = asked.elapsed() >= within;
-        if named() == Named::Kept {
-            kept = kept.saturating_add(1);
-            if late || kept >= CLOSED_AFTER {
-                return Err(denied);
-            }
+        let now = named();
+        alike = if now == last {
+            alike.saturating_add(1)
         } else {
-            kept = 0;
+            1
+        };
+        last = now;
+        if now == Named::Going {
             if late {
                 return Err(io::Error::new(
                     io::ErrorKind::ResourceBusy,
@@ -130,6 +134,8 @@ fn tried<T>(
                      try again",
                 ));
             }
+        } else if late || alike >= CLOSED_AFTER {
+            return Err(denied);
         }
         std::thread::park_timeout(GOING_PAUSE);
     }
@@ -481,5 +487,7 @@ mod windows {
 #[cfg(test)]
 #[path = "sim_private.rs"]
 mod sim;
+#[cfg(all(test, windows))]
+pub(crate) use sim::being_deleted;
 #[cfg(test)]
 pub(crate) use sim::{owners_alone, put};

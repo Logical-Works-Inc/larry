@@ -193,8 +193,9 @@ fn the_files_beside_a_store_are_the_persons_before_sqlite_looks() -> Result<(), 
     Ok(())
 }
 
-/// A refusal is asked about again while the name is going or free, a file that stays is refused
-/// with the first words it was refused with, and no answer but that of the call lets one pass.
+/// A refusal is asked about again while the name is going. A file that stays, and a name that stays
+/// free, as in a folder nobody may write to, are refused in the system's words and soon. No answer
+/// but that of the call lets a file pass.
 #[test]
 fn a_refusal_is_asked_again_only_while_its_file_is_going() {
     use super::Named::{Free, Going, Kept};
@@ -230,13 +231,14 @@ fn a_refusal_is_asked_again_only_while_its_file_is_going() {
     // A new file between the call and the question is not the one refused.
     assert_eq!(run(long, &[Going, Kept, Going, Kept, Kept], 5), (Ok(()), 6));
     let bound = usize::try_from(CLOSED_AFTER).unwrap_or(usize::MAX);
-    assert_eq!(run(long, &[Kept], 99), (Err((closed, denied)), bound));
     let none = Duration::ZERO;
-    assert_eq!(run(none, &[Kept], 99), (Err((closed, denied)), 1));
-    let busy = io::ErrorKind::ResourceBusy;
-    for name in [Going, Free] {
-        assert_eq!(run(none, &[name], 99), (Err((busy, None)), 1), "{name:?}");
+    for name in [Kept, Free] {
+        let refused = Err((closed, denied));
+        assert_eq!(run(long, &[name], 99), (refused, bound), "{name:?}");
+        assert_eq!(run(none, &[name], 99), (refused, 1), "{name:?}");
     }
+    let busy = io::ErrorKind::ResourceBusy;
+    assert_eq!(run(none, &[Going], 99), (Err((busy, None)), 1));
     // Every other refusal is told at once.
     let mut calls = 0_u32;
     let other = tried(
@@ -258,7 +260,7 @@ fn a_refusal_is_asked_again_only_while_its_file_is_going() {
 /// until the last handle is closed. The standard library's `remove_file` asks for the POSIX way,
 /// which frees the name at once and so shows this state only for an instant.
 #[cfg(windows)]
-fn being_deleted(path: &Path) -> Result<std::fs::File, SimError> {
+pub(crate) fn being_deleted(path: &Path) -> Result<std::fs::File, SimError> {
     use std::os::windows::fs::OpenOptionsExt as _;
     /// `DELETE`, the right to remove the file.
     const DELETE: u32 = 0x0001_0000;

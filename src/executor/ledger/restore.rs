@@ -219,17 +219,17 @@ pub(crate) fn hold_store(state: &Path) -> Result<File, ExecError> {
     Ok(held)
 }
 
-/// Copies the regular file `from` to `to`, a new owner-only file.
+/// Copies the regular file `from` to `to`, a new owner-only file. One that is being deleted is not
+/// waited for: a program is in the middle of a commit then, and the database copied before may be
+/// torn without the journal that goes.
 fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
-    let mut read = private::past_deletion(from, || {
-        if std::fs::metadata(from)?.is_file() {
-            return File::open(from);
-        }
-        Err(io::Error::new(
+    if !std::fs::metadata(from)?.is_file() {
+        return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "not a regular file",
-        ))
-    })?;
+        ));
+    }
+    let mut read = File::open(from)?;
     io::copy(&mut read, &mut private::new_file(to)?)?;
     Ok(())
 }

@@ -342,3 +342,30 @@ fn sim_restore_is_refused_while_a_host_holds_the_store() -> TestResult {
     assert_eq!(tenants(&Ledger::open(&state)?)?, ["acme"]);
     Ok(())
 }
+
+/// Windows: a backup whose journal is being deleted is one a program is writing. The restore says
+/// that it cannot read it and leaves the store as it was, and does not take it for one without.
+#[cfg(windows)]
+#[test]
+fn sim_restore_a_backup_whose_journal_is_being_deleted_is_refused() -> TestResult {
+    let root = scratch("restore-journal-going")?;
+    let (state, backup) = (root.join("state"), root.join("backup"));
+    for (folder, tenant) in [(&state, "acme"), (&backup, "beta")] {
+        issue(&Ledger::open(folder)?, tenant, 1)?;
+    }
+    let journal = backup.join("executor.db-journal");
+    let held = crate::private::being_deleted(&journal)?;
+    let refused = restore(&state, &backup.join("executor.db"));
+    assert!(
+        matches!(
+            &refused,
+            Err(ExecError::Restore(RestoreError::Backup { path, .. })) if *path == journal
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(tenants(&Ledger::open(&state)?)?, ["acme"]);
+    drop(held);
+    restore(&state, &backup.join("executor.db"))?;
+    assert_eq!(tenants(&Ledger::open(&state)?)?, ["beta"]);
+    Ok(())
+}

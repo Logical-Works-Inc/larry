@@ -41,7 +41,8 @@ makes belongs to the Administrators group unless an owner is named.
 - A file SQLite is deleting answers an open with "access denied" until its last handle is closed, as a
   closed file does. Larry asks through the folder, where Windows tells the two apart, and asks for the file
   again for 2 seconds. Nothing passes by that: a file is read only once its own handle shows it to be the
-  person's. One that never goes is refused with its own text, to close the program that holds it (larry#1093).
+  person's. One that never goes is refused with its own text, to close the program that holds it. A
+  backup whose journal is going is refused at once: a program is writing it (larry#1093).
 - A state directory or a store that is a link is refused. The message says to name what it leads to.
 - The list and the owner name the person, not the shell. So a store made elevated opens in a normal
   shell, and the other way round, with no question asked.
