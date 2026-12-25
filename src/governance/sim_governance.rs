@@ -17,7 +17,7 @@ use super::sim_support::{
     Scratch, SimError, SimResult, append, assert_refused, count_of, each_seed, errors_of, loaded,
     pick, replace_once, text_of, top_level, whole_of, with_patterns,
 };
-use super::{ANCHORS, execution_section, receipts, tracker};
+use super::{ANCHORS, execution_section, receipts};
 
 mod sim_refusals;
 
@@ -630,17 +630,20 @@ fn sim_inventory_can_grow() -> SimResult {
 /// The refused receipt's path, as its message names it.
 const DEVICE_RECEIPT: &str = "tools/receipts/leak.json";
 /// The tracker data file the FIFO case refuses.
+#[cfg(unix)]
 const FIFO_DATA: &str = "tools/tracker/tracker.json";
 
 /// A link to a device of length zero is refused by name: it is never opened, so the read cannot run
 /// to no end (larry#336).
-#[cfg(unix)]
 #[test]
 fn sim_a_link_to_a_device_is_refused_by_name() -> SimResult {
     let scratch = Scratch::new("read-device")?;
     let directory = scratch.path().join("tools").join("receipts");
     fs::create_dir_all(&directory)?;
-    std::os::unix::fs::symlink(Path::new("/dev/zero"), directory.join("leak.json"))?;
+    crate::os_names::symlink(
+        Path::new(if cfg!(windows) { "NUL" } else { "/dev/zero" }),
+        directory.join("leak.json"),
+    )?;
     let errors = receipts::receipt_errors(scratch.path());
     assert!(
         errors
@@ -661,9 +664,9 @@ fn sim_a_fifo_is_refused_by_name() -> SimResult {
         .arg(scratch.path().join(FIFO_DATA))
         .status()?;
     assert!(status.success(), "mkfifo refused: {status}");
-    let rendered = tracker::render(scratch.path());
+    let rendered = super::tracker::render(scratch.path());
     assert!(
-        matches!(&rendered, Err(tracker::TrackerError::NotRegular { path })
+        matches!(&rendered, Err(super::tracker::TrackerError::NotRegular { path })
             if path.ends_with(FIFO_DATA)),
         "the FIFO is refused by name: {rendered:?}"
     );
@@ -672,7 +675,6 @@ fn sim_a_fifo_is_refused_by_name() -> SimResult {
 
 /// A symlink swapped over the final file between the reader's check and its open is refused:
 /// the open follows no final link (larry#359, CWE-367).
-#[cfg(unix)]
 #[test]
 fn sim_a_swapped_symlink_between_the_check_and_the_open_is_refused_by_name() -> SimResult {
     const SWAPPED: &str = "tools/tracker/tracker.json";
@@ -682,7 +684,7 @@ fn sim_a_swapped_symlink_between_the_check_and_the_open_is_refused_by_name() -> 
     let target = scratch.path().join("target.json");
     let result = read::read_bounded_with(scratch.path(), Path::new(SWAPPED), 4096, |at| {
         fs::remove_file(at)?;
-        std::os::unix::fs::symlink(&target, at)
+        crate::os_names::symlink(&target, at)
     });
     assert!(
         matches!(&result, Err(ReadFault::Symlink)),
@@ -714,12 +716,11 @@ fn sim_a_swapped_fifo_between_the_check_and_the_open_is_refused_by_name() -> Sim
 
 /// A `docs` directory that is a link to a real directory is refused by name, not read through
 /// (larry#336).
-#[cfg(unix)]
 #[test]
 fn sim_a_symlinked_docs_directory_is_refused_by_name() -> SimResult {
     let scratch = Scratch::new("read-docs-link")?;
     scratch.write("real/note.md", b"# Note\n")?;
-    std::os::unix::fs::symlink(scratch.path().join("real"), scratch.path().join("docs"))?;
+    crate::os_names::symlink(scratch.path().join("real"), scratch.path().join("docs"))?;
     let loaded = documents::load(scratch.path());
     assert!(
         matches!(&loaded, Err(GovernanceError::Symlink { relative })

@@ -5,7 +5,6 @@
 //! typed refusal naming the path, never a pass over fewer files.
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 
 use lgwks_ast::MAX_SOURCE_BYTES;
@@ -15,6 +14,7 @@ use super::{
     EntryError, MAX_DEPTH, Workspace, array_items, declared_members, entry_name, expand,
     lane_count, may_follow, may_refuse, rule_errors, section, sort_by_file_and_line, string_items,
 };
+use crate::os_names::{symlink, while_shut};
 
 /// A package tree: a manifest, `src/lib.rs` and `tests/keep.rs`.
 fn package(tag: &str) -> Result<Scratch, SimError> {
@@ -44,11 +44,6 @@ fn walk_refusal(root: &Path, workspace: &Workspace) -> Result<String, SimError> 
         ))),
         Err(cause) => Ok(cause.to_string()),
     }
-}
-
-/// Sets the mode of `path`.
-fn chmod(path: &Path, mode: u32) -> std::io::Result<()> {
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
 /// A manifest that is a link, a directory, unreadable, not UTF-8 or whose member array never
@@ -104,15 +99,14 @@ fn sim_a_hostile_manifest_is_refused_by_its_exact_text() -> SimResult {
     fs::remove_file(&manifest)?;
 
     tree.write("Cargo.toml", b"[package]\n")?;
-    chmod(&manifest, 0o000)?;
-    let refused = manifest_refusal(tree.path());
-    chmod(&manifest, 0o644)?;
-    let refused = refused?;
+    let refused = while_shut(&manifest, || manifest_refusal(tree.path()))??;
     assert!(refused.starts_with("cannot read Cargo.toml: "), "{refused}");
 
     // A root that is a file cannot be looked into, which is not the same as no manifest.
-    let refused = manifest_refusal(&tree.path().join("src/lib.rs"))?;
-    assert!(refused.starts_with("cannot read Cargo.toml: "), "{refused}");
+    assert_eq!(
+        manifest_refusal(&tree.path().join("src/lib.rs"))?,
+        "cannot read Cargo.toml: not a directory"
+    );
     Ok(())
 }
 
@@ -224,7 +218,12 @@ fn sim_a_member_root_that_is_not_a_directory_stops_the_walk() -> SimResult {
         walk_refusal(tree.path(), &workspace)?,
         "cannot read src: a symbolic link is never followed"
     );
-    fs::remove_file(&src)?;
+    // Windows removes a link to a folder as a folder.
+    if cfg!(windows) {
+        fs::remove_dir(&src)?;
+    } else {
+        fs::remove_file(&src)?;
+    }
     fs::write(&src, b"a file")?;
     assert_eq!(
         walk_refusal(tree.path(), &workspace)?,
@@ -235,9 +234,11 @@ fn sim_a_member_root_that_is_not_a_directory_stops_the_walk() -> SimResult {
         walk_refusal(tree.path(), &workspace)?,
         "source tree is missing: src"
     );
-    // A root that is a file: looking up `src` under it fails with a cause of its own.
-    let refused = walk_refusal(&tree.path().join("tests/keep.rs"), &workspace)?;
-    assert!(refused.starts_with("cannot read src: "), "{refused}");
+    // A root that is a file is refused as one, and not as a tree that lacks its sources.
+    assert_eq!(
+        walk_refusal(&tree.path().join("tests/keep.rs"), &workspace)?,
+        "cannot read .: not a directory"
+    );
     // A root that is gone names no member and fails its canonicalization.
     let gone = tree.path().join("never-there");
     let empty = Workspace::read(&gone)?;
@@ -270,22 +271,22 @@ fn sim_an_unreadable_source_is_named_never_passed() -> SimResult {
     );
     fs::remove_file(tree.path().join("tests/latin.rs"))?;
 
-    let status = std::process::Command::new("mkfifo")
-        .arg(tree.path().join("tests/pipe.rs"))
-        .status()?;
-    assert!(status.success(), "mkfifo refused: {status}");
-    assert_eq!(
-        rule_errors(tree.path(), &workspace)?,
-        ["cannot read tests/pipe.rs: not a regular file"]
-    );
-    fs::remove_file(tree.path().join("tests/pipe.rs"))?;
+    #[cfg(unix)]
+    {
+        let status = std::process::Command::new("mkfifo")
+            .arg(tree.path().join("tests/pipe.rs"))
+            .status()?;
+        assert!(status.success(), "mkfifo refused: {status}");
+        assert_eq!(
+            rule_errors(tree.path(), &workspace)?,
+            ["cannot read tests/pipe.rs: not a regular file"]
+        );
+        fs::remove_file(tree.path().join("tests/pipe.rs"))?;
+    }
 
     let secret = tree.path().join("src/secret.rs");
     tree.write("src/secret.rs", b"fn hidden() {}\n")?;
-    chmod(&secret, 0o000)?;
-    let refused = rule_errors(tree.path(), &workspace);
-    chmod(&secret, 0o644)?;
-    let refused = refused?;
+    let refused = while_shut(&secret, || rule_errors(tree.path(), &workspace))??;
     assert!(
         matches!(refused.as_slice(), [one] if one.starts_with("cannot read src/secret.rs: ")),
         "{refused:?}"
@@ -301,10 +302,7 @@ fn sim_a_locked_or_bottomless_tree_stops_the_walk() -> SimResult {
     let workspace = Workspace::read(tree.path())?;
     let locked = tree.path().join("src/locked");
     fs::create_dir(&locked)?;
-    chmod(&locked, 0o000)?;
-    let refused = walk_refusal(tree.path(), &workspace);
-    chmod(&locked, 0o755)?;
-    let refused = refused?;
+    let refused = while_shut(&locked, || walk_refusal(tree.path(), &workspace))??;
     assert!(refused.starts_with("cannot read src/locked: "), "{refused}");
 
     let mut deepest = String::from("src");

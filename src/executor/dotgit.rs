@@ -77,6 +77,11 @@ fn undecodable(text: &[u8]) -> bool {
             .is_some_and(|chunk| chunk.valid().is_empty())
 }
 
+/// The families of names every guard is held to.
+#[cfg(test)]
+#[path = "sim_dotgit_names.rs"]
+pub(crate) mod names;
+
 /// The families of names against git itself, and each guard that asks (larry#1071).
 #[cfg(all(test, unix))]
 #[path = "sim_dotgit.rs"]

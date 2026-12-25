@@ -14,10 +14,8 @@ use lgwks_std::json;
 use lgwks_std::seeded::{DrawError, Seeded};
 
 use crate::sim_lanes::LaneError;
-#[cfg(unix)]
 use crate::sim_lanes::sweep_on;
 
-#[cfg(unix)]
 use super::documents::{self, DOCUMENTS, Documents};
 use super::error::GovernanceError;
 use super::patterns::Patterns;
@@ -59,13 +57,11 @@ pub(crate) enum SimError {
 pub(crate) type SimResult = Result<(), Box<dyn std::error::Error>>;
 
 /// The repository root, the directory this crate is built from.
-#[cfg(unix)]
 pub(crate) fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
 /// The governed documents of the real tree.
-#[cfg(unix)]
 pub(crate) fn loaded() -> Result<Documents, SimError> {
     Ok(documents::load(root())?)
 }
@@ -90,7 +86,6 @@ pub(crate) fn with_patterns<T>(
 
 /// Runs `check` for every seed in `0..count` on one lane (a governance check is CPU-bound, see
 /// [`sweep_on`]); the first failing seed's error is returned, in seed order.
-#[cfg(unix)]
 pub(crate) fn each_seed(
     count: u64,
     check: impl Fn(u64) -> Result<(), SimError> + Sync,
@@ -102,7 +97,6 @@ pub(crate) fn each_seed(
 }
 
 /// The errors `validate` reports for in-memory documents.
-#[cfg(unix)]
 pub(crate) fn errors_of(documents: &Documents) -> Result<Vec<String>, SimError> {
     with_patterns(|patterns| {
         let (_body, errors) = super::validated(documents, patterns)?;
@@ -111,7 +105,6 @@ pub(crate) fn errors_of(documents: &Documents) -> Result<Vec<String>, SimError> 
 }
 
 /// Asserts one error contains `expected`.
-#[cfg(unix)]
 pub(crate) fn assert_refused(errors: &[String], expected: &str, seed: u64) {
     assert!(
         errors.iter().any(|error| error.contains(expected)),
@@ -120,7 +113,6 @@ pub(crate) fn assert_refused(errors: &[String], expected: &str, seed: u64) {
 }
 
 /// The count `validate` reports for `label`.
-#[cfg(unix)]
 pub(crate) fn count_of(documents: &Documents, label: &str) -> Result<usize, SimError> {
     let (body, _errors) = with_patterns(|patterns| Ok(super::validated(documents, patterns)?))?;
     let count = body
@@ -134,7 +126,6 @@ pub(crate) fn count_of(documents: &Documents, label: &str) -> Result<usize, SimE
 }
 
 /// The names of every loaded document, in load order.
-#[cfg(unix)]
 pub(crate) fn names_of(documents: &Documents) -> Vec<String> {
     documents
         .iter()
@@ -143,7 +134,6 @@ pub(crate) fn names_of(documents: &Documents) -> Vec<String> {
 }
 
 /// The text of document `name`, owned.
-#[cfg(unix)]
 pub(crate) fn text_of(documents: &Documents, name: &str) -> Result<String, SimError> {
     match documents.get(name) {
         Some(text) => Ok(String::from(text)),
@@ -152,7 +142,6 @@ pub(crate) fn text_of(documents: &Documents, name: &str) -> Result<String, SimEr
 }
 
 /// The whole text of `name`: a split document's index and parts (larry#155), else its text.
-#[cfg(unix)]
 pub(crate) fn whole_of(documents: &Documents, name: &str) -> Result<String, SimError> {
     if documents.get(name).is_none() {
         return Err(SimError::Absent(String::from(name)));
@@ -163,7 +152,6 @@ pub(crate) fn whole_of(documents: &Documents, name: &str) -> Result<String, SimE
 /// `docs[name] = docs[name].replace(old, new, 1)` over the whole document: the edit lands in
 /// the file (index or part) that holds `old` first, whose name is returned. Refused when no
 /// file of `name` holds `old`.
-#[cfg(unix)]
 pub(crate) fn replace_once(
     documents: &mut Documents,
     name: &str,
@@ -179,7 +167,6 @@ pub(crate) fn replace_once(
 }
 
 /// `docs[name] = docs[name].replace(old, new)` in every file of the whole document.
-#[cfg(unix)]
 pub(crate) fn replace_all(
     documents: &mut Documents,
     name: &str,
@@ -199,7 +186,6 @@ pub(crate) fn replace_all(
 }
 
 /// Appends `tail` to the whole document `name`, in its last file; returns that file's name.
-#[cfg(unix)]
 pub(crate) fn append(
     documents: &mut Documents,
     name: &str,
@@ -220,7 +206,6 @@ pub(crate) fn pick<'item, T>(rng: &mut Seeded, items: &'item [T]) -> Result<&'it
 }
 
 /// Every document name of the real tree under `docs/`.
-#[cfg(unix)]
 pub(crate) fn docs_tree(documents: &Documents) -> Vec<String> {
     documents
         .iter()
@@ -252,7 +237,6 @@ impl Scratch {
 
     /// A scratch copy of every file `larry governance` reads: the documents, the `docs/` tree,
     /// the receipts and the tracker.
-    #[cfg(unix)]
     pub(crate) fn governed(tag: &str) -> Result<Self, SimError> {
         let scratch = Self::new(tag)?;
         let documents = loaded()?;
@@ -292,14 +276,12 @@ impl Scratch {
     }
 
     /// Reads the text at `relative`.
-    #[cfg(unix)]
     pub(crate) fn read(&self, relative: &str) -> Result<String, SimError> {
         Ok(fs::read_to_string(self.tree.join(relative))?)
     }
 }
 
 /// The top-level document names, owned, for a seeded pick.
-#[cfg(unix)]
 pub(crate) fn top_level() -> Vec<String> {
     DOCUMENTS.iter().map(|name| String::from(*name)).collect()
 }
@@ -309,7 +291,6 @@ mod tests {
     use std::fs;
 
     use super::Scratch;
-    #[cfg(unix)]
     use super::{
         DrawError, SimError, SimResult, count_of, docs_tree, each_seed, loaded, names_of, pick,
         replace_all, replace_once, text_of, top_level, whole_of,
@@ -338,7 +319,6 @@ mod tests {
 
     /// Every helper that cannot build its case says so by its own variant, so a simulation never
     /// passes on a case it did not make (CWE-754).
-    #[cfg(unix)]
     #[test]
     fn sim_every_simulation_helper_refusal_is_typed() -> SimResult {
         use lgwks_std::seeded::Seeded;

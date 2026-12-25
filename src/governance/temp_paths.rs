@@ -22,7 +22,7 @@
 //! workspaces; POSIX `mkstemp(3)`; CWE-377 (insecure temporary file) and CWE-59 (link following).
 
 mod follow;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod sim_manifest;
 mod snapshot;
 mod syntax;
@@ -79,11 +79,24 @@ pub(crate) struct Workspace {
     snapshot: Snapshot,
 }
 
+/// Refuses a `root` that is there and is no folder. Unix says so when a name beneath it is asked
+/// for; Windows says that the name is not there, which reads as a tree that lacks it.
+fn is_folder(root: &Path, relative: &str) -> Result<(), GovernanceError> {
+    match std::fs::metadata(root) {
+        Ok(metadata) if !metadata.is_dir() => Err(GovernanceError::Unreadable {
+            relative: relative.to_owned(),
+            cause: io::Error::from(io::ErrorKind::NotADirectory),
+        }),
+        _ => Ok(()),
+    }
+}
+
 impl Workspace {
     /// Reads the manifest at `root`. A tree with no manifest (a fixture of documents alone) names
     /// no member; a manifest that is a symlink, is not UTF-8, or names an unsupported member form
     /// is a typed refusal.
     pub(crate) fn read(root: &Path) -> Result<Self, GovernanceError> {
+        is_folder(root, "Cargo.toml")?;
         let manifest = root.join("Cargo.toml");
         let broken = |cause: String| GovernanceError::Workspace { cause };
         let unreadable = |cause: io::Error| GovernanceError::Unreadable {
@@ -327,14 +340,14 @@ pub(crate) fn errors(root: &Path) -> Result<Vec<String>, GovernanceError> {
 
 /// Every refusal over `root` scanned on at most `lanes` threads: the control names the lane count
 /// so it can prove one worker and many give byte-identical refusals (larry#316).
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(super) fn errors_on(root: &Path, lanes: usize) -> Result<Vec<String>, GovernanceError> {
     let workspace = Workspace::read(root)?;
     rule_errors_with(root, &workspace, Some(lanes), true)
 }
 
 /// Every refusal over `root` with every pass run on every source: what the gated report equals.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(super) fn errors_ungated(root: &Path) -> Result<Vec<String>, GovernanceError> {
     rule_errors_with(root, &Workspace::read(root)?, None, false)
 }
@@ -365,6 +378,7 @@ fn rule_errors_with(
     lanes: Option<usize>,
     gated: bool,
 ) -> Result<Vec<String>, GovernanceError> {
+    is_folder(root, ".")?;
     let mut errors = Vec::new();
     let mut queue: VecDeque<Source> = VecDeque::new();
     for member in workspace.members() {

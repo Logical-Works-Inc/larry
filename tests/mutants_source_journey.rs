@@ -9,9 +9,7 @@
 //! trust model. Requirement proved: what a developer exports in a shell never passes the
 //! lane, and what the workflow judges is the run it names.
 
-#[cfg(unix)]
 use crate::mutants_case;
-#[cfg(unix)]
 use crate::temp_dir;
 #[cfg(unix)]
 use crate::wide_lane;
@@ -24,10 +22,8 @@ use std::path::PathBuf;
 use lgwks_larry::mutants::Source;
 use lgwks_std::seeded::Seeded;
 #[cfg(unix)]
-use mutants_case::{
-    Run, judge, judge_named, link, mutant, no_mutants, outcomes, published, read, write_honest,
-};
-#[cfg(unix)]
+use mutants_case::{Run, judge_named, link, mutant, outcomes, published};
+use mutants_case::{judge, no_mutants, read, write_honest};
 use temp_dir::TempDir;
 #[cfg(unix)]
 use wide_lane::wide;
@@ -47,7 +43,6 @@ fn root() -> &'static Path {
 /// The verdict the workflow runs reads its source from the process, and a whole run judged with
 /// none named asks `gh` nothing and passes: the control for every refusal below. A malformed
 /// `REPO` or `RUN_ID` is refused by name before any judging (ADR 0098 fails closed).
-#[cfg(unix)]
 #[test]
 fn a_whole_run_with_no_source_named_passes_through_the_workflow_verdict() -> Check {
     let settings = read(".github/workflows/mutants.yml")?;

@@ -25,7 +25,7 @@ use super::{
     glob, grep, window,
 };
 use crate::executor::redact::Redactor;
-use crate::executor::search_walk::{Unwalkable, walk};
+use crate::executor::search_walk::{Unwalkable, walk, walk_as};
 use crate::executor::sim_tree::scratch;
 use crate::sim_error::SimError;
 
@@ -46,18 +46,40 @@ const WORDS: [&str; 8] = [
 ];
 
 /// Directory names a generated tree draws from.
-const DIRS: [&str; 5] = ["src", "build", "docs", "node_modules", "lib"];
+const DIRS: [&str; 7] = [
+    "src",
+    "build",
+    "docs",
+    "node_modules",
+    "lib",
+    "Build",
+    "DOCS",
+];
 
 /// File names a generated tree draws from.
-const FILES: [&str; 11] = [
-    "a.rs", "b.txt", "c.log", "keep.log", "Main.RS", "notes.md", "x.tmp", "é.txt", "v.1",
-    "x[1].txt", "d.pyc",
+const FILES: [&str; 15] = [
+    "a.rs",
+    "b.txt",
+    "c.log",
+    "keep.log",
+    "Main.RS",
+    "notes.md",
+    "x.tmp",
+    "é.txt",
+    "v.1",
+    "x[1].txt",
+    "d.pyc",
+    "C.LOG",
+    "Bx",
+    "qx",
+    "\u{c9}.txt",
 ];
 
 /// `.gitignore` lines a generated tree draws from: by name, by extension, a directory
 /// only, anchored, a negation, a double star, everything beneath a directory with a
-/// file re-included, a `**` inside a name, a POSIX class and escaped brackets.
-const RULES: [&str; 15] = [
+/// file re-included, a `**` inside a name, a POSIX class, escaped brackets and capitals in and
+/// out of a class.
+const RULES: [&str; 21] = [
     "*.log",
     "!keep.log",
     "build/",
@@ -73,6 +95,12 @@ const RULES: [&str; 15] = [
     "**.pyc",
     "*.[[:digit:]]",
     "x\\[1\\].txt",
+    "[A-C]x",
+    "[Q]x",
+    "[[:upper:]]x",
+    "/Src/A.rs",
+    "main.rs",
+    "\u{e9}.txt",
 ];
 
 /// A generated line of one to six words.
@@ -232,7 +260,7 @@ fn put(root: &Path, path: &str, bytes: &[u8]) -> Result<(), SimError> {
 fn tree(root: &Path, rng: &mut Seeded) -> Result<(), SimError> {
     let git = Command::new("git")
         .args(["init", "-q"])
-        .current_dir(root)
+        .current_dir(crate::os_names::plain_path(root))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .status()?;
@@ -276,9 +304,8 @@ fn tree(root: &Path, rng: &mut Seeded) -> Result<(), SimError> {
         put(root, ".git/info/exclude", b"notes.md\n")?;
     }
     put(root, "bin.dat", b"alpha\0binary")?;
-    #[cfg(unix)]
     {
-        use std::os::unix::fs::symlink;
+        use crate::os_names::symlink;
         symlink("bin.dat", root.join("link.txt"))?;
         symlink("/", root.join("escape"))?;
         if root.join("src").is_dir() {
@@ -288,9 +315,12 @@ fn tree(root: &Path, rng: &mut Seeded) -> Result<(), SimError> {
     Ok(())
 }
 
-/// The files git lists as untracked and not ignored in `root`, less symlinks, sorted.
-fn git_oracle(root: &Path) -> Result<Vec<String>, SimError> {
+/// The files git lists as untracked and not ignored in `root`, less symlinks, sorted: with the
+/// `core.ignorecase` `git init` set there, or with `any_case` instead.
+fn git_oracle(root: &Path, any_case: Option<bool>) -> Result<Vec<String>, SimError> {
+    let folds = any_case.map(|folds| format!("core.ignorecase={folds}"));
     let out = Command::new("git")
+        .args(folds.iter().flat_map(|folds| ["-c", folds]))
         .args([
             "-c",
             "core.excludesFile=/dev/null",
@@ -298,7 +328,7 @@ fn git_oracle(root: &Path) -> Result<Vec<String>, SimError> {
             "core.quotePath=false",
         ])
         .args(["ls-files", "--others", "--exclude-standard", "-z"])
-        .current_dir(root)
+        .current_dir(crate::os_names::plain_path(root))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()?;
@@ -330,9 +360,17 @@ fn sim_the_walk_keeps_what_git_keeps_and_follows_no_link() -> TestResult {
         let walked = walk(&root, "", &never).map_err(|why| format!("{why:?}"))?;
         assert_eq!(
             walked.files,
-            git_oracle(&root)?,
+            git_oracle(&root, None)?,
             "seed {seed}: the files git keeps"
         );
+        for any_case in [false, true] {
+            let walked = walk_as(&root, "", any_case, &never).map_err(|why| format!("{why:?}"))?;
+            assert_eq!(
+                walked.files,
+                git_oracle(&root, Some(any_case))?,
+                "seed {seed}: the files git keeps, any case: {any_case}"
+            );
+        }
         assert!(
             walked.links >= 2,
             "seed {seed}: the links are counted: {}",
@@ -373,7 +411,7 @@ fn sim_grep_and_glob_equal_brute_force_and_replay_byte_for_byte() -> TestResult 
         };
         let found = grep(&root, &asked, &keep, &never).map_err(|why| why.to_string())?;
         let mut expected = Vec::new();
-        for path in git_oracle(&root)? {
+        for path in git_oracle(&root, None)? {
             let Ok(body) = std::fs::read_to_string(root.join(&path)) else {
                 continue;
             };
@@ -440,7 +478,7 @@ fn sim_grep_and_glob_equal_brute_force_and_replay_byte_for_byte() -> TestResult 
             &never,
         )
         .map_err(|why| why.to_string())?;
-        let txt: Vec<String> = git_oracle(&root)?
+        let txt: Vec<String> = git_oracle(&root, None)?
             .into_iter()
             .filter(|path| path.ends_with(".txt"))
             .collect();
@@ -462,8 +500,7 @@ fn a_search_start_outside_through_a_link_or_into_git_is_refused() -> TestResult 
     let root = scratch("search-start")?;
     put(&root, "src/a.rs", b"alpha\n")?;
     put(&root, ".git/config", b"alpha\n")?;
-    #[cfg(unix)]
-    std::os::unix::fs::symlink("src", root.join("link"))?;
+    crate::os_names::symlink("src", root.join("link"))?;
     for start in ["../", "/etc", ".git", "src/../..", "link", "link/a.rs"] {
         match walk(&root, start, &never) {
             Err(Unwalkable::Outside(_)) => {}

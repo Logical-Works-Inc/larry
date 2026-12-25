@@ -702,6 +702,11 @@ pub(crate) fn glob_proposal(glob: &Glob) -> String {
 }
 
 /// Seeded simulations of the window, the walk and both searches (larry#948).
-#[cfg(all(test, unix))]
+#[cfg(test)]
 #[path = "sim_search.rs"]
 mod sim;
+
+/// The searches against a tree another program changes (larry#1068).
+#[cfg(test)]
+#[path = "sim_search_hostile.rs"]
+mod hostile;

@@ -13,14 +13,14 @@ use std::io::{self, Write};
 use std::path::{Component, Path};
 
 use lgwks_macros::Error;
-use lgwks_std::fs::capability::Dir;
+use lgwks_std::fs::FileId;
+use lgwks_std::fs::capability::{Dir, FileKind, ListLimits, OpenFlags};
 use lgwks_std::id::V7Generator;
 
 use super::cells::Entry;
 use super::sessions::{MAX_STORED_BYTES, Snapshot};
 use super::style::{ellipsize, sanitize_line, sanitize_shown};
 use super::worker::Receipt;
-use crate::executor::Platform;
 use crate::executor::dotgit::reaches_git;
 
 /// Room kept for the line that counts the entries left out.
@@ -40,9 +40,6 @@ const PUBLISH_TRIES: u8 = 3;
 /// read before the chat column wraps it.
 #[derive(Debug, Error)]
 pub(crate) enum ExportError {
-    /// Larry holds no folder open on this system, so it could not keep a link from moving the file.
-    #[error("{0} was not written: /export is not supported on this system yet.")]
-    Unsupported(String),
     /// The path is absolute, climbs with `..` or names no file.
     #[error("{0} is outside this folder; /export takes a file inside it.")]
     Outside(String),
@@ -73,6 +70,27 @@ pub(crate) enum ExportError {
         #[source]
         cause: io::Error,
     },
+    /// The last step failed, and what has the name now would not open, so nobody can say.
+    #[error(
+        "{path} may be there and whole, or another file may have the name: {cause}. It cannot be \
+         opened now to tell; look at it before you export again."
+    )]
+    Unknown {
+        /// The path asked for.
+        path: String,
+        /// The refusal of the last step.
+        #[source]
+        cause: io::Error,
+    },
+}
+
+/// Why a try did not end with the file under its name.
+#[derive(Debug)]
+enum Failed {
+    /// Nothing got the name.
+    Not(io::Error),
+    /// The name may be the file's.
+    Perhaps(io::Error),
 }
 
 /// Writes the session `snapshot` named `name` to `target` inside `folder`, `<name>.md` when no
@@ -80,9 +98,9 @@ pub(crate) enum ExportError {
 ///
 /// # Errors
 ///
-/// [`ExportError`]; nothing has the target's name that did not have it before.
+/// [`ExportError`]; nothing has the target's name that did not have it before, but for
+/// [`ExportError::Unknown`].
 pub(crate) fn export(
-    platform: Platform,
     folder: &Path,
     target: &str,
     name: &str,
@@ -94,9 +112,6 @@ pub(crate) fn export(
     } else {
         target.to_owned()
     };
-    if platform == Platform::Windows {
-        return Err(ExportError::Unsupported(target));
-    }
     let about = format!("name: {name}\nfolder: {}\nmodel: {model}", folder.display());
     let (text, held, left_out) = markdown(&about, snapshot);
     let untidied = create(folder, &target, text.as_bytes(), store)?;
@@ -257,13 +272,17 @@ fn create(
     if is_part(name) {
         return Err(ExportError::Part(path()));
     }
-    let swept = held::sweep(&directory);
+    let swept = sweep(&directory);
     match written(&directory, name, bytes, &mut fill) {
         Ok(untidied) => Ok(untidied.or(swept.err())),
-        Err(cause) if cause.kind() == io::ErrorKind::AlreadyExists => {
+        Err(Failed::Not(cause)) if cause.kind() == io::ErrorKind::AlreadyExists => {
             Err(ExportError::Exists(path()))
         }
-        Err(cause) => Err(ExportError::Write {
+        Err(Failed::Not(cause)) => Err(ExportError::Write {
+            path: path(),
+            cause,
+        }),
+        Err(Failed::Perhaps(cause)) => Err(ExportError::Unknown {
             path: path(),
             cause,
         }),
@@ -275,74 +294,20 @@ fn is_part(name: &str) -> bool {
     name.starts_with(PART_PREFIX) && name.ends_with(PART_SUFFIX)
 }
 
-/// What the write does through a held directory descriptor.
-#[cfg(unix)]
-mod held {
-    use std::io;
-
-    use lgwks_std::fs::capability::{Dir, OpenFlags};
-    use rustix::fs::{AtFlags, fsync, linkat};
-
-    use super::is_part;
-
-    /// Most entries of a folder one sweep reads.
-    const SWEEP_ENTRIES: usize = 65_536;
-
-    /// Removes the part files killed exports left in `directory`: regular files with a part name
-    /// that no running export holds locked. A link, a folder and every other name stay.
-    pub(super) fn sweep(directory: &Dir) -> io::Result<()> {
-        for entry in rustix::fs::Dir::read_from(directory.as_fd())?.take(SWEEP_ENTRIES) {
-            let entry = entry?;
-            // A name that is not UTF-8 is none this module made.
-            let Ok(name) = entry.file_name().to_str() else {
-                continue;
-            };
-            if !is_part(name) {
-                continue;
-            }
-            // The open refuses a link and anything but a regular file.
-            if let Ok(file) = directory.open_entry(name, OpenFlags::read())
-                && file.try_lock().is_ok()
-            {
-                directory.remove_file(name)?;
-            }
+/// Removes the part files killed exports left in `directory`: regular files with a part name
+/// that no running export holds locked. A link, a folder and every other name stay.
+fn sweep(directory: &Dir) -> io::Result<()> {
+    // A name that is not UTF-8 is not listed, and is none this module made.
+    let listing = directory.entry_names(ListLimits::default())?;
+    for name in listing.names().iter().filter(|name| is_part(name)) {
+        // The open refuses a link and anything but a regular file.
+        if let Ok(file) = directory.open_entry(name, OpenFlags::read())
+            && file.try_lock().is_ok()
+        {
+            directory.remove_file(name)?;
         }
-        Ok(())
     }
-
-    /// Links `part` to `name`, which fails when the name is taken.
-    pub(super) fn link(directory: &Dir, part: &str, name: &str) -> io::Result<()> {
-        let held = directory.as_fd();
-        Ok(linkat(held, part, held, name, AtFlags::empty())?)
-    }
-
-    /// Syncs the folder to the device.
-    pub(super) fn sync(directory: &Dir) -> io::Result<()> {
-        Ok(fsync(directory.as_fd())?)
-    }
-}
-
-/// No held directory descriptor here: [`export`] refused before any of these is reached.
-#[cfg(not(unix))]
-mod held {
-    use std::io;
-
-    use lgwks_std::fs::capability::Dir;
-
-    /// Refuses.
-    pub(super) fn sweep(_directory: &Dir) -> io::Result<()> {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
-    }
-
-    /// Refuses.
-    pub(super) fn link(_directory: &Dir, _part: &str, _name: &str) -> io::Result<()> {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
-    }
-
-    /// Refuses.
-    pub(super) fn sync(_directory: &Dir) -> io::Result<()> {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
-    }
+    Ok(())
 }
 
 /// [`publish`], again while another terminal's sweep takes the part file between its creation
@@ -352,10 +317,10 @@ fn written(
     name: &str,
     bytes: &[u8],
     fill: &mut impl FnMut(&mut File, &[u8]) -> io::Result<()>,
-) -> io::Result<Option<io::Error>> {
+) -> Result<Option<io::Error>, Failed> {
     for _ in 1..PUBLISH_TRIES {
         match publish(directory, name, bytes, fill) {
-            Err(cause)
+            Err(Failed::Not(cause))
                 if matches!(
                     cause.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::WouldBlock
@@ -366,28 +331,73 @@ fn written(
     publish(directory, name, bytes, fill)
 }
 
-/// One try: `bytes` into a new part file held locked while it is filled, then a hard link of it
-/// to `name`, which fails when the name is taken and so never replaces (POSIX `link(2)`). The
-/// part file goes either way. Returns why that removal or the folder's sync failed once the
-/// name was published.
+/// One try: `bytes` into a new part file held locked while it is filled, then published under
+/// `name` by a hard link, which fails when the name is taken and so never replaces (POSIX
+/// `link(2)`; `FileLinkInformation` on Windows). The part file goes either way. Returns why that
+/// removal or the folder's sync failed once the name was published.
 fn publish(
     directory: &Dir,
     name: &str,
     bytes: &[u8],
     fill: &mut impl FnMut(&mut File, &[u8]) -> io::Result<()>,
-) -> io::Result<Option<io::Error>> {
-    let id = V7Generator::new().new_v7().map_err(io::Error::other)?;
+) -> Result<Option<io::Error>, Failed> {
+    let id = V7Generator::new()
+        .new_v7()
+        .map_err(|cause| Failed::Not(io::Error::other(cause)))?;
     let part = format!("{PART_PREFIX}{id}{PART_SUFFIX}");
-    let mut file = directory.create_new(&part)?;
-    let linked = file
+    let mut file = directory.create_new(&part).map_err(Failed::Not)?;
+    let filled = file
         .try_lock()
         .map_err(io::Error::from)
-        .and_then(|()| fill(&mut file, bytes))
-        .and_then(|()| held::link(directory, &part, name));
-    let tidied = directory
-        .remove_file(&part)
-        .and_then(|()| held::sync(directory));
-    linked.map(|()| tidied.err())
+        .and_then(|()| fill(&mut file, bytes));
+    let landed = filled.map_err(Failed::Not).and_then(|()| {
+        directory
+            .publish_new(&part, name)
+            .map(|()| None)
+            .or_else(|cause| landed(directory, name, &file, cause))
+    });
+    if matches!(landed, Ok(None)) {
+        return landed;
+    }
+    let tidied = directory.remove_file(&part);
+    landed.map(|after| tidied.err().or(after))
+}
+
+/// What the refusal `cause` of the publish of `file` as `name` left: the file whole under its
+/// name when it came after the link, or not. A name another program holds shut does not say, and
+/// neither does a folder that no longer answers.
+fn landed(
+    directory: &Dir,
+    name: &str,
+    file: &File,
+    cause: io::Error,
+) -> Result<Option<io::Error>, Failed> {
+    if cause.kind() == io::ErrorKind::AlreadyExists {
+        return Err(Failed::Not(cause));
+    }
+    let named = directory
+        .open_entry(name, OpenFlags::read())
+        .and_then(|named| Ok(FileId::of(&named)? == FileId::of(file)?));
+    match named {
+        Ok(true) => Ok(Some(cause)),
+        Ok(false) => Err(Failed::Not(cause)),
+        Err(_shut) => Err(match directory.kind(name) {
+            Ok(FileKind::File) => Failed::Perhaps(cause),
+            Ok(_) => Failed::Not(cause),
+            // No file has the name, or none can.
+            Err(look)
+                if matches!(
+                    look.kind(),
+                    io::ErrorKind::NotFound
+                        | io::ErrorKind::InvalidFilename
+                        | io::ErrorKind::InvalidInput
+                ) =>
+            {
+                Failed::Not(cause)
+            }
+            Err(_) => Failed::Perhaps(cause),
+        }),
+    }
 }
 
 /// The names of `target` beneath the folder: every part a plain name, none of them one

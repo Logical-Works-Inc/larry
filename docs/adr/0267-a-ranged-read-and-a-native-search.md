@@ -38,7 +38,8 @@ pattern can hang; Codex has neither tool and shells out.
   held directory descriptors (`fs::capability::Dir`, `openat` with `O_NOFOLLOW`): a symlink is
   counted, never followed, `.git` is never entered by any name (ADR 0271), and the root's `.git/info/exclude` and every
   `.gitignore` from the root down hold, last rule winning, as git reads them: escapes, POSIX classes,
-  `**` in a name, and `X/**` matching only what is beneath X. A rule holds only beneath its own
+  `**` in a name, and `X/**` matching only what is beneath X. On Windows and macOS a rule holds in any
+  ASCII letter case, as `git init` sets `core.ignorecase` there; on Linux case counts (larry#1092). A rule holds only beneath its own
   directory, so one package's rules never crowd out a sibling's. Rules are bounded (256 bytes each,
   512 and 16 KiB in force, 64 KiB of a file read), a rule is tried only on paths that carry its
   literal ends, and matching work past a bound stops the walk, named; each rule passed over is
@@ -79,5 +80,5 @@ pattern can hang; Codex has neither tool and shells out.
   --exclude-standard`, `sim_grep_and_glob_equal_brute_force_and_replay_byte_for_byte`,
   `a_hostile_pattern_returns_or_is_refused_by_type`, `a_known_secret_is_masked_in_a_grep_and_cannot_be_probed`).
 - `executor::search_walk::sim` (rules scoped and counted at their bounds, a cancel named, a glob
-  read beneath its start, a forged row escaped), after an independent review of the first draft.
+  read beneath its start, a forged row escaped, `a_rule_holds_in_any_letter_case_only_where_git_says_so`), after an independent review of the first draft.
 - `executor::session::sim_run::tools::search` (`sim_search_a_grep_a_window_and_an_edit_land_in_one_session`).

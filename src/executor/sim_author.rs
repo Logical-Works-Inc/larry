@@ -23,7 +23,6 @@ use crate::sim_error::SimError;
 
 /// The simulations of a brief's source read (larry#617).
 #[path = "sim_author_source.rs"]
-#[cfg(unix)]
 mod source;
 
 /// What every test returns.

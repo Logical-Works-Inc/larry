@@ -474,7 +474,7 @@ fn sim_a_sibling_before_a_macro_path_is_not_part_of_it() -> SimResult {
 fn sim_a_symlink_cycle_ends_and_refuses_nothing_extra() -> SimResult {
     let tree = fixture("temp-cycle", "tests/plain.rs", "fn state() {}\n")?;
     let cycle = "tests/loop";
-    std::os::unix::fs::symlink(tree.path().join("tests"), tree.path().join(cycle))?;
+    crate::os_names::symlink(tree.path().join("tests"), tree.path().join(cycle))?;
     assert_none(&tree, "a symlink cycle is not followed")
 }
 
@@ -539,8 +539,12 @@ fn trace_of(roots: &[Root]) -> Result<String, SimError> {
     Ok(lgwks_std::hex::encode(trace.finalize().as_bytes()))
 }
 
-/// The bytes of a source name no UTF-8 text holds.
-const BAD_NAME: &[u8] = b"bad\xff.rs";
+/// A source name no UTF-8 text holds.
+fn bad_name() -> std::ffi::OsString {
+    let mut name = crate::os_names::not_text("bad");
+    name.push(".rs");
+    name
+}
 
 /// The error number macOS answers when asked to create a file whose name is not UTF-8 (`EILSEQ`):
 /// APFS holds no such name, so the walk can never meet one there.
@@ -551,11 +555,8 @@ const MACOS_ILLEGAL_SEQUENCE: i32 = 92;
 /// (macOS) is held to the same refusal by the control below, over the same bytes.
 #[test]
 fn sim_a_non_utf8_source_name_is_refused() -> SimResult {
-    use std::os::unix::ffi::OsStringExt as _;
-
     let tree = fixture("temp-nonutf8", "tests/plain.rs", "fn plain() {}\n")?;
-    let name = std::ffi::OsString::from_vec(BAD_NAME.to_vec());
-    match std::fs::write(tree.path().join("tests").join(name), b"fn bad() {}\n") {
+    match std::fs::write(tree.path().join("tests").join(bad_name()), b"fn bad() {}\n") {
         Ok(()) => {
             let errors = refusals(&tree)?;
             assert_reason(&errors, "tests", "not UTF-8");
@@ -572,9 +573,7 @@ fn sim_a_non_utf8_source_name_is_refused() -> SimResult {
 /// while a UTF-8 name is returned as it is.
 #[test]
 fn sim_a_non_utf8_entry_name_is_refused_on_every_host() {
-    use std::os::unix::ffi::OsStringExt as _;
-
-    let bad = std::path::PathBuf::from(std::ffi::OsString::from_vec(BAD_NAME.to_vec()));
+    let bad = std::path::PathBuf::from(bad_name());
     assert_eq!(
         temp_paths::entry_name(&bad),
         Err(temp_paths::EntryError::NotUtf8),

@@ -98,16 +98,13 @@ fn sim_each_unreadable_source_gets_its_exact_fault() -> TestResult {
             ..
         })
     ));
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(tree.join("whole.txt"), tree.join("leaf"))?;
-        std::os::unix::fs::symlink(tree.join("folder"), tree.join("alias"))?;
-        for linked in ["leaf", "alias/x.txt"] {
-            assert!(
-                matches!(read_fault(&tree, linked), Some(AuthorFault::Symlink)),
-                "{linked} crosses a link"
-            );
-        }
+    crate::os_names::symlink(tree.join("whole.txt"), tree.join("leaf"))?;
+    crate::os_names::symlink(tree.join("folder"), tree.join("alias"))?;
+    for linked in ["leaf", "alias/x.txt"] {
+        assert!(
+            matches!(read_fault(&tree, linked), Some(AuthorFault::Symlink)),
+            "{linked} crosses a link"
+        );
     }
     Ok(())
 }

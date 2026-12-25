@@ -84,8 +84,8 @@ task runs. ADR 0271 widens `.git` to every name that can open it.
 
 The name holds the whole file or nothing. The bytes go to a new part file
 `.larry-export-<UUIDv7>.part` beside the target, are synced, and take the name by
-`linkat`, which never replaces (POSIX `link(2)`); the part file is then removed
-and the folder synced. A failed or killed write leaves nothing under the name, so
+`linkat`, which never replaces (POSIX `link(2)`); the folder is then
+synced and the part file removed. A failed or killed write leaves nothing under the name, so
 the next `/export` succeeds. Each export first sweeps its target's folder: a
 regular file with a part name that no running export holds locked is removed, from
 the first 65,536 entries. A name of that shape is refused as a target. A part

@@ -34,7 +34,8 @@ work can be written, checked or kept from rotting.
     ADR 0274 lifts this one;
   - a task or a session's command, a clone and an MCP server: no confinement and no group;
   - `larry model`, which opens no store: refused before its key is read;
-  - `/export`: no held directory descriptor to write through (ADR 0133).
+  - `/export`: no held directory descriptor to write through (ADR 0133). `lgwks_std` 8.3.0 has one,
+    so it writes there as elsewhere (larry#1068).
 - No setting opens it. `LARRY_EXEC_OPEN=1` is refused by name, no file or cgroup proves a
   container, and a task is refused whatever its settings say. An unconfined run is never the
   fallback for a confinement that is not there.

@@ -36,7 +36,6 @@ mod mcp_support;
 #[path = "support/mock_model.rs"]
 mod mock_model;
 #[path = "support/mutants_case.rs"]
-#[cfg(unix)]
 mod mutants_case;
 mod older_record;
 #[path = "support/origin.rs"]
@@ -138,14 +137,12 @@ mod lifecycle;
 mod mcp_stdio_journey;
 #[cfg(unix)]
 mod model_cli_journey;
-#[cfg(unix)]
 mod mutants_hostile_journey;
 #[cfg(unix)]
 mod mutants_paged_journey;
 #[cfg(unix)]
 mod mutants_plan_adversary_journey;
 mod mutants_source_journey;
-#[cfg(unix)]
 mod mutants_verdict_journey;
 mod nextest_priority;
 mod open_work_cost;

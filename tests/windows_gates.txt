@@ -3,63 +3,10 @@
 # when a `cfg` keeps a test from Windows with no row here, and when a row has no such `cfg`.
 # A row leaves with its `cfg`; a new one needs a reason the code can show.
 
-[handle-relative directories] the estate's `Dir` opens no directory there, so governance, search, patch, export and the init scan refuse
-it mutants_hostile_journey
-it mutants_source_journey::a_whole_run_with_no_source_named_passes_through_the_workflow_verdict
-it mutants_verdict_journey
-it retired_advice_journey::a_refusal_never_tells_a_person_to_run_a_command_larry_does_not_have
-lib executor::author::sim::source
+[handle-relative directories] an edit and a patch replace a file, and no call of the held directory makes the new one with the access list of the old
 lib executor::edit::sim
-lib executor::init::scaffold::sim::sim_init_a_read_is_bounded_and_its_refusal_names_the_file
-lib executor::init::scaffold::sim::sim_init_each_manifest_declares_exactly_these_commands
-lib executor::init::scaffold::sim::sim_init_says_what_it_left_out
-lib executor::init::sim
 lib executor::patch::latency
 lib executor::patch::sim
-lib executor::search::sim
-lib executor::search_walk::sim
-lib governance::documents::tests
-lib governance::read::tests
-lib governance::receipts::sim_receipts
-lib governance::sim_governance
-lib governance::sim_markdown
-lib governance::sim_read
-lib governance::sim_sections::sim_the_report_body_digests_the_documents_it_judged
-lib governance::sim_support::tests::sim_every_simulation_helper_refusal_is_typed
-lib governance::sim_temp_paths
-lib governance::sim_temp_workspace
-lib governance::sim_tracker
-lib governance::temp_paths::sim_manifest
-lib governance::tests::a_cached_parse_is_invalidated_when_a_source_changes
-lib governance::tests::a_document_past_the_line_law_is_refused
-lib governance::tests::a_fixture_tree_passes_the_structural_gate
-lib governance::tests::a_hundred_checks_of_the_tree_print_their_percentiles
-lib governance::tests::a_missing_document_is_refused
-lib governance::tests::a_pid_temp_path_in_test_code_is_refused_and_the_guard_passes
-lib governance::tests::a_symlinked_fixture_document_is_refused
-lib governance::tests::every_governed_document_is_titled_and_tagged_larry
-lib governance::tests::every_product_document_link_names_a_tracked_file
-lib governance::tests::reranker_receipts_are_present_and_valid
-lib governance::tests::the_docs_tree_names_every_documents_directory
-lib governance::tests::the_fixture_tracker_page_matches_its_render
-lib governance::tests::two_fixture_trees_at_once_keep_their_own_report
-lib governance::tracker::sim_pages
-lib rerank::sim::sim_ranking_and_receipt_match_the_reference_for_every_seed
-lib tui::export::tests::sim_a_failed_write_leaves_no_file
-lib tui::export::tests::sim_export_holds_its_bound_and_counts_what_it_left_out
-lib tui::export::tests::sim_export_is_refused_outside_the_folder
-lib tui::export::tests::sim_export_killed_at_any_byte_never_shows_a_part_file
-lib tui::export::tests::sim_export_never_writes_through_a_disguised_name
-lib tui::export::tests::sim_export_sweeps_only_dead_part_files
-lib tui::export::tests::sim_export_through_the_driver_needs_no_row
-lib tui::export::tests::sim_export_tries_again_when_another_sweep_takes_the_part_file
-repository_gates a_half_named_run_never_falls_back_to_the_local_fixture
-repository_gates a_seeded_violation_fails_the_governance_gate
-repository_gates a_source_the_workflow_sets_is_read_and_a_malformed_one_fails_the_gate
-repository_gates governance_once_passes_the_shipped_tree
-repository_gates the_mutants_verdict_judges_an_honest_run
-repository_gates the_tracker_page_is_current_after_a_write
-repository_gates the_workflow_judges_the_downloaded_run
 
 [process launch] the test holds a process group of its own, which only Unix has
 lib executor::ledger::sim::sim_a_saboteur_damages_rows_and_no_group_outside_its_identity_dies_for_every_seed
@@ -69,6 +16,7 @@ lib executor::ledger::tests::a_surviving_group_keeps_its_row
 [own git and servers] Larry starts no git and no MCP server there
 lib executor::clones
 lib executor::dotgit::sim
+lib executor::init::sim
 lib executor::mcp_probe::sim::sim_a_listed_server_starts_under_the_tenants_limits
 lib executor::mcp_probe::sim::sim_a_listed_servers_row_names_its_tenant
 lib executor::mcp_probe::sim::sim_a_listing_says_why_each_server_is_down
@@ -159,7 +107,7 @@ it sim_serve
 it sim_serve_hostile
 lib tui::stop::tests
 
-[none] the subject is Unix: a cgroup, a permission bit, a process limit, the spelling of a path or `fork`
+[none] the subject is Unix: a cgroup, a FIFO, a file of `/proc`, a permission bit, a process limit, the spelling of a path or `fork`
 it sim_journal_fork
 lib executor::cgroup
 lib executor::journal_key::sim::sim_an_unwritable_key_directory_fails_the_start
@@ -168,6 +116,9 @@ lib executor::ledger::restore::sim::files::sim_restore_is_refused_to_all_but_the
 lib executor::redact::windows::sim::a_unix_path_keeps_its_one_spelling
 lib executor::rlimit::sim
 lib executor::system_tool::sim
+lib governance::sim_governance::sim_a_fifo_is_refused_by_name
+lib governance::sim_governance::sim_a_swapped_fifo_between_the_check_and_the_open_is_refused_by_name
+lib governance::sim_read::sim_a_file_that_understates_its_length_is_still_bounded
 
 [none] SQLite opens a store so that Windows renames, replaces and removes neither it nor its log while it is open
 lib acp::sim::faults::sim_acp_a_lost_ledger_or_refused_route_ends_the_prompt_saying_why

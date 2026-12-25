@@ -608,7 +608,7 @@ fn bound_case(
             let name = *pick(rng, &["README.md", "log.md", "GOVERNANCE.md"])?;
             let target = scratch.path().join(name);
             fs::rename(&target, scratch.path().join("moved.txt"))?;
-            std::os::unix::fs::symlink(scratch.path().join("moved.txt"), &target)?;
+            crate::os_names::symlink(scratch.path().join("moved.txt"), &target)?;
             assert_eq!(
                 check_errors(scratch),
                 [format!("symbolic-link document is not admitted: {name}")],

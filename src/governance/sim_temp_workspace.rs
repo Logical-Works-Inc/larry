@@ -265,7 +265,7 @@ mod gone;
 mod link;
 "#,
     )?;
-    std::os::unix::fs::symlink(
+    crate::os_names::symlink(
         tree.path().join("src/lib.rs"),
         tree.path().join("tests/link.rs"),
     )?;
@@ -349,7 +349,7 @@ members = ["crates/*"]
 fn sim_a_manifest_refusal_names_the_file() -> SimResult {
     let tree = Scratch::new("temp-manifest-link")?;
     named(&tree, "elsewhere.toml", MANIFEST)?;
-    std::os::unix::fs::symlink(
+    crate::os_names::symlink(
         tree.path().join("elsewhere.toml"),
         tree.path().join("Cargo.toml"),
     )?;

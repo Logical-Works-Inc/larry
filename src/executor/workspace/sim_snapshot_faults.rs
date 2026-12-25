@@ -15,7 +15,7 @@ use super::super::{
 };
 use crate::executor::AuthorFault;
 use crate::executor::ExecError;
-use crate::executor::dotgit::sim::{FAMILIES, disguise};
+use crate::executor::dotgit::names::{FAMILIES, disguise};
 use crate::executor::sim_tree::{Scratch, files_beneath, path_env, scratch};
 use crate::executor::workspace::{Diff, DiffSink, Workspace};
 use crate::sim_error::SimError;

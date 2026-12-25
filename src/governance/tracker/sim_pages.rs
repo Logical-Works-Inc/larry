@@ -4,7 +4,6 @@
 //! names the exact mismatch.
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 
 use lgwks_std::json::{self, Value};
@@ -16,14 +15,10 @@ use super::{
     MAX_TRACKER_BYTES, TrackerError, counts_equal, drift_errors, ids_of, is_current, load_data,
     or_none, read_bounded, relative, render, render_with, write,
 };
+use crate::os_names::{symlink, while_shut};
 
 /// The refusal for a page that is not there.
 const MISSING_PAGE: &str = "progress tracker: tools/tracker/index.html is missing";
-
-/// Sets the mode of `path`.
-fn chmod(path: &Path, mode: u32) -> std::io::Result<()> {
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-}
 
 /// The tracker's relative path of `name`.
 fn at(name: &str) -> PathBuf {
@@ -220,10 +215,7 @@ fn sim_a_missing_stale_or_unreadable_page_is_reported_apart() -> SimResult {
     );
 
     let page = tree.path().join("tools/tracker/index.html");
-    chmod(&page, 0o000)?;
-    let unreadable = drift();
-    let current = is_current(tree.path());
-    chmod(&page, 0o644)?;
+    let (unreadable, current) = while_shut(&page, || (drift(), is_current(tree.path())))?;
     assert!(
         matches!(unreadable.as_slice(), [one]
             if one.starts_with("progress tracker: cannot read tools/tracker/index.html: ")),
@@ -256,9 +248,17 @@ fn sim_a_refused_write_keeps_the_page_that_was_there() -> SimResult {
     let tree = tracker("tracker-write", &json::json!({}))?;
     tree.write("tools/tracker/index.html", b"before")?;
     let directory = tree.path().join("tools/tracker");
-    chmod(&directory, 0o555)?;
-    let refused = write(tree.path());
-    chmod(&directory, 0o755)?;
+    #[cfg(unix)]
+    let refused = {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o555))?;
+        let refused = write(tree.path());
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
+        refused
+    };
+    // A viewer that has the page open and shares nothing.
+    #[cfg(windows)]
+    let refused = while_shut(&directory.join("index.html"), || write(tree.path()))?;
     assert!(
         matches!(refused, Err(TrackerError::Write { .. })),
         "{refused:?}"
