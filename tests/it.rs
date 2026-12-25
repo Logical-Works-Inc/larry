@@ -20,6 +20,8 @@ mod fence_kit;
 mod gate_reader;
 #[path = "support/governed_whole.rs"]
 mod governed_whole;
+#[path = "support/host_stop.rs"]
+mod host_stop;
 #[path = "support/http_wire.rs"]
 mod http_wire;
 #[path = "support/journal_key.rs"]
@@ -71,12 +73,13 @@ mod sealed_report;
 #[path = "sim_kit/seed.rs"]
 mod seed;
 #[path = "support/serve_cli.rs"]
-#[cfg(unix)]
 mod serve_cli;
 mod sim_kit;
 #[path = "../src/sim_lanes.rs"]
 mod sim_lanes;
 mod support;
+#[path = "support/system_env.rs"]
+mod system_env;
 #[path = "support/temp_dir.rs"]
 mod temp_dir;
 #[path = "support/tree_digest.rs"]
@@ -170,7 +173,6 @@ mod route_price_rates_journey;
 mod route_select_journey;
 #[cfg(unix)]
 mod secondary_fault_journey;
-#[cfg(unix)]
 mod serve_journey;
 mod ship_checklist;
 mod sim_answered_restore;
@@ -237,9 +239,7 @@ mod sim_route_table;
 mod sim_runtime_lifetime;
 mod sim_runtime_settings;
 mod sim_sealed_intent;
-#[cfg(unix)]
 mod sim_serve;
-#[cfg(unix)]
 mod sim_serve_hostile;
 mod sim_tenant_caps;
 mod sim_tick_work;

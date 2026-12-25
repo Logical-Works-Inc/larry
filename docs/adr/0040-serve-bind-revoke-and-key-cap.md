@@ -55,8 +55,7 @@ Rejected:
 
 - A revoke is live at the next SIGHUP and durable at the next start. A `kill -9` between the revoke and
   the signal leaves the old key live until the signal or restart; the revoke test proves the durable case.
-- Off unix there is no SIGHUP, so a revoke takes effect at the next start. This ADR states it; the
-  portable claim covers the unix targets CI runs.
+- Windows has no SIGHUP: there a running host takes up a key command by itself, within seconds (ADR 0275).
 - Non-loopback service needs the opt-in until the edge has TLS (gap logicalworks-crates#1042).
 - Measured on Oracle, 2026-11-14, debug build, 1,000 keyed probes per column over fresh connections
   (`a_revoked_key_gets_401_on_its_next_request_with_no_restart`): before the revoke `acme` p50 343.406 us,

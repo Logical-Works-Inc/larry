@@ -22,7 +22,7 @@ use lgwks_std::json::{self, Value, json};
 use super::deadline::{PATIENCE, await_group_exit, await_retrying};
 use super::events::ps;
 use super::serve_cli::{Serving, TempDir, exchange, get, issue_key};
-use super::{TestResult, origin, percentile_line};
+use super::{TestResult, origin, percentile_line, text_of};
 
 /// The scopes each tenant is provisioned with.
 const POLICY: &str = "file.read,file.write,process.spawn";
@@ -193,16 +193,6 @@ fn offered(versions: (u16, u16), capabilities: &[&str], task: &Value) -> Vec<u8>
     })
     .to_string()
     .into_bytes()
-}
-
-/// The member `name` of the JSON `body`, as text.
-pub(super) fn text_of(body: &str, name: &str) -> Result<String, Box<dyn Error>> {
-    let answer: Value = json::from_str(body)?;
-    answer
-        .get(name)
-        .and_then(Value::as_str)
-        .map(String::from)
-        .ok_or_else(|| format!("no text member {name}: {body}").into())
 }
 
 /// The host's peak resident set in KiB: `VmHWM` where `/proc` has it, else the set now.

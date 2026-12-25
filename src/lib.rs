@@ -38,6 +38,8 @@ pub mod acp;
 #[cfg(test)]
 #[path = "../tests/support/admitted.rs"]
 pub(crate) mod admitted;
+#[cfg(windows)]
+mod console;
 pub mod contracts;
 pub mod demo;
 mod diff_lines;

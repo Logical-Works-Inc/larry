@@ -461,7 +461,7 @@ fn a_stored_nil_or_max_uuid_tenant_admits_nobody_over_http_and_can_be_revoked() 
             (200, String::from("{\"principal\":\"alpha\"}")),
             "round {round}: the neighbour is served"
         );
-        serving.signal("HUP")?;
+        serving.read_again(&state)?;
         assert!(
             serving.next_line()?.contains("\"reloaded\":true"),
             "round {round}: the reload"

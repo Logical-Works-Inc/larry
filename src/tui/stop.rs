@@ -2,16 +2,15 @@
 //! input. crossterm 0.29 loops on a read of zero bytes, so on a hung-up terminal `event::poll`
 //! never returns and the frame never reads its stop flag. The watcher waits on its own threads
 //! and puts a quiet socket over stdin, whose read answers "nothing yet", so the poll returns
-//! inside its own timeout. The signals and the input watch are Unix; elsewhere the watcher only
-//! waits for the frame to end.
+//! inside its own timeout. The signals and the input watch are Unix. On Windows the console's five
+//! events end the frame (larry#1091, ADR 0275), and the console's poll returns by itself.
 
 use std::io;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(unix)]
 use std::{
     os::fd::{AsFd, OwnedFd},
     os::unix::net::UnixStream,
-    sync::atomic::Ordering,
 };
 
 use lgwks_runtime::rt::sync::CancellationToken;
@@ -24,8 +23,8 @@ use rustix::{
 /// What ended the watch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Stop {
-    /// SIGTERM from a service manager, or SIGHUP from a closed terminal or supervisor.
-    #[cfg(unix)]
+    /// SIGTERM from a service manager, or SIGHUP from a closed terminal or supervisor. On Windows
+    /// an event of the console.
     Signal,
     /// Standard input hung up: its far end is gone and no key will come again.
     #[cfg(unix)]
@@ -41,14 +40,25 @@ pub(super) struct Watched {
     /// The stdin the watch may have covered.
     #[cfg(unix)]
     quiet: Quiet,
+    /// The events, waited for until this drops: with nobody waiting, a second one would end the
+    /// process before the screen is back.
+    #[cfg(windows)]
+    stops: crate::console::Stops,
 }
 
 impl Watched {
     /// Puts the real stdin back and returns what ended the watch.
-    pub(super) fn restore(self) -> io::Result<Stop> {
+    pub(super) fn restore(&mut self) -> io::Result<Stop> {
         #[cfg(unix)]
         self.quiet.restore()?;
-        self.stop
+        std::mem::replace(&mut self.stop, Ok(Stop::Done))
+    }
+
+    /// The screen is back: a Ctrl-C ends the process from here on, however slowly the session goes,
+    /// as SIGINT does on Unix.
+    #[cfg(windows)]
+    pub(super) fn release_interrupt(&mut self) {
+        self.stops.release_interrupt();
     }
 }
 
@@ -225,24 +235,39 @@ impl Quiet {
     }
 }
 
-/// No Unix signal or descriptor watch exists on this target.
-#[cfg(not(unix))]
-pub(super) struct Watch;
+/// The console's events, registered before the terminal is entered.
+#[cfg(windows)]
+pub(super) struct Watch {
+    /// The five of them.
+    stops: crate::console::Stops,
+}
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 impl Watch {
-    /// Registers nothing. The console is asked for its mode here, so one that cannot answer is
+    /// Registers the events. The console is asked for its mode here, so one that cannot answer is
     /// refused before the terminal is entered.
     pub(super) fn register() -> io::Result<Self> {
         crossterm::terminal::is_raw_mode_enabled()?;
-        Ok(Self)
+        let stops =
+            lgwks_runtime::rt::runtime::block_on(async { crate::console::Stops::register() })?;
+        Ok(Self { stops })
     }
 
-    /// Ends when the frame has ended; no platform signal is consumed here.
-    pub(super) fn wait(self, _stopped: &AtomicBool, done: &CancellationToken) -> Watched {
-        lgwks_runtime::rt::runtime::block_on(done.cancelled());
+    /// Waits for an event, which marks `stopped`, or for the frame to end. The frame sees the mark
+    /// once its poll returns, well inside the time Windows leaves a closed console.
+    pub(super) fn wait(mut self, stopped: &AtomicBool, done: &CancellationToken) -> Watched {
+        let stop = lgwks_runtime::rt::runtime::block_on(async {
+            lgwks_runtime::rt::select! {
+                _ = self.stops.recv() => Stop::Signal,
+                () = done.cancelled() => Stop::Done,
+            }
+        });
+        if stop == Stop::Signal {
+            stopped.store(true, Ordering::Release);
+        }
         Watched {
-            stop: Ok(Stop::Done),
+            stop: Ok(stop),
+            stops: self.stops,
         }
     }
 }
@@ -361,6 +386,31 @@ mod tests {
         drop(waker);
         let ended = hung_up(&near, &woken)?;
         assert!(!ended, "an open input with a key waiting has not ended");
+        Ok(())
+    }
+}
+
+/// The console's events, as far as a test can go: the system raises them for a whole console, so a
+/// stop itself is shown by the journeys of `larry serve`, which waits for the same five.
+#[cfg(test)]
+#[cfg(windows)]
+mod console_tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use lgwks_runtime::rt::sync::CancellationToken;
+
+    use super::{Stop, Watch};
+    use crate::console::Stops;
+
+    /// A frame that ends by itself is no stop, and asked again the watch still says so.
+    #[test]
+    fn a_frame_that_ends_first_is_no_stop() -> std::io::Result<()> {
+        let stops = lgwks_runtime::rt::runtime::block_on(async { Stops::register() })?;
+        let (stopped, done) = (AtomicBool::new(false), CancellationToken::new());
+        done.cancel();
+        let mut watched = Watch { stops }.wait(&stopped, &done);
+        assert_eq!(watched.restore()?, Stop::Done);
+        assert!(!stopped.load(Ordering::Acquire), "nothing stopped it");
         Ok(())
     }
 }

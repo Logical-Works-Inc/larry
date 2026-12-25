@@ -65,9 +65,10 @@ A submit answered its sealed report once. A client could read it again only by s
 
 - `tests/serve_journey/receipts.rs`
   (`two_tenants_list_and_read_only_their_own_receipts_across_a_kill`,
-  `a_receipt_request_the_door_cannot_read_is_refused_typed`,
-  `a_receipt_ask_is_one_line_with_the_status_its_client_got`,
   `ten_thousand_receipt_requests_are_served_with_no_error`).
+- `tests/serve_journey/receipt_asks.rs`
+  (`a_receipt_request_the_door_cannot_read_is_refused_typed`,
+  `a_receipt_ask_is_one_line_with_the_status_its_client_got`).
 - `serve::submit::receipt_sim`
   (`sim_the_pages_of_a_list_hold_every_kept_report_once_newest_first`,
   `a_hold_a_row_from_before_tenants_and_a_foreign_row_are_never_shown`,

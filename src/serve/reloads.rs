@@ -1,5 +1,6 @@
 //! When a running host reads its keys, on a thread of its own: at SIGHUP, when an older copy took
-//! the store's place, and again by itself after a read that failed (larry#1085, ADR 0269). A read
+//! the store's place, and again by itself after a read that failed (larry#1085, ADR 0269). Windows
+//! has no SIGHUP, so there a key command is read by itself too (larry#1091, ADR 0275). A read
 //! may wait for whoever holds the store, so the signals are waited for elsewhere and a stop
 //! leaves a read under way behind: it swaps a snapshot nobody asks any more, and SQLite's log
 //! covers a process that ends in the middle of a write.
@@ -16,7 +17,7 @@ use lgwks_deps::sqlite::SqliteError;
 use lgwks_deps::storefront::rusqlite::ErrorCode;
 
 use super::observe::Observed;
-use super::watch::StoreWatch;
+use super::watch::{Seen, StoreWatch};
 use super::{Keys, ServeError, Wake, forget, reload};
 use crate::executor::{Epoch, ExecError, RestoreError, Stamp, probe, stamps};
 
@@ -221,6 +222,9 @@ struct Reader {
     snapshot: Arc<RwLock<Keys>>,
     /// Told of each reload.
     observed: Arc<Observed>,
+    /// Whether a key command is read with no signal, as on Windows. Elsewhere it waits for SIGHUP
+    /// (ADR 0040).
+    follows: bool,
     /// Set while the last read failed, with the store as it was found.
     outage: Option<(Outage, Found)>,
 }
@@ -237,8 +241,11 @@ impl Reader {
         }
     }
 
-    /// One look: reads the keys when `asked`, when an older copy took the store's place, or when a
-    /// failed read is due again. A read that fails as the one before says nothing.
+    /// One look: reads the keys when `asked`, when an older copy took the store's place, when a key
+    /// command changed them and no signal says so, or when a failed read is due again. It is one read
+    /// and one line however many commands came since the last look, and a command that lands while a
+    /// read runs is seen by the next: the read noted the state of the keys before it took them. A read
+    /// that fails as the one before says nothing.
     fn look(&mut self, watch: &mut StoreWatch<'_>, asked: bool) {
         let database = Path::new(&*self.state).join("executor.db");
         let reads = asked
@@ -247,13 +254,14 @@ impl Reader {
                 Some((outage, ref mut found)) => {
                     database.exists() && outage.is_due(Instant::now(), || found.changed(&database))
                 }
-                None => {
-                    let went_back = watch.went_back(&self.snapshot);
-                    if went_back {
+                None => match watch.look(&self.snapshot) {
+                    Seen::Same => false,
+                    Seen::Changed => self.follows,
+                    Seen::Replaced => {
                         forget(&self.snapshot);
+                        true
                     }
-                    went_back
-                }
+                },
             };
         if !reads {
             return;
@@ -306,6 +314,7 @@ impl Reloads {
             state: Box::from(state),
             snapshot: Arc::clone(snapshot),
             observed: Arc::clone(observed),
+            follows: cfg!(windows),
             outage: None,
         };
         let asks = Arc::clone(&asked);
@@ -346,6 +355,11 @@ impl Reloads {
         })
     }
 }
+
+/// Key commands beside a host with no SIGHUP, and beside one with it.
+#[cfg(test)]
+#[path = "sim_reloads.rs"]
+mod sim;
 
 #[cfg(test)]
 mod tests {

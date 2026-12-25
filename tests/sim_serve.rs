@@ -587,7 +587,7 @@ fn reload_pass(seed: u64) -> Result<String, Box<dyn Error>> {
         .ok_or("a reload name")?;
     let mut serving = start_host(&state)?;
     let mut trace = Hasher::new();
-    serving.signal("HUP")?;
+    serving.read_again(&state)?;
     let first = serving.next_line()?;
     assert!(
         first.contains("\"reloaded\":true") && first.contains("\"keyed_tenants\":3"),
@@ -598,14 +598,14 @@ fn reload_pass(seed: u64) -> Result<String, Box<dyn Error>> {
         revoked.status.success(),
         "seed {seed:#x}: the revoke exits 0"
     );
-    serving.signal("HUP")?;
+    serving.read_command()?;
     let second = serving.next_line()?;
     assert!(
         second.contains("\"keyed_tenants\":2"),
         "seed {seed:#x}: the reload after a revoke counts two keys: {second}"
     );
     fill_key_store(&state, 0, CAP_ROWS)?;
-    serving.signal("HUP")?;
+    serving.read_again(&state)?;
     let grown = serving.next_line()?;
     assert!(
         grown.contains("\"reloaded\":false") && grown.contains("65538"),
@@ -645,7 +645,7 @@ fn cap_pass(seed: u64) -> Result<String, Box<dyn Error>> {
         200,
         "seed {seed:#x}: a key rotated at the cap admits its tenant"
     );
-    serving.signal("HUP")?;
+    serving.read_again(&state)?;
     let reload = serving.next_line()?;
     assert!(
         reload.contains("\"reloaded\":true") && reload.contains("\"keyed_tenants\":65536"),
@@ -657,8 +657,12 @@ fn cap_pass(seed: u64) -> Result<String, Box<dyn Error>> {
         "seed {seed:#x}: revoke"
     );
     issue_key(&state, &late)?;
-    serving.signal("HUP")?;
-    let after = serving.next_line()?;
+    serving.read_command()?;
+    let mut after = serving.next_line()?;
+    if cfg!(windows) && after.contains("\"keyed_tenants\":65535") {
+        // The host looked between the two commands, and says the second one next.
+        after = serving.next_line()?;
+    }
     assert!(
         after.contains("\"reloaded\":true") && after.contains("\"keyed_tenants\":65536"),
         "seed {seed:#x}: a freed slot takes the new tenant and the store still loads: {after}"

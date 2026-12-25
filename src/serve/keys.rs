@@ -71,8 +71,8 @@ pub fn issue_key(
 }
 
 /// `larry serve revoke <tenant>`: delete the tenant's key digest from the state
-/// directory's store. A running host refuses the key from its next SIGHUP, and a
-/// stopped one at its next start.
+/// directory's store. A running host refuses the key from its next SIGHUP, on Windows from its
+/// next look at the store, and a stopped one at its next start.
 ///
 /// # Errors
 ///

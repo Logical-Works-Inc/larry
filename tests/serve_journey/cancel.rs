@@ -17,8 +17,8 @@ use crate::deadline::{PATIENCE, await_retrying};
 use lgwks_std::json::{self, Value};
 
 use super::serve_cli::exchange;
-use super::submit::{World, peak_rss_kib, text_of};
-use super::{TestResult, percentile_line};
+use super::submit::{World, peak_rss_kib};
+use super::{TestResult, percentile_line, text_of};
 
 /// The cancel route of `tenant`.
 fn cancel_of(tenant: &str) -> String {

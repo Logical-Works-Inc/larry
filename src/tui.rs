@@ -322,17 +322,27 @@ pub fn run() -> Result<(), TuiError> {
         (outcome, watched)
     });
     // The real stdin is back before `leave`, whose mode change acts on it. An ended input is
-    // named ahead of whatever the closed terminal then refused.
-    let ended = watched.and_then(|watched| match watched.restore() {
+    // named ahead of whatever the closed terminal then refused. What was watched is kept to the
+    // end, so that on Windows a second stop does not cut the way out; a Ctrl-C may once the screen
+    // is back.
+    let mut kept = None;
+    let ended = watched.and_then(|watched| match kept.insert(watched).restore() {
         #[cfg(unix)]
         Ok(Stop::InputEnded) => Err(TuiError::InputEnded),
-        #[cfg(unix)]
-        Ok(Stop::Signal) => Ok(()),
-        Ok(Stop::Done) => Ok(()),
+        Ok(Stop::Signal | Stop::Done) => Ok(()),
         Err(cause) => Err(TuiError::Terminal(cause)),
     });
+    let leave = || {
+        let left = screen.leave();
+        #[cfg(windows)]
+        if let Some(ref mut watched) = kept {
+            watched.release_interrupt();
+        }
+        left
+    };
     // Every return reaps the session here, so its panic is reported, never dropped (larry#412).
-    let (left, session) = close(|| screen.leave(), worker.take());
+    let (left, session) = close(leave, worker.take());
+    drop(kept);
     let session = match session {
         Some(why) => Err(TuiError::Session(why)),
         None => Ok(()),

@@ -13,7 +13,8 @@ use super::{Failed, Refusal, print_line, ran, write_line};
 
 /// `larry serve`: bind `LARRY_SERVE_ADDR` (loopback by default), TLS with `LARRY_SERVE_TLS_CERT`
 /// and `_KEY`, print one JSON line naming the origin, liveness path, tenant probe and how many
-/// tenants hold a key in `LARRY_STATE_DIR`, then serve until SIGTERM or SIGINT and exit 0.
+/// tenants hold a key in `LARRY_STATE_DIR`, then serve until SIGTERM or SIGINT, or on Windows one of the
+/// console's stop events, and exit 0.
 fn serve_once() -> Result<(), Failed<ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
     let settings = lgwks_larry::serve::Settings::from_env(read).map_err(Failed::Run)?;
@@ -54,12 +55,12 @@ fn serve_key_once(tenant: &str) -> Result<(), Failed<ServeError>> {
 
 /// `larry serve revoke <tenant>`: delete the tenant's key digest from `LARRY_STATE_DIR`, so a
 /// running serve refuses it from its next SIGHUP and a stopped one at its next start. Windows has no
-/// SIGHUP, so there the answer says to restart a running one.
+/// SIGHUP, and there a running one reads the change by itself (larry#1091, ADR 0275).
 fn serve_revoke_once(tenant: &str) -> Result<(), Failed<ServeError>> {
     let read = process_env().map_err(Failed::Env)?;
     lgwks_larry::serve::revoke_key(read, tenant).map_err(Failed::Run)?;
     let takes_effect = if cfg!(windows) {
-        "at the next start of larry serve; restart a running one now"
+        "a running serve by itself, within seconds; a stopped one at its next start"
     } else {
         "a running serve on SIGHUP; a stopped one at its next start"
     };

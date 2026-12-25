@@ -21,7 +21,7 @@ use lgwks_std::seeded::Seeded;
 use super::pki::Pki;
 use super::tls_client::{TlsClient, config};
 use super::{percentile, refusal};
-use crate::serve_cli::{Serving, TempDir, fresh_state_dir, get, issue_key, probe_body};
+use crate::serve_cli::{EXIT_ONE, Serving, TempDir, fresh_state_dir, get, issue_key, probe_body};
 
 /// What every test here returns.
 type TestResult = Result<(), Box<dyn Error>>;
@@ -88,7 +88,7 @@ impl Host {
 pub(crate) fn stop_serving(serving: &mut Serving) -> Result<(), Box<dyn Error>> {
     serving.signal("TERM")?;
     while serving.next_raw_line().is_ok() {}
-    let (status, stderr) = serving.signal_and_wait("TERM")?;
+    let (status, stderr) = serving.wait()?;
     assert!(status.success(), "SIGTERM exits 0: {status}, {stderr}");
     assert!(stderr.is_empty(), "a clean stop prints no error: {stderr}");
     Ok(())
@@ -119,7 +119,11 @@ fn curl(
     path: &str,
     key: &str,
 ) -> Result<(bool, String), Box<dyn Error>> {
-    let output = Command::new("curl")
+    let mut curl = Command::new("curl");
+    // The system's own TLS there asks who revoked the certificate, which nobody publishes.
+    #[cfg(windows)]
+    curl.arg("--ssl-no-revoke");
+    let output = curl
         .args([
             "--silent",
             "--show-error",
@@ -183,7 +187,7 @@ pub(crate) fn one_refusal(state: &Path, env: &[(&str, &Path)]) -> Result<String,
     vars.extend(paths.iter().map(|pair| (pair.0, pair.1.as_str())));
     let message = refusal(Serving::start(&vars), "unusable TLS material")?;
     let line = message
-        .split_once("exit status: 1, ")
+        .split_once(&format!("{EXIT_ONE}, "))
         .and_then(|(_, rest)| rest.split_once("; reader:"))
         .ok_or_else(|| format!("not an exit 1 refusal: {message}"))?
         .0
@@ -214,17 +218,24 @@ fn a_certificate_or_key_that_cannot_be_used_is_one_typed_line_and_exit_one() -> 
     std::fs::write(&torn, format!("{first}\n!!torn!!\n{last}\n"))?;
     let huge = state.join("huge.pem");
     std::fs::write(&huge, vec![b'x'; 262_145])?;
+    // No path of a file names a FIFO on Windows, and a directory opens for nobody there.
     let fifo = state.join("fifo.pem");
+    #[cfg(unix)]
     assert!(
         Command::new("mkfifo").arg(&fifo).status()?.success(),
         "a FIFO is made"
     );
+    let (directory, piped) = if cfg!(windows) {
+        ("cannot be read", "cannot be read")
+    } else {
+        ("is not a regular file", "is not a regular file")
+    };
     let (cert, key) = (good.cert.as_path(), good.key.as_path());
     let cases: [(&Path, &Path, &str); 11] = [
         (&absent, key, "LARRY_SERVE_TLS_CERT=\""),
         (cert, &absent, "cannot be read"),
-        (&state, key, "is not a regular file"),
-        (cert, &fifo, "is not a regular file"),
+        (&state, key, directory),
+        (cert, &fifo, piped),
         (&garbage, key, "holds no PEM certificate"),
         (key, key, "holds no PEM certificate"),
         (cert, &garbage, "holds no PEM private key"),
@@ -302,7 +313,14 @@ fn throw(addr: SocketAddr, bytes: &[u8]) -> io::Result<()> {
     match socket.read_to_end(&mut Vec::new()) {
         Ok(_) => Ok(()),
         // The host closed with bytes of ours unread, which resets the socket.
-        Err(cause) if cause.kind() == io::ErrorKind::ConnectionReset => Ok(()),
+        Err(cause)
+            if matches!(
+                cause.kind(),
+                io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+            ) =>
+        {
+            Ok(())
+        }
         Err(cause) => Err(cause),
     }
 }

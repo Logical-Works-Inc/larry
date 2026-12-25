@@ -56,7 +56,7 @@ makes belongs to the Administrators group unless an owner is named.
 - A file is itself by its volume and its number there (`lgwks_std::fs::FileId`), on every system.
 - Windows gives no change time through the standard library, so a lease of a pooled connection judges
   the store's file each time there, not only when its stamp moved. A running host opens the store at
-  each look, once a second, for the same reason. It has no SIGHUP there: a revoke takes effect at the next start.
+  each look, once a second, for the same reason. It has no SIGHUP there, and this look takes up a key command too (ADR 0275).
 
 ## Consequences
 
