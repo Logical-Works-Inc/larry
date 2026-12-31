@@ -159,6 +159,7 @@ repository_gates temp_dir::only_a_plain_directory_sends_a_guard_to_the_shared_on
 [none] the workflow step under test runs `sh` on an Ubuntu runner
 it issue_link_job::a_pr_that_closes_no_issue_fails_with_the_fix_named
 it issue_link_job::sim_any_closed_issue_list_passes_and_is_named
+it mutants_lone_artifact_journey
 it mutants_paged_journey
 it mutants_plan_adversary_journey
 it mutants_source_journey::a_gh_that_lies_about_what_it_fetched_never_passes_the_lane

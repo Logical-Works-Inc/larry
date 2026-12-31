@@ -142,6 +142,8 @@ mod mcp_stdio_journey;
 mod model_cli_journey;
 mod mutants_hostile_journey;
 #[cfg(unix)]
+mod mutants_lone_artifact_journey;
+#[cfg(unix)]
 mod mutants_paged_journey;
 #[cfg(unix)]
 mod mutants_plan_adversary_journey;
