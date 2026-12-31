@@ -105,6 +105,7 @@ lib tui::sim_tui::sim_tui_worker_drives_run_session_through_observer
 lib tui::sim_tui::sim_tui_worker_refused_confinement_ends_failed_with_the_reason
 
 [none] the subject is Unix: a cgroup, a FIFO, a file of `/proc`, a permission bit, a process limit, the spelling of a path or `fork`
+it sim_journal_close
 it sim_journal_fork
 lib executor::cgroup
 lib executor::journal_key::sim::sim_an_unwritable_key_directory_fails_the_start
