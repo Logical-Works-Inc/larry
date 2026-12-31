@@ -209,6 +209,8 @@ mod sim_forged_restore;
 mod sim_ids;
 mod sim_journal_bytes;
 #[cfg(unix)]
+mod sim_journal_close;
+#[cfg(unix)]
 mod sim_journal_fork;
 mod sim_journal_quota;
 mod sim_keyed_journal;

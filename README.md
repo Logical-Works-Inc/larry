@@ -1,7 +1,7 @@
 ---
 type: Overview
 title: Larry
-description: Larry, the agent harness from Logical Works that asks before it acts and accounts for every effect. Public alpha.
+description: Larry, the agent harness from Logical Works that asks before it acts and accounts for every effect. Alpha.
 resource: /README.md
 tags: [larry, specification, agent-runtime]
 generated: {by: claude-code, at: 2026-11-09}
@@ -54,19 +54,18 @@ expiry is never consent.
   - `larry verify` and `larry key`: check a sealed receipt offline; `larry key rotate` rotates the key (ADR 0006).
   - `larry limits`, `larry floor`, `larry withdraw` and `larry task`: a tenant's command limits (ADR 0181), the
     proof floor of a repository (ADR 0215), its running tasks (ADR 0221), each session's step checkpoint (ADR 0244).
-  - `larry code` runs one stdin program in the code mode sandbox (ADR 0232); `larry model` one completion (`net.egress`).
-  - `larry run <instruction>`: no screen, JSON lines out, `y` on stdin runs; embed: `lgwks_larry::embed::run` (ADR 0241, 0242).
+  - `larry code` runs one stdin program in the code sandbox (ADR 0232); `larry model` one completion (`net.egress`).
+  - `larry run <instruction>`: no screen, JSON lines out, `y` on stdin runs (ADR 0241, 0242).
   - `larry route`: `add`, `list`, `remove`, `default` and `resolve` the routes a tenant owns: where its model
-    calls go, which `LARRY_KEY_<TAG>_*` variable holds the key, and the country where the provider processes the
-    data (ADR 0039, ADR 0085).
+    calls go, which `LARRY_KEY_<TAG>_*` variable holds the key, and the provider's country (ADR 0039, ADR 0085).
   - `larry serve`: the HTTP host on `LARRY_SERVE_ADDR` (default `127.0.0.1:8787`) over `LARRY_STATE_DIR`;
     `larry serve key <tenant>` prints a tenant's bearer key once, `GET /healthz` is open liveness,
     `GET /t/{tenant}/healthz` the keyed tenant probe, `POST /t/{tenant}/tasks` runs a task (ADR 0228; bodies are
-    `application/json`), `/t/{tenant}/receipts` lists and reads its sealed reports (ADR 0237), and SIGTERM drains it. With `LARRY_SERVE_TLS_CERT` and
-    `LARRY_SERVE_TLS_KEY` naming PEM files it serves TLS only; without them every non-loopback bind is refused.
-    `larry serve revoke <tenant>` revokes a key, and startup refuses past 65,536 keys (ADR 0021, ADR 0022,
-    ADR 0040, ADR 0188, ADR 0192).
-  - `larry restore <backup>` puts a copy of `executor.db` back, larry stopped; never `cp` over it: [restore](/docs/restore.md).
+    `application/json`), `/t/{tenant}/receipts` lists and reads its sealed reports (ADR 0237), and SIGTERM drains it.
+    With `LARRY_SERVE_TLS_CERT` and `LARRY_SERVE_TLS_KEY` naming PEM files it serves TLS only; without them every
+    non-loopback bind is refused. `larry serve revoke <tenant>` revokes a key, and startup refuses past 65,536
+    keys (ADR 0021, ADR 0022, ADR 0040, ADR 0188, ADR 0192).
+  - `larry restore <backup>` puts `executor.db` back, larry stopped; never `cp` over it: [restore](/docs/restore.md).
 Nothing else is installed: the repository's document, tracker, mascot and mutation verdict checks are
 `cargo nextest` tests (`tests/repository_gates.rs`), never commands a user runs (Director 2026-12-02,
 larry#903; ADR 0260).
@@ -74,8 +73,8 @@ larry#903; ADR 0260).
 ## Install
 
 ```sh
-rustup toolchain install 1.100.1 --profile minimal  # or: cargo +1.100.1 install lgwks_larry --version 0.0.5 --locked
-cargo +1.100.1 install --git https://github.com/Logical-Works-Inc/larry --tag v0.0.5 --locked  # never reads rust-toolchain.toml
+rustup toolchain install 1.101.0 --profile minimal  # or: cargo +1.101.0 install lgwks_larry --version 0.0.5 --locked
+cargo +1.101.0 install --git https://github.com/Logical-Works-Inc/larry --tag v0.0.5 --locked  # ignores rust-toolchain
 ```
 `larry mcp` reads `LARRY_STATE_DIR` and a route: add one per tenant, for example a local 9router gateway.
 A route names the variable that holds its key: `LARRY_KEY_<TAG>_<NAME>`, where `<TAG>` is your state
@@ -83,9 +82,9 @@ directory's own tenant tag. The add prints the exact variable to export, and an 
 tenant's variable is refused and names the prefix to use:
 
 ```sh
-larry route add local --url http://127.0.0.1:20128/v1 --model my-model --key-env LARRY_KEY_ROUTER --residency CA --default
+larry route add local --url http://127.0.0.1:20128/v1 --model mini --key-env LARRY_KEY_ROUTER --residency CA --default
 route key-env LARRY_KEY_ROUTER is not this tenant's: it must start with LARRY_KEY_1A2B3C4D5E6F7A8B_
-larry route add local --url http://127.0.0.1:20128/v1 --model my-model --key-env LARRY_KEY_1A2B3C4D5E6F7A8B_ROUTER --residency CA --default
+larry route add local --url http://127.0.0.1:20128/v1 --model mini --key-env LARRY_KEY_1A2B3C4D5E6F7A8B_ROUTER --residency CA --default
 {"route":"local","saved":true,"made_default":true,"key_env":"LARRY_KEY_1A2B3C4D5E6F7A8B_ROUTER"}
 export LARRY_KEY_1A2B3C4D5E6F7A8B_ROUTER=<your key>
 ```
@@ -101,7 +100,7 @@ language. What each release changes: [the changelog](/docs/changelog.md).
 
 Start with the [product plan](/docs/product/README.md), the [specification index](index.md) and
 [specification.md](specification.md). Rules: [AGENTS.md](AGENTS.md), [GOVERNANCE.md](GOVERNANCE.md), INVARIANTS.md
-(with tests), [log.md](log.md) (to 2026-10-13); map under [docs/](/docs/README.md), sources in [research-ledger.md](research-ledger.md).
+(with tests), [log.md](log.md); map under [docs/](/docs/README.md), sources in [research-ledger.md](research-ledger.md).
 
 ## License
 

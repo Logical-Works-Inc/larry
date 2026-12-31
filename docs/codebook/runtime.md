@@ -5,7 +5,8 @@ description: The runtime part of CODEBOOK.md.
 resource: /docs/codebook/runtime.md
 tags: [larry, codebook, modules]
 generated: {by: claude-code, at: 2026-11-29}
-verified: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
+verified: none
+reviewed: {by: claude-code, method: rows moved unchanged from CODEBOOK.md, 2026-11-29}
 status: public-alpha
 stale_after: 2026-12-06
 sources: [/CODEBOOK.md, larry#763]
@@ -21,7 +22,6 @@ sources: [/CODEBOOK.md, larry#763]
 |  | `journal::key` the `JournalKey` every record of that file is tagged under, checked before a byte is decoded; `Journal::adopt` the one read of a file written before records were keyed (larry#487, ADR 0193), simulated in `tests/sim_keyed_journal.rs`; |
 |  | `journal::retired` the entries a journal lets go and the answers and spend that still refuse a retired run (larry#489); |
 |  | `journal::retired::store` those answers as SQLite rows beside the file, one batch a retirement, sealed by a digest chain in the file, read by `Runtime::status`, and the one use of `lgwks_deps` SQLite in the runtime (larry#786, ADR 0220), simulated in `tests/sim_runtime_lifetime/answers.rs`; |
-|  | `journal::durable::claim` which files this process holds or closed a moment ago, so an open outwaits a lock a forked child still has a copy of and nothing else (larry#1057, ADR 0023), simulated in `tests/sim_journal_fork.rs`; |
 |  | `journal::durable::rewrite` the file written anew without them and renamed into place (larry#792, ADR 0210), simulated in `tests/sim_runtime_lifetime/file.rs`; the byte quota over the retained entries and the reserve new work leaves for the facts that finish admitted work, simulated in `tests/sim_runtime_lifetime/quota.rs` (larry#764, ADR 0202) |
 |  | the byte quota counts what each retained entry holds: its payload, its causal citations and the fixed fields of its kind (identity, tenant, run or sequence, kind tag, digests), never an in-memory struct's size; simulated in `tests/sim_journal_quota.rs` (larry#869) |
 | `payload` | The typed bodies of the closed event vocabulary, including each outcome's dispatch count (larry#182, ADR 0036) |

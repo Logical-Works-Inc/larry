@@ -25,6 +25,8 @@ needs more continues on nested lines under its first. A new rule goes into its o
 - [General](/docs/invariants/01-general.md)
 - [Runtime (crates/larry-runtime), part 1 of 2](/docs/invariants/02-runtime-1.md)
 - [Runtime (crates/larry-runtime), part 2 of 2](/docs/invariants/03-runtime-2.md)
+- [Runtime effects and authority](/docs/invariants/14-runtime-effects.md)
+- [Runtime admission and questions](/docs/invariants/15-runtime-admission.md)
 - [Contracts (crates/larry-contracts)](/docs/invariants/04-contracts.md)
 - [Workspace and dependencies, part 1 of 3](/docs/invariants/05-workspace-1.md)
 - [Workspace and dependencies, part 2 of 3](/docs/invariants/06-workspace-2.md)

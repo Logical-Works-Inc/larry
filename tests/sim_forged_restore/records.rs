@@ -20,8 +20,7 @@ const TAG_BYTES: usize = 32;
 
 /// Every record the file at `path` holds, in commit order, without the version byte and
 /// tag a keyed record carries, each in the shape from before its payload was framed. They are
-/// read from a copy: the store's own lock is not claimed as the runtime's is, so a child another
-/// test forks could hold it past this read and into the next open of `path` (larry#1057).
+/// read from a copy, so the read leaves the file at `path` as it is.
 pub(crate) fn read(path: &Path) -> Outcome<Vec<Value>> {
     let aside = path.with_extension("aside");
     fs::copy(path, &aside)?;

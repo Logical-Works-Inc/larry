@@ -1,9 +1,9 @@
 //! A journal reopened while another thread of the process starts commands (larry#1057).
 //!
 //! The store's lock is a `flock`: it belongs to the open file description, and a forked child
-//! holds a copy of that until it execs (flock(2), fork(2)). So a journal this process closed can
-//! read as held with no writer behind it. The runtime outwaits that copy, and a writer that is
-//! really there, in this process or another, is still refused typed.
+//! holds a copy of that until it execs (flock(2), fork(2)). The store unlocks as it closes, which
+//! lets the child's copy go too, so a closed journal opens at once. A writer that is really there,
+//! in this process or another, is still refused typed.
 
 use crate::sim_kit;
 use crate::support;
@@ -29,7 +29,7 @@ use support::{TestRuntime, clock, settings};
 const SPAWNERS: usize = 3;
 
 /// The `FileRead` runtime over the durable file at `path`.
-fn durable(path: &Path) -> Sim<TestRuntime> {
+pub(crate) fn durable(path: &Path) -> Sim<TestRuntime> {
     let settings = settings(&[Scope::FileRead], &[Scope::FileRead], 100)?;
     let journal = Journal::open(path, settings.journal_capacity, &JOURNAL_KEY)?;
     Ok(restore(settings, ScriptedOwner::new(), clock()?, journal)?)
@@ -45,7 +45,7 @@ impl Drop for Raise<'_> {
 }
 
 /// `work` run while [`SPAWNERS`] threads each start one command after another.
-fn beside_spawns<T>(work: impl FnOnce() -> Sim<T>) -> Sim<T> {
+pub(crate) fn beside_spawns<T>(work: impl FnOnce() -> Sim<T>) -> Sim<T> {
     let done = AtomicBool::new(false);
     thread::scope(|scope| {
         let spawners: Vec<_> = (0..SPAWNERS)
@@ -71,7 +71,7 @@ fn beside_spawns<T>(work: impl FnOnce() -> Sim<T>) -> Sim<T> {
 }
 
 /// Whether `opened` is the typed refusal a second writer gets.
-fn is_locked(opened: &Result<Journal, RuntimeError>) -> bool {
+pub(crate) fn is_locked(opened: &Result<Journal, RuntimeError>) -> bool {
     matches!(
         *opened,
         Err(RuntimeError::Durable(JournalError::Locked { .. }))

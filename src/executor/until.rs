@@ -39,11 +39,10 @@ pub(in crate::executor) fn status_until(
     // thread: a child its kill did not end would hold the scope for good.
     std::thread::Builder::new()
         .name(String::from("larry-until"))
-        .spawn(move || {
-            if let Ok(mut child) = handed.recv() {
-                // A caller that left has answered already, so nobody reads this status.
-                drop(sender.send(child.wait()));
-            }
+        .spawn(move || match handed.recv() {
+            // A caller that left has answered already, so nobody reads this status.
+            Ok(mut child) => sender.send(child.wait()),
+            Err(mpsc::RecvError) => Ok(()),
         })
         .map_err(|source| spawn_failure(argv0, source))?;
     let mut child = held_child(command)

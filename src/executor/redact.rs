@@ -148,10 +148,9 @@ impl Redactor {
             return;
         };
         // A path that does not resolve has only the form it was given.
-        let resolved = match std::fs::canonicalize(path) {
-            Ok(resolved) => Hidden::new(style, &resolved),
-            Err(_unresolved) => None,
-        };
+        let resolved = std::fs::canonicalize(path)
+            .ok()
+            .and_then(|resolved| Hidden::new(style, &resolved));
         for form in std::iter::once(given).chain(resolved) {
             if !self.paths.iter().any(|known| known.0 == form) {
                 self.paths.push((form, name));

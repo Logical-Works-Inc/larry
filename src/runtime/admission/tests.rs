@@ -672,6 +672,23 @@ fn sim_a_retry_after_a_sync_refusal_is_refused_and_a_restore_admits_once() -> Ou
     Ok(())
 }
 
+#[test]
+fn restore_refuses_an_accepted_command_with_an_undecodable_payload() -> Result<(), RuntimeError> {
+    let mut journal = Journal::new(4)?;
+    let command = Command::new(
+        admitted(CommandId::from_bytes, [1; 16]),
+        admitted(TenantId::from_bytes, [2; 16]),
+        Vec::new(),
+        CommandContent::new(CommandKind::Submit, Box::from(&b"not json"[..])),
+    )?;
+    journal.accept_command(command)?;
+    assert!(matches!(
+        super::recover(&journal, &FoldProjection::default()),
+        Err(RuntimeError::Codec(_))
+    ));
+    Ok(())
+}
+
 /// Cell 05: the pending set holds at most `MAX_READY_WORK` commands; the next
 /// is refused with nothing written, and a tick drains room for it.
 #[test]

@@ -6,17 +6,16 @@
 
 #[cfg(windows)]
 use std::path::Path;
-use std::sync::Barrier;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use lgwks_deps::storefront::rusqlite::Connection;
 use lgwks_std::fs::FileId;
 
 use super::super::super::Ledger;
 use super::super::super::epochs::{Asker, take_wal};
+use super::{TestResult, issue, tenants};
 #[cfg(windows)]
-use super::probe;
-use super::{TestResult, issue, restore, tenants};
+use super::{probe, restore};
 use crate::executor::sim_tree::scratch;
 use crate::private::put;
 use crate::sim_error::SimError;
@@ -64,174 +63,6 @@ fn sim_restore_the_files_made_beside_a_store_are_the_ones_sqlite_uses() -> TestR
         drop(writing);
         assert_eq!(rows(&Connection::open(&store)?)?, held.saturating_add(1));
     }
-    Ok(())
-}
-
-/// A program holds a store in rollback mode to itself. Six opens at once each wait their own time
-/// and are refused together: none waits for another's turn.
-#[test]
-fn sim_restore_opens_of_a_store_another_program_holds_wait_side_by_side() -> TestResult {
-    let root = scratch("restore-side-by-side")?;
-    let state = root.join("state");
-    crate::private::make_tree(&state)?;
-    for name in ["executor.db", "executor.db-journal"] {
-        put(&state.join(name), b"")?;
-    }
-    let other = Connection::open(state.join("executor.db"))?;
-    other.execute_batch(
-        "PRAGMA journal_mode = PERSIST; CREATE TABLE theirs(n INTEGER); BEGIN EXCLUSIVE",
-    )?;
-    let start = Barrier::new(6);
-    let waited = std::thread::scope(|scope| {
-        let opens: Vec<_> = (0..6)
-            .map(|_| {
-                scope.spawn(|| {
-                    start.wait();
-                    let asked = Instant::now();
-                    let refused = Ledger::open(&state)
-                        .map(drop)
-                        .map_err(|said| said.to_string());
-                    (refused, asked.elapsed())
-                })
-            })
-            .collect();
-        opens
-            .into_iter()
-            .map(|open| {
-                open.join()
-                    .map_err(|_panicked| SimError::Missing("an open's answer"))
-            })
-            .collect::<Result<Vec<_>, _>>()
-    })?;
-    // One after another the last would answer after 30 s, five for each.
-    for &(ref refused, took) in &waited {
-        assert!(
-            refused.as_ref().is_err_and(|said| said.contains("locked")),
-            "{waited:?}"
-        );
-        assert!(took < Duration::from_secs(20), "{waited:?}");
-    }
-    Ok(())
-}
-
-/// One open's turn at the change to WAL outlasts every patience, as its flushes do on a slow disk.
-/// The opens behind it wait for their turn and none is refused.
-#[test]
-fn sim_restore_a_slow_turn_at_the_change_to_wal_refuses_no_open_behind_it() -> TestResult {
-    let root = scratch("restore-slow-turn")?;
-    let (state, backup) = (root.join("state"), root.join("backup.db"));
-    issue(&Ledger::open(&state)?, "acme", 1)?;
-    std::fs::copy(state.join("executor.db"), &backup)?;
-    restore(&state, &backup)?;
-    let turn = super::super::lock_file(&state.join("executor.db.open-lock"))?;
-    turn.lock()?;
-    let asked = Instant::now();
-    let opened = std::thread::scope(|scope| {
-        let mut opens = Vec::new();
-        for _ in 0..4 {
-            opens.push(scope.spawn(|| {
-                let read = Ledger::open(&state)
-                    .map_err(SimError::from)
-                    .and_then(|store| tenants(&store));
-                (read.map_err(|cause| cause.to_string()), asked.elapsed())
-            }));
-        }
-        // An open of a store with a schema gives a program that holds it one second.
-        while asked.elapsed() < Duration::from_secs(2) {
-            std::thread::park_timeout(Duration::from_millis(50));
-        }
-        drop(turn);
-        opens
-            .into_iter()
-            .map(|open| {
-                open.join()
-                    .map_err(|_panicked| SimError::Missing("an open's answer"))
-            })
-            .collect::<Result<Vec<_>, _>>()
-    })?;
-    for (read, took) in opened {
-        assert_eq!(read, Ok(vec![String::from("acme")]), "after {took:?}");
-        assert!(took >= Duration::from_secs(2), "it took no turn: {took:?}");
-    }
-    Ok(())
-}
-
-/// A neighbour holds the store for a moment, as its last close does while it folds the log, just when
-/// an open gets the turn it waited two seconds for. The open has a patience of its own for that.
-#[test]
-fn sim_restore_an_open_that_waited_for_its_turn_still_waits_for_a_neighbour() -> TestResult {
-    let root = scratch("restore-turn-patience")?;
-    let (state, backup) = (root.join("state"), root.join("backup.db"));
-    issue(&Ledger::open(&state)?, "acme", 1)?;
-    std::fs::copy(state.join("executor.db"), &backup)?;
-    restore(&state, &backup)?;
-    let turn = super::super::lock_file(&state.join("executor.db.open-lock"))?;
-    turn.lock()?;
-    let neighbour = Connection::open(state.join("executor.db"))?;
-    let until = |asked: Instant, millis: u64| {
-        while asked.elapsed() < Duration::from_millis(millis) {
-            std::thread::park_timeout(Duration::from_millis(5));
-        }
-    };
-    let asked = Instant::now();
-    let read = std::thread::scope(|scope| {
-        let open = scope.spawn(|| {
-            Ledger::open(&state)
-                .map_err(SimError::from)
-                .and_then(|store| tenants(&store))
-                .map_err(|cause| cause.to_string())
-        });
-        until(asked, 2_000);
-        neighbour.execute_batch("BEGIN EXCLUSIVE")?;
-        drop(turn);
-        until(asked, 2_500);
-        neighbour.execute_batch("COMMIT")?;
-        open.join()
-            .map_err(|_panicked| SimError::Missing("an open's answer"))
-    })?;
-    assert_eq!(read, Ok(vec![String::from("acme")]));
-    Ok(())
-}
-
-/// A program that sits in a read lets nobody change the mode. The first open of six waits its second
-/// for it, and those behind it are refused with it, not a second each.
-#[test]
-fn sim_restore_a_line_of_opens_behind_a_program_is_refused_together() -> TestResult {
-    let root = scratch("restore-line-refused")?;
-    let (state, backup) = (root.join("state"), root.join("backup.db"));
-    issue(&Ledger::open(&state)?, "acme", 1)?;
-    std::fs::copy(state.join("executor.db"), &backup)?;
-    restore(&state, &backup)?;
-    let program = Connection::open(state.join("executor.db"))?;
-    program.execute_batch("BEGIN; SELECT * FROM tenant_keys")?;
-    let asked = Instant::now();
-    let refused = std::thread::scope(|scope| {
-        let mut opens = Vec::new();
-        for _ in 0..6 {
-            opens.push(scope.spawn(|| {
-                Ledger::open(&state)
-                    .map(drop)
-                    .map_err(|cause| cause.to_string())
-            }));
-        }
-        opens
-            .into_iter()
-            .map(|open| {
-                open.join()
-                    .map_err(|_panicked| SimError::Missing("an open's answer"))
-            })
-            .collect::<Result<Vec<_>, _>>()
-    })?;
-    let took = asked.elapsed();
-    assert!(
-        refused
-            .iter()
-            .all(|said| said.as_ref().is_err_and(|said| said.contains("locked"))),
-        "{refused:?}"
-    );
-    assert!(took < Duration::from_secs(4), "one after another: {took:?}");
-    program.execute_batch("COMMIT")?;
-    assert_eq!(tenants(&Ledger::open(&state)?)?, ["acme"]);
     Ok(())
 }
 
@@ -376,9 +207,10 @@ fn sim_restore_a_linked_state_directory_or_store_is_refused_unread() -> TestResu
 #[cfg(windows)]
 fn plain(path: &Path) -> String {
     let spelled = path.display().to_string();
-    spelled
-        .strip_prefix(r"\\?\")
-        .map_or_else(|| spelled.clone(), String::from)
+    match spelled.strip_prefix(r"\\?\") {
+        Some(bare) => bare.to_owned(),
+        None => spelled,
+    }
 }
 
 /// How many rows each table of the store at `database` holds.

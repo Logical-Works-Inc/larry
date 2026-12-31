@@ -17,13 +17,13 @@ use lgwks_std::json::Value;
 use lgwks_std::seeded::Seeded;
 
 use super::steps::{Commands, Reach, Spec};
-use super::{Gate, Record, Subject, admit_then, isolated_scopes, required_scopes, task_settings};
-use crate::executor::body::{TaskRun, finish_task, prepare_task};
+use super::{Gate, Record, Subject, admit_then, isolated_scopes, task_settings};
+use crate::executor::body::prepare_task;
 use crate::executor::fence_control::FenceControl;
 use crate::executor::prepared::prepare;
 use crate::executor::receipt::{Seal, seeded_key};
 use crate::executor::sim_tree::{Shape, origin, scratch, settings};
-use crate::executor::{ConfineError, ExecError, Platform, Report, Task, Watch, identity};
+use crate::executor::{ConfineError, ExecError, Platform, Report, Task, Watch};
 use crate::sim_error::SimError;
 
 /// The model calls of a briefed task, each its own effect (larry#769).
@@ -192,51 +192,18 @@ fn run_to_deadline(
     let settings = settings(&state, None)?;
     let made = origin(&settings, &root, 2, Shape::Git)?;
     let prepared = prepare(&settings)?;
-    let text = format!(
-        r#"{{"repo":"{}","base":"HEAD","deadline_ms":{deadline_ms},"acceptance":{acceptance}}}"#,
-        made.dir.display()
-    );
-    let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
-    let task_id = identity::run_id(&task, &prepared.tenant, |_| Ok(false))?;
-    let limits = settings.ceilings.limits(&task, settings.timeout)?;
+    let members = format!(r#""deadline_ms":{deadline_ms},"acceptance":{acceptance}"#);
+    let asked = made.asks(&members, &settings, &prepared)?;
     let clock = Clock::virtual_at(Duration::from_secs(1_700_000_000));
     let stopped = Cell::new(false);
     let moved = |_: usize, _: usize| stopped.set(clock.advance(per_command).is_err());
-    let run = TaskRun {
-        task: &task,
-        repository: &made.dir,
-        settings: &settings,
-        task_id: &task_id,
-        limits,
-        prepared: &prepared,
-        watch: Watch {
-            ran: &moved,
-            ..Watch::unwatched()
-        },
+    let watch = Watch {
+        ran: &moved,
+        ..Watch::unwatched()
     };
-    let gate = Gate {
-        settings: &settings,
-        task_id: &task_id,
-        task_digest: "digest",
-        tenant: prepared.tenant,
-        seal: prepared.seal(),
-        clock: crate::runtime::live_clock().map_err(ExecError::Gate)?,
-        withdrawal: None,
-        record: None,
-    };
-    let subject = Subject {
-        required: required_scopes(&task),
-        path: &made.dir,
-        bytes: task.bytes(),
-    };
-    let report = admit_then(
-        subject,
-        gate,
-        || prepare_task(Platform::host(), run, &clock),
-        |stage, commands| finish_task(run, stage, commands),
-    )?;
+    let body = asked.body(watch, &clock, None)?;
     assert!(!stopped.get(), "the virtual clock moved");
-    Ok(report.json().clone())
+    Ok(body)
 }
 
 /// How many results `report` keeps and whether it names a spent deadline.
@@ -475,25 +442,13 @@ fn sim_a_task_on_windows_is_refused_before_its_clone() -> TestResult {
         let mut rng = Seeded::from_seed(seed);
         settings.open = rng.below(2)? == 0;
         let mark = root.join("ran");
-        let text = format!(
-            r#"{{"repo":"{}","base":"HEAD","network":{},"acceptance":[["touch","{}"]]}}"#,
-            made.dir.display(),
+        let members = format!(
+            r#""network":{},"acceptance":[["touch","{}"]]"#,
             rng.below(2)? == 0,
             mark.display()
         );
-        let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
-        let task_id = identity::run_id(&task, &prepared.tenant, |_| Ok(false))?;
-        let limits = settings.ceilings.limits(&task, settings.timeout)?;
-        let run = TaskRun {
-            task: &task,
-            repository: &made.dir,
-            settings: &settings,
-            task_id: &task_id,
-            limits,
-            prepared: &prepared,
-            watch: Watch::unwatched(),
-        };
-        let refused = prepare_task(Platform::Windows, run, &clock);
+        let asked = made.asks(&members, &settings, &prepared)?;
+        let refused = prepare_task(Platform::Windows, asked.run(Watch::unwatched()), &clock);
         assert!(
             matches!(
                 refused,
@@ -506,7 +461,7 @@ fn sim_a_task_on_windows_is_refused_before_its_clone() -> TestResult {
             refused.err()
         );
         assert!(
-            !state.join("ws").join(&task_id).exists() && !mark.exists(),
+            !state.join("ws").join(&asked.id).exists() && !mark.exists(),
             "seed {seed}: no clone and no command"
         );
     }

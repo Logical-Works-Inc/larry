@@ -145,7 +145,7 @@ impl Outage {
         Self {
             cause,
             pause,
-            due: now.checked_add(pause).unwrap_or(now),
+            due: later(now, pause),
         }
     }
 
@@ -154,6 +154,15 @@ impl Outage {
     fn is_due(&self, now: Instant, changed: impl FnOnce() -> bool) -> bool {
         now >= self.due && (self.cause != Cause::Refused || changed())
     }
+}
+
+/// The instant `by` after `start`, or `start` where the clock counts no further.
+fn later(start: Instant, by: Duration) -> Instant {
+    let mut due = start;
+    if let Some(reached) = start.checked_add(by) {
+        due = reached;
+    }
+    due
 }
 
 /// The store as a failed read found it.
@@ -167,9 +176,14 @@ struct Found {
 }
 
 impl Found {
+    /// The stamps of the store at `database` and its log, `None` when they cannot be read.
+    fn files(database: &Path) -> Option<(Stamp, Option<Stamp>)> {
+        stamps(database).ok()
+    }
+
     /// Whether the store at `database` is another than the one found. A store with no stamp may be.
     fn changed(&mut self, database: &Path) -> bool {
-        let files = stamps(database).ok();
+        let files = Self::files(database);
         if files.is_some() && files == self.files {
             return false;
         }
@@ -192,7 +206,7 @@ impl Found {
 fn read(snapshot: &RwLock<Keys>, state: &str) -> (Result<usize, ServeError>, Found) {
     let database = Path::new(state).join("executor.db");
     let found = Found {
-        files: stamps(&database).ok(),
+        files: Found::files(&database),
         keys: None,
     };
     let rows = |outcome: &Result<usize, ServeError>| {
@@ -372,14 +386,9 @@ mod tests {
 
     use super::super::{Keys, issue_key, store_env};
     use super::read;
-    use super::{Cause, Outage};
+    use super::{Cause, Outage, later};
     use crate::executor::{ExecError, RestoreError};
     use crate::serve::ServeError;
-
-    /// The instant `by` after `start`.
-    fn later(start: Instant, by: Duration) -> Instant {
-        start.checked_add(by).unwrap_or(start)
-    }
 
     /// A clock moved by hand: each look a second after the last, as the host's are, over a store
     /// that is refused each time. Gives the seconds the store was read at.

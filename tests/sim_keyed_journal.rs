@@ -28,9 +28,8 @@ use lgwks_std::seeded::Seeded;
 use sim_kit::{JOURNAL_KEY, Offer, Sim, fresh_journal, read_work, remove, replay};
 use support::{TestRuntime, clock, settings};
 
-/// The raw records the estate store holds at `path`, in order. They are read from a copy: the
-/// store's own lock is not claimed as the runtime's is, so a child another test forks could hold
-/// it past this read and into the next open of `path` (larry#1057).
+/// The raw records the estate store holds at `path`, in order. They are read from a copy, so
+/// the read leaves the file at `path` as it is.
 fn records(path: &Path) -> Sim<Vec<Vec<u8>>> {
     let aside = path.with_extension("aside");
     fs::copy(path, &aside)?;

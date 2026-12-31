@@ -6,6 +6,7 @@
 
 use std::io::Read as _;
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// How long the program asked may take to answer.
@@ -18,7 +19,10 @@ pub(crate) fn sample(pid: &str) -> Result<Option<(f64, u64)>, String> {
     let mut ps = Command::new("ps");
     ps.args(["-p", pid, "-o", "time=,rss="])
         .stdin(Stdio::null());
-    answer(&mut ps, WITHIN)?.map_or(Ok(None), |text| read(&text).map(Some))
+    match answer(&mut ps, WITHIN)? {
+        Some(text) => read(&text).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// The resident set size of `pid` in KiB, `None` once the process has gone.
@@ -66,16 +70,16 @@ fn read(text: &str) -> Result<(f64, u64), String> {
     let rss = fields.next().and_then(|field| field.parse().ok());
     let mut seconds = 0.0_f64;
     for part in time.split(':') {
-        let part: f64 = part.parse().map_err(|_named| unread())?;
+        let part: f64 = part
+            .parse()
+            .map_err(|cause| format!("{}: {cause}", unread()))?;
         seconds = seconds.mul_add(60.0, part);
     }
     Ok((seconds, rss.ok_or_else(unread)?))
 }
 
-/// What `command` prints, `None` when it ends with a failure. One that has not ended
-/// `within` its time is an error: it is killed and not waited for, so nothing it does, a kill that
-/// fails included, holds the test. Its few lines wait in the
-/// pipe until it has ended.
+/// What `command` prints, `None` when it ends with a failure. One that still holds its output open
+/// `within` its time is an error: the kill closes the pipe, which ends the reader.
 fn answer(command: &mut Command, within: Duration) -> Result<Option<String>, String> {
     let named = command.get_program().to_string_lossy().into_owned();
     let failed = |cause: std::io::Error| format!("{named}: {cause}");
@@ -84,25 +88,23 @@ fn answer(command: &mut Command, within: Duration) -> Result<Option<String>, Str
         .stderr(Stdio::null())
         .spawn()
         .map_err(failed)?;
-    let asked = Instant::now();
-    let ended = loop {
-        if let Some(ended) = child.try_wait().map_err(failed)? {
-            break ended;
-        }
-        if asked.elapsed() >= within {
+    let mut printed = child.stdout.take().ok_or("no pipe to read")?;
+    let (told, said) = mpsc::sync_channel(1);
+    let read = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut text = Vec::new();
+            let read = printed.read_to_end(&mut text);
+            told.send(read.and(Ok(text)))
+        });
+        said.recv_timeout(within).map_err(|cause| {
             let killed = child.kill();
-            return Err(format!(
-                "{named} gave no answer in {within:?}; the kill: {killed:?}"
-            ));
-        }
-        std::thread::park_timeout(Duration::from_millis(5));
-    };
-    if !ended.success() {
+            format!("{named} gave no answer in {within:?}: {cause}; the kill: {killed:?}")
+        })
+    })?;
+    let text = read.map_err(failed)?;
+    if !child.wait().map_err(failed)?.success() {
         return Ok(None);
     }
-    let mut text = Vec::new();
-    let mut printed = child.stdout.take().ok_or("no pipe to read")?;
-    printed.read_to_end(&mut text).map_err(failed)?;
     Ok(Some(String::from_utf8_lossy(&text).into_owned()))
 }
 
@@ -130,6 +132,18 @@ fn a_program_that_never_answers_is_an_error_in_its_time() {
         "{said:?}"
     );
     assert!(asked.elapsed() < WITHIN, "{:?}", asked.elapsed());
+}
+
+/// Output past what a pipe holds (64 KiB on Linux, pipe(7)) is read whole: a caller that waits for
+/// the end before it reads never sees one, since the program waits for a reader.
+#[test]
+fn a_program_that_prints_past_the_pipe_is_read_whole() -> Result<(), Box<dyn std::error::Error>> {
+    let lock = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock");
+    let held = std::fs::read_to_string(&lock)?;
+    assert!(held.len() > 65_536, "the file fills a pipe: {}", held.len());
+    let said = answer(Command::new("sort").arg(&lock), WITHIN)?.ok_or("sort failed")?;
+    assert_eq!(said.lines().count(), held.lines().count());
+    Ok(())
 }
 
 /// A row of `tasklist` is read in any language's grouping, its notice says the process has gone, and

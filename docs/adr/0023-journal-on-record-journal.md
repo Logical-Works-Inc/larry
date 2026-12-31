@@ -5,7 +5,8 @@ description: How Larry's journal survives a kill -9 on lgwks_bot's RecordJournal
 resource: /docs/adr/0023-journal-on-record-journal.md
 tags: [larry, adr, runtime, journal, durability, lgwks-bot, track-1]
 generated: {by: claude-code, at: 2026-11-09}
-verified: {by: claude-code, method: nextest run of the sims and the kill -9 binary journey, larry exec before and after}
+verified: none
+reviewed: {by: claude-code, method: nextest run of the sims and the kill -9 binary journey, larry exec before and after}
 status: accepted
 stale_after: 2027-02-09
 sources: [larry#75, larry#68, larry#1057, logicalworks-crates#875, docs/adr/0019-executor-tasks-pass-the-runtime-gate.md]
@@ -68,14 +69,11 @@ next open with no writer behind it. MEASURED on four cores, 20,000 closes and re
 file: 0 refused with no thread starting commands, 285 with six; the child was seen holding the file in
 263 of those, and the longest freed itself after 28 ms.
 
-- `journal::durable::claim` counts the handles this process has open on a file, by device and inode, and
-  when the last closed. A refused open is tried again, each millisecond, only for a file with no handle
-  here that closed under one second ago. A child forked after a close has no copy, so nothing older is
-  waited for. The store's lock is still the only thing that lets a handle in.
-- A writer in another process that takes a file within a second of this process closing it is refused
-  once that second ends, not at once. Every other second writer is refused at once.
-- Still refused `Locked`: a child that has not reached its exec a second after the close; a copy left by a
-  process that was killed, seen from another process; and a handle that is leaked, whose lock is real.
-- Rejected: unlocking as the journal closes, which would release the child's copy too and leave no window.
-  The store keeps its descriptor private and does not unlock on drop. Reverse to that when it does.
+- The store unlocks the file as its handle closes, after its last write. That releases the child's copy
+  too, so a closed journal opens at once. The store's lock is the only thing that lets a handle in, and
+  every other opener is refused `Locked` at once.
+- Still refused `Locked`: a copy left by a process that was killed before it closed the file, until the
+  child reaches its exec; and a handle that is leaked, whose lock is real.
+- Replaced on 2026-12-30: a list in Larry of the files this process had closed under a second ago, each
+  tried again. It was needed while the store did not unlock on drop.
 - Rejected: trying every refused lock again, which delays the answer about each live writer.

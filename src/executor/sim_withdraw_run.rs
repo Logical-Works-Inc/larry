@@ -12,13 +12,9 @@ use lgwks_std::json::Value;
 
 use super::super::{Ledger, WITHDRAWN, Withdrawal};
 use super::TestResult;
-use crate::executor::body::{TaskRun, finish_task, prepare_task};
-use crate::executor::gate::{Gate, Subject, admit_then, required_scopes};
 use crate::executor::prepared::prepare;
 use crate::executor::sim_tree::{Scratch, Shape, origin, path_env, scratch, settings};
-use crate::executor::{
-    ExecError, Place, Platform, RunHooks, Settings, Task, Watch, identity, run_command,
-};
+use crate::executor::{ExecError, Place, RunHooks, Settings, Watch, run_command};
 use crate::sim_error::SimError;
 
 /// Settings that run commands open, so a command reaches a fifo and a marker outside its tree.
@@ -88,62 +84,28 @@ impl World {
             std::fs::copy(&hang, self.state.join(".gitconfig"))?;
         }
         let prepared = prepare(&settings)?;
-        let text = format!(
-            r#"{{"repo":"{}","base":"HEAD",{members}}}"#,
-            made.dir.display()
-        );
-        let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
-        let task_id = identity::run_id(&task, &prepared.tenant, |_| Ok(false))?;
-        let limits = settings.ceilings.limits(&task, settings.timeout)?;
+        let asked = made.asks(members, &settings, &prepared)?;
         let clock = crate::runtime::live_clock().map_err(ExecError::Gate)?;
         let ran = |done: usize, _: usize| {
-            finished(done, &prepared.ledger, settings.state_dir(), &task_id);
+            finished(done, &prepared.ledger, settings.state_dir(), &asked.id);
         };
         let asks = Cell::new(0_usize);
         let cancelled = || {
             asks.set(asks.get().saturating_add(1));
             self.cancel_after.is_some_and(|after| asks.get() > after)
         };
-        let run = TaskRun {
-            task: &task,
-            repository: &made.dir,
-            settings: &settings,
-            task_id: &task_id,
-            limits,
-            prepared: &prepared,
-            watch: Watch {
-                ran: &ran,
-                cancelled: &cancelled,
-            },
+        let watch = Watch {
+            ran: &ran,
+            cancelled: &cancelled,
         };
-        let gate = Gate {
-            record: None,
-            settings: &settings,
-            task_id: &task_id,
-            task_digest: "digest",
-            tenant: prepared.tenant,
-            seal: prepared.seal(),
-            clock: crate::runtime::live_clock().map_err(ExecError::Gate)?,
-            withdrawal: Some(Withdrawal {
-                ledger: &prepared.ledger,
-                state: settings.state_dir(),
-                tenant: &prepared.tenant_text,
-                task_id: &task_id,
-                repo: &made.dir,
-            }),
+        let withdrawal = Withdrawal {
+            ledger: &prepared.ledger,
+            state: settings.state_dir(),
+            tenant: &prepared.tenant_text,
+            task_id: &asked.id,
+            repo: &made.dir,
         };
-        let subject = Subject {
-            required: required_scopes(&task),
-            path: &made.dir,
-            bytes: task.bytes(),
-        };
-        let report = admit_then(
-            subject,
-            gate,
-            || prepare_task(Platform::host(), run, &clock),
-            |stage, commands| finish_task(run, stage, commands),
-        )?;
-        Ok(report.json().clone())
+        asked.body(watch, &clock, Some(withdrawal))
     }
 }
 
@@ -278,10 +240,15 @@ fn sim_a_hung_clone_ends_at_a_withdrawal_a_deadline_and_a_cancel() -> TestResult
         world.cancel_after = cancelled.then_some(2);
         let bounded = format!(r#"{members},"deadline_ms":400"#);
         let ended = world.run(if cancelled { members } else { &bounded }, |_, _, _, _| {});
-        let typed = match ended {
-            Err(SimError::Exec(ExecError::Cancelled)) => cancelled,
-            Err(SimError::Exec(ExecError::DeadlinePassed { deadline_ms: 400 })) => !cancelled,
-            Ok(_) | Err(_) => false,
+        let typed = if cancelled {
+            matches!(ended, Err(SimError::Exec(ExecError::Cancelled)))
+        } else {
+            matches!(
+                ended,
+                Err(SimError::Exec(ExecError::DeadlinePassed {
+                    deadline_ms: 400
+                }))
+            )
         };
         assert!(typed, "cancelled {cancelled}: {ended:?}");
         nothing_left(&world)?;

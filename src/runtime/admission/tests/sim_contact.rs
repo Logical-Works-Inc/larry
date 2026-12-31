@@ -161,7 +161,7 @@ fn sim_work_held_when_the_fence_closes_is_sent_once_after_a_restart() -> Outcome
         )?;
         let refused = closed
             .fence_mut()
-            .authenticate(SecurityEpoch::new(u64::MAX));
+            .authenticate(SecurityEpoch::new(crate::runtime::fence::LAST_EPOCH));
         assert!(refused.is_err(), "seed {seed}: the last epoch closes it");
         for _ in 0..3 {
             let waiting = closed.tick()?;
