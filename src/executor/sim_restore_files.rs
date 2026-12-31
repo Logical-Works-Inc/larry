@@ -10,7 +10,6 @@ use lgwks_deps::storefront::rusqlite::Connection;
 use super::super::super::Ledger;
 #[cfg(unix)]
 use super::super::super::Shelves;
-use super::super::remove_beside;
 use super::super::{RestoreError, hold_store};
 #[cfg(unix)]
 use super::super::{lock_file, made_by_owner};
@@ -18,35 +17,6 @@ use super::{TestResult, fill, image, issue, restore, tenants};
 use crate::executor::ExecError;
 use crate::executor::sim_tree::scratch;
 use crate::sim_error::SimError;
-
-/// A backup in rollback mode copied over a store whose logs were removed, a host's connection
-/// still open on it: the open is refused in about a second, not the store's own minute.
-#[cfg(unix)]
-#[test]
-fn sim_restore_a_rollback_copy_beside_an_open_connection_does_not_hold_the_host_up() -> TestResult {
-    let root = scratch("restore-rollback-cleared")?;
-    let state = root.join("state");
-    let store = state.join("executor.db");
-    let backup = root.join("backup.db");
-    let host = Ledger::open(&state)?;
-    issue(&host, "acme", 1)?;
-    host.conn
-        .execute("VACUUM INTO ?1", [backup.display().to_string()])?;
-    issue(&host, "mallory", 2)?;
-    remove_beside(&store)?;
-    std::fs::copy(&backup, &store)?;
-    let asked = std::time::Instant::now();
-    assert!(Ledger::open(&state).is_err());
-    assert!(
-        asked.elapsed() < std::time::Duration::from_secs(20),
-        "{:?}",
-        asked.elapsed()
-    );
-    drop(host);
-    restore(&state, &backup)?;
-    assert_eq!(tenants(&Ledger::open(&state)?)?, ["acme"]);
-    Ok(())
-}
 
 /// A backup named by a link brings the log beside the file it leads to: a revocation that only
 /// the log holds is not lost.
@@ -232,37 +202,6 @@ fn sim_restore_a_lock_file_belongs_to_the_owner_of_its_directory() -> TestResult
     let refused = lock_file(&lock);
     assert!(refused.is_err_and(|cause| cause.to_string().contains("executor.db.lock")));
     assert!(!root.join("elsewhere").exists(), "a link was followed");
-    Ok(())
-}
-
-/// A store emptied under a host's open connection is refused in seconds, not the store's minute:
-/// the host asks again by itself, and no later reload waits a minute behind this one.
-#[test]
-fn sim_restore_an_emptied_store_does_not_hold_the_host_up() -> TestResult {
-    // Windows removes no log of an open store.
-    let ways = if cfg!(unix) {
-        &[true, false][..]
-    } else {
-        &[true][..]
-    };
-    for &logs_kept in ways {
-        let root = scratch(&format!("restore-emptied-{logs_kept}"))?;
-        issue(&Ledger::open(&root)?, "acme", 1)?;
-        let host = Ledger::open(&root)?;
-        if !logs_kept {
-            remove_beside(&root.join("executor.db"))?;
-        }
-        std::fs::write(root.join("executor.db"), "")?;
-        let asked = std::time::Instant::now();
-        let opened = Ledger::open(&root).map(|store| tenants(&store));
-        assert!(!matches!(opened, Ok(Ok(ref keys)) if !keys.is_empty()));
-        assert!(
-            asked.elapsed() < std::time::Duration::from_secs(20),
-            "logs kept {logs_kept}: {:?}",
-            asked.elapsed()
-        );
-        drop(host);
-    }
     Ok(())
 }
 

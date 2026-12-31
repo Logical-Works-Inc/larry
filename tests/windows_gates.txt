@@ -126,7 +126,7 @@ it serve_journey::restore::a_backup_copied_over_a_running_hosts_store_ends_the_l
 it serve_journey::restore::a_host_whose_reload_failed_for_a_passing_cause_reads_again_by_itself
 it serve_journey::restore::a_store_refused_for_what_it_is_stays_refused_until_it_changes
 lib acp::sim::faults::sim_acp_a_lost_ledger_or_refused_route_ends_the_prompt_saying_why
-lib executor::ledger::restore::sim::files::sim_restore_a_rollback_copy_beside_an_open_connection_does_not_hold_the_host_up
+lib executor::ledger::restore::sim::waits::a_rollback_copy_beside_an_open_connection_does_not_hold_the_host_up
 lib executor::ledger::restore::sim::sim_ledger_pool_a_backup_copied_over_a_store_cleared_of_its_logs_is_refused_until_it_is_restored
 lib executor::ledger::sim::pool::sim_ledger_pool_a_replaced_store_is_never_served_by_the_old_connection
 lib executor::ledger::sim::pool_wedge::sim_ledger_pool_a_held_connection_of_a_replaced_store_never_returns_to_the_shelf

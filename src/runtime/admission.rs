@@ -58,35 +58,6 @@ pub(super) struct Admitted {
     accepted: bool,
 }
 
-#[cfg(test)]
-mod restore_tests {
-    use super::*;
-
-    #[test]
-    fn restore_refuses_an_accepted_command_with_an_undecodable_payload() -> Result<(), RuntimeError>
-    {
-        let mut journal = Journal::new(4)?;
-        let command = Command::new(
-            crate::admitted::admitted(crate::contracts::ids::CommandId::from_bytes, [1; 16]),
-            crate::admitted::admitted(TenantId::from_bytes, [2; 16]),
-            Vec::new(),
-            crate::contracts::command::CommandContent::new(
-                CommandKind::Submit,
-                Box::from(&b"not json"[..]),
-            ),
-        )?;
-        journal.accept_command(command)?;
-        assert!(matches!(
-            recover(
-                &journal,
-                &crate::runtime::projection::FoldProjection::default()
-            ),
-            Err(RuntimeError::Codec(_))
-        ));
-        Ok(())
-    }
-}
-
 /// One batch of admissions until its one sync returns (larry#817).
 #[derive(Debug)]
 pub(super) struct Staged {

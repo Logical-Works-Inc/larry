@@ -190,33 +190,6 @@ fn sim_ledger_pool_a_backup_copied_over_a_store_cleared_of_its_logs_is_refused_u
     copied_over(true)
 }
 
-/// A backup in rollback mode, as `VACUUM INTO` and an earlier restore leave one, is refused over
-/// a live store at once: the open does not wait for the connections that hold the store.
-#[test]
-fn sim_restore_a_backup_in_rollback_mode_over_a_live_store_is_refused_without_a_wait() -> TestResult
-{
-    let root = scratch("restore-rollback")?;
-    let state = root.join("state");
-    let backup = root.join("backup.db");
-    let host = Ledger::open(&state)?;
-    issue(&host, "acme", 1)?;
-    host.conn
-        .execute("VACUUM INTO ?1", [backup.display().to_string()])?;
-    issue(&host, "mallory", 2)?;
-    std::fs::copy(&backup, state.join("executor.db"))?;
-    let asked = std::time::Instant::now();
-    assert!(overwritten(&Ledger::open(&state)));
-    assert!(
-        asked.elapsed() < std::time::Duration::from_secs(20),
-        "{:?}",
-        asked.elapsed()
-    );
-    drop(host);
-    restore(&state, &backup)?;
-    assert_eq!(tenants(&Ledger::open(&state)?)?, ["acme"]);
-    Ok(())
-}
-
 /// A host killed at every point of a checkpoint that carries a new key and new pages: the pages
 /// before the point are written and the file is as short as that leaves it. The next open
 /// replays the log and serves; it is never taken for a copy.
@@ -430,59 +403,6 @@ fn sim_restore_leases_keep_the_log_short_and_the_last_close_folds_it() -> TestRe
         "the last close left a log: {left:?}"
     );
     assert!(std::fs::metadata(state.join("executor.db"))?.len() > u64::try_from(written)?);
-    Ok(())
-}
-
-/// Another program sits in a read, or in a write, for as long as it likes. A key change under
-/// the reader is stored at once and settling returns under either, the store's own patience as
-/// it was; once the program is gone, settling finishes and the guard is whole again.
-#[test]
-fn sim_restore_keys_change_while_another_program_holds_the_store() -> TestResult {
-    let mut rng = Seeded::from_seed(0x1052_B057);
-    for (round, hold) in ["BEGIN; SELECT * FROM tenant_keys", "BEGIN IMMEDIATE"]
-        .into_iter()
-        .cycle()
-        .take(4)
-        .enumerate()
-    {
-        let root = scratch("restore-pinned")?;
-        let state = root.join("state");
-        let ledger = Ledger::open(&state)?;
-        issue(&ledger, "acme", 1)?;
-        issue(&ledger, "mallory", 2)?;
-        let backup = std::fs::read(state.join("executor.db"))?;
-        fill(&ledger, 0, rng.index(16 * PAGE)?)?;
-        let other = Connection::open(state.join("executor.db"))?;
-        let reads = round.is_multiple_of(2);
-        if !reads {
-            // The change is stored, and its process died before it settled.
-            assert!(ledger.draw_epoch("mallory", |writing| {
-                writing.execute("DELETE FROM tenant_keys WHERE tenant = 'mallory'", [])
-            })?);
-        }
-        other.execute_batch(hold)?;
-        let asked = std::time::Instant::now();
-        if reads {
-            assert!(ledger.remove_tenant_key("mallory")?);
-        }
-        ledger.settle_keys()?;
-        assert!(
-            asked.elapsed() < std::time::Duration::from_secs(20),
-            "round {round}: waited {:?}",
-            asked.elapsed()
-        );
-        assert_eq!(tenants(&ledger)?, ["acme"], "round {round}");
-        assert_eq!(known(&ledger.conn)?, 2, "round {round}: it was held back");
-        let patience: i64 = ledger
-            .conn
-            .pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
-        assert_eq!(patience, 60_000, "round {round}");
-        other.execute_batch("ROLLBACK")?;
-        ledger.settle_keys()?;
-        assert_eq!(known(&ledger.conn)?, 1, "round {round}: settled");
-        std::fs::write(state.join("executor.db"), &backup)?;
-        assert!(overwritten(&Ledger::open(&state)), "round {round}");
-    }
     Ok(())
 }
 
@@ -723,6 +643,10 @@ mod files;
 /// Which shell may use a store, and what a refused one keeps.
 #[path = "sim_restore_owner.rs"]
 mod owner;
+
+/// How long an open waits for a store that somebody else holds, on the system's clock.
+#[path = "restore_wait_tests.rs"]
+mod waits;
 
 /// Seeded lives of one store, each ended by a copy over it.
 #[path = "sim_restore_lives.rs"]

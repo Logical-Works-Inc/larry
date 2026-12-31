@@ -197,7 +197,7 @@ fn the_files_beside_a_store_are_the_persons_before_sqlite_looks() -> Result<(), 
 /// free, as in a folder nobody may write to, are refused in the system's words and soon. No answer
 /// but that of the call lets a file pass.
 #[test]
-fn a_refusal_is_asked_again_only_while_its_file_is_going() {
+fn a_refusal_is_asked_again_only_while_its_file_is_going() -> Result<(), SimError> {
     use super::Named::{Free, Going, Kept};
     use super::{ACCESS_DENIED, CLOSED_AFTER, Named, tried};
     use std::time::Duration;
@@ -216,7 +216,9 @@ fn a_refusal_is_asked_again_only_while_its_file_is_going() {
                 Err(io::Error::from_raw_os_error(ACCESS_DENIED))
             },
             || {
-                last = names.next().unwrap_or(last);
+                if let Some(next) = names.next() {
+                    last = next;
+                }
                 last
             },
         );
@@ -230,7 +232,7 @@ fn a_refusal_is_asked_again_only_while_its_file_is_going() {
     assert_eq!(run(long, &[Going, Going, Free], 3), (Ok(()), 4));
     // A new file between the call and the question is not the one refused.
     assert_eq!(run(long, &[Going, Kept, Going, Kept, Kept], 5), (Ok(()), 6));
-    let bound = usize::try_from(CLOSED_AFTER).unwrap_or(usize::MAX);
+    let bound = usize::try_from(CLOSED_AFTER)?;
     let none = Duration::ZERO;
     for name in [Kept, Free] {
         let refused = Err((closed, denied));
@@ -253,6 +255,7 @@ fn a_refusal_is_asked_again_only_while_its_file_is_going() {
         (other.map_err(|cause| cause.kind()), calls),
         (Err(io::ErrorKind::PermissionDenied), 1)
     );
+    Ok(())
 }
 
 /// Windows: a file at `path` that is being deleted for as long as the answer is held. The other
@@ -269,12 +272,11 @@ pub(crate) fn being_deleted(path: &Path) -> Result<std::fs::File, SimError> {
 
     put(path, b"")?;
     let held = std::fs::File::open(path)?;
-    drop(
-        std::fs::OpenOptions::new()
-            .access_mode(DELETE)
-            .custom_flags(DELETE_ON_CLOSE)
-            .open(path)?,
-    );
+    let deleter = std::fs::OpenOptions::new()
+        .access_mode(DELETE)
+        .custom_flags(DELETE_ON_CLOSE)
+        .open(path)?;
+    drop(deleter);
     let refused = std::fs::File::open(path).map(drop);
     assert_eq!(
         refused.map_err(|cause| cause.raw_os_error()),
@@ -300,7 +302,7 @@ fn a_file_on_its_way_out_is_waited_for_and_is_no_refusal() -> Result<(), SimErro
         let opened = past_deletion(&path, || {
             asked = asked.saturating_add(1);
             if asked == 3 {
-                drop(held.take());
+                held = None;
             }
             std::fs::File::open(&path).map(drop)
         });
@@ -312,13 +314,12 @@ fn a_file_on_its_way_out_is_waited_for_and_is_no_refusal() -> Result<(), SimErro
         assert_eq!(asked, 3, "{suffix}: asked until it was");
         for act in [narrowed, file] {
             let held = being_deleted(&path)?;
+            let mut acted = None;
             std::thread::scope(|scope| {
-                let acting = scope.spawn(|| act(&path));
+                scope.spawn(|| acted = Some(act(&path)));
                 drop(held);
-                acting
-                    .join()
-                    .map_err(|_panic| SimError::Missing("the answer of the thread"))
-            })??;
+            });
+            acted.ok_or(SimError::Missing("the answer of the thread"))??;
         }
         assert!(open_file(&path).is_ok(), "{suffix}: made as the person's");
         std::fs::remove_file(&path)?;
@@ -400,13 +401,12 @@ fn a_store_opens_while_its_journal_is_being_deleted() -> Result<(), SimError> {
     drop(Ledger::open(&state)?);
     for _ in 0..20 {
         let held = being_deleted(&state.join("executor.db-journal"))?;
+        let mut opened = None;
         std::thread::scope(|scope| {
-            let opening = scope.spawn(|| Ledger::open(&state).map(drop));
+            scope.spawn(|| opened = Some(Ledger::open(&state).map(drop)));
             drop(held);
-            opening
-                .join()
-                .map_err(|_panic| SimError::Missing("the answer of the thread"))
-        })??;
+        });
+        opened.ok_or(SimError::Missing("the answer of the thread"))??;
     }
     Ok(())
 }

@@ -164,7 +164,10 @@ fn sim_restore_no_life_of_a_store_is_refused_and_no_copy_over_it_serves_a_key_it
         }
         started
             .into_iter()
-            .map(|line| line.join().map_err(|_panicked| "a seed panicked"))
+            .map(|line| {
+                line.join()
+                    .map_err(|panic| format!("a seed panicked: {panic:?}"))
+            })
             .collect::<Result<Vec<_>, _>>()
     })?;
     let (mut lived, mut all) = (0_usize, Tally::default());

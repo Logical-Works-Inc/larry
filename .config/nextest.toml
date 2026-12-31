@@ -55,5 +55,26 @@ filter = "test(a_rate_limit_is_reported_at_once_never_waited_out)"
 test-group = "serial-budget"
 
 [[profile.default.overrides]]
+filter = "test(a_program_that_never_answers_is_an_error_in_its_time)"
+test-group = "serial-budget"
+
+[[profile.default.overrides]]
+filter = "test(a_host_that_waits_for_its_store_stops_at_once)"
+test-group = "serial-budget"
+
+# The tests of `src/executor/restore_wait_tests.rs`, which measure how long `SQLite` waits.
+[[profile.default.overrides]]
+filter = """test(a_backup_in_rollback_mode_over_a_live_store_is_refused_without_a_wait) |
+test(a_rollback_copy_beside_an_open_connection_does_not_hold_the_host_up) |
+test(a_rollback_copy_is_refused_without_a_wait) |
+test(keys_change_while_another_program_holds_the_store) |
+test(an_emptied_store_does_not_hold_the_host_up) |
+test(opens_of_a_store_another_program_holds_wait_side_by_side) |
+test(a_slow_turn_at_the_change_to_wal_refuses_no_open_behind_it) |
+test(an_open_that_waited_for_its_turn_still_waits_for_a_neighbour) |
+test(a_line_of_opens_behind_a_program_is_refused_together)"""
+test-group = "serial-budget"
+
+[[profile.default.overrides]]
 filter = "test(quit)"
 test-group = "serial-budget"

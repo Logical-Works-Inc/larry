@@ -31,3 +31,4 @@ sources: [/docs/product/SHIP.md, larry#871]
 - [x] #1036 lgwks_std 8.1.0, lgwks_runtime 0.1.0, lgwks_ast 7.0.0, lgwks_deps 9.4.0, lgwks_macros 3.0.0 (rust-guard ESTATE-LATEST): lgwks_bot is renamed lgwks_runtime (crates ADR 0052); the sanctioned rename moves every source, test, doc and register row: PR #M.
 - [x] #1079 lgwks_std 8.2.0, lgwks_runtime 0.2.0: no source change, and no behaviour Larry uses changes, `larry serve` included: PR #1080.
 - [x] #1087 lgwks_std 8.3.0, lgwks_runtime 0.3.0: `larry serve` answers 415, 405, 400 and `HEAD` as the estate edge does: PR #1088.
+- [x] #1097 Rust 1.101.0, lgwks_runtime 0.3.1, wasmi 2.0.6, rustix 1.1.7 and the newest compatible lock, but for three: `parking_lot` 0.12.5, the version crossterm takes, and `rustls` 0.23.47 and `ureq` 3.5.2, the last releases before each turns from `ring` to `aws-lc-rs`: PR #1098.

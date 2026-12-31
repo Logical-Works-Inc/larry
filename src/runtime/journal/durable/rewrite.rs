@@ -11,7 +11,6 @@ use crate::contracts::ids::WorkerId;
 use lgwks_runtime::kernel::journal::{JournalError, RecordJournal};
 use lgwks_std::hash::Digest;
 
-use super::claim::{Claim, FileId, outwait};
 use super::{Backing, JournalEntry, Written};
 use crate::runtime::error::RuntimeError;
 use crate::runtime::journal::key::TAG_BYTES;
@@ -37,6 +36,9 @@ fn discard(next: &Path) -> Result<(), RuntimeError> {
         Err(error) => Err(device(error)),
     }
 }
+
+/// A file by its volume and its number there, so every name of it is one file.
+type FileId = (u64, u128);
 
 /// Which file `path` names, or `None` when it names none. Where the file system names no file, a
 /// second opener racing a rewrite is not detected.
@@ -66,42 +68,14 @@ fn unmoved(path: &Path, before: Option<FileId>, after: Option<FileId>) -> Result
     Ok(())
 }
 
-/// A locked store and its claim, declared claim first so the store drops before it.
-pub(super) type ClaimedStore = (Claim, RecordJournal<Vec<u8>>);
-
-/// The store at `path`, locked and claimed. A lock that may be the copy a forked child of this
-/// process has not let go of yet is tried again while `path` names the same file (larry#1057).
-fn claimed(path: &Path) -> Result<ClaimedStore, RuntimeError> {
-    let before = identity(path)?;
-    loop {
-        match RecordJournal::<Vec<u8>>::open(path) {
-            Ok(store) => return Ok((Claim::take(identity(path)?), store)),
-            Err(error @ JournalError::Locked { .. }) => {
-                let same = matches!(identity(path), Ok(now) if now == before);
-                if !(same && outwait(before)) {
-                    return Err(error.into());
-                }
-            }
-            Err(error) => {
-                // The store may have held the lock before it refused the bytes, so this is a
-                // close too. A file that cannot be looked at adds nothing to the refusal.
-                if let Ok(file) = identity(path) {
-                    drop(Claim::take(file));
-                }
-                return Err(error.into());
-            }
-        }
-    }
-}
-
 /// The store at `path`, locked, with no rewrite left beside it.
-pub(super) fn locked(path: &Path) -> Result<ClaimedStore, RuntimeError> {
+pub(super) fn locked(path: &Path) -> Result<RecordJournal<Vec<u8>>, RuntimeError> {
     let before = identity(path)?;
-    let (claim, store) = claimed(path)?;
+    let store = RecordJournal::open(path)?;
     unmoved(path, before, identity(path)?)?;
     // The lock on the file is held, so no rewrite of it is under way.
     discard(&rewrite_path(path))?;
-    Ok((claim, store))
+    Ok(store)
 }
 
 /// Makes the rename onto `path` durable.
@@ -150,10 +124,8 @@ impl Backing {
     ) -> Result<(), RuntimeError> {
         let next = rewrite_path(&self.path);
         discard(&next)?;
-        let (claim, store) = claimed(&next)?;
         let mut fresh = Self {
-            store,
-            _claim: claim,
+            store: RecordJournal::open(&next)?,
             path: self.path.clone(),
             staged: Vec::new(),
             key: self.key.clone(),
@@ -198,10 +170,7 @@ mod tests {
     use crate::contracts::ids::{RunId, TenantId};
     use lgwks_runtime::kernel::journal::{JournalError, MAX_JOURNAL_BYTES, MAX_JOURNAL_EVENTS};
 
-    use lgwks_std::seeded::Seeded;
-
     use super::{WRITTEN_AT, unmoved};
-    use super::{identity, locked, outwait};
     use crate::admitted::admitted;
     use crate::runtime::error::RuntimeError;
     use crate::runtime::journal::Journal;
@@ -376,56 +345,6 @@ mod tests {
             ),
             "{over:?}"
         );
-        Ok(())
-    }
-
-    /// larry#1057: a close, a refusal of the bytes and a rewrite each leave the file to be waited
-    /// for, and a handle that is open leaves it a writer's.
-    #[test]
-    fn sim_every_way_a_file_is_let_go_opens_its_window() -> Outcome {
-        for seed in 0_u64..8 {
-            let mut draw = Seeded::from_seed(seed);
-            let guard = TempDir::new()?;
-            let path = guard.path().join("let-go.journal");
-            let (mut backing, _) = Backing::open(&path, &KEY, false)?;
-            let held = draw.below(4)?.saturating_add(1);
-            for at in 0..held {
-                let at = EventSequence::FIRST.value().saturating_add(at);
-                backing.stage(&JournalEntry::Event(fact(at, 64)?), None)?;
-            }
-            backing.sync()?;
-            assert!(!outwait(identity(&path)?), "seed {seed}: held here");
-            drop(backing);
-            assert!(outwait(identity(&path)?), "seed {seed}: closed here");
-
-            let (mut backing, _) = Backing::open(&path, &KEY, false)?;
-            let replaced = identity(&path)?;
-            backing.rewrite(&[], std::iter::empty(), 1)?;
-            assert_ne!(identity(&path)?, replaced, "seed {seed}: a new file");
-            assert!(
-                !outwait(identity(&path)?),
-                "seed {seed}: the new file is held"
-            );
-            drop(backing);
-            assert!(outwait(identity(&path)?), "seed {seed}: and let go");
-
-            // A file no handle was ever open on, refused for its bytes under the lock.
-            let bad = guard.path().join("bad.journal");
-            let mut bytes = std::fs::read(&path)?;
-            let middle = bytes.len().checked_div(2).ok_or("a file")?;
-            *bytes.get_mut(middle).ok_or("a byte")? ^= 1;
-            std::fs::write(&bad, &bytes)?;
-            assert!(!outwait(identity(&bad)?), "seed {seed}: never held here");
-            let refused = locked(&bad);
-            assert!(
-                matches!(
-                    refused,
-                    Err(RuntimeError::Durable(JournalError::Corrupt(_)))
-                ),
-                "seed {seed}: {refused:?}"
-            );
-            assert!(outwait(identity(&bad)?), "seed {seed}: refused is let go");
-        }
         Ok(())
     }
 

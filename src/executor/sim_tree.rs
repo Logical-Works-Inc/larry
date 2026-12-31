@@ -9,9 +9,22 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(unix)]
+use lgwks_runtime::kernel::clock::Clock;
+#[cfg(unix)]
+use lgwks_std::json::Value;
 use lgwks_std::seeded::Seeded;
 
 use super::Settings;
+#[cfg(unix)]
+use super::{
+    ExecError, Platform, Task, Watch,
+    body::{TaskRun, finish_task, prepare_task},
+    ceiling::Limits,
+    gate::{Gate, Subject, admit_then, required_scopes},
+    ledger::runs::Withdrawal,
+    prepared::Prepared,
+};
 use crate::sim_error::SimError;
 
 /// The scratch rule the integration tests hold too: one file, one owner (larry#595).
@@ -123,7 +136,8 @@ pub(crate) fn has_short_name(folder: &Path, name: &str, test: &str) -> io::Resul
     } else {
         "does not exist here, so nothing was proved of it"
     };
-    writeln!(io::stderr().lock(), "8.3 name {name} in {test}: {said}")?;
+    let mut errors = io::stderr().lock();
+    writeln!(errors, "8.3 name {name} in {test}: {said}")?;
     Ok(there)
 }
 
@@ -370,6 +384,94 @@ pub(in crate::executor) struct Origin {
     pub(in crate::executor) dir: PathBuf,
     /// Every file a faithful copy holds.
     pub(in crate::executor) files: Vec<String>,
+}
+
+#[cfg(unix)]
+impl Origin {
+    /// The task whose document holds `members` over this folder, under `settings`.
+    pub(in crate::executor) fn asks<'a>(
+        &'a self,
+        members: &str,
+        settings: &'a Settings,
+        prepared: &'a Prepared,
+    ) -> Result<Asked<'a>, SimError> {
+        let repo = self.dir.display();
+        let text = format!(r#"{{"repo":"{repo}","base":"HEAD",{members}}}"#);
+        let task = Task::parse(text.as_bytes()).map_err(ExecError::Task)?;
+        Ok(Asked {
+            id: super::identity::run_id(&task, &prepared.tenant, |_| Ok(false))?,
+            limits: settings.ceilings.limits(&task, settings.timeout)?,
+            origin: self,
+            settings,
+            prepared,
+            task,
+        })
+    }
+}
+
+/// A task over an [`Origin`], named and bounded as a run of it is.
+#[cfg(unix)]
+pub(in crate::executor) struct Asked<'a> {
+    /// The run's id.
+    pub(in crate::executor) id: String,
+    /// The task.
+    task: Task,
+    /// Its limits.
+    limits: Limits,
+    /// The folder it is over.
+    origin: &'a Origin,
+    /// The settings it runs under.
+    settings: &'a Settings,
+    /// The tenant's store and keys.
+    prepared: &'a Prepared,
+}
+
+#[cfg(unix)]
+impl Asked<'_> {
+    /// Its run, seen by `watch`.
+    pub(in crate::executor) fn run<'env>(&'env self, watch: Watch<'env>) -> TaskRun<'env> {
+        TaskRun {
+            task: &self.task,
+            repository: &self.origin.dir,
+            settings: self.settings,
+            task_id: &self.id,
+            limits: self.limits,
+            prepared: self.prepared,
+            watch,
+        }
+    }
+
+    /// Runs it through the gate on `clock`, under `withdrawal`, and returns its sealed body.
+    pub(in crate::executor) fn body(
+        &self,
+        watch: Watch<'_>,
+        clock: &Clock,
+        withdrawal: Option<Withdrawal<'_>>,
+    ) -> Result<Value, SimError> {
+        let run = self.run(watch);
+        let gate = Gate {
+            settings: self.settings,
+            task_id: &self.id,
+            task_digest: "digest",
+            tenant: self.prepared.tenant,
+            seal: self.prepared.seal(),
+            clock: crate::runtime::live_clock().map_err(ExecError::Gate)?,
+            withdrawal,
+            record: None,
+        };
+        let subject = Subject {
+            required: required_scopes(&self.task),
+            path: &self.origin.dir,
+            bytes: self.task.bytes(),
+        };
+        let report = admit_then(
+            subject,
+            gate,
+            || prepare_task(Platform::host(), run, clock),
+            |stage, commands| finish_task(run, stage, commands),
+        )?;
+        Ok(report.json().clone())
+    }
 }
 
 /// Runs `git` with `arguments` in `dir` under a clean environment, never above `dir`.

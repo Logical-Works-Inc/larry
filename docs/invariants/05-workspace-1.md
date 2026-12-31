@@ -15,8 +15,8 @@ sources: [/INVARIANTS.md, larry#871]
 # Larry invariants: Workspace and dependencies, part 1 of 3
 
 - One workspace, one lockfile, one lint set; no second repository. Why: the split runtime repo drifted and was deleted (2026-10-26). Test: `cargo metadata --locked`.
-- One compiler: `rust-toolchain.toml` pins Rust 1.100.0 (rustfmt, clippy), the workspace `rust-version` is 1.100, and every `dtolnay/rust-toolchain` step of ci.yml, governance.yml and mutants.yml installs 1.100.0, never `stable`.
-  - Why: the Mac built with 1.100.0, Oracle with its default 1.98.0 and the hosted runners with whatever `stable` was that day, and the x86_64 box holds only 1.100.0 (Director 2026-11-23, larry#406, ADR 0097). Test: `tests/ci_fallback_job.rs` (`the_toolchain_is_the_mandated_rust`).
+- One compiler: `rust-toolchain.toml` pins one exact Rust release (rustfmt, clippy), the workspace `rust-version` is that release, and every `dtolnay/rust-toolchain` step of ci.yml, governance.yml and mutants.yml installs it, never `stable`.
+  - Why: the Mac, Oracle and the hosted runners each built with a different release (Director 2026-11-23, larry#406, ADR 0097). Test: `tests/ci_fallback_job.rs` (`the_toolchain_is_the_mandated_rust`).
 - The mutation verdict is `mutants-verdict.yml` on `workflow_run`: main's checkout runs the `the_workflow_judges_the_downloaded_run` test, which reads main's floor and caps and the judged run's artifacts and latest jobs as data through the governance bounded reader, refuses an unknown artifact, an extra or linked file, a malformed or 4 MiB+ file,
   - a failed or missing plan or shard job and outcomes that are not one per planned mutant, fails under the floor, judged apart or with an architecture that has planned mutants and none viable (`no viable mutant: unviable N, timeout M`);
   - it posts `mutants / verdict` on the head commit; `mutants.yml` holds no verdict and nothing runs `pull_request_target`. The verdict is a `cargo nextest` test, never a subcommand (larry#903, ADR 0260).

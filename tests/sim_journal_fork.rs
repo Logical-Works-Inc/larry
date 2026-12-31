@@ -1,9 +1,9 @@
 //! A journal reopened while another thread of the process starts commands (larry#1057).
 //!
 //! The store's lock is a `flock`: it belongs to the open file description, and a forked child
-//! holds a copy of that until it execs (flock(2), fork(2)). So a journal this process closed can
-//! read as held with no writer behind it. The runtime outwaits that copy, and a writer that is
-//! really there, in this process or another, is still refused typed.
+//! holds a copy of that until it execs (flock(2), fork(2)). The store unlocks as it closes, which
+//! lets the child's copy go too, so a closed journal opens at once. A writer that is really there,
+//! in this process or another, is still refused typed.
 
 use crate::sim_kit;
 use crate::support;

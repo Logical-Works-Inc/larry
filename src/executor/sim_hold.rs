@@ -194,7 +194,7 @@ fn sim_a_held_child_runs_only_once_released_with_its_own_environment() -> TestRe
             .current_dir(&*directory);
         let mut held = held_child(&child)?.spawn()?;
         if rng.below(2)? == 0 {
-            drop(held.stdin.take());
+            held.stdin = None;
             assert_eq!(held.wait()?.code(), Some(99), "seed {seed}");
             assert!(!ran.exists(), "seed {seed}: ran unreleased");
             continue;

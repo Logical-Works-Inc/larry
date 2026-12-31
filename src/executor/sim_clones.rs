@@ -6,7 +6,7 @@
 
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::thread::JoinHandle;
 
 use lgwks_std::process::{
@@ -37,7 +37,7 @@ struct Leader {
     /// Its pid and start.
     identity: ProcessIdentity,
     /// The thread that reaps it, as init reaps a dead executor's child.
-    waiter: Option<JoinHandle<()>>,
+    waiter: Option<JoinHandle<std::io::Result<ExitStatus>>>,
 }
 
 impl Leader {
@@ -48,7 +48,7 @@ impl Leader {
             .process_group(0)
             .spawn()?;
         let identity = identify_process(i32::try_from(child.id())?)?.ok_or("a live leader")?;
-        let waiter = std::thread::Builder::new().spawn(move || drop(child.wait()))?;
+        let waiter = std::thread::Builder::new().spawn(move || child.wait())?;
         Ok(Leader {
             identity,
             waiter: Some(waiter),
@@ -63,9 +63,15 @@ impl Leader {
 
 impl Drop for Leader {
     fn drop(&mut self) {
-        // A group already gone is what was wanted.
-        drop(kill_process_group(self.identity.pid()));
-        drop(self.waiter.take().map(JoinHandle::join));
+        // A group already gone is what was wanted, and its leader has a status either way.
+        let killed = kill_process_group(self.identity.pid());
+        if let Some(waiter) = self.waiter.take() {
+            let ended = waiter.join();
+            assert!(
+                std::thread::panicking() || matches!(ended, Ok(Ok(_))),
+                "the leader was not reaped: {ended:?}, the kill: {killed:?}"
+            );
+        }
     }
 }
 
@@ -139,12 +145,11 @@ fn sim_a_group_the_record_cannot_name_is_never_signalled() -> TestResult {
     assert!(names(&state)?.is_empty(), "a reused pid stays on record");
 
     let mut orphaned = Leader::start("sleep 300 & exit 0")?;
-    orphaned
-        .waiter
-        .take()
-        .map(JoinHandle::join)
-        .transpose()
-        .map_err(|_panic| "the waiter panicked")?;
+    let waiter = orphaned.waiter.take().ok_or("a waiter")?;
+    let ended = waiter
+        .join()
+        .map_err(|panic| format!("the waiter panicked: {panic:?}"))??;
+    assert!(ended.success(), "the leader ends by itself: {ended}");
     let _kept = owner.record(&orphaned.identity)?;
     reap(&clock, &state, |_| false)?;
     assert!(orphaned.there()?, "a group with no leader was signalled");
