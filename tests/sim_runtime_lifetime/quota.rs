@@ -455,6 +455,10 @@ impl ProjectionBackend for Probed {
         Ok(())
     }
 
+    fn admit(&self, event: &Event) -> Result<(), RuntimeError> {
+        self.0.admit(event)
+    }
+
     fn apply(&mut self, event: &Event) -> Result<(), RuntimeError> {
         self.0.apply(event)
     }

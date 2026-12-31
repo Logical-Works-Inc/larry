@@ -249,6 +249,7 @@ mod sim_tenant_caps;
 mod sim_tick_work;
 mod tenant_keys_journey;
 mod tick_refusals;
+mod view_refusals;
 #[path = "support/wide_lane.rs"]
 #[cfg(unix)]
 mod wide_lane;

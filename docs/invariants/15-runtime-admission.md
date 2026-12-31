@@ -9,7 +9,7 @@ verified: none
 reviewed: {by: claude-code, method: rules moved from 03-runtime-2.md word for word, larry#1097}
 status: public-alpha
 stale_after: 2027-01-13
-sources: [/INVARIANTS.md, larry#1097]
+sources: [/INVARIANTS.md, larry#1097, larry#79]
 ---
 
 # Larry invariants: Runtime admission and questions
@@ -37,3 +37,6 @@ sources: [/INVARIANTS.md, larry#1097]
   - Why: expiry, cancellation or a missing human is never consent, a client that declares its own respondent answers itself, an approval used past expiry is not consent either, and a question lost to a kill -9 is an approval forged or lost (larry#98, E30, D25, ADR 0027, larry#331, ADR 0080). Test:
   - `tests/e30_questions.rs` (`e30_concurrent_questions_keep_exact_bindings_and_unrelated_waits`, `e30_expiry_and_cancellation_never_become_consent`, `e30_a_headless_client_is_refused_and_nothing_is_written`, `e30_an_approval_covers_only_its_exact_content`, `e30_pending_questions_refuse_past_their_bound_and_recover`,
   - `e30_a_client_that_asks_and_answers_itself_is_refused_and_nothing_is_reserved`, `e30_an_approval_used_after_expiry_is_not_approved`, `sim_e30_a_question_and_its_answer_survive_a_crash`).
+- The run view judges a fact before the journal takes it: every rule sits in `RecordFold::check`, which `ProjectionBackend::admit` runs before `Journal::record`, so a fact the view refuses is never written, and a refused one leaves the view as it was for every tenant.
+  - Why: a refused fact that is already written is refused again by each restart, and one tenant's refusal must not stop the others (larry#79, larry#329, D04).
+  - Test: `tests/view_refusals.rs` `a_fact_the_view_refuses_is_never_written`, `tests/sim_forged_restore.rs` `sim_each_forged_record_class_is_refused_at_restore`.

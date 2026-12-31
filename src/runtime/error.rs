@@ -150,6 +150,10 @@ pub enum RuntimeError {
         /// The deterministic first-failing reason.
         reason: DenialReason,
     },
+    /// The view of the runs lacks a record its journal holds, so it takes no further one
+    /// until the runtime is restored from that journal (larry#79).
+    #[error("the run view lacks a recorded fact; restore the runtime from its journal")]
+    ViewStopped,
     /// The run is not present in the projection.
     #[error("run {run} is not tracked")]
     RunNotTracked {
@@ -328,10 +332,10 @@ impl RuntimeError {
     /// Whether this refusal ends the tick for every tenant (`true`) or belongs
     /// to the one command, effect or run being processed (`false`).
     ///
-    /// Only the journal's own refusals and the instant the tick pins before any
-    /// stage end a tick: a file that refused, a ceiling it reached, an outcome
-    /// it cannot prove, a bad setting, and a clock that cannot be placed. Every
-    /// other variant is one item's refusal: the tick records it in the
+    /// Only the journal's own refusals, a view that lacks one of its facts and the
+    /// instant the tick pins before any stage end a tick: a file that refused, a
+    /// ceiling it reached, an outcome it cannot prove, a bad setting, and a clock
+    /// that cannot be placed. Every other variant is one item's refusal: the tick records it in the
     /// [`crate::runtime::TickReport`] and goes on, so one tenant's refused
     /// command never skips reconciliation or cancellation for the others
     /// (larry#329). The match has no wildcard arm, so a new variant must be
@@ -346,6 +350,7 @@ impl RuntimeError {
             | Self::DurabilityShort { .. }
             | Self::RetiredStore { .. }
             | Self::RetiredUnproven { .. }
+            | Self::ViewStopped
             | Self::ClockOutOfRange { .. }
             | Self::ClockBeforeEpoch(_)
             | Self::BadSetting { .. }

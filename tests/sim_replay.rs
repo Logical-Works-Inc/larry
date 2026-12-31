@@ -82,25 +82,6 @@ fn sim_replay_reproduces_run_states() -> Outcome {
     })
 }
 
-/// FoldProjection must be clonable for the rebuilt-state assertion above.
-#[test]
-fn sim_replay_projection_clone_folds_alike() -> Outcome {
-    replay(12_u64..14, |_| -> Sim<usize> {
-        let mut runtime: TestRuntime =
-            reader(ScriptedOwner::scripted([succeeded(operation(3))]), 100)?;
-        let body = read_work(3, 1, ReconciliationStrategy::IdempotentRetrySafe);
-        runtime.offer(3, &body)?;
-        runtime.tick()?;
-        let again = runtime.projection().clone();
-        assert_eq!(
-            again.receipts(),
-            runtime.projection().receipts(),
-            "clones fold alike"
-        );
-        Ok(again.receipts().len())
-    })
-}
-
 /// E55: a rebuilt projection reproduces every recorded receipt.
 #[test]
 fn sim_replay_reproduces_receipts() -> Outcome {

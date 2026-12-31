@@ -304,8 +304,8 @@ where
         Ok(())
     }
 
-    /// Appends a sequenced event, then applies to the projection exactly the
-    /// event the journal stored (larry#862).
+    /// Appends a sequenced event the projection admits, then applies to it exactly
+    /// the event the journal stored (larry#862).
     fn record_event(
         &mut self,
         tenant: TenantId,
@@ -322,6 +322,7 @@ where
             kind,
             payload.into_boxed_slice(),
         )?;
+        self.projection.admit(&event)?;
         let stored = self.journal.record(event)?;
         self.projection.apply(stored)
     }

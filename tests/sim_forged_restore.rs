@@ -406,6 +406,11 @@ fn assert_refused_fact_applies_nothing(journal: &Journal, seed: u64) {
             let before = format!("{view:?}");
             if view.apply(fact).is_err() {
                 assert_eq!(format!("{view:?}"), before, "seed {seed}: nothing applied");
+                let again = view.apply(fact);
+                assert!(
+                    !matches!(again, Err(RuntimeError::ViewStopped)),
+                    "seed {seed}: one refused fact stopped the view"
+                );
                 return;
             }
         }
