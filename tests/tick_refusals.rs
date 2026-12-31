@@ -4,27 +4,25 @@
 
 use crate::sim_kit;
 use crate::support;
+use crate::view_refusals::Diverging;
 
 /// The atomic-compare-and-dispatch owner double the display refinement needs.
 use crate::atomic;
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use atomic::{AtomicOwner, holder};
 use lgwks_larry::contracts::authority::{Budget, BudgetUnit, Grant, Scope};
 use lgwks_larry::contracts::binding::{BindingError, BindingField};
 use lgwks_larry::contracts::command::{Command, CommandContent, CommandKind};
-use lgwks_larry::contracts::effect::{EffectIntent, ReconciliationStrategy, TerminalReceipt};
-use lgwks_larry::contracts::event::{Event, EventKind};
-use lgwks_larry::contracts::ids::{CommandId, OperationId, RunId, TenantId, WorkerId};
-use lgwks_larry::contracts::replay::{EffectRequest, ReplayRecord};
+use lgwks_larry::contracts::effect::ReconciliationStrategy;
+use lgwks_larry::contracts::ids::CommandId;
 use lgwks_larry::contracts::state::RunState;
 use lgwks_larry::runtime::error::RuntimeError;
 use lgwks_larry::runtime::journal::{Journal, JournalEntry};
 use lgwks_larry::runtime::owner::fixture::ScriptedOwner;
 use lgwks_larry::runtime::payload::CommandRefusal;
-use lgwks_larry::runtime::projection::{EffectPhase, FoldProjection, ProjectionBackend};
+use lgwks_larry::runtime::projection::{FoldProjection, ProjectionBackend};
 use lgwks_larry::runtime::{Runtime, TickItem, restore};
 use lgwks_std::json::serde::Deserialize;
 use sim_kit::Sim;
@@ -43,7 +41,7 @@ fn runtime(owner: ScriptedOwner, budget: u64) -> Result<TestRuntime, Box<dyn std
 }
 
 /// A `FileRead` proposal for `run` and `operation`, under `who`.
-fn work(
+pub(crate) fn work(
     run_byte: u8,
     who: u8,
     op: u8,
@@ -73,7 +71,7 @@ fn idle(run_byte: u8, who: u8, op: u8) -> lgwks_larry::runtime::payload::WorkPro
 }
 
 /// Whether `report` holds a refusal for `item` that `judge` accepts.
-fn refused(
+pub(crate) fn refused(
     report: &lgwks_larry::runtime::TickReport,
     item: TickItem,
     judge: impl Fn(&RuntimeError) -> bool,
@@ -280,7 +278,7 @@ fn sim_a_tenants_bad_command_never_stops_another_tenants_effect() -> Outcome {
 fn a_refusal_only_tick_is_not_idle() -> Outcome {
     // Run 2's acceptance never folds, so its tick holds the refusal and
     // nothing else.
-    let mut rt: Runtime<Diverging, ScriptedOwner> = Runtime::new(
+    let mut rt: Runtime<Diverging<false>, ScriptedOwner> = Runtime::new(
         settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
         ScriptedOwner::new(),
         clock()?,
@@ -554,98 +552,12 @@ fn sim_a_stale_display_refusal_survives_a_restart_as_a_journal_fact() -> Outcome
     })
 }
 
-/// A projection that refuses to fold run 2's acceptance, standing in for the
-/// fold divergence a split between the journal and the projection surfaces.
-#[derive(Debug, Default)]
-struct Diverging(FoldProjection);
-
-impl ProjectionBackend for Diverging {
-    fn with_capacity(capacity: usize) -> Self {
-        Self(FoldProjection::new(capacity))
-    }
-
-    fn rebuild(&mut self, journal: &Journal) -> Result<(), RuntimeError> {
-        self.0.rebuild(journal)
-    }
-
-    fn apply(&mut self, event: &Event) -> Result<(), RuntimeError> {
-        if event.kind() == EventKind::CommandAccepted && event.run() == run(2) {
-            return Err(RuntimeError::FoldDivergence {
-                run: event.run(),
-                recorded: RunState::Reconciling,
-                rederived: RunState::Draft,
-            });
-        }
-        self.0.apply(event)
-    }
-
-    fn run_state(&self, run: RunId) -> Option<RunState> {
-        self.0.run_state(run)
-    }
-
-    fn run_tenant(&self, run: RunId) -> Option<TenantId> {
-        self.0.run_tenant(run)
-    }
-
-    fn run_count(&self) -> usize {
-        self.0.run_count()
-    }
-
-    fn effect_phase(&self, operation: OperationId) -> Option<EffectPhase> {
-        self.0.effect_phase(operation)
-    }
-
-    fn effect_run(&self, operation: OperationId) -> Option<RunId> {
-        self.0.effect_run(operation)
-    }
-
-    fn dispatches(&self, operation: OperationId) -> u8 {
-        self.0.dispatches(operation)
-    }
-
-    fn effect_count(&self, run: RunId) -> usize {
-        self.0.effect_count(run)
-    }
-
-    fn receipts(&self) -> &[TerminalReceipt] {
-        self.0.receipts()
-    }
-
-    fn has_receipt(&self, operation: OperationId) -> bool {
-        self.0.has_receipt(operation)
-    }
-
-    fn has_run_receipt(&self, run: RunId) -> bool {
-        self.0.has_run_receipt(run)
-    }
-
-    fn authorizations(&self) -> &[ReplayRecord] {
-        self.0.authorizations()
-    }
-
-    fn reserved_by_tenant(&self) -> BTreeMap<TenantId, u64> {
-        self.0.reserved_by_tenant()
-    }
-
-    fn intents(&self) -> &[EffectIntent] {
-        self.0.intents()
-    }
-
-    fn presented(&self, operation: OperationId) -> Option<(&Grant, WorkerId, &EffectRequest)> {
-        self.0.presented(operation)
-    }
-
-    fn run_ids(&self) -> Vec<RunId> {
-        self.0.run_ids()
-    }
-}
-
 /// larry#371 gap 3, against ADR 0073: `FoldDivergence` is one command's
 /// refusal, never the tick's. The tick records it, the command stays pending,
 /// and a second tenant's command queued behind it still dispatches.
 #[test]
 fn a_fold_divergence_is_a_recorded_refusal_and_the_tick_goes_on() -> Outcome {
-    let mut rt: Runtime<Diverging, ScriptedOwner> = Runtime::new(
+    let mut rt: Runtime<Diverging<false>, ScriptedOwner> = Runtime::new(
         settings(&[Scope::FileRead], &[Scope::FileRead], 100)?,
         ScriptedOwner::new(),
         clock()?,

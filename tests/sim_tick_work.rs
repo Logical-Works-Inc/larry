@@ -48,6 +48,10 @@ impl ProjectionBackend for Counted {
         self.fold.rebuild(journal)
     }
 
+    fn admit(&self, event: &Event) -> Result<(), RuntimeError> {
+        self.fold.admit(event)
+    }
+
     fn apply(&mut self, event: &Event) -> Result<(), RuntimeError> {
         self.fold.apply(event)
     }

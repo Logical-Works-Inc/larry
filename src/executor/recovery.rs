@@ -32,7 +32,7 @@ use crate::contracts::effect::{EffectIntent, EffectOutcome};
 use crate::contracts::ids::TenantId;
 use crate::runtime::error::RuntimeError;
 use crate::runtime::owner::{EffectOwner, validate_proof};
-use crate::runtime::projection::{FoldProjection, ProjectionBackend};
+use crate::runtime::projection::FoldProjection;
 use crate::runtime::{RuntimeSettings, restore};
 use lgwks_runtime::kernel::cap::{Auth, Cap};
 use lgwks_runtime::kernel::clock::Clock;
@@ -349,12 +349,11 @@ fn recover_journal(
     runtime.tick()?;
     // A session's journal holds every run of that tenant, so the first it tracks names the
     // tenant of all of them; a journal that died before its first entry names none.
-    let projection = runtime.projection();
-    Ok(projection
+    Ok(runtime
+        .projection()
         .runs()
-        .keys()
         .next()
-        .and_then(|run| projection.run_tenant(*run)))
+        .and_then(|(_, view)| view.tenant()))
 }
 
 /// Why one journal was left in place for the next start.

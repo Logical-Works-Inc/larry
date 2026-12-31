@@ -336,8 +336,7 @@ fn sim_projection_accessors_read_back_the_fold() -> Outcome {
     );
     let run_at: fn(&FoldProjection, RunId) -> Option<&RunView> = outlined(FoldProjection::run);
     assert!(run_at(&folded, run).is_some());
-    let runs_of: fn(&FoldProjection) -> &BTreeMap<RunId, RunView> = outlined(FoldProjection::runs);
-    assert_eq!(runs_of(&folded).len(), 1);
+    assert_eq!(folded.runs().count(), 1);
     let view = folded.run(run).ok_or("the folded view must exist")?;
     let state_of: fn(&RunView) -> RunState = outlined(RunView::state);
     assert_eq!(state_of(view), RunState::Draft);
