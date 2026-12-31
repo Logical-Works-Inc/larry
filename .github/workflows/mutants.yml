@@ -47,7 +47,7 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
       sample: ${{ steps.plan.outputs.sample }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
@@ -56,7 +56,7 @@ jobs:
       # Bounded and not allowed to fail: with no cargo-mutants there is no plan,
       # and no plan is no verdict (fail closed).
       - timeout-minutes: 3
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-mutants@27.1.0
       - name: List the mutants on the changed lines
@@ -92,7 +92,7 @@ jobs:
             echo "sample=$sample"
           } >> "$GITHUB_OUTPUT"
       # Both machines read this one diff, so they agree on the sample.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-diff
           path: pr.diff
@@ -100,7 +100,7 @@ jobs:
           overwrite: true
           retention-days: 7
       # The verdict holds every shard's outcomes to this list, mutant by mutant.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-plan
           path: list.json
@@ -126,7 +126,7 @@ jobs:
           - {arch: x86_64, runner: ubuntu-24.04, host: x86_64-unknown-linux-gnu, k: 0, n: 1}
           - {arch: aarch64, runner: ubuntu-24.04-arm, host: aarch64-unknown-linux-gnu, k: 0, n: 1}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.101.0
@@ -156,7 +156,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: ${{ matrix.arch == 'x86_64' }}
         timeout-minutes: 3
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-mutants@27.1.0,nextest@0.9.152
       # cargo-mutants publishes no aarch64 Linux binary, so this leg builds it
@@ -165,13 +165,13 @@ jobs:
       # two minutes, and no tool is no verdict (fail closed).
       - if: ${{ matrix.arch == 'aarch64' }}
         timeout-minutes: 3
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: nextest@0.9.152
       - if: ${{ matrix.arch == 'aarch64' }}
         timeout-minutes: 8
         run: cargo install cargo-mutants --locked --version 27.1.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mutants-diff
       - name: Run this shard
@@ -195,7 +195,7 @@ jobs:
               ;;
           esac
       - if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mutants-outcomes-${{ matrix.arch }}-${{ matrix.k }}
           path: mutants.out/outcomes.json
@@ -211,7 +211,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: 1.101.0
@@ -220,7 +220,7 @@ jobs:
           shared-key: mutants-aarch64
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - timeout-minutes: 3
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: nextest@0.9.152
       - timeout-minutes: 8

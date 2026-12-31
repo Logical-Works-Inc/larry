@@ -255,7 +255,7 @@ fn the_windows_job_builds_the_binary_and_asks_it_to_refuse() -> Check {
         "$said[0] -match 'deny only' -and $said[1] -eq 'exit=0'\n",
         "            (Elevated $a), (Normal $a 1), (Elevated $a)\n            (Normal $b 2), (Elevated $b), (Normal $b 3)\n",
         "          if ($passed -contains $false -or $others) { exit 1 }\n",
-        "        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6\n",
+        "        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13\n",
         "          tool: nextest@0.9.152\n",
         "      - run: cargo nextest run --workspace --locked --no-fail-fast\n        env:\n          TEMP: ${{ runner.temp }}\n          TMP: ${{ runner.temp }}\n",
     ] {
